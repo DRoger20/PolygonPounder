@@ -1,0 +1,40 @@
+# Polygon Pounder roadmap
+
+Legend: [x] done, [~] in progress, [ ] not started. Update this file with every change so any session can resume.
+
+## Phase 1 - Foundation
+- [x] Repo, CMake (C++20), warnings as errors, sanitizer option, pinned FetchContent dependencies
+- [x] Core types, logging, assertion handler
+- [x] ECS: entity handles with generations, sparse-set component pools, `ForEach`
+- [x] Scene with name/transform/hierarchy, parenting, world matrices, recursive destroy
+- [x] Fixed timestep clock
+- [x] Unit tests (doctest), AGENTS.md, skills, `.clang-format`
+- [ ] CI (GitHub Actions) for Windows, macOS, Linux
+
+## Phase 2 - Platform and rendering core
+- [ ] Window and input via GLFW
+- [ ] nvrhi + Vulkan device, swapchain, frame loop (needs a machine with a GPU; headless validation via software Vulkan)
+- [ ] Shader pipeline (GLSL/HLSL to SPIR-V)
+- [ ] Camera, mesh and material render components
+
+## Phase 3 - Renderer features
+- [ ] FBX import with materials and textures
+- [ ] PBR materials
+- [ ] IBL from Poly Haven HDRIs
+- [ ] Soft shadow maps
+- [ ] SSAO
+- [ ] HDR pipeline with tonemapping
+
+## Phase 4 - Physics and audio
+- [ ] 3D physics library integration, rigid body and collider components
+- [ ] miniaudio integration, audio source/listener components
+
+## Phase 5 - Scripting
+- [ ] C# runtime host, entity/component API, update loop, spawn/destroy, prefabs
+
+## Phase 6 - Editor and export
+- [ ] Editor shell, viewport, gizmos, inspector, content browser
+- [ ] AI-agent control API for the editor (build a game like Tetris with no manual steps)
+- [ ] Scene/prefab serialization
+- [ ] Game export (runtime-only executable)
+- [ ] All-features test scene covering every component and the scripting API
