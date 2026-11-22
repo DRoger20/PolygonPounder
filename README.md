@@ -5,6 +5,7 @@ See `docs/ROADMAP.md` for status and `AGENTS.md` for development rules.
 
 ```
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPP_ENABLE_SANITIZERS=ON
+# add -DPP_HEADLESS_PLATFORM=ON on machines with no windowing system
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```

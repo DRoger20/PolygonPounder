@@ -1,0 +1,63 @@
+#pragma once
+
+#include "Core/CoreTypes.h"
+#include "Core/Timer.h"
+
+#include <memory>
+#include <vector>
+
+class FScene;
+
+/**
+ * Base class for gameplay and engine systems. Systems run in the order they were added.
+ * Override only the callbacks you need.
+ */
+class FSystem
+{
+public:
+	virtual ~FSystem() = default;
+
+	/** Called zero or more times per frame at a fixed rate. Put simulation (physics, gameplay) here. */
+	virtual void OnFixedUpdate(FScene& Scene, double FixedDeltaSeconds)
+	{
+		(void)Scene;
+		(void)FixedDeltaSeconds;
+	}
+
+	/** Called exactly once per frame with the real frame time. Put input, animation and camera work here. */
+	virtual void OnUpdate(FScene& Scene, double DeltaSeconds)
+	{
+		(void)Scene;
+		(void)DeltaSeconds;
+	}
+};
+
+/**
+ * Drives systems with a fixed timestep simulation and a variable rate update.
+ * Systems must not be added or removed from inside their own callbacks.
+ */
+class FEngineLoop
+{
+public:
+	explicit FEngineLoop(double InFixedDeltaSeconds = 1.0 / 60.0, int32 InMaxStepsPerFrame = 8);
+
+	/** Takes ownership and returns a non-owning pointer for later removal or inspection. */
+	FSystem* AddSystem(std::unique_ptr<FSystem> System);
+
+	/** Removes and destroys the system. Returns false if it is not registered. */
+	bool RemoveSystem(const FSystem* System);
+
+	/** Runs one frame: N fixed updates, then one variable update. */
+	void Tick(FScene& Scene, double FrameDeltaSeconds);
+
+	uint64 GetFrameCount() const { return FrameCount; }
+
+	uint32 GetNumSystems() const { return static_cast<uint32>(Systems.size()); }
+
+	double GetFixedAlpha() const { return Clock.GetAlpha(); }
+
+private:
+	FFixedTimestepClock Clock;
+	std::vector<std::unique_ptr<FSystem>> Systems;
+	uint64 FrameCount = 0;
+};

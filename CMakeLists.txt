@@ -22,7 +22,22 @@ FetchContent_Declare(glm
 	GIT_TAG 1.0.1
 	GIT_SHALLOW TRUE
 	SYSTEM)
-FetchContent_MakeAvailable(glm)
+FetchContent_Declare(glfw
+	GIT_REPOSITORY https://github.com/glfw/glfw.git
+	GIT_TAG 3.4
+	GIT_SHALLOW TRUE
+	SYSTEM)
+set(GLFW_BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+set(GLFW_BUILD_DOCS OFF CACHE BOOL "" FORCE)
+set(GLFW_INSTALL OFF CACHE BOOL "" FORCE)
+# Headless build hosts (CI containers without X11/Wayland dev packages) fall back to GLFW's Null platform.
+option(PP_HEADLESS_PLATFORM "Build GLFW with only the Null platform (no windowing system)" OFF)
+if (PP_HEADLESS_PLATFORM)
+	set(GLFW_BUILD_X11 OFF CACHE BOOL "" FORCE)
+	set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
+endif()
+FetchContent_MakeAvailable(glm glfw)
 
 function(PP_ApplyCompileOptions Target)
 	if (MSVC)

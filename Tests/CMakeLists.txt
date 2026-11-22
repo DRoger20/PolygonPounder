@@ -8,7 +8,7 @@ FetchContent_MakeAvailable(doctest)
 file(GLOB_RECURSE PP_TEST_SOURCES CONFIGURE_DEPENDS *.cpp)
 
 add_executable(PolygonPounderTests ${PP_TEST_SOURCES})
-target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Core doctest::doctest)
+target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Core PolygonPounder::Platform doctest::doctest)
 PP_ApplyCompileOptions(PolygonPounderTests)
 
 add_test(NAME PolygonPounderTests COMMAND PolygonPounderTests)

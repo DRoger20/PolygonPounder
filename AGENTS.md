@@ -19,6 +19,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | Path | Purpose |
 | --- | --- |
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing |
+| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Tests` | doctest unit tests, one `Test<Area>.cpp` per area |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
@@ -32,6 +33,9 @@ cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPP_ENABLE_SANITIZERS=ON
 cmake --build build
 ctest --test-dir build --output-on-failure
 ```
+
+On machines without a windowing system (CI containers, this sandbox) add `-DPP_HEADLESS_PLATFORM=ON`, which
+builds GLFW with only its Null platform so window and application tests still run.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing.
 
@@ -49,7 +53,7 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 
 ## Dependencies
 
-Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, doctest 2.4.11. Planned: GLFW,
+Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11. Planned:
 nvrhi (Vulkan), miniaudio, a 3D physics library, an FBX importer, a C# runtime host.
 
 ## Skills

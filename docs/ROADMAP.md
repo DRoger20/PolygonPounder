@@ -9,10 +9,11 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Scene with name/transform/hierarchy, parenting, world matrices, recursive destroy
 - [x] Fixed timestep clock
 - [x] Unit tests (doctest), AGENTS.md, skills, `.clang-format`
+- [x] Systems and engine loop (`FSystem`, `FEngineLoop`): fixed update + variable update
 - [ ] CI (GitHub Actions) for Windows, macOS, Linux
 
 ## Phase 2 - Platform and rendering core
-- [ ] Window and input via GLFW
+- [x] Window and input via GLFW (`FWindow`, `FInputState`, `FApplication`); headless Null platform option for CI/containers
 - [ ] nvrhi + Vulkan device, swapchain, frame loop (needs a machine with a GPU; headless validation via software Vulkan)
 - [ ] Shader pipeline (GLSL/HLSL to SPIR-V)
 - [ ] Camera, mesh and material render components

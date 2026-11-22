@@ -1,0 +1,140 @@
+#pragma once
+
+#include "Core/CoreTypes.h"
+
+#include <glm/glm.hpp>
+
+#include <array>
+
+/** Platform independent key identifiers. */
+enum class EKey : uint8
+{
+	Unknown,
+	A,
+	B,
+	C,
+	D,
+	E,
+	F,
+	G,
+	H,
+	I,
+	J,
+	K,
+	L,
+	M,
+	N,
+	O,
+	P,
+	Q,
+	R,
+	S,
+	T,
+	U,
+	V,
+	W,
+	X,
+	Y,
+	Z,
+	Num0,
+	Num1,
+	Num2,
+	Num3,
+	Num4,
+	Num5,
+	Num6,
+	Num7,
+	Num8,
+	Num9,
+	F1,
+	F2,
+	F3,
+	F4,
+	F5,
+	F6,
+	F7,
+	F8,
+	F9,
+	F10,
+	F11,
+	F12,
+	Space,
+	Escape,
+	Enter,
+	Tab,
+	Backspace,
+	Delete,
+	Left,
+	Right,
+	Up,
+	Down,
+	LeftShift,
+	RightShift,
+	LeftControl,
+	RightControl,
+	LeftAlt,
+	RightAlt,
+	Count
+};
+
+enum class EMouseButton : uint8
+{
+	Left,
+	Right,
+	Middle,
+	Count
+};
+
+/**
+ * Per-frame input snapshot. Call BeginFrame once per frame before feeding events: "pressed" and "released"
+ * edges, the cursor delta and the scroll amount only live for a single frame.
+ */
+class FInputState
+{
+public:
+	/** Clears one-frame state (edges, cursor delta, scroll). Held state is kept. */
+	void BeginFrame();
+
+	/** Releases every held key and button (generating release edges). Use when the window loses focus. */
+	void ReleaseAll();
+
+	void SetKey(EKey Key, bool bDown);
+	void SetMouseButton(EMouseButton Button, bool bDown);
+	void SetCursorPosition(const glm::dvec2& NewPosition);
+	void AddScroll(const glm::dvec2& Offset);
+
+	bool IsKeyDown(EKey Key) const;
+	bool WasKeyPressed(EKey Key) const;
+	bool WasKeyReleased(EKey Key) const;
+
+	bool IsMouseButtonDown(EMouseButton Button) const;
+	bool WasMouseButtonPressed(EMouseButton Button) const;
+	bool WasMouseButtonReleased(EMouseButton Button) const;
+
+	const glm::dvec2& GetCursorPosition() const { return CursorPosition; }
+
+	/** Cursor movement accumulated since BeginFrame. */
+	const glm::dvec2& GetCursorDelta() const { return CursorDelta; }
+
+	const glm::dvec2& GetScroll() const { return Scroll; }
+
+private:
+	template <size_t N>
+	struct FButtonSet
+	{
+		std::array<bool, N> Down{};
+		std::array<bool, N> Pressed{};
+		std::array<bool, N> Released{};
+
+		void Set(size_t Index, bool bIsDown);
+		void ClearEdges();
+		void ReleaseAll();
+	};
+
+	FButtonSet<static_cast<size_t>(EKey::Count)> Keys;
+	FButtonSet<static_cast<size_t>(EMouseButton::Count)> MouseButtons;
+	glm::dvec2 CursorPosition{0.0};
+	glm::dvec2 CursorDelta{0.0};
+	glm::dvec2 Scroll{0.0};
+	bool bHasCursorPosition = false;
+};

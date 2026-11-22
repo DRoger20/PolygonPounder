@@ -16,6 +16,9 @@ cmake --build build && ctest --test-dir build --output-on-failure
 
 Run a subset: `./build/Tests/PolygonPounderTests -tc="*Scene*"`.
 
+Headless hosts: configure with `-DPP_HEADLESS_PLATFORM=ON` so GLFW uses its Null platform. Window tests skip
+(rather than fail) if no windowing system can be initialised.
+
 ## Writing tests
 
 - One file per area in `Tests/`, named `Test<Area>.cpp`. New `.cpp` files are picked up automatically
