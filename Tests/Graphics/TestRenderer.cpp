@@ -378,3 +378,93 @@ TEST_CASE("Invalid textures and texture ids are handled")
 	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+namespace
+{
+FEntity AddMaterialBox(FRenderFixture& Fixture, const glm::vec4& Color, float Metallic, float Roughness)
+{
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(2.0f), Color);
+	FMeshRendererComponent& Renderer = Fixture.Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Box);
+	Renderer.Metallic = Metallic;
+	Renderer.Roughness = Roughness;
+	return Box;
+}
+
+FEntity AddMaterialSphere(FRenderFixture& Fixture, float Metallic, float Roughness)
+{
+	const FEntity Sphere = Fixture.Scene.CreateEntity("Sphere");
+	Fixture.Scene.GetRegistry().AddComponent<FMeshRendererComponent>(
+		Sphere,
+		FMeshRendererComponent{Fixture.Renderer->CreateMesh(FMeshPrimitives::CreateSphere(1.5f, 48, 24)),
+							   glm::vec4(1.0f),
+							   InvalidTextureId,
+							   glm::vec2(1.0f),
+							   Metallic,
+							   Roughness});
+	return Sphere;
+}
+} // namespace
+
+TEST_CASE("Metals receive no diffuse ambient light while dielectrics do")
+{
+	for (const float Metallic : {0.0f, 1.0f})
+	{
+		REQUIRE_RENDER_FIXTURE(Fixture);
+		Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+		Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+		AddMaterialBox(Fixture, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f), Metallic, 0.5f);
+
+		REQUIRE(Fixture.RenderAndRead());
+
+		if (Metallic == 0.0f)
+		{
+			CHECK(PixelNear(Fixture.At(32, 32), 128, 128, 128));
+		}
+		else
+		{
+			CHECK(PixelNear(Fixture.At(32, 32), 0, 0, 0));
+		}
+		CHECK(Fixture.Device->GetErrorCount() == 0);
+	}
+}
+
+TEST_CASE("Metal specular is tinted by the base colour")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.AddLight();
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	AddMaterialBox(Fixture, glm::vec4(1.0f, 0.4f, 0.1f, 1.0f), 1.0f, 0.6f);
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	const FPixel Pixel = Fixture.At(32, 32);
+	CHECK(Pixel.R > Pixel.G);
+	CHECK(Pixel.G > Pixel.B);
+	CHECK(Pixel.R > 100);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Lower roughness gives a tighter and brighter specular highlight")
+{
+	auto Measure = [](float Roughness, uint32& OutCentre, uint32& OutOffCentre)
+	{
+		REQUIRE_RENDER_FIXTURE(Fixture);
+		Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 6.0f));
+		Fixture.AddLight();
+		Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+		AddMaterialSphere(Fixture, 1.0f, Roughness);
+		REQUIRE(Fixture.RenderAndRead());
+		OutCentre = Fixture.At(32, 32).R;
+		OutOffCentre = Fixture.At(32, 32 + 14).R;
+		CHECK(Fixture.Device->GetErrorCount() == 0);
+	};
+
+	uint32 SmoothCentre = 0, SmoothOff = 0, RoughCentre = 0, RoughOff = 0;
+	Measure(0.25f, SmoothCentre, SmoothOff);
+	Measure(0.9f, RoughCentre, RoughOff);
+
+	CHECK(SmoothCentre > RoughCentre);
+	// The smooth sphere falls off much faster away from the highlight.
+	CHECK(SmoothOff * RoughCentre < RoughOff * SmoothCentre);
+}

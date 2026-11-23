@@ -19,6 +19,7 @@ struct FViewConstants
 	glm::vec4 LightDirection;
 	glm::vec4 LightColor;
 	glm::vec4 AmbientColor;
+	glm::vec4 CameraPosition;
 };
 
 // Must match the FObject push constant block.
@@ -27,10 +28,11 @@ struct FObjectConstants
 	glm::mat4 Model;
 	glm::vec4 BaseColor;
 	glm::vec4 UVTransform; // xy: UV scale
+	glm::vec4 Material;    // x: metallic, y: roughness
 };
 
-static_assert(sizeof(FViewConstants) == 112, "FViewConstants must match the std140 layout in the shaders");
-static_assert(sizeof(FObjectConstants) == 96, "FObjectConstants must match the push constant block");
+static_assert(sizeof(FViewConstants) == 128, "FViewConstants must match the std140 layout in the shaders");
+static_assert(sizeof(FObjectConstants) == 112, "FObjectConstants must match the push constant block");
 static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
 
 constexpr nvrhi::Format DepthFormat = nvrhi::Format::D32;
@@ -42,6 +44,8 @@ struct FDrawItem
 	FTextureId TextureId;
 	glm::vec4 BaseColor;
 	glm::vec2 UVScale;
+	float Metallic;
+	float Roughness;
 };
 } // namespace
 
@@ -342,6 +346,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 
 	FViewConstants ViewData{};
 	ViewData.ViewProjection = Camera.GetProjectionMatrix(Aspect) * View;
+	ViewData.CameraPosition = glm::vec4(glm::vec3(Scene.GetWorldMatrix(CameraEntity)[3]), 1.0f);
 	ViewData.AmbientColor = glm::vec4(AmbientColor, 1.0f);
 	ViewData.LightDirection = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
 	ViewData.LightColor = glm::vec4(0.0f);
@@ -368,7 +373,9 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 								 MeshRenderer.MeshId,
 								 MeshRenderer.TextureId,
 								 MeshRenderer.BaseColor,
-								 MeshRenderer.UVScale});
+								 MeshRenderer.UVScale,
+								 MeshRenderer.Metallic,
+								 MeshRenderer.Roughness});
 			}
 		});
 
@@ -400,6 +407,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 		Object.Model = Scene.GetWorldMatrix(Draw.Entity);
 		Object.BaseColor = Draw.BaseColor;
 		Object.UVTransform = glm::vec4(Draw.UVScale, 0.0f, 0.0f);
+		Object.Material = glm::vec4(Draw.Metallic, Draw.Roughness, 0.0f, 0.0f);
 		CommandList->setPushConstants(&Object, sizeof(Object));
 
 		nvrhi::DrawArguments Args;

@@ -78,7 +78,11 @@ void BuildScene(FScene& Scene, FRenderer& Renderer)
 	Registry.AddComponent<FMeshRendererComponent>(
 		Ball,
 		FMeshRendererComponent{Renderer.CreateMesh(FMeshPrimitives::CreateSphere(0.9f, 48, 24)),
-							   glm::vec4(0.2f, 0.55f, 0.9f, 1.0f)});
+							   glm::vec4(0.95f, 0.64f, 0.54f, 1.0f),
+							   InvalidTextureId,
+							   glm::vec2(1.0f),
+							   1.0f,
+							   0.3f});
 	Registry.GetComponent<FTransformComponent>(Ball).Position = glm::vec3(1.5f, 0.9f, 0.3f);
 }
 

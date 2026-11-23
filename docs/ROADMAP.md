@@ -23,7 +23,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] Engine shader library, shader permutations, HLSL (via DXC) support
 - [x] Camera, directional light and mesh renderer components
 - [x] Textures: image loading (stb), mip chains, repeat sampler, UV scale, base colour tint
-- [ ] Material system (PBR parameters, normal/metal-rough maps)
+- [x] Material parameters: metallic/roughness scalars with GGX Cook-Torrance direct lighting
+- [ ] Material maps (normal, metal-rough, AO, emissive)
 
 ## Phase 3 - Renderer features
 - [ ] FBX import with materials and textures

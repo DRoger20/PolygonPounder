@@ -64,6 +64,10 @@ struct FMeshRendererComponent
 	glm::vec4 BaseColor{1.0f};
 	FTextureId TextureId = InvalidTextureId;
 	glm::vec2 UVScale{1.0f};
+	/** 0 = dielectric, 1 = metal. */
+	float Metallic = 0.0f;
+	/** 0 = mirror smooth, 1 = fully rough. Clamped to a small minimum in the shader. */
+	float Roughness = 1.0f;
 };
 
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */
