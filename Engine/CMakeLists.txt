@@ -6,6 +6,7 @@ add_library(PolygonPounder::Core ALIAS PolygonPounderCore)
 
 target_include_directories(PolygonPounderCore PUBLIC Source)
 target_link_libraries(PolygonPounderCore PUBLIC glm::glm)
+target_include_directories(PolygonPounderCore SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_compile_definitions(PolygonPounderCore PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 PP_ApplyCompileOptions(PolygonPounderCore)
 

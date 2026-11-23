@@ -37,7 +37,12 @@ if (PP_HEADLESS_PLATFORM)
 	set(GLFW_BUILD_X11 OFF CACHE BOOL "" FORCE)
 	set(GLFW_BUILD_WAYLAND OFF CACHE BOOL "" FORCE)
 endif()
-FetchContent_MakeAvailable(glm glfw)
+# stb has no releases; pinned to an exact commit. Header-only, no CMake project of its own.
+FetchContent_Declare(stb
+	GIT_REPOSITORY https://github.com/nothings/stb.git
+	GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799
+	SYSTEM)
+FetchContent_MakeAvailable(glm glfw stb)
 
 # NVRHI publishes no release tags, so it is pinned to an exact commit. Its Vulkan-Headers dependency is fetched
 # by NVRHI itself at the tag it was tested with.
