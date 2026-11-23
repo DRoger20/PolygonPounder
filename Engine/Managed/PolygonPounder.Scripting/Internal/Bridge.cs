@@ -1,0 +1,269 @@
+using System;
+using System.Collections.Generic;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+
+namespace PolygonPounder.Internal;
+
+/// <summary>
+/// Managed functions handed to the native host. The layout must match FScriptManagedApi in
+/// Engine/Source/Scripting/ScriptNativeApi.h field for field.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct ManagedApi
+{
+	public const uint CurrentVersion = 1;
+
+	public uint StructSize;
+	public uint Version;
+	public delegate* unmanaged[Cdecl]<byte*, int, int> LoadScriptAssembly;
+	public delegate* unmanaged[Cdecl]<ulong, byte*, int, nint> CreateScript;
+	public delegate* unmanaged[Cdecl]<nint, int, float, int> CallScript;
+	public delegate* unmanaged[Cdecl]<double, float, float, long, void> SetTime;
+	public delegate* unmanaged[Cdecl]<int> GetLiveScriptCount;
+	public delegate* unmanaged[Cdecl]<void> Shutdown;
+}
+
+/// <summary>
+/// Entry points called by the native script host. None of them may let an exception escape into native code, so
+/// each one catches everything and reports it through the engine log.
+/// </summary>
+internal static unsafe class Bridge
+{
+	private const int EventStart = 0;
+	private const int EventUpdate = 1;
+	private const int EventFixedUpdate = 2;
+	private const int EventDestroy = 3;
+
+	private const int StatusOk = 0;
+	private const int StatusScriptThrew = 1;
+	private const int StatusFailed = -1;
+
+	private static readonly Dictionary<string, Type> s_ScriptTypes = new(StringComparer.Ordinal);
+	private static readonly HashSet<nint> s_LiveScripts = new();
+	private static ScriptLoadContext? s_LoadContext;
+
+	/// <summary>Called once per host start with the engine's functions; fills in the managed ones.</summary>
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	public static int Initialize(NativeApi* native, ManagedApi* managed)
+	{
+		try
+		{
+			if (native == null || managed == null || native->StructSize != (uint)sizeof(NativeApi) ||
+				native->Version != NativeApi.CurrentVersion || managed->StructSize != (uint)sizeof(ManagedApi) ||
+				managed->Version != ManagedApi.CurrentVersion)
+			{
+				return StatusFailed;
+			}
+			ResetState();
+			Native.Initialize(*native);
+			managed->LoadScriptAssembly = &LoadScriptAssembly;
+			managed->CreateScript = &CreateScript;
+			managed->CallScript = &CallScript;
+			managed->SetTime = &SetTime;
+			managed->GetLiveScriptCount = &GetLiveScriptCount;
+			managed->Shutdown = &Shutdown;
+			return StatusOk;
+		}
+		catch
+		{
+			return StatusFailed;
+		}
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int LoadScriptAssembly(byte* path, int length)
+	{
+		string assemblyPath = Utf8.Decode(path, length);
+		try
+		{
+			s_LoadContext ??= new ScriptLoadContext();
+			Assembly assembly = s_LoadContext.LoadScriptAssembly(assemblyPath);
+			int count = 0;
+			foreach (Type type in assembly.GetTypes())
+			{
+				if (!type.IsAbstract && typeof(Script).IsAssignableFrom(type) && type.FullName != null)
+				{
+					if (s_ScriptTypes.TryGetValue(type.FullName, out Type? existing) && existing != type)
+					{
+						Log.Warning($"Script class '{type.FullName}' from '{assemblyPath}' replaces the one from " +
+									$"'{existing.Assembly.Location}'");
+					}
+					s_ScriptTypes[type.FullName] = type;
+					++count;
+				}
+			}
+			Log.Info($"Loaded {count} script classes from '{assemblyPath}'");
+			return StatusOk;
+		}
+		catch (ReflectionTypeLoadException exception)
+		{
+			ReportFailure($"Cannot load script assembly '{assemblyPath}'", exception.LoaderExceptions[0] ?? exception);
+			return StatusFailed;
+		}
+		catch (Exception exception)
+		{
+			ReportFailure($"Cannot load script assembly '{assemblyPath}'", exception);
+			return StatusFailed;
+		}
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static nint CreateScript(ulong entity, byte* className, int length)
+	{
+		string name = Utf8.Decode(className, length);
+		try
+		{
+			if (!s_ScriptTypes.TryGetValue(name, out Type? type))
+			{
+				Log.Error($"Unknown script class '{name}' on {new Entity(entity)}: it must be a non-abstract class " +
+						  "deriving from PolygonPounder.Script, named by its full name, in a loaded script assembly");
+				return 0;
+			}
+			var script = (Script)Activator.CreateInstance(type)!;
+			script.Attach(new Entity(entity));
+			nint handle = GCHandle.ToIntPtr(GCHandle.Alloc(script));
+			s_LiveScripts.Add(handle);
+			return handle;
+		}
+		catch (Exception exception)
+		{
+			ReportFailure($"Cannot create script '{name}' on {SafeDescribe(entity)}", Unwrap(exception));
+			return 0;
+		}
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int CallScript(nint handle, int scriptEvent, float deltaTime)
+	{
+		if (!s_LiveScripts.Contains(handle))
+		{
+			return StatusFailed;
+		}
+		var script = (Script)GCHandle.FromIntPtr(handle).Target!;
+		try
+		{
+			switch (scriptEvent)
+			{
+				case EventStart:
+					script.OnStart();
+					break;
+				case EventUpdate:
+					script.OnUpdate(deltaTime);
+					break;
+				case EventFixedUpdate:
+					script.OnFixedUpdate(deltaTime);
+					break;
+				case EventDestroy:
+					script.OnDestroy();
+					break;
+				default:
+					return StatusFailed;
+			}
+			return StatusOk;
+		}
+		catch (Exception exception)
+		{
+			ReportFailure($"Script '{script.GetType().FullName}' on {SafeDescribe(script.Entity.Handle)} threw in " +
+						  EventName(scriptEvent), exception);
+			return StatusScriptThrew;
+		}
+		finally
+		{
+			if (scriptEvent == EventDestroy)
+			{
+				Free(handle);
+			}
+		}
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static void SetTime(double totalTime, float deltaTime, float fixedDeltaTime, long frameCount)
+	{
+		Time.TotalTime = totalTime;
+		Time.DeltaTime = deltaTime;
+		Time.FixedDeltaTime = fixedDeltaTime;
+		Time.FrameCount = frameCount;
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int GetLiveScriptCount() => s_LiveScripts.Count;
+
+	/// <summary>Frees every script without calling OnDestroy, unloads the script assemblies and detaches.</summary>
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static void Shutdown()
+	{
+		try
+		{
+			ResetState();
+		}
+		catch
+		{
+			// Nothing can be reported here: the native side is going away.
+		}
+		Native.Shutdown();
+	}
+
+	private static void ResetState()
+	{
+		foreach (nint handle in s_LiveScripts)
+		{
+			GCHandle.FromIntPtr(handle).Free();
+		}
+		s_LiveScripts.Clear();
+		s_ScriptTypes.Clear();
+		s_LoadContext?.Unload();
+		s_LoadContext = null;
+		Time.TotalTime = 0;
+		Time.DeltaTime = 0;
+		Time.FixedDeltaTime = 0;
+		Time.FrameCount = 0;
+	}
+
+	private static void Free(nint handle)
+	{
+		if (s_LiveScripts.Remove(handle))
+		{
+			GCHandle.FromIntPtr(handle).Free();
+		}
+	}
+
+	private static string EventName(int scriptEvent) => scriptEvent switch
+	{
+		EventStart => "OnStart",
+		EventUpdate => "OnUpdate",
+		EventFixedUpdate => "OnFixedUpdate",
+		_ => "OnDestroy",
+	};
+
+	private static Exception Unwrap(Exception exception)
+	{
+		return exception is TargetInvocationException { InnerException: { } inner } ? inner : exception;
+	}
+
+	/// <summary>Describes an entity without letting a failure here hide the original error.</summary>
+	private static string SafeDescribe(ulong entity)
+	{
+		try
+		{
+			return new Entity(entity).ToString();
+		}
+		catch
+		{
+			return "an entity";
+		}
+	}
+
+	private static void ReportFailure(string what, Exception exception)
+	{
+		try
+		{
+			Log.Error($"{what}: {exception}");
+		}
+		catch
+		{
+			// The log itself failed; there is nowhere left to report to.
+		}
+	}
+}

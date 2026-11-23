@@ -47,7 +47,7 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FDirectionalLightComponent::ShadowBias>("ShadowBias", "Metres along the light direction");
 
 	Types.RegisterComponent<FEnvironmentComponent>("Environment", "Image based lighting and sky from an HDR map")
-		.AssetProperty<&FEnvironmentComponent::EnvironmentId>("Environment", EAssetType::Environment)
+		.AssetProperty<&FEnvironmentComponent::EnvironmentId>("Map", EAssetType::Environment, "HDR panorama")
 		.Property<&FEnvironmentComponent::Intensity>("Intensity")
 		.Property<&FEnvironmentComponent::bDrawBackground>("DrawBackground");
 
@@ -93,4 +93,7 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FAudioSourceComponent::Rolloff>("Rolloff", "Strength of the distance falloff");
 
 	Types.RegisterComponent<FAudioListenerComponent>("AudioListener", "The ears that hear spatial sounds");
+
+	Types.RegisterComponent<FScriptComponent>("Script", "Runs a C# script class on the entity")
+		.Property<&FScriptComponent::ClassName>("Class", "Full name of a class deriving from PolygonPounder.Script");
 }

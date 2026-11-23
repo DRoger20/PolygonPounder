@@ -1,0 +1,255 @@
+using System;
+using System.Numerics;
+using PolygonPounder;
+
+namespace TestScripts;
+
+/// <summary>
+/// Exercises the whole scripting API from C#. The native test (Tests/Scripting) prepares the scene, assets and input
+/// described below, runs one update, and expects the log to contain "API coverage: PASS" and no "API coverage FAIL".
+/// </summary>
+/// <remarks>
+/// Expected setup: this entity is named "ApiCoverage" and has a RigidBody and a MeshRenderer, plus two children
+/// "Child A" and "Child B"; a root entity "Target" and a root entity "Config" whose Transform.Scale.X is the
+/// engine's key count; the asset manager knows "builtin:Cube"; key A is held and was pressed this frame, the left
+/// mouse button is held, the cursor is at (100, 50), moved by (3, 4), and the wheel scrolled (0, 1).
+/// </remarks>
+public sealed class ApiCoverage : Script
+{
+	private int m_Checks;
+	private int m_Failures;
+
+	protected override void OnStart()
+	{
+		Run("entities", CheckEntities);
+		Run("hierarchy", CheckHierarchy);
+		Run("components", CheckComponents);
+		Run("property types", CheckPropertyTypes);
+		Run("assets", CheckAssets);
+		Run("destroyed entities", CheckDestroyedEntities);
+		Run("scene", CheckScene);
+		Run("input", CheckInput);
+		Run("time and log", CheckTimeAndLog);
+
+		if (m_Failures == 0)
+		{
+			Log.Info($"API coverage: PASS ({m_Checks} checks)");
+		}
+	}
+
+	private void CheckEntities()
+	{
+		Check(Entity.IsValid && !Entity.IsNull, "the script's entity is valid");
+		Check(Entity.Name == "ApiCoverage", "Name reads the entity's name");
+		Entity.Name = "Renamed ✓";
+		Check(Entity.Name == "Renamed ✓", "Name round trips non-ASCII text");
+		Entity.Name = "ApiCoverage";
+		Check(Entity.ToString() == "Entity 'ApiCoverage'", "ToString names the entity");
+		Check(Entity.Null.IsNull && !Entity.Null.IsValid, "Entity.Null is null and invalid");
+		Check(default(Entity) == Entity.Null, "default(Entity) is the null entity");
+		Check(Entity.Null.ToString() == "Entity (null)", "the null entity describes itself");
+		Check(Entity != Entity.Null && Entity.Equals((object)Entity), "entities compare by handle");
+		Check(Entity.GetHashCode() == Scene.FindEntity("ApiCoverage").GetHashCode(), "equal entities hash alike");
+		Throws<InvalidOperationException>(() => _ = Entity.Null.Name, "the null entity has no name");
+	}
+
+	private void CheckHierarchy()
+	{
+		Check(Entity.ChildCount == 2, "ChildCount counts direct children");
+		Check(Entity.GetChild(0).Name == "Child A" && Entity.Children[1].Name == "Child B", "children keep order");
+		Throws<ArgumentOutOfRangeException>(() => Entity.GetChild(2), "GetChild checks its index");
+		Entity childA = Entity.GetChild(0);
+		Check(childA.Parent == Entity, "Parent reads the parent");
+		Check(Entity.Parent.IsNull, "a root has a null parent");
+		Throws<InvalidOperationException>(() => Entity.Parent = childA, "a parent cycle is rejected");
+
+		Entity target = Scene.FindEntity("Target");
+		Entity childB = Entity.GetChild(1);
+		childB.Parent = target;
+		Check(Entity.ChildCount == 1 && target.Children[0] == childB, "Parent moves an entity");
+		childB.Parent = Entity.Null;
+		Check(childB.Parent.IsNull, "a null parent detaches");
+		childB.Parent = Entity;
+		Check(Entity.ChildCount == 2, "an entity can be attached again");
+
+		Transform.Position = new Vector3(1, 2, 3);
+		childA.Transform.Position = new Vector3(0, 1, 0);
+		Check(Entity.WorldPosition == new Vector3(1, 2, 3), "WorldPosition of a root is its position");
+		Check(childA.WorldPosition == new Vector3(1, 3, 3), "WorldPosition of a child includes its parent");
+		Check(Entity.WorldMatrix.Translation == new Vector3(1, 2, 3), "WorldMatrix holds the translation");
+	}
+
+	private void CheckComponents()
+	{
+		Check(Entity.HasComponent<RigidBody>() && !Entity.HasComponent<Camera>(), "HasComponent");
+		Throws<InvalidOperationException>(() => Entity.GetComponent<Camera>(), "GetComponent of a missing type");
+		Check(!Entity.TryGetComponent(out Camera? missing) && missing == null, "TryGetComponent of a missing type");
+		Check(Entity.TryGetComponent(out RigidBody? found) && found != null, "TryGetComponent of a present type");
+		RigidBody body = Entity.GetComponent<RigidBody>();
+		Check(body.Equals(found) && body.Entity == Entity, "views of a component are equal");
+		Check(body.ToString() == "Entity 'ApiCoverage' RigidBody", "a component describes itself");
+
+		Camera camera = Entity.AddComponent<Camera>();
+		camera.FovYDegrees = 70;
+		Check(Entity.AddComponent<Camera>().FovYDegrees == 70, "AddComponent returns an existing component");
+		Entity.RemoveComponent<Camera>();
+		Check(!Entity.HasComponent<Camera>(), "RemoveComponent removes");
+		Entity.RemoveComponent<Camera>();
+		Throws<InvalidOperationException>(() => _ = camera.FovYDegrees, "a removed component cannot be used");
+		Throws<InvalidOperationException>(() => Entity.RemoveComponent<Transform>(), "the transform stays");
+		Check(RigidBody.ComponentType.Name == "RigidBody", "component types know their engine name");
+		Check(Entity.GetComponent<ScriptComponent>().Class == typeof(ApiCoverage).FullName, "the Script component");
+	}
+
+	private void CheckPropertyTypes()
+	{
+		RigidBody body = Entity.GetComponent<RigidBody>();
+		body.Mass = 42;
+		Check(body.Mass == 42, "float properties");
+		body.LockRotation = true;
+		Check(body.LockRotation, "bool properties");
+		body.LinearVelocity = new Vector3(1, -2, 3);
+		Check(body.LinearVelocity == new Vector3(1, -2, 3), "Vector3 properties");
+		body.Type = BodyType.Kinematic;
+		Check(body.Type == BodyType.Kinematic, "enum properties");
+		Throws<ArgumentException>(() => body.Type = (BodyType)99, "enum values outside the enum are rejected");
+		Check(body.Type == BodyType.Kinematic, "a rejected enum value changes nothing");
+
+		MeshRenderer mesh = Entity.GetComponent<MeshRenderer>();
+		mesh.UVScale = new Vector2(4, 0.5f);
+		Check(mesh.UVScale == new Vector2(4, 0.5f), "Vector2 properties");
+		mesh.BaseColor = new Vector4(0.1f, 0.2f, 0.3f, 0.4f);
+		Check(mesh.BaseColor == new Vector4(0.1f, 0.2f, 0.3f, 0.4f), "Vector4 properties");
+
+		Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.0f);
+		Transform.Rotation = rotation;
+		Check(Transform.Rotation == rotation, "Quaternion properties keep X, Y, Z, W in order");
+
+		Entity target = Scene.FindEntity("Target");
+		ScriptComponent text = target.AddComponent<ScriptComponent>();
+		text.Class = "Not a class é";
+		Check(text.Class == "Not a class é", "string properties round trip UTF-8");
+		Throws<ArgumentNullException>(() => text.Class = null!, "string properties reject null");
+		target.RemoveComponent<ScriptComponent>();
+	}
+
+	private void CheckAssets()
+	{
+		Asset cube = Assets.Load(AssetType.Mesh, "builtin:Cube");
+		Check(cube.IsValid && cube.Type == AssetType.Mesh && cube.Path == "builtin:Cube", "Assets.Load");
+		Check(cube == Assets.Load(AssetType.Mesh, "builtin:Cube"), "assets compare by type and id");
+		Check(cube.ToString() == "Mesh 'builtin:Cube'", "assets describe themselves");
+		Check(!Assets.Load(AssetType.Mesh, "../Outside.mesh").IsValid, "references leaving the project fail");
+		Check(!default(Asset).IsValid && default(Asset).Path == null, "default(Asset) is no asset");
+
+		MeshRenderer mesh = Entity.GetComponent<MeshRenderer>();
+		mesh.Mesh = cube;
+		Check(mesh.Mesh == cube, "asset properties");
+		Check(!mesh.Texture.IsValid, "an unset asset property is no asset");
+		Throws<ArgumentException>(() => mesh.Texture = cube, "an asset of the wrong type is rejected");
+		mesh.Mesh = default;
+		Check(!mesh.Mesh.IsValid, "assigning no asset clears the property");
+	}
+
+	private void CheckDestroyedEntities()
+	{
+		Entity doomed = Scene.CreateEntity("Doomed");
+		Transform transform = doomed.Transform;
+		doomed.Destroy();
+		Check(!doomed.IsValid && !doomed.IsNull, "a destroyed entity is invalid but not null");
+		Check(doomed.ToString() == "Entity (destroyed)", "a destroyed entity describes itself");
+		Check(!doomed.HasComponent<Transform>(), "a destroyed entity has no components");
+		Throws<InvalidOperationException>(() => _ = doomed.Name, "a destroyed entity has no name");
+		Throws<InvalidOperationException>(() => _ = transform.Position, "its components cannot be used");
+		Throws<InvalidOperationException>(() => doomed.AddComponent<Camera>(), "nothing can be added to it");
+		doomed.Destroy();
+		Entity.Null.Destroy();
+	}
+
+	private void CheckScene()
+	{
+		Entity made = Scene.CreateEntity("Made Here");
+		Check(Scene.FindEntity("Made Here") == made, "CreateEntity and FindEntity");
+		Check(Scene.FindEntity("Nobody").IsNull, "FindEntity of an unknown name");
+		Check(Scene.CreateEntity().Name == "Entity", "CreateEntity has a default name");
+
+		Entity crate = Scene.Instantiate("Prefabs/Crate.prefab.json");
+		Check(crate.IsValid && crate.Name == "Crate" && crate.Parent.IsNull, "Instantiate a prefab");
+		Check(crate.ChildCount == 1 && crate.GetChild(0).Name == "Lid", "prefab hierarchy");
+		Check(crate.GetComponent<RigidBody>().Mass == 10, "prefab component values");
+		Check(crate.GetComponent<MeshRenderer>().Mesh.Path == "builtin:Cube", "prefab asset references");
+		Entity second = Scene.Instantiate("Prefabs\\Crate.prefab.json", made);
+		Check(second.IsValid && second != crate && second.Parent == made, "Instantiate under a parent, again");
+		Check(Scene.Instantiate("../Crate.prefab.json").IsNull, "prefabs outside the project fail");
+		Check(Scene.Instantiate("Prefabs/Missing.prefab.json").IsNull, "missing prefabs fail");
+		Entity gone = Scene.CreateEntity("Gone");
+		gone.Destroy();
+		Check(Scene.Instantiate("Prefabs/Crate.prefab.json", gone).IsNull, "a destroyed parent fails");
+	}
+
+	private void CheckInput()
+	{
+		Check(Enum.GetValues<Key>().Length == (int)Scene.FindEntity("Config").Transform.Scale.X, "Key matches EKey");
+		Check(Input.IsKeyDown(Key.A) && Input.WasKeyPressed(Key.A) && !Input.WasKeyReleased(Key.A), "key A");
+		Check(!Input.IsKeyDown(Key.B) && !Input.WasKeyPressed(Key.RightAlt), "other keys");
+		Check(!Input.IsKeyDown((Key)1000), "keys outside the enum read as released");
+		Check(Input.IsMouseButtonDown(MouseButton.Left) && !Input.IsMouseButtonDown(MouseButton.Right), "buttons");
+		Check(Input.WasMouseButtonPressed(MouseButton.Left) && !Input.WasMouseButtonReleased(MouseButton.Left),
+			"button edges");
+		Check(Input.MousePosition == new Vector2(100, 50), "MousePosition");
+		Check(Input.MouseDelta == new Vector2(3, 4), "MouseDelta");
+		Check(Input.Scroll == new Vector2(0, 1), "Scroll");
+	}
+
+	private void CheckTimeAndLog()
+	{
+		Check(Time.DeltaTime == 0.25f && Time.FrameCount == 0 && Time.TotalTime == 0, "Time in the first update");
+		Log.Info("API coverage info");
+		Log.Warning("API coverage warning");
+		Log.Error("API coverage error");
+	}
+
+	private void Run(string area, Action checks)
+	{
+		try
+		{
+			checks();
+		}
+		catch (Exception exception)
+		{
+			Fail($"{area} threw {exception}");
+		}
+	}
+
+	private void Check(bool condition, string what)
+	{
+		++m_Checks;
+		if (!condition)
+		{
+			Fail(what);
+		}
+	}
+
+	private void Throws<TException>(Action action, string what) where TException : Exception
+	{
+		++m_Checks;
+		try
+		{
+			action();
+			Fail($"{what}: no {typeof(TException).Name} was thrown");
+		}
+		catch (TException)
+		{
+		}
+		catch (Exception exception)
+		{
+			Fail($"{what}: threw {exception.GetType().Name} instead of {typeof(TException).Name}");
+		}
+	}
+
+	private void Fail(string what)
+	{
+		++m_Failures;
+		Log.Error($"API coverage FAIL: {what}");
+	}
+}

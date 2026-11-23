@@ -1,0 +1,90 @@
+using System;
+using System.Runtime.InteropServices;
+
+namespace PolygonPounder.Internal;
+
+/// <summary>
+/// Engine functions handed to managed code when the host starts. The layout must match FScriptNativeApi in
+/// Engine/Source/Scripting/ScriptNativeApi.h field for field; bump <see cref="CurrentVersion"/> on both sides
+/// whenever it changes.
+/// </summary>
+[StructLayout(LayoutKind.Sequential)]
+internal unsafe struct NativeApi
+{
+	public const uint CurrentVersion = 1;
+
+	public uint StructSize;
+	public uint Version;
+
+	public delegate* unmanaged[Cdecl]<int, byte*, int, void> Log;
+
+	public delegate* unmanaged[Cdecl]<byte*, int, ulong> CreateEntity;
+	public delegate* unmanaged[Cdecl]<ulong, void> DestroyEntity;
+	public delegate* unmanaged[Cdecl]<ulong, byte> IsEntityValid;
+	public delegate* unmanaged[Cdecl]<byte*, int, ulong> FindEntityByName;
+	public delegate* unmanaged[Cdecl]<ulong, byte**, int*, int> GetEntityName;
+	public delegate* unmanaged[Cdecl]<ulong, byte*, int, int> SetEntityName;
+	public delegate* unmanaged[Cdecl]<ulong, ulong> GetParent;
+	public delegate* unmanaged[Cdecl]<ulong, ulong, int> SetParent;
+	public delegate* unmanaged[Cdecl]<ulong, int> GetChildCount;
+	public delegate* unmanaged[Cdecl]<ulong, int, ulong> GetChild;
+	public delegate* unmanaged[Cdecl]<ulong, float*, int> GetWorldMatrix;
+
+	public delegate* unmanaged[Cdecl]<byte*, int, uint*, int> FindComponentType;
+	public delegate* unmanaged[Cdecl]<uint, byte*, int, int> FindProperty;
+	public delegate* unmanaged[Cdecl]<ulong, uint, int> HasComponent;
+	public delegate* unmanaged[Cdecl]<ulong, uint, int> AddComponent;
+	public delegate* unmanaged[Cdecl]<ulong, uint, int> RemoveComponent;
+	public delegate* unmanaged[Cdecl]<ulong, uint, int, void*, int, int> GetProperty;
+	public delegate* unmanaged[Cdecl]<ulong, uint, int, void*, int, int> SetProperty;
+	public delegate* unmanaged[Cdecl]<ulong, uint, int, byte**, int*, int> GetStringProperty;
+	public delegate* unmanaged[Cdecl]<ulong, uint, int, byte*, int, int> SetStringProperty;
+
+	public delegate* unmanaged[Cdecl]<int, byte*, int, uint> LoadAsset;
+	public delegate* unmanaged[Cdecl]<int, uint, byte**, int*, int> GetAssetPath;
+	public delegate* unmanaged[Cdecl]<byte*, int, ulong, ulong> Instantiate;
+
+	public delegate* unmanaged[Cdecl]<int, int, byte> GetKeyState;
+	public delegate* unmanaged[Cdecl]<int, int, byte> GetMouseButtonState;
+	public delegate* unmanaged[Cdecl]<double*, void> GetMouseState;
+}
+
+/// <summary>Status codes returned by the native functions.</summary>
+internal static class NativeStatus
+{
+	public const int Ok = 0;
+	public const int InvalidEntity = -1;
+	public const int MissingComponent = -2;
+	public const int InvalidArgument = -3;
+}
+
+/// <summary>Access to the engine's functions, valid while a script host is running.</summary>
+internal static unsafe class Native
+{
+	private static NativeApi s_Api;
+	private static bool s_IsInitialized;
+
+	public static ref readonly NativeApi Api
+	{
+		get
+		{
+			if (!s_IsInitialized)
+			{
+				throw new InvalidOperationException("The Polygon Pounder script host is not running");
+			}
+			return ref s_Api;
+		}
+	}
+
+	public static void Initialize(in NativeApi api)
+	{
+		s_Api = api;
+		s_IsInitialized = true;
+	}
+
+	public static void Shutdown()
+	{
+		s_Api = default;
+		s_IsInitialized = false;
+	}
+}

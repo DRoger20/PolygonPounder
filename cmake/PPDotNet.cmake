@@ -1,0 +1,99 @@
+# .NET support for C# scripting.
+#
+# Finds the .NET SDK (10 or newer) and its nethost library, which the native script host uses to locate and start
+# the runtime, and provides PP_AddDotNetProject to build C# projects as part of the CMake build.
+#
+# Results:
+#   PP_DOTNET_EXECUTABLE   the dotnet command
+#   PolygonPounder::NetHost imported static library with the hosting headers (nethost.h, hostfxr.h, ...)
+
+set(PP_DOTNET_MIN_VERSION 10.0)
+set(PP_DOTNET_INSTALL_HINT
+	"Install the .NET ${PP_DOTNET_MIN_VERSION} SDK (https://dotnet.microsoft.com/download; on Ubuntu 24.04: "
+	"sudo apt install dotnet-sdk-10.0), or configure with -DPP_WITH_SCRIPTING=OFF to build without C# scripting.")
+
+find_program(PP_DOTNET_EXECUTABLE dotnet HINTS ENV DOTNET_ROOT)
+if (NOT PP_DOTNET_EXECUTABLE)
+	message(FATAL_ERROR "C# scripting needs the dotnet command, which was not found. ${PP_DOTNET_INSTALL_HINT}")
+endif()
+
+execute_process(COMMAND "${PP_DOTNET_EXECUTABLE}" --version
+	OUTPUT_VARIABLE PP_DOTNET_SDK_VERSION OUTPUT_STRIP_TRAILING_WHITESPACE
+	RESULT_VARIABLE PP_DOTNET_VERSION_RESULT ERROR_QUIET)
+if (NOT PP_DOTNET_VERSION_RESULT EQUAL 0 OR PP_DOTNET_SDK_VERSION VERSION_LESS PP_DOTNET_MIN_VERSION)
+	message(FATAL_ERROR
+		"C# scripting needs .NET SDK ${PP_DOTNET_MIN_VERSION} or newer, found '${PP_DOTNET_SDK_VERSION}'. "
+		"${PP_DOTNET_INSTALL_HINT}")
+endif()
+
+# The SDK lives next to the real dotnet executable (often reached through a symlink such as /usr/bin/dotnet).
+file(REAL_PATH "${PP_DOTNET_EXECUTABLE}" PP_DOTNET_REAL_EXECUTABLE)
+get_filename_component(PP_DOTNET_ROOT "${PP_DOTNET_REAL_EXECUTABLE}" DIRECTORY)
+
+# nethost ships in the app host pack: packs/Microsoft.NETCore.App.Host.<rid>/<version>/runtimes/<rid>/native. The
+# runtime identifier varies (linux-x64, win-x64, osx-arm64, or a distribution's own such as ubuntu.24.04-x64).
+file(GLOB PP_NETHOST_HEADERS
+	"${PP_DOTNET_ROOT}/packs/Microsoft.NETCore.App.Host.*/*/runtimes/*/native/nethost.h")
+if (NOT PP_NETHOST_HEADERS)
+	message(FATAL_ERROR
+		"The .NET SDK in ${PP_DOTNET_ROOT} has no app host pack (nethost). ${PP_DOTNET_INSTALL_HINT}")
+endif()
+list(SORT PP_NETHOST_HEADERS COMPARE NATURAL ORDER DESCENDING)
+list(GET PP_NETHOST_HEADERS 0 PP_NETHOST_HEADER)
+get_filename_component(PP_NETHOST_DIR "${PP_NETHOST_HEADER}" DIRECTORY)
+
+if (WIN32)
+	set(PP_NETHOST_LIBRARY "${PP_NETHOST_DIR}/libnethost.lib")
+else()
+	set(PP_NETHOST_LIBRARY "${PP_NETHOST_DIR}/libnethost.a")
+endif()
+if (NOT EXISTS "${PP_NETHOST_LIBRARY}")
+	message(FATAL_ERROR "The static nethost library ${PP_NETHOST_LIBRARY} is missing. ${PP_DOTNET_INSTALL_HINT}")
+endif()
+
+add_library(PolygonPounderNetHost STATIC IMPORTED GLOBAL)
+set_target_properties(PolygonPounderNetHost PROPERTIES
+	IMPORTED_LOCATION "${PP_NETHOST_LIBRARY}"
+	INTERFACE_INCLUDE_DIRECTORIES "${PP_NETHOST_DIR}"
+	INTERFACE_SYSTEM_INCLUDE_DIRECTORIES "${PP_NETHOST_DIR}")
+if (WIN32)
+	set_target_properties(PolygonPounderNetHost PROPERTIES INTERFACE_COMPILE_DEFINITIONS NETHOST_USE_AS_STATIC)
+endif()
+add_library(PolygonPounder::NetHost ALIAS PolygonPounderNetHost)
+
+message(STATUS "C# scripting: .NET SDK ${PP_DOTNET_SDK_VERSION} in ${PP_DOTNET_ROOT}")
+
+# Managed build output, per configuration: <build>/Managed/<Config>.
+set(PP_MANAGED_OUTPUT_DIR "${CMAKE_BINARY_DIR}/Managed/$<CONFIG>")
+
+# PP_AddDotNetProject(<target> PROJECT <csproj> OUTPUT_DIR <dir> SOURCES <files...> [DEPENDS <deps...>]
+#                     [PROPERTIES <Name=Value>...])
+#
+# Builds a C# project with `dotnet build` into OUTPUT_DIR whenever one of its SOURCES or DEPENDS changes. Debug
+# CMake configurations build the Debug configuration of the project, everything else Release. Intermediate files go
+# under <build>/Managed/Artifacts, never into the source tree.
+function(PP_AddDotNetProject Target)
+	cmake_parse_arguments(PARSE_ARGV 1 Arg "" "PROJECT;OUTPUT_DIR" "SOURCES;DEPENDS;PROPERTIES")
+	get_filename_component(ProjectName "${Arg_PROJECT}" NAME_WLE)
+	set(Stamp "${CMAKE_BINARY_DIR}/Managed/Stamps/${Target}-$<CONFIG>.stamp")
+	set(Properties "")
+	foreach (Property IN LISTS Arg_PROPERTIES)
+		list(APPEND Properties "-p:${Property}")
+	endforeach()
+	add_custom_command(
+		OUTPUT "${Stamp}"
+		BYPRODUCTS "${Arg_OUTPUT_DIR}/${ProjectName}.dll"
+		COMMAND "${CMAKE_COMMAND}" -E env DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+			DOTNET_SKIP_FIRST_TIME_EXPERIENCE=1
+			"${PP_DOTNET_EXECUTABLE}" build "${Arg_PROJECT}"
+			--configuration $<IF:$<CONFIG:Debug>,Debug,Release>
+			--output "${Arg_OUTPUT_DIR}"
+			--artifacts-path "${CMAKE_BINARY_DIR}/Managed/Artifacts"
+			--nologo --verbosity quiet "-clp:NoSummary"
+			${Properties}
+		COMMAND "${CMAKE_COMMAND}" -E touch "${Stamp}"
+		DEPENDS "${Arg_PROJECT}" ${Arg_SOURCES} ${Arg_DEPENDS}
+		COMMENT "Building C# project ${ProjectName}"
+		VERBATIM)
+	add_custom_target(${Target} ALL DEPENDS "${Stamp}")
+endfunction()

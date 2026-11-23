@@ -1,0 +1,16 @@
+{
+	"Format": "PolygonPounderScene",
+	"Version": 1,
+	"Entities": [
+		{
+			"Id": 0,
+			"Name": "Crate",
+			"Components": {
+				"MeshRenderer": { "Mesh": "builtin:Cube", "BaseColor": [0.8, 0.5, 0.2, 1.0] },
+				"Collider": { "Shape": "Box" },
+				"RigidBody": { "Mass": 10 }
+			}
+		},
+		{ "Id": 1, "Name": "Lid", "Parent": 0, "Components": { "Transform": { "Position": [0, 0.5, 0] } } }
+	]
+}

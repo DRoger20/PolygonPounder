@@ -1,6 +1,6 @@
 ---
 name: polygon-add-component
-description: Step by step recipe for adding a new ECS component to Polygon Pounder, from struct to tests, editor and scripting exposure.
+description: Step by step recipe for adding a new ECS component to Polygon Pounder, from struct to reflection, tests and scripting exposure.
 ---
 
 # Adding a component
@@ -18,5 +18,7 @@ description: Step by step recipe for adding a new ECS component to Polygon Pound
 5. Add unit tests in `Tests/` covering add/get/remove, defaults, destruction of the owning entity, and any
    behaviour specific to the component.
 6. Extend the feature test scene so the component is exercised end to end.
-7. Once the editor and scripting layers exist: add inspector fields and a C# binding, each with tests.
+7. Scripting needs nothing more: the C# class is generated from the reflection data at build time. Check its name
+   and properties in `build/Managed/Generated/EngineComponents.g.cs`, and extend `Tests/Scripts/ApiCoverage.cs` if
+   it adds a property type or behaviour scripts rely on. Once the editor exists, add inspector support with tests.
 8. Update `docs/ROADMAP.md`.

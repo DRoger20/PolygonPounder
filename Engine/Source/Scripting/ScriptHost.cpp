@@ -1,0 +1,1065 @@
+#include "Scripting/ScriptHost.h"
+
+#include "Core/Assert.h"
+#include "Core/Components.h"
+#include "Core/Log.h"
+#include "Platform/DynamicLibrary.h"
+#include "Platform/Input.h"
+#include "Scripting/ScriptNativeApi.h"
+
+#include <coreclr_delegates.h>
+#include <hostfxr.h>
+#include <nethost.h>
+
+#include <glm/gtc/type_ptr.hpp>
+
+#include <algorithm>
+#include <cstring>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+#if defined(_WIN32)
+#define PP_DOTNET_TEXT(Text) L##Text
+#else
+#define PP_DOTNET_TEXT(Text) Text
+#endif
+
+static_assert(sizeof(glm::quat) == 4 * sizeof(float), "Quaternions cross into C# as four floats");
+static_assert(sizeof(intptr_t) == 8, "C# scripting supports 64-bit targets only");
+
+namespace
+{
+using FDotNetString = std::basic_string<char_t>;
+
+std::string ToUtf8(const std::filesystem::path& Path)
+{
+	const std::u8string Utf8 = Path.u8string();
+	return std::string(Utf8.begin(), Utf8.end());
+}
+
+std::string_view ToView(const uint8* Data, int32 Length)
+{
+	return Data != nullptr && Length > 0 ? std::string_view(reinterpret_cast<const char*>(Data), size_t(Length))
+										 : std::string_view();
+}
+
+int32 ToStatus(EScriptStatus Status)
+{
+	return static_cast<int32>(Status);
+}
+
+// ---- The .NET runtime: started once per process, never unloaded ----
+
+/** hostfxr and the runtime delegates. The library is deliberately never unloaded: the runtime cannot be. */
+struct FDotNetRuntime
+{
+	FDynamicLibrary* HostFxr = nullptr;
+	hostfxr_initialize_for_runtime_config_fn InitializeForRuntimeConfig = nullptr;
+	hostfxr_get_runtime_delegate_fn GetRuntimeDelegate = nullptr;
+	hostfxr_close_fn Close = nullptr;
+	hostfxr_set_error_writer_fn SetErrorWriter = nullptr;
+	load_assembly_fn LoadAssembly = nullptr;
+	get_function_pointer_fn GetFunctionPointer = nullptr;
+};
+
+FDotNetRuntime GRuntime;
+
+void HOSTFXR_CALLTYPE WriteHostError(const char_t* Message)
+{
+	PP_LOG(Script, Error, ".NET host: %s", ToUtf8(std::filesystem::path(Message)).c_str());
+}
+
+bool LoadHostFxr(const std::filesystem::path& EngineAssembly)
+{
+	if (GRuntime.HostFxr != nullptr)
+	{
+		return true;
+	}
+
+	// Ask nethost where hostfxr is: next to a self-contained app, or in the installed .NET (DOTNET_ROOT, the
+	// registered install location, or the default install folder).
+	const FDotNetString AssemblyPath = EngineAssembly.native();
+	get_hostfxr_parameters Parameters{sizeof(get_hostfxr_parameters), AssemblyPath.c_str(), nullptr};
+	std::vector<char_t> Buffer(1024);
+	size_t BufferSize = Buffer.size();
+	int32 Result = get_hostfxr_path(Buffer.data(), &BufferSize, &Parameters);
+	if (Result != 0 && BufferSize > Buffer.size())
+	{
+		Buffer.resize(BufferSize);
+		Result = get_hostfxr_path(Buffer.data(), &BufferSize, &Parameters);
+	}
+	if (Result != 0)
+	{
+		PP_LOG(Script,
+			   Error,
+			   "Cannot find the .NET runtime (hostfxr, error 0x%08x). Install .NET 10 or set DOTNET_ROOT",
+			   static_cast<uint32>(Result));
+		return false;
+	}
+
+	const std::filesystem::path HostFxrPath(FDotNetString(Buffer.data()));
+	std::string Error;
+	std::unique_ptr<FDynamicLibrary> Library = FDynamicLibrary::Load(HostFxrPath, &Error);
+	if (!Library)
+	{
+		PP_LOG(Script, Error, "Cannot load %s: %s", ToUtf8(HostFxrPath).c_str(), Error.c_str());
+		return false;
+	}
+	FDotNetRuntime Runtime;
+	Runtime.InitializeForRuntimeConfig =
+		Library->FindFunction<hostfxr_initialize_for_runtime_config_fn>("hostfxr_initialize_for_runtime_config");
+	Runtime.GetRuntimeDelegate = Library->FindFunction<hostfxr_get_runtime_delegate_fn>("hostfxr_get_runtime_delegate");
+	Runtime.Close = Library->FindFunction<hostfxr_close_fn>("hostfxr_close");
+	Runtime.SetErrorWriter = Library->FindFunction<hostfxr_set_error_writer_fn>("hostfxr_set_error_writer");
+	if (Runtime.InitializeForRuntimeConfig == nullptr || Runtime.GetRuntimeDelegate == nullptr ||
+		Runtime.Close == nullptr || Runtime.SetErrorWriter == nullptr)
+	{
+		PP_LOG(Script,
+			   Error,
+			   "%s is missing hosting functions (.NET 10 or newer is required)",
+			   ToUtf8(HostFxrPath).c_str());
+		return false;
+	}
+	Runtime.HostFxr = Library.release();
+	GRuntime = Runtime;
+	return true;
+}
+
+bool StartRuntime(const std::filesystem::path& RuntimeConfig)
+{
+	if (GRuntime.LoadAssembly != nullptr)
+	{
+		return true;
+	}
+	GRuntime.SetErrorWriter(&WriteHostError);
+	hostfxr_handle Context = nullptr;
+	const FDotNetString ConfigPath = RuntimeConfig.native();
+	const int32 Result = GRuntime.InitializeForRuntimeConfig(ConfigPath.c_str(), nullptr, &Context);
+	// 0 started the runtime; 1 and 2 mean it was already running in this process.
+	bool bStarted = Result >= 0 && Context != nullptr;
+	if (bStarted)
+	{
+		bStarted = GRuntime.GetRuntimeDelegate(
+					   Context, hdt_load_assembly, reinterpret_cast<void**>(&GRuntime.LoadAssembly)) == 0 &&
+				   GRuntime.GetRuntimeDelegate(
+					   Context, hdt_get_function_pointer, reinterpret_cast<void**>(&GRuntime.GetFunctionPointer)) == 0;
+	}
+	else
+	{
+		PP_LOG(Script,
+			   Error,
+			   "Cannot start .NET with %s (error 0x%08x)",
+			   ToUtf8(RuntimeConfig).c_str(),
+			   static_cast<uint32>(Result));
+	}
+	if (Context != nullptr)
+	{
+		GRuntime.Close(Context);
+	}
+	GRuntime.SetErrorWriter(nullptr);
+	if (!bStarted)
+	{
+		GRuntime.LoadAssembly = nullptr;
+		GRuntime.GetFunctionPointer = nullptr;
+	}
+	return bStarted;
+}
+
+// ---- What the native API functions operate on ----
+
+/** The state the functions handed to C# work with. Set while the host runs scripts. */
+struct FScriptContext
+{
+	FScene* Scene = nullptr;
+	const FTypeRegistry* Types = nullptr;
+	FAssetManager* Assets = nullptr;
+	const FInputState* Input = nullptr;
+	/** Keeps strings returned to C# alive until the next call that returns one. */
+	std::string Scratch;
+	/** Parsed prefab documents by normalised reference. */
+	std::unordered_map<std::string, FJson> Prefabs;
+};
+
+FScriptContext* GContext = nullptr;
+
+bool ResolveEntity(uint64 Handle, FEntity& OutEntity)
+{
+	if (GContext == nullptr || GContext->Scene == nullptr)
+	{
+		return false;
+	}
+	OutEntity = FScriptHost::FromHandle(Handle);
+	return !OutEntity.IsNull() && GContext->Scene->GetRegistry().IsValid(OutEntity);
+}
+
+const FComponentTypeInfo* ResolveType(uint32 TypeId)
+{
+	return GContext != nullptr ? GContext->Types->FindComponentTypeById(TypeId) : nullptr;
+}
+
+int32 GetPropertySize(EPropertyType Type)
+{
+	switch (Type)
+	{
+		case EPropertyType::Bool:
+			return 1;
+		case EPropertyType::Int32:
+		case EPropertyType::UInt32:
+		case EPropertyType::Float:
+		case EPropertyType::Asset:
+			return 4;
+		case EPropertyType::Vec2:
+		case EPropertyType::Entity:
+		case EPropertyType::Enum:
+			return 8;
+		case EPropertyType::Vec3:
+			return 12;
+		case EPropertyType::Vec4:
+		case EPropertyType::Quat:
+			return 16;
+		case EPropertyType::String:
+			return 0;
+	}
+	return 0;
+}
+
+/** Finds the component and property a property call refers to, or the status that explains why not. */
+EScriptStatus ResolveProperty(
+	uint64 Handle, uint32 TypeId, int32 PropertyIndex, void*& OutComponent, const FPropertyInfo*& OutProperty)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return EScriptStatus::InvalidEntity;
+	}
+	const FComponentTypeInfo* Type = ResolveType(TypeId);
+	if (Type == nullptr || PropertyIndex < 0 || size_t(PropertyIndex) >= Type->Properties.size())
+	{
+		return EScriptStatus::InvalidArgument;
+	}
+	OutComponent = Type->Find(GContext->Scene->GetRegistry(), Entity);
+	if (OutComponent == nullptr)
+	{
+		return EScriptStatus::MissingComponent;
+	}
+	OutProperty = &Type->Properties[size_t(PropertyIndex)];
+	return EScriptStatus::Ok;
+}
+
+// ---- The native API ----
+
+void NativeLog(int32 Verbosity, const uint8* Message, int32 Length)
+{
+	const int32 Clamped =
+		Verbosity < static_cast<int32>(ELogVerbosity::Error)	 ? static_cast<int32>(ELogVerbosity::Error)
+		: Verbosity > static_cast<int32>(ELogVerbosity::Verbose) ? static_cast<int32>(ELogVerbosity::Verbose)
+																 : Verbosity;
+	const std::string_view Text = ToView(Message, Length);
+	FLog::Logf(static_cast<ELogVerbosity>(Clamped), "Script", "%.*s", static_cast<int>(Text.size()), Text.data());
+}
+
+uint64 NativeCreateEntity(const uint8* Name, int32 Length)
+{
+	if (GContext == nullptr || GContext->Scene == nullptr)
+	{
+		return 0;
+	}
+	return FScriptHost::ToHandle(GContext->Scene->CreateEntity(std::string(ToView(Name, Length))));
+}
+
+void NativeDestroyEntity(uint64 Handle)
+{
+	FEntity Entity;
+	if (ResolveEntity(Handle, Entity))
+	{
+		GContext->Scene->DestroyEntity(Entity);
+	}
+}
+
+uint8 NativeIsEntityValid(uint64 Handle)
+{
+	FEntity Entity;
+	return ResolveEntity(Handle, Entity) ? 1 : 0;
+}
+
+uint64 NativeFindEntityByName(const uint8* Name, int32 Length)
+{
+	if (GContext == nullptr || GContext->Scene == nullptr)
+	{
+		return 0;
+	}
+	return FScriptHost::ToHandle(GContext->Scene->FindEntityByName(ToView(Name, Length)));
+}
+
+int32 NativeGetEntityName(uint64 Handle, const uint8** OutData, int32* OutLength)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	const FNameComponent* Name = GContext->Scene->GetRegistry().FindComponent<FNameComponent>(Entity);
+	*OutData = Name != nullptr ? reinterpret_cast<const uint8*>(Name->Name.data()) : nullptr;
+	*OutLength = Name != nullptr ? static_cast<int32>(Name->Name.size()) : 0;
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeSetEntityName(uint64 Handle, const uint8* Name, int32 Length)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	FRegistry& Registry = GContext->Scene->GetRegistry();
+	FNameComponent* Component = Registry.FindComponent<FNameComponent>(Entity);
+	if (Component == nullptr)
+	{
+		Component = &Registry.AddComponent<FNameComponent>(Entity);
+	}
+	Component->Name = std::string(ToView(Name, Length));
+	return ToStatus(EScriptStatus::Ok);
+}
+
+uint64 NativeGetParent(uint64 Handle)
+{
+	FEntity Entity;
+	return ResolveEntity(Handle, Entity) ? FScriptHost::ToHandle(GContext->Scene->GetParent(Entity)) : 0;
+}
+
+int32 NativeSetParent(uint64 Handle, uint64 ParentHandle)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	FEntity Parent = NullEntity;
+	if (ParentHandle != 0 && !ResolveEntity(ParentHandle, Parent))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	return GContext->Scene->SetParent(Entity, Parent) ? ToStatus(EScriptStatus::Ok)
+													  : ToStatus(EScriptStatus::InvalidArgument);
+}
+
+int32 NativeGetChildCount(uint64 Handle)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	return static_cast<int32>(GContext->Scene->GetChildren(Entity).size());
+}
+
+uint64 NativeGetChild(uint64 Handle, int32 Index)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return 0;
+	}
+	const std::vector<FEntity>& Children = GContext->Scene->GetChildren(Entity);
+	return Index >= 0 && size_t(Index) < Children.size() ? FScriptHost::ToHandle(Children[size_t(Index)]) : 0;
+}
+
+int32 NativeGetWorldMatrix(uint64 Handle, float* OutMatrix)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	const glm::mat4 World = GContext->Scene->GetWorldMatrix(Entity);
+	std::memcpy(OutMatrix, glm::value_ptr(World), sizeof(World));
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeFindComponentType(const uint8* Name, int32 Length, uint32* OutTypeId)
+{
+	if (GContext == nullptr)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	const FComponentTypeInfo* Type = GContext->Types->FindComponentType(ToView(Name, Length));
+	if (Type == nullptr)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	*OutTypeId = Type->ComponentTypeId;
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeFindProperty(uint32 TypeId, const uint8* Name, int32 Length)
+{
+	const FComponentTypeInfo* Type = ResolveType(TypeId);
+	if (Type == nullptr)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	const std::string_view PropertyName = ToView(Name, Length);
+	for (size_t Index = 0; Index < Type->Properties.size(); ++Index)
+	{
+		if (Type->Properties[Index].Name == PropertyName)
+		{
+			return static_cast<int32>(Index);
+		}
+	}
+	return ToStatus(EScriptStatus::InvalidArgument);
+}
+
+int32 NativeHasComponent(uint64 Handle, uint32 TypeId)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	const FComponentTypeInfo* Type = ResolveType(TypeId);
+	if (Type == nullptr)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	return Type->Has(GContext->Scene->GetRegistry(), Entity) ? 1 : 0;
+}
+
+int32 NativeAddComponent(uint64 Handle, uint32 TypeId)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	const FComponentTypeInfo* Type = ResolveType(TypeId);
+	if (Type == nullptr)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	Type->FindOrAdd(GContext->Scene->GetRegistry(), Entity);
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeRemoveComponent(uint64 Handle, uint32 TypeId)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	const FComponentTypeInfo* Type = ResolveType(TypeId);
+	if (Type == nullptr || TypeId == GetComponentTypeId<FTransformComponent>())
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	Type->Remove(GContext->Scene->GetRegistry(), Entity);
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeGetProperty(uint64 Handle, uint32 TypeId, int32 PropertyIndex, void* OutValue, int32 Size)
+{
+	void* Component = nullptr;
+	const FPropertyInfo* Property = nullptr;
+	const EScriptStatus Status = ResolveProperty(Handle, TypeId, PropertyIndex, Component, Property);
+	if (Status != EScriptStatus::Ok)
+	{
+		return ToStatus(Status);
+	}
+	if (Size != GetPropertySize(Property->Type) || Size == 0)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	switch (Property->Type)
+	{
+		case EPropertyType::Bool:
+		{
+			const uint8 Value = Property->GetRef<bool>(Component) ? 1 : 0;
+			std::memcpy(OutValue, &Value, 1);
+			break;
+		}
+		case EPropertyType::Entity:
+		{
+			const uint64 Value = FScriptHost::ToHandle(Property->GetRef<FEntity>(Component));
+			std::memcpy(OutValue, &Value, 8);
+			break;
+		}
+		case EPropertyType::Enum:
+		{
+			const int64 Value = Property->GetEnumValue(Component);
+			std::memcpy(OutValue, &Value, 8);
+			break;
+		}
+		default:
+			// Numbers, vectors, quaternions and asset ids are stored exactly as C# lays them out.
+			std::memcpy(OutValue, Property->Access(Component), size_t(Size));
+			break;
+	}
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeSetProperty(uint64 Handle, uint32 TypeId, int32 PropertyIndex, const void* Value, int32 Size)
+{
+	void* Component = nullptr;
+	const FPropertyInfo* Property = nullptr;
+	const EScriptStatus Status = ResolveProperty(Handle, TypeId, PropertyIndex, Component, Property);
+	if (Status != EScriptStatus::Ok)
+	{
+		return ToStatus(Status);
+	}
+	if (Size != GetPropertySize(Property->Type) || Size == 0)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	switch (Property->Type)
+	{
+		case EPropertyType::Bool:
+		{
+			uint8 Raw = 0;
+			std::memcpy(&Raw, Value, 1);
+			Property->GetRef<bool>(Component) = Raw != 0;
+			break;
+		}
+		case EPropertyType::Entity:
+		{
+			uint64 Raw = 0;
+			std::memcpy(&Raw, Value, 8);
+			Property->GetRef<FEntity>(Component) = FScriptHost::FromHandle(Raw);
+			break;
+		}
+		case EPropertyType::Enum:
+		{
+			int64 Raw = 0;
+			std::memcpy(&Raw, Value, 8);
+			if (Property->Enum->FindByValue(Raw) == nullptr)
+			{
+				return ToStatus(EScriptStatus::InvalidArgument);
+			}
+			Property->SetEnumValue(Component, Raw);
+			break;
+		}
+		default:
+			std::memcpy(Property->Access(Component), Value, size_t(Size));
+			break;
+	}
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeGetStringProperty(
+	uint64 Handle, uint32 TypeId, int32 PropertyIndex, const uint8** OutData, int32* OutLength)
+{
+	void* Component = nullptr;
+	const FPropertyInfo* Property = nullptr;
+	const EScriptStatus Status = ResolveProperty(Handle, TypeId, PropertyIndex, Component, Property);
+	if (Status != EScriptStatus::Ok)
+	{
+		return ToStatus(Status);
+	}
+	if (Property->Type != EPropertyType::String)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	const std::string& Value = Property->GetRef<std::string>(Component);
+	*OutData = reinterpret_cast<const uint8*>(Value.data());
+	*OutLength = static_cast<int32>(Value.size());
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeSetStringProperty(uint64 Handle, uint32 TypeId, int32 PropertyIndex, const uint8* Data, int32 Length)
+{
+	void* Component = nullptr;
+	const FPropertyInfo* Property = nullptr;
+	const EScriptStatus Status = ResolveProperty(Handle, TypeId, PropertyIndex, Component, Property);
+	if (Status != EScriptStatus::Ok)
+	{
+		return ToStatus(Status);
+	}
+	if (Property->Type != EPropertyType::String)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	Property->GetRef<std::string>(Component) = std::string(ToView(Data, Length));
+	return ToStatus(EScriptStatus::Ok);
+}
+
+bool IsAssetType(int32 Type)
+{
+	return Type >= 0 && Type <= static_cast<int32>(EAssetType::Sound);
+}
+
+uint32 NativeLoadAsset(int32 Type, const uint8* Reference, int32 Length)
+{
+	if (GContext == nullptr || !IsAssetType(Type))
+	{
+		return InvalidAssetId;
+	}
+	if (GContext->Assets == nullptr)
+	{
+		PP_LOG(Script, Warning, "Assets.Load: the game runs without an asset manager");
+		return InvalidAssetId;
+	}
+	return GContext->Assets->Load(static_cast<EAssetType>(Type), ToView(Reference, Length));
+}
+
+int32 NativeGetAssetPath(int32 Type, uint32 Id, const uint8** OutData, int32* OutLength)
+{
+	if (GContext == nullptr || GContext->Assets == nullptr || !IsAssetType(Type))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	GContext->Scratch = GContext->Assets->GetAssetPath(static_cast<EAssetType>(Type), Id);
+	if (GContext->Scratch.empty())
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	*OutData = reinterpret_cast<const uint8*>(GContext->Scratch.data());
+	*OutLength = static_cast<int32>(GContext->Scratch.size());
+	return ToStatus(EScriptStatus::Ok);
+}
+
+uint64 NativeInstantiate(const uint8* Prefab, int32 Length, uint64 ParentHandle)
+{
+	if (GContext == nullptr || GContext->Scene == nullptr)
+	{
+		return 0;
+	}
+	const std::string Reference(ToView(Prefab, Length));
+	if (GContext->Assets == nullptr)
+	{
+		PP_LOG(Script, Error, "Cannot instantiate '%s': the game runs without an asset manager", Reference.c_str());
+		return 0;
+	}
+	FEntity Parent = NullEntity;
+	if (ParentHandle != 0 && !ResolveEntity(ParentHandle, Parent))
+	{
+		PP_LOG(Script, Error, "Cannot instantiate '%s' under a destroyed entity", Reference.c_str());
+		return 0;
+	}
+	const std::optional<std::string> Normalized = FAssetManager::NormalizeReference(Reference);
+	if (!Normalized)
+	{
+		PP_LOG(Script, Error, "Cannot instantiate '%s': it is not a path inside the project", Reference.c_str());
+		return 0;
+	}
+
+	auto Cached = GContext->Prefabs.find(*Normalized);
+	if (Cached == GContext->Prefabs.end())
+	{
+		const std::filesystem::path File = GContext->Assets->GetProjectRoot() /
+										   std::filesystem::path(std::u8string(Normalized->begin(), Normalized->end()));
+		std::string Error;
+		std::optional<FJson> Document = LoadJsonFile(File, &Error);
+		if (!Document)
+		{
+			PP_LOG(Script, Error, "Cannot instantiate '%s': %s", Normalized->c_str(), Error.c_str());
+			return 0;
+		}
+		Cached = GContext->Prefabs.emplace(*Normalized, std::move(*Document)).first;
+	}
+
+	const FSceneSerializer Serializer(*GContext->Types, GContext->Assets);
+	const FSceneLoadResult Result = Serializer.Load(*GContext->Scene, Cached->second, Parent);
+	for (const std::string& Warning : Result.Warnings)
+	{
+		PP_LOG(Script, Warning, "Prefab '%s': %s", Normalized->c_str(), Warning.c_str());
+	}
+	if (!Result.bSuccess)
+	{
+		PP_LOG(Script, Error, "Cannot instantiate '%s': %s", Normalized->c_str(), Result.Error.c_str());
+		return 0;
+	}
+	return Result.Roots.empty() ? 0 : FScriptHost::ToHandle(Result.Roots.front());
+}
+
+uint8 NativeGetKeyState(int32 Key, int32 Query)
+{
+	if (GContext == nullptr || GContext->Input == nullptr || Key < 0 || Key >= static_cast<int32>(EKey::Count))
+	{
+		return 0;
+	}
+	const EKey TypedKey = static_cast<EKey>(Key);
+	switch (Query)
+	{
+		case 0:
+			return GContext->Input->IsKeyDown(TypedKey) ? 1 : 0;
+		case 1:
+			return GContext->Input->WasKeyPressed(TypedKey) ? 1 : 0;
+		case 2:
+			return GContext->Input->WasKeyReleased(TypedKey) ? 1 : 0;
+		default:
+			return 0;
+	}
+}
+
+uint8 NativeGetMouseButtonState(int32 Button, int32 Query)
+{
+	if (GContext == nullptr || GContext->Input == nullptr || Button < 0 ||
+		Button >= static_cast<int32>(EMouseButton::Count))
+	{
+		return 0;
+	}
+	const EMouseButton TypedButton = static_cast<EMouseButton>(Button);
+	switch (Query)
+	{
+		case 0:
+			return GContext->Input->IsMouseButtonDown(TypedButton) ? 1 : 0;
+		case 1:
+			return GContext->Input->WasMouseButtonPressed(TypedButton) ? 1 : 0;
+		case 2:
+			return GContext->Input->WasMouseButtonReleased(TypedButton) ? 1 : 0;
+		default:
+			return 0;
+	}
+}
+
+void NativeGetMouseState(double* OutState)
+{
+	if (GContext == nullptr || GContext->Input == nullptr)
+	{
+		std::fill(OutState, OutState + 6, 0.0);
+		return;
+	}
+	const FInputState& Input = *GContext->Input;
+	const glm::dvec2 Values[3] = {Input.GetCursorPosition(), Input.GetCursorDelta(), Input.GetScroll()};
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		OutState[Index * 2] = Values[Index].x;
+		OutState[Index * 2 + 1] = Values[Index].y;
+	}
+}
+
+FScriptNativeApi MakeNativeApi()
+{
+	FScriptNativeApi Api;
+	Api.Log = &NativeLog;
+	Api.CreateEntity = &NativeCreateEntity;
+	Api.DestroyEntity = &NativeDestroyEntity;
+	Api.IsEntityValid = &NativeIsEntityValid;
+	Api.FindEntityByName = &NativeFindEntityByName;
+	Api.GetEntityName = &NativeGetEntityName;
+	Api.SetEntityName = &NativeSetEntityName;
+	Api.GetParent = &NativeGetParent;
+	Api.SetParent = &NativeSetParent;
+	Api.GetChildCount = &NativeGetChildCount;
+	Api.GetChild = &NativeGetChild;
+	Api.GetWorldMatrix = &NativeGetWorldMatrix;
+	Api.FindComponentType = &NativeFindComponentType;
+	Api.FindProperty = &NativeFindProperty;
+	Api.HasComponent = &NativeHasComponent;
+	Api.AddComponent = &NativeAddComponent;
+	Api.RemoveComponent = &NativeRemoveComponent;
+	Api.GetProperty = &NativeGetProperty;
+	Api.SetProperty = &NativeSetProperty;
+	Api.GetStringProperty = &NativeGetStringProperty;
+	Api.SetStringProperty = &NativeSetStringProperty;
+	Api.LoadAsset = &NativeLoadAsset;
+	Api.GetAssetPath = &NativeGetAssetPath;
+	Api.Instantiate = &NativeInstantiate;
+	Api.GetKeyState = &NativeGetKeyState;
+	Api.GetMouseButtonState = &NativeGetMouseButtonState;
+	Api.GetMouseState = &NativeGetMouseState;
+	return Api;
+}
+
+struct FScriptInstance
+{
+	/** 0 when the class could not be instantiated; creation is retried when the class or the assemblies change. */
+	intptr_t Handle = 0;
+	std::string ClassName;
+	bool bStarted = false;
+};
+} // namespace
+
+struct FScriptHost::FImpl
+{
+	FScriptContext Context;
+	FScriptNativeApi NativeApi = MakeNativeApi();
+	FScriptManagedApi ManagedApi;
+
+	std::unordered_map<FEntity, FScriptInstance> Instances;
+	/** Entities with an instance, in creation order, so scripts run in a stable order. */
+	std::vector<FEntity> Order;
+
+	double TotalSeconds = 0.0;
+	float FixedDeltaSeconds = 0.0f;
+	int64 FrameCount = 0;
+
+	~FImpl()
+	{
+		if (ManagedApi.Shutdown != nullptr)
+		{
+			ManagedApi.Shutdown();
+		}
+		if (GContext == &Context)
+		{
+			GContext = nullptr;
+		}
+	}
+
+	/** Makes the scene current for native calls from C#, until the returned guard goes away. */
+	struct FSceneScope
+	{
+		FScriptContext& Context;
+		FSceneScope(FScriptContext& InContext, FScene& Scene) : Context(InContext) { Context.Scene = &Scene; }
+		~FSceneScope() { Context.Scene = nullptr; }
+		FSceneScope(const FSceneScope&) = delete;
+		FSceneScope& operator=(const FSceneScope&) = delete;
+	};
+
+	void DestroyInstance(FEntity Entity)
+	{
+		const auto Found = Instances.find(Entity);
+		if (Found == Instances.end())
+		{
+			return;
+		}
+		const intptr_t Handle = Found->second.Handle;
+		Instances.erase(Found);
+		std::erase(Order, Entity);
+		if (Handle != 0)
+		{
+			ManagedApi.CallScript(Handle, static_cast<int32>(EScriptEvent::Destroy), 0.0f);
+		}
+	}
+
+	/** Destroys instances whose entity or component went away, creates new ones, and starts them. */
+	void Sync(FScene& Scene)
+	{
+		FRegistry& Registry = Scene.GetRegistry();
+
+		const std::vector<FEntity> Existing = Order;
+		for (FEntity Entity : Existing)
+		{
+			const FScriptComponent* Script = Registry.FindComponent<FScriptComponent>(Entity);
+			const auto Found = Instances.find(Entity);
+			if (Found != Instances.end() && (Script == nullptr || Script->ClassName != Found->second.ClassName))
+			{
+				DestroyInstance(Entity);
+			}
+		}
+
+		std::vector<std::pair<FEntity, std::string>> Created;
+		Registry.ForEach<FScriptComponent>(
+			[this, &Created](FEntity Entity, const FScriptComponent& Script)
+			{
+				if (!Instances.contains(Entity))
+				{
+					Created.emplace_back(Entity, Script.ClassName);
+				}
+			});
+		for (auto& [Entity, ClassName] : Created)
+		{
+			FScriptInstance Instance;
+			if (!ClassName.empty())
+			{
+				Instance.Handle = ManagedApi.CreateScript(ToHandle(Entity),
+														  reinterpret_cast<const uint8*>(ClassName.data()),
+														  static_cast<int32>(ClassName.size()));
+			}
+			Instance.ClassName = std::move(ClassName);
+			Instances.emplace(Entity, std::move(Instance));
+			Order.push_back(Entity);
+		}
+
+		const std::vector<FEntity> Snapshot = Order;
+		for (FEntity Entity : Snapshot)
+		{
+			const auto Found = Instances.find(Entity);
+			if (Found == Instances.end() || Found->second.Handle == 0 || Found->second.bStarted ||
+				!Registry.IsValid(Entity))
+			{
+				continue;
+			}
+			Found->second.bStarted = true;
+			ManagedApi.CallScript(Found->second.Handle, static_cast<int32>(EScriptEvent::Start), 0.0f);
+		}
+	}
+
+	/** Runs an event on every started script whose entity is still alive and still runs the same instance. */
+	void Broadcast(FScene& Scene, EScriptEvent Event, float DeltaSeconds)
+	{
+		FRegistry& Registry = Scene.GetRegistry();
+		std::vector<std::pair<FEntity, intptr_t>> Targets;
+		Targets.reserve(Order.size());
+		for (FEntity Entity : Order)
+		{
+			const FScriptInstance& Instance = Instances.at(Entity);
+			if (Instance.Handle != 0 && Instance.bStarted)
+			{
+				Targets.emplace_back(Entity, Instance.Handle);
+			}
+		}
+		for (const auto& [Entity, Handle] : Targets)
+		{
+			// An earlier script may have destroyed this entity or removed its script; it is cleaned up next Sync.
+			if (Registry.IsValid(Entity) && Registry.HasComponent<FScriptComponent>(Entity))
+			{
+				ManagedApi.CallScript(Handle, static_cast<int32>(Event), DeltaSeconds);
+			}
+		}
+	}
+
+	void PublishTime(float DeltaSeconds)
+	{
+		ManagedApi.SetTime(TotalSeconds, DeltaSeconds, FixedDeltaSeconds, FrameCount);
+	}
+};
+
+FScriptHost::FScriptHost() : Impl(std::make_unique<FImpl>()) {}
+
+FScriptHost::~FScriptHost() = default;
+
+uint64 FScriptHost::ToHandle(FEntity Entity)
+{
+	if (Entity.IsNull())
+	{
+		return 0;
+	}
+	return (static_cast<uint64>(Entity.Generation) << 32) | static_cast<uint64>(Entity.Index + 1u);
+}
+
+FEntity FScriptHost::FromHandle(uint64 Handle)
+{
+	const uint32 IndexPlusOne = static_cast<uint32>(Handle & 0xFFFFFFFFu);
+	if (IndexPlusOne == 0)
+	{
+		return NullEntity;
+	}
+	return FEntity{IndexPlusOne - 1u, static_cast<uint32>(Handle >> 32)};
+}
+
+std::unique_ptr<FScriptHost> FScriptHost::Create(const FScriptHostDesc& Desc)
+{
+	PP_CHECKF(Desc.Types != nullptr, "The script host needs the reflected types");
+	PP_CHECKF(GContext == nullptr, "Only one script host may exist at a time");
+
+	const std::filesystem::path EngineAssembly = Desc.EngineAssemblyDirectory / "PolygonPounder.Scripting.dll";
+	const std::filesystem::path RuntimeConfig =
+		Desc.EngineAssemblyDirectory / "PolygonPounder.Scripting.runtimeconfig.json";
+	std::error_code Error;
+	if (!std::filesystem::exists(EngineAssembly, Error) || !std::filesystem::exists(RuntimeConfig, Error))
+	{
+		PP_LOG(Script,
+			   Error,
+			   "The engine's managed assembly is missing from %s (build the PolygonPounderManaged target)",
+			   ToUtf8(Desc.EngineAssemblyDirectory).c_str());
+		return nullptr;
+	}
+	if (!LoadHostFxr(EngineAssembly) || !StartRuntime(RuntimeConfig))
+	{
+		return nullptr;
+	}
+
+	const FDotNetString AssemblyPath = EngineAssembly.native();
+	int32 Result = GRuntime.LoadAssembly(AssemblyPath.c_str(), nullptr, nullptr);
+	if (Result != 0)
+	{
+		PP_LOG(Script,
+			   Error,
+			   "Cannot load %s (error 0x%08x)",
+			   ToUtf8(EngineAssembly).c_str(),
+			   static_cast<uint32>(Result));
+		return nullptr;
+	}
+	FScriptBridgeInitialize Initialize = nullptr;
+	Result = GRuntime.GetFunctionPointer(PP_DOTNET_TEXT("PolygonPounder.Internal.Bridge, PolygonPounder.Scripting"),
+										 PP_DOTNET_TEXT("Initialize"),
+										 UNMANAGEDCALLERSONLY_METHOD,
+										 nullptr,
+										 nullptr,
+										 reinterpret_cast<void**>(&Initialize));
+	if (Result != 0 || Initialize == nullptr)
+	{
+		PP_LOG(
+			Script, Error, "The engine's managed assembly has no bridge (error 0x%08x)", static_cast<uint32>(Result));
+		return nullptr;
+	}
+
+	std::unique_ptr<FScriptHost> Host(new FScriptHost());
+	FImpl& Impl = *Host->Impl;
+	Impl.Context.Types = Desc.Types;
+	Impl.Context.Assets = Desc.Assets;
+	Impl.Context.Input = Desc.Input;
+	GContext = &Impl.Context;
+	if (Initialize(&Impl.NativeApi, &Impl.ManagedApi) != 0)
+	{
+		PP_LOG(Script,
+			   Error,
+			   "The engine's managed assembly does not match this engine build (rebuild PolygonPounderManaged)");
+		Impl.ManagedApi.Shutdown = nullptr;
+		return nullptr;
+	}
+	return Host;
+}
+
+bool FScriptHost::LoadAssembly(const std::filesystem::path& Path)
+{
+	const std::string Utf8 = ToUtf8(std::filesystem::absolute(Path));
+	const bool bLoaded = Impl->ManagedApi.LoadScriptAssembly(reinterpret_cast<const uint8*>(Utf8.data()),
+															 static_cast<int32>(Utf8.size())) == 0;
+	if (bLoaded)
+	{
+		// Classes that were missing may exist now: forget failed instances so the next update tries again.
+		std::vector<FEntity> Failed;
+		for (const auto& [Entity, Instance] : Impl->Instances)
+		{
+			if (Instance.Handle == 0)
+			{
+				Failed.push_back(Entity);
+			}
+		}
+		for (FEntity Entity : Failed)
+		{
+			Impl->Instances.erase(Entity);
+			std::erase(Impl->Order, Entity);
+		}
+	}
+	return bLoaded;
+}
+
+void FScriptHost::FixedUpdate(FScene& Scene, double FixedDeltaSeconds)
+{
+	const FImpl::FSceneScope Scope(Impl->Context, Scene);
+	Impl->FixedDeltaSeconds = static_cast<float>(FixedDeltaSeconds);
+	Impl->PublishTime(static_cast<float>(FixedDeltaSeconds));
+	Impl->Sync(Scene);
+	Impl->Broadcast(Scene, EScriptEvent::FixedUpdate, static_cast<float>(FixedDeltaSeconds));
+}
+
+void FScriptHost::Update(FScene& Scene, double DeltaSeconds)
+{
+	const FImpl::FSceneScope Scope(Impl->Context, Scene);
+	Impl->PublishTime(static_cast<float>(DeltaSeconds));
+	Impl->Sync(Scene);
+	Impl->Broadcast(Scene, EScriptEvent::Update, static_cast<float>(DeltaSeconds));
+	Impl->TotalSeconds += DeltaSeconds;
+	++Impl->FrameCount;
+}
+
+void FScriptHost::DestroyAllScripts(FScene& Scene)
+{
+	const FImpl::FSceneScope Scope(Impl->Context, Scene);
+	const std::vector<FEntity> Entities = Impl->Order;
+	for (FEntity Entity : Entities)
+	{
+		Impl->DestroyInstance(Entity);
+	}
+}
+
+void FScriptHost::SetInput(const FInputState* Input)
+{
+	Impl->Context.Input = Input;
+}
+
+uint32 FScriptHost::GetNumScripts() const
+{
+	return static_cast<uint32>(Impl->ManagedApi.GetLiveScriptCount());
+}
+
+bool FScriptHost::HasScript(FEntity Entity) const
+{
+	const auto Found = Impl->Instances.find(Entity);
+	return Found != Impl->Instances.end() && Found->second.Handle != 0;
+}

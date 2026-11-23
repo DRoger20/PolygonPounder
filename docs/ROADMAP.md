@@ -43,7 +43,14 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] Audio: Doppler (needs source/listener velocities), sound groups/buses (music vs effects volume), streaming of long music files, reverb/filters
 
 ## Phase 5 - Scripting
-- [ ] C# runtime host, entity/component API, update loop, spawn/destroy, prefabs
+- [x] .NET 10 runtime host (`FScriptHost`, hostfxr, one runtime per process, collectible script load context) and versioned native/managed function tables with exception-safe entry points
+- [x] Script component and lifecycle (OnStart, OnFixedUpdate, OnUpdate, OnDestroy), `FScriptSystem`, script time
+- [x] C# API: Entity (name, hierarchy, world matrix, components, destroy), Scene (create, find, instantiate prefabs), Assets, Input, Time, Log; component classes generated from reflection by `PolygonPounderBindGen`
+- [x] Tests: 20 native tests driving C# test scripts, including `ApiCoverage`, which checks the whole API from C#
+- [ ] Script fields: public fields/properties of scripts exposed for editing and serialised with the Script component
+- [ ] Physics and audio from scripts: raycasts, collision callbacks (OnCollisionEnter/Exit), playing sounds
+- [ ] Several scripts per entity
+- [ ] Script hot reload (unload the collectible context, rebuild, reload, restore state)
 
 ## Phase 6 - Editor and export
 - [ ] Editor shell, viewport, gizmos, inspector, content browser

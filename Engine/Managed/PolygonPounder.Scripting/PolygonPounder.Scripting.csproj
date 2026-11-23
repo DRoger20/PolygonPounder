@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The engine's C# scripting API. Built by CMake (target PolygonPounderManaged), which passes PPGeneratedDir: the
+    folder holding the component bindings that PolygonPounderBindGen generates from the engine's reflected types.
+    No NuGet packages may be referenced, so the engine builds offline with nothing but the .NET SDK.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>PolygonPounder</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <!-- Hosted by the engine through hostfxr, which needs the runtimeconfig.json. -->
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <GenerateRuntimeConfigurationFiles>true</GenerateRuntimeConfigurationFiles>
+    <!-- Run on a newer major runtime when .NET 10 itself is not installed. -->
+    <RollForward>Major</RollForward>
+    <Deterministic>true</Deterministic>
+  </PropertyGroup>
+
+  <ItemGroup Condition="'$(PPGeneratedDir)' != ''">
+    <Compile Include="$(PPGeneratedDir)/*.cs" />
+  </ItemGroup>
+
+</Project>

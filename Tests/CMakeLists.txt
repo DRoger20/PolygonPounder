@@ -38,3 +38,26 @@ target_compile_definitions(PolygonPounderTests PRIVATE PP_TEST_DATA_DIR="${CMAKE
 PP_ApplyCompileOptions(PolygonPounderTests)
 
 add_test(NAME PolygonPounderTests COMMAND PolygonPounderTests)
+
+if (PP_WITH_SCRIPTING)
+	# Scripting tests run in their own executable: the .NET runtime starts once per process and never unloads, so
+	# keeping it out of the main test binary keeps every other test independent of it.
+	file(GLOB_RECURSE PP_TEST_SCRIPT_SOURCES CONFIGURE_DEPENDS Scripts/*.cs)
+	PP_AddDotNetProject(PolygonPounderTestScripts
+		PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Scripts/PolygonPounder.TestScripts.csproj"
+		OUTPUT_DIR "${PP_MANAGED_OUTPUT_DIR}/TestScripts"
+		SOURCES ${PP_TEST_SCRIPT_SOURCES}
+		DEPENDS PolygonPounderManaged
+		PROPERTIES "PPEngineAssembly=${PP_MANAGED_OUTPUT_DIR}/PolygonPounder.Scripting.dll")
+
+	file(GLOB PP_SCRIPTING_TEST_SOURCES CONFIGURE_DEPENDS Scripting/*.cpp)
+	add_executable(PolygonPounderScriptingTests ${PP_SCRIPTING_TEST_SOURCES})
+	target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::Scripting doctest::doctest)
+	target_compile_definitions(PolygonPounderScriptingTests PRIVATE
+		PP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data"
+		PP_MANAGED_DIR="${PP_MANAGED_OUTPUT_DIR}"
+		PP_TEST_SCRIPTS_ASSEMBLY="${PP_MANAGED_OUTPUT_DIR}/TestScripts/PolygonPounder.TestScripts.dll")
+	add_dependencies(PolygonPounderScriptingTests PolygonPounderManaged PolygonPounderTestScripts)
+	PP_ApplyCompileOptions(PolygonPounderScriptingTests)
+	add_test(NAME PolygonPounderScriptingTests COMMAND PolygonPounderScriptingTests)
+endif()

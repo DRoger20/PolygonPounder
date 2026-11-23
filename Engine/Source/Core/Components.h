@@ -210,6 +210,16 @@ struct FAudioListenerComponent
 {
 };
 
+/**
+ * Attaches a C# script to the entity: an instance of the named class (which derives from PolygonPounder.Script) is
+ * created by the script host and receives the entity's lifecycle events. Changing the class replaces the instance.
+ */
+struct FScriptComponent
+{
+	/** Full name of the script class, e.g. "MyGame.PlayerController". */
+	std::string ClassName;
+};
+
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */
 struct FHierarchyComponent
 {

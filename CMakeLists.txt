@@ -114,6 +114,12 @@ if (PP_WITH_AUDIO)
 	FetchContent_MakeAvailable(miniaudio)
 endif()
 
+# C# scripting: the .NET SDK builds the managed API and hosts the runtime. See cmake/PPDotNet.cmake.
+option(PP_WITH_SCRIPTING "Build C# scripting (needs the .NET 10 SDK)" ON)
+if (PP_WITH_SCRIPTING)
+	include(cmake/PPDotNet.cmake)
+endif()
+
 function(PP_ApplyCompileOptions Target)
 	if (MSVC)
 		target_compile_options(${Target} PRIVATE /W4 /permissive- /utf-8)

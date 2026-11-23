@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    C# scripts driven by Tests/Scripting. Built by CMake (target PolygonPounderTestScripts), which passes
+    PPEngineAssembly: the path of the engine's PolygonPounder.Scripting.dll. It is referenced, not copied, exactly
+    as a game's script project does: at runtime the engine provides it.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>TestScripts</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="PolygonPounder.Scripting">
+      <HintPath>$(PPEngineAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="PPCheckEngineAssembly" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(PPEngineAssembly)' == ''" Text="Build this project through CMake, which passes PPEngineAssembly." />
+  </Target>
+
+</Project>

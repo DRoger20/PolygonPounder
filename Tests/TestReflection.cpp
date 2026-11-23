@@ -257,7 +257,8 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 											"Collider",
 											"RigidBody",
 											"AudioSource",
-											"AudioListener"});
+											"AudioListener",
+											"Script"});
 	CHECK(Types.GetEnums().size() == 3);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);
@@ -289,7 +290,8 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	CHECK(Mesh.FindProperty("Texture")->AssetType == EAssetType::Texture);
 	CHECK(Mesh.FindProperty("BaseColor")->HasFlag(EPropertyFlags::Color));
 	CHECK(Types.FindComponentType("AudioSource")->FindProperty("Sound")->AssetType == EAssetType::Sound);
-	CHECK(Types.FindComponentType("Environment")->FindProperty("Environment")->AssetType == EAssetType::Environment);
+	CHECK(Types.FindComponentType("Environment")->FindProperty("Map")->AssetType == EAssetType::Environment);
+	CHECK(Types.FindComponentType("Script")->FindProperty("Class")->Type == EPropertyType::String);
 	CHECK(Types.FindComponentType("Collider")->FindProperty("Shape")->Enum->Entries.size() == 3);
 
 	FRigidBodyComponent Body;

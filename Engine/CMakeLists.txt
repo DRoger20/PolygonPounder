@@ -16,7 +16,7 @@ file(GLOB_RECURSE PP_PLATFORM_HEADERS CONFIGURE_DEPENDS Source/Platform/*.h)
 add_library(PolygonPounderPlatform STATIC ${PP_PLATFORM_SOURCES} ${PP_PLATFORM_HEADERS})
 add_library(PolygonPounder::Platform ALIAS PolygonPounderPlatform)
 
-target_link_libraries(PolygonPounderPlatform PUBLIC PolygonPounder::Core glfw)
+target_link_libraries(PolygonPounderPlatform PUBLIC PolygonPounder::Core glfw ${CMAKE_DL_LIBS})
 # Rendering goes through Vulkan, so GLFW must not pull in any OpenGL headers.
 target_compile_definitions(PolygonPounderPlatform PUBLIC GLFW_INCLUDE_NONE)
 PP_ApplyCompileOptions(PolygonPounderPlatform)
@@ -85,4 +85,37 @@ if (PP_WITH_AUDIO)
 	target_link_libraries(PolygonPounderAudio PUBLIC PolygonPounder::Core)
 	target_link_libraries(PolygonPounderAudio PRIVATE PolygonPounderMiniaudio)
 	PP_ApplyCompileOptions(PolygonPounderAudio)
+endif()
+
+if (PP_WITH_SCRIPTING)
+	file(GLOB_RECURSE PP_SCRIPTING_SOURCES CONFIGURE_DEPENDS Source/Scripting/*.cpp)
+	file(GLOB_RECURSE PP_SCRIPTING_HEADERS CONFIGURE_DEPENDS Source/Scripting/*.h)
+
+	add_library(PolygonPounderScripting STATIC ${PP_SCRIPTING_SOURCES} ${PP_SCRIPTING_HEADERS})
+	add_library(PolygonPounder::Scripting ALIAS PolygonPounderScripting)
+	# The hosting headers are an implementation detail: none appears in a public header of this module.
+	target_link_libraries(PolygonPounderScripting PUBLIC PolygonPounder::Core PolygonPounder::Platform)
+	target_link_libraries(PolygonPounderScripting PRIVATE PolygonPounder::NetHost ${CMAKE_DL_LIBS})
+	PP_ApplyCompileOptions(PolygonPounderScripting)
+
+	# Generates the C# component bindings from the engine's reflected types.
+	add_executable(PolygonPounderBindGen Tools/BindGen/BindGen.cpp)
+	target_link_libraries(PolygonPounderBindGen PRIVATE PolygonPounder::Scripting)
+	PP_ApplyCompileOptions(PolygonPounderBindGen)
+
+	set(PP_SCRIPT_BINDINGS "${CMAKE_BINARY_DIR}/Managed/Generated/EngineComponents.g.cs")
+	add_custom_command(
+		OUTPUT "${PP_SCRIPT_BINDINGS}"
+		COMMAND PolygonPounderBindGen "${PP_SCRIPT_BINDINGS}"
+		DEPENDS PolygonPounderBindGen
+		COMMENT "Generating C# component bindings"
+		VERBATIM)
+
+	file(GLOB_RECURSE PP_MANAGED_SOURCES CONFIGURE_DEPENDS Managed/PolygonPounder.Scripting/*.cs)
+	PP_AddDotNetProject(PolygonPounderManaged
+		PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Managed/PolygonPounder.Scripting/PolygonPounder.Scripting.csproj"
+		OUTPUT_DIR "${PP_MANAGED_OUTPUT_DIR}"
+		SOURCES ${PP_MANAGED_SOURCES}
+		DEPENDS "${PP_SCRIPT_BINDINGS}"
+		PROPERTIES "PPGeneratedDir=${CMAKE_BINARY_DIR}/Managed/Generated")
 endif()
