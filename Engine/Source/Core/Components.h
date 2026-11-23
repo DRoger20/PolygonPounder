@@ -48,6 +48,15 @@ struct FDirectionalLightComponent
 {
 	glm::vec3 Color{1.0f};
 	float Intensity = 1.0f;
+	/** Renders a shadow map for this light (the first light in the scene is the only one that shadows). */
+	bool bCastShadows = true;
+	/**
+	 * Angular diameter of the light source in degrees. Larger values give wider, softer penumbrae that sharpen
+	 * where the shadow touches its caster (percentage closer soft shadows). The real sun is about 0.5.
+	 */
+	float SourceAngleDegrees = 1.5f;
+	/** Depth bias in world units along the light direction, fighting shadow acne. */
+	float ShadowBias = 0.02f;
 };
 
 /** Identifies an image based lighting environment registered with the renderer. */
@@ -85,6 +94,8 @@ struct FMeshRendererComponent
 	float Metallic = 0.0f;
 	/** 0 = mirror smooth, 1 = fully rough. Clamped to a small minimum in the shader. */
 	float Roughness = 1.0f;
+	bool bCastShadows = true;
+	bool bReceiveShadows = true;
 };
 
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */

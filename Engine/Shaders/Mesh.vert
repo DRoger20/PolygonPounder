@@ -15,6 +15,9 @@ layout(set = 0, binding = 0) uniform FView
 	mat4 InverseViewProjection;
 	vec4 EnvironmentParams; // x: intensity, y: highest mip level, z: 1 when an environment is bound
 	vec4 SH[9];             // cosine convolved radiance, already divided by pi
+	mat4 LightViewProjection;
+	vec4 ShadowParams;  // x: 1 when shadows are active, y: depth bias (0..1 depth units), z: normal offset in texels, w: tan(source angle)
+	vec4 ShadowParams2; // x: 1 / shadow map size, y: light depth range in world units
 } View;
 
 layout(push_constant) uniform FObject
@@ -22,7 +25,7 @@ layout(push_constant) uniform FObject
 	mat4 Model;
 	vec4 BaseColor;
 	vec4 UVTransform; // xy: UV scale
-	vec4 Material;    // x: metallic, y: roughness
+	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows
 } Object;
 
 layout(location = 0) out vec3 OutWorldNormal;

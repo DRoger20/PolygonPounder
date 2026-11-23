@@ -733,3 +733,174 @@ TEST_CASE("Rough metals blur the reflection")
 	CHECK(Top.B > 20);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+namespace
+{
+/**
+ * A 2x2x2 box standing on a floor, lit from above and slightly from +Z so its shadow falls towards -Z, seen from
+ * a camera straight overhead (screen up = world -Z). The shadow of the box covers z from -1 to about -2.15.
+ */
+struct FShadowScene
+{
+	FRenderFixture Fixture;
+	FEntity Light = NullEntity;
+	FEntity Box = NullEntity;
+	FEntity Floor = NullEntity;
+	static constexpr float PixelsPerUnit = 4.62f; // 64 px across 2 * 12 * tan(30 degrees) world units
+
+	bool Init(float SourceAngleDegrees)
+	{
+		if (!Fixture.Init() || !Fixture.Renderer->SetShadowMapSize(1024))
+		{
+			return false;
+		}
+		Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+		const FEntity Camera = Fixture.AddCamera(glm::vec3(0.0f, 12.0f, 0.0f));
+		Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Camera).Rotation =
+			glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+
+		Light = Fixture.AddLight();
+		Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Light).Rotation =
+			glm::angleAxis(glm::radians(-60.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		Fixture.Scene.GetRegistry().GetComponent<FDirectionalLightComponent>(Light).SourceAngleDegrees =
+			SourceAngleDegrees;
+
+		Floor = Fixture.Scene.CreateEntity("Floor");
+		Fixture.Scene.GetRegistry().AddComponent<FMeshRendererComponent>(
+			Floor,
+			FMeshRendererComponent{Fixture.Renderer->CreateMesh(FMeshPrimitives::CreatePlane(30.0f, 30.0f)),
+								   glm::vec4(0.5f, 0.5f, 0.5f, 1.0f),
+								   InvalidTextureId,
+								   glm::vec2(1.0f),
+								   0.0f,
+								   1.0f});
+		Box = Fixture.AddBox(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(2.0f), glm::vec4(1.0f));
+		return true;
+	}
+
+	/** Floor pixel at world (X, 0, Z) for the overhead camera. */
+	FPixel FloorAt(float X, float Z) const
+	{
+		return Fixture.At(static_cast<uint32>(std::lround(32.0f + X * PixelsPerUnit)),
+						  static_cast<uint32>(std::lround(32.0f + Z * PixelsPerUnit)));
+	}
+};
+} // namespace
+
+TEST_CASE("Objects cast shadows onto receivers on the side away from the light")
+{
+	FShadowScene Scene;
+	REQUIRE(Scene.Init(0.5f));
+	REQUIRE(Scene.Fixture.RenderAndRead());
+
+	const FPixel Lit = Scene.FloorAt(0.0f, 3.0f);
+	CHECK(Lit.R > 90);						  // 0.5 albedo * cos(30 degrees) of the light
+	CHECK(Scene.FloorAt(0.0f, -1.6f).R < 15); // inside the shadow
+	CHECK(Scene.FloorAt(2.5f, -1.6f).R > 90); // beside the shadow
+	CHECK(Scene.FloorAt(0.0f, -3.0f).R > 90); // beyond the shadow
+	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Shadows can be turned off per light, per caster, per receiver and globally")
+{
+	FShadowScene Scene;
+	REQUIRE(Scene.Init(0.5f));
+	FRegistry& Registry = Scene.Fixture.Scene.GetRegistry();
+
+	Registry.GetComponent<FDirectionalLightComponent>(Scene.Light).bCastShadows = false;
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	CHECK(Scene.FloorAt(0.0f, -1.6f).R > 90);
+	Registry.GetComponent<FDirectionalLightComponent>(Scene.Light).bCastShadows = true;
+
+	Registry.GetComponent<FMeshRendererComponent>(Scene.Box).bCastShadows = false;
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	CHECK(Scene.FloorAt(0.0f, -1.6f).R > 90);
+	Registry.GetComponent<FMeshRendererComponent>(Scene.Box).bCastShadows = true;
+
+	Registry.GetComponent<FMeshRendererComponent>(Scene.Floor).bReceiveShadows = false;
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	CHECK(Scene.FloorAt(0.0f, -1.6f).R > 90);
+	Registry.GetComponent<FMeshRendererComponent>(Scene.Floor).bReceiveShadows = true;
+
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	CHECK(Scene.FloorAt(0.0f, -1.6f).R < 15);
+
+	REQUIRE(Scene.Fixture.Renderer->SetShadowMapSize(0));
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	CHECK(Scene.FloorAt(0.0f, -1.6f).R > 90);
+
+	REQUIRE(Scene.Fixture.Renderer->SetShadowMapSize(512));
+	CHECK(Scene.Fixture.Renderer->GetShadowMapSize() == 512);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	CHECK(Scene.FloorAt(0.0f, -1.6f).R < 15);
+	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A larger light source gives a wider penumbra")
+{
+	auto CountPenumbraPixels = [](float SourceAngle)
+	{
+		FShadowScene Scene;
+		REQUIRE(Scene.Init(SourceAngle));
+		REQUIRE(Scene.Fixture.RenderAndRead());
+		const float Lit = static_cast<float>(Scene.FloorAt(0.0f, 3.0f).R);
+		uint32 Partial = 0;
+		// Walk up screen (towards -Z) through the shadow's far edge, where the box top casts at z about -2.15.
+		for (uint32 Y = 2; Y < 27; ++Y)
+		{
+			const float Value = static_cast<float>(Scene.Fixture.At(32, Y).R);
+			if (Value > Lit * 0.2f && Value < Lit * 0.8f)
+			{
+				++Partial;
+			}
+		}
+		CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+		return Partial;
+	};
+
+	const uint32 Hard = CountPenumbraPixels(0.2f);
+	const uint32 Soft = CountPenumbraPixels(30.0f);
+	CHECK(Hard <= 2);
+	CHECK(Soft >= 4);
+	CHECK(Soft > Hard);
+}
+
+TEST_CASE("Shadows contact harden where the caster touches the receiver")
+{
+	FShadowScene Scene;
+	REQUIRE(Scene.Init(25.0f));
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	const float Lit = static_cast<float>(Scene.FloorAt(0.0f, 3.0f).R);
+
+	// The side edges of the shadow (x = +-1) are cast by the box's vertical edges: right next to the box the caster
+	// touches the floor, further along it is higher above it. Count partially lit pixels across a row of the floor.
+	auto PartialAcrossRow = [&](float Z)
+	{
+		const uint32 Row = static_cast<uint32>(std::lround(32.0f + Z * FShadowScene::PixelsPerUnit));
+		uint32 Count = 0;
+		for (uint32 X = 0; X < 64; ++X)
+		{
+			const float Value = static_cast<float>(Scene.Fixture.At(X, Row).R);
+			if (Value > Lit * 0.15f && Value < Lit * 0.85f)
+			{
+				++Count;
+			}
+		}
+		return Count;
+	};
+	CHECK(PartialAcrossRow(-2.05f) > PartialAcrossRow(-1.4f));
+}
+
+TEST_CASE("Very soft shadows do not make lit receivers shadow themselves")
+{
+	FShadowScene Scene;
+	REQUIRE(Scene.Init(45.0f));
+	REQUIRE(Scene.Fixture.RenderAndRead());
+
+	// Far from the box the floor must keep its full, unshadowed brightness even with a huge filter kernel.
+	for (const glm::vec2 Point : {glm::vec2(0.0f, 4.0f), glm::vec2(-5.0f, 3.0f), glm::vec2(5.0f, -4.0f)})
+	{
+		CHECK(Scene.FloorAt(Point.x, Point.y).R >= 104);
+	}
+	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+}

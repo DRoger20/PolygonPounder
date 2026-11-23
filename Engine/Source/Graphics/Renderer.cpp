@@ -5,16 +5,20 @@
 
 #include "Mesh_frag.spv.h"
 #include "Mesh_vert.spv.h"
+#include "Shadow_vert.spv.h"
 #include "Sky_frag.spv.h"
 #include "Fullscreen_vert.spv.h"
 #include "Tonemap_frag.spv.h"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 #include <nvrhi/utils.h>
 
 #include <algorithm>
 
+#include <cmath>
 #include <cstddef>
+#include <limits>
 
 namespace
 {
@@ -29,6 +33,9 @@ struct FViewConstants
 	glm::mat4 InverseViewProjection;
 	glm::vec4 EnvironmentParams; // x: intensity, y: highest mip, z: 1 when an environment is bound
 	glm::vec4 SH[9];
+	glm::mat4 LightViewProjection;
+	glm::vec4 ShadowParams;	 // x: active, y: depth bias, z: normal offset in texels, w: tan(source angle)
+	glm::vec4 ShadowParams2; // x: 1 / map size, y: light depth range in world units
 };
 
 // Must match the FObject push constant block.
@@ -40,7 +47,7 @@ struct FObjectConstants
 	glm::vec4 Material;	   // x: metallic, y: roughness
 };
 
-static_assert(sizeof(FViewConstants) == 352, "FViewConstants must match the std140 layout in the shaders");
+static_assert(sizeof(FViewConstants) == 448, "FViewConstants must match the std140 layout in the shaders");
 static_assert(sizeof(FObjectConstants) == 112, "FObjectConstants must match the push constant block");
 static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
 
@@ -70,6 +77,8 @@ struct FDrawItem
 	glm::vec2 UVScale;
 	float Metallic;
 	float Roughness;
+	bool bCastShadows;
+	bool bReceiveShadows;
 };
 } // namespace
 
@@ -131,6 +140,8 @@ bool FRenderer::Initialize()
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(1));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(2));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(2));
 	BindingLayout = NvDevice->createBindingLayout(LayoutDesc);
 
 	ViewConstants = NvDevice->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
@@ -165,9 +176,29 @@ bool FRenderer::Initialize()
 													 .setAddressW(nvrhi::SamplerAddressMode::Clamp));
 	SkyPixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, Sky_frag_spv, sizeof(Sky_frag_spv));
 
+	// Nearest sampling of the depth values: the shader does its own comparison and filtering.
+	ShadowSampler = NvDevice->createSampler(
+		nvrhi::SamplerDesc().setAllFilters(false).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp));
+	ShadowVertexShader = Device.CreateShader(nvrhi::ShaderType::Vertex, Shadow_vert_spv, sizeof(Shadow_vert_spv));
+	const nvrhi::VertexAttributeDesc ShadowAttributes[] = {
+		nvrhi::VertexAttributeDesc()
+			.setName("POSITION")
+			.setFormat(nvrhi::Format::RGB32_FLOAT)
+			.setOffset(offsetof(FVertex, Position))
+			.setElementStride(sizeof(FVertex)),
+	};
+	ShadowInputLayout = NvDevice->createInputLayout(ShadowAttributes, 1, ShadowVertexShader);
+	nvrhi::BindingLayoutDesc ShadowLayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Vertex);
+	ShadowLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(glm::mat4)));
+	ShadowBindingLayout = NvDevice->createBindingLayout(ShadowLayoutDesc);
+	nvrhi::BindingSetDesc ShadowSetDesc;
+	ShadowSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(glm::mat4)));
+	ShadowBindingSet = NvDevice->createBindingSet(ShadowSetDesc, ShadowBindingLayout);
+
 	CommandList = NvDevice->createCommandList();
-	if (!EnvironmentSampler || !SkyPixelShader || !InputLayout || !BindingLayout || !ViewConstants || !Sampler ||
-		!CommandList)
+	if (!ShadowSampler || !ShadowVertexShader || !ShadowInputLayout || !ShadowBindingLayout || !ShadowBindingSet ||
+		!CreateShadowResources(ShadowMapSize) || !EnvironmentSampler || !SkyPixelShader || !InputLayout ||
+		!BindingLayout || !ViewConstants || !Sampler || !CommandList)
 	{
 		return false;
 	}
@@ -228,7 +259,66 @@ nvrhi::BindingSetHandle FRenderer::CreateMeshBindingSet(nvrhi::ITexture* Albedo,
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(0, Sampler));
 	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(1, Environment));
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(1, EnvironmentSampler));
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(2, ShadowMap));
+	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(2, ShadowSampler));
 	return Device.GetDevice()->createBindingSet(SetDesc, BindingLayout);
+}
+
+bool FRenderer::CreateShadowResources(uint32 Size)
+{
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	// A disabled shadow map is a 1x1 placeholder because the shaders always need something bound.
+	const uint32 Actual = std::max(Size, 1u);
+	nvrhi::TextureDesc Desc;
+	Desc.width = Actual;
+	Desc.height = Actual;
+	Desc.format = DepthFormat;
+	Desc.debugName = "Shadow Map";
+	Desc.isRenderTarget = true;
+	Desc.initialState = nvrhi::ResourceStates::ShaderResource;
+	Desc.keepInitialState = true;
+	Desc.setClearValue(nvrhi::Color(1.0f));
+	Desc.useClearValue = true;
+	ShadowMap = NvDevice->createTexture(Desc);
+	if (!ShadowMap)
+	{
+		return false;
+	}
+	ShadowFramebuffer = NvDevice->createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(ShadowMap));
+	if (ShadowFramebuffer && !ShadowPipeline)
+	{
+		nvrhi::GraphicsPipelineDesc PipelineDesc;
+		PipelineDesc.inputLayout = ShadowInputLayout;
+		PipelineDesc.VS = ShadowVertexShader;
+		PipelineDesc.primType = nvrhi::PrimitiveType::TriangleList;
+		PipelineDesc.bindingLayouts = {ShadowBindingLayout};
+		// Single sided planes must be able to cast shadows too, so nothing is culled.
+		PipelineDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+		PipelineDesc.renderState.rasterState.frontCounterClockwise = true;
+		PipelineDesc.renderState.depthStencilState.depthTestEnable = true;
+		PipelineDesc.renderState.depthStencilState.depthWriteEnable = true;
+		PipelineDesc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
+		ShadowPipeline = NvDevice->createGraphicsPipeline(PipelineDesc, ShadowFramebuffer->getFramebufferInfo());
+	}
+	return ShadowFramebuffer && ShadowPipeline;
+}
+
+bool FRenderer::SetShadowMapSize(uint32 Size)
+{
+	if (Size > 16384)
+	{
+		PP_LOG(Renderer, Error, "Shadow map size %u is too large", Size);
+		return false;
+	}
+	Device.GetDevice()->waitForIdle();
+	if (!CreateShadowResources(Size))
+	{
+		PP_LOG(Renderer, Error, "Failed to create the %u shadow map", Size);
+		return false;
+	}
+	ShadowMapSize = Size;
+	RebuildBindingSets(BoundEnvironment);
+	return true;
 }
 
 void FRenderer::RebuildBindingSets(nvrhi::ITexture* Environment)
@@ -354,6 +444,7 @@ FMeshId FRenderer::CreateMesh(const FMeshData& Data)
 
 	FGpuMesh Mesh;
 	Mesh.IndexCount = static_cast<uint32>(Data.Indices.size());
+	Mesh.Bounds = Data.ComputeBounds();
 
 	nvrhi::BufferDesc VertexDesc;
 	VertexDesc.byteSize = Data.Vertices.size() * sizeof(FVertex);
@@ -633,6 +724,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 	ViewData.LightDirection = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
 	ViewData.LightColor = glm::vec4(0.0f);
 	bool bFoundLight = false;
+	FDirectionalLightComponent LightSettings;
+	glm::vec3 LightTravel(0.0f, -1.0f, 0.0f);
 	Registry.ForEach<FDirectionalLightComponent>(
 		[&](FEntity Entity, const FDirectionalLightComponent& Light)
 		{
@@ -640,6 +733,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 			{
 				bFoundLight = true;
 				const glm::vec3 Forward = glm::normalize(glm::mat3(Scene.GetWorldMatrix(Entity)) * glm::vec3(0, 0, -1));
+				LightSettings = Light;
+				LightTravel = Forward;
 				ViewData.LightDirection = glm::vec4(Forward, 0.0f);
 				ViewData.LightColor = glm::vec4(Light.Color * Light.Intensity, 1.0f);
 			}
@@ -657,9 +752,53 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 								 MeshRenderer.BaseColor,
 								 MeshRenderer.UVScale,
 								 MeshRenderer.Metallic,
-								 MeshRenderer.Roughness});
+								 MeshRenderer.Roughness,
+								 MeshRenderer.bCastShadows,
+								 MeshRenderer.bReceiveShadows});
 			}
 		});
+
+	// ---- Shadow setup: fit an orthographic light frustum around the bounding sphere of everything drawn ----
+	glm::mat4 LightViewProjection(1.0f);
+	bool bRenderShadows = false;
+	if (bFoundLight && LightSettings.bCastShadows && ShadowMapSize > 0 && ShadowPipeline)
+	{
+		glm::vec3 BoundsMin(std::numeric_limits<float>::max());
+		glm::vec3 BoundsMax(std::numeric_limits<float>::lowest());
+		bool bAnyCaster = false;
+		for (const FDrawItem& Draw : Draws)
+		{
+			const FBounds& Local = Meshes[Draw.MeshId].Bounds;
+			const glm::mat4 Model = Scene.GetWorldMatrix(Draw.Entity);
+			for (int Corner = 0; Corner < 8; ++Corner)
+			{
+				const glm::vec3 Point((Corner & 1) ? Local.Max.x : Local.Min.x,
+									  (Corner & 2) ? Local.Max.y : Local.Min.y,
+									  (Corner & 4) ? Local.Max.z : Local.Min.z);
+				const glm::vec3 World = glm::vec3(Model * glm::vec4(Point, 1.0f));
+				BoundsMin = glm::min(BoundsMin, World);
+				BoundsMax = glm::max(BoundsMax, World);
+			}
+			bAnyCaster = bAnyCaster || Draw.bCastShadows;
+		}
+		if (bAnyCaster)
+		{
+			const glm::vec3 Center = (BoundsMin + BoundsMax) * 0.5f;
+			const float Radius = std::max(glm::length(BoundsMax - BoundsMin) * 0.5f, 0.5f);
+			const glm::vec3 Up =
+				std::abs(LightTravel.y) > 0.99f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
+			const glm::mat4 LightView = glm::lookAtRH(Center - LightTravel * Radius, Center, Up);
+			const glm::mat4 LightProjection = glm::orthoRH_ZO(-Radius, Radius, -Radius, Radius, 0.0f, 2.0f * Radius);
+			LightViewProjection = LightProjection * LightView;
+			bRenderShadows = true;
+
+			const float AngleRadians = glm::radians(std::clamp(LightSettings.SourceAngleDegrees, 0.0f, 45.0f));
+			ViewData.LightViewProjection = LightViewProjection;
+			ViewData.ShadowParams =
+				glm::vec4(1.0f, LightSettings.ShadowBias / (2.0f * Radius), 1.5f, std::tan(AngleRadians));
+			ViewData.ShadowParams2 = glm::vec4(1.0f / static_cast<float>(ShadowMapSize), 2.0f * Radius, 0.0f, 0.0f);
+		}
+	}
 
 	// ---- Record ----
 	CommandList->open();
@@ -669,6 +808,35 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 		nvrhi::AllSubresources,
 		nvrhi::Color(Camera.ClearColor.r, Camera.ClearColor.g, Camera.ClearColor.b, Camera.ClearColor.a));
 	CommandList->clearDepthStencilTexture(DepthTexture, nvrhi::AllSubresources, true, 1.0f, false, 0);
+
+	if (bRenderShadows)
+	{
+		CommandList->clearDepthStencilTexture(ShadowMap, nvrhi::AllSubresources, true, 1.0f, false, 0);
+		nvrhi::GraphicsState ShadowState;
+		ShadowState.pipeline = ShadowPipeline;
+		ShadowState.framebuffer = ShadowFramebuffer;
+		ShadowState.bindings = {ShadowBindingSet};
+		ShadowState.viewport.addViewportAndScissorRect(
+			nvrhi::Viewport(static_cast<float>(ShadowMapSize), static_cast<float>(ShadowMapSize)));
+		for (const FDrawItem& Draw : Draws)
+		{
+			if (!Draw.bCastShadows)
+			{
+				continue;
+			}
+			const FGpuMesh& Mesh = Meshes[Draw.MeshId];
+			ShadowState.vertexBuffers = {
+				nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
+			ShadowState.indexBuffer =
+				nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
+			CommandList->setGraphicsState(ShadowState);
+			const glm::mat4 LightMvp = LightViewProjection * Scene.GetWorldMatrix(Draw.Entity);
+			CommandList->setPushConstants(&LightMvp, sizeof(LightMvp));
+			nvrhi::DrawArguments ShadowArgs;
+			ShadowArgs.vertexCount = Mesh.IndexCount;
+			CommandList->drawIndexed(ShadowArgs);
+		}
+	}
 
 	nvrhi::GraphicsState State;
 	State.pipeline = Pipeline;
@@ -705,7 +873,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 		Object.Model = Scene.GetWorldMatrix(Draw.Entity);
 		Object.BaseColor = Draw.BaseColor;
 		Object.UVTransform = glm::vec4(Draw.UVScale, 0.0f, 0.0f);
-		Object.Material = glm::vec4(Draw.Metallic, Draw.Roughness, 0.0f, 0.0f);
+		Object.Material = glm::vec4(Draw.Metallic, Draw.Roughness, Draw.bReceiveShadows ? 1.0f : 0.0f, 0.0f);
 		CommandList->setPushConstants(&Object, sizeof(Object));
 
 		nvrhi::DrawArguments Args;

@@ -10,6 +10,9 @@ layout(set = 0, binding = 0) uniform FView
 	mat4 InverseViewProjection;
 	vec4 EnvironmentParams; // x: intensity, y: highest mip level, z: 1 when an environment is bound
 	vec4 SH[9];
+	mat4 LightViewProjection;
+	vec4 ShadowParams;  // x: 1 when shadows are active, y: depth bias (0..1 depth units), z: normal offset in texels, w: tan(source angle)
+	vec4 ShadowParams2; // x: 1 / shadow map size, y: light depth range in world units
 } View;
 
 layout(set = 0, binding = 17) uniform texture2D EnvironmentTexture;

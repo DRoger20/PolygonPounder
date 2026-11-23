@@ -30,7 +30,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] FBX import with materials and textures
 - [ ] PBR materials
 - [x] IBL: Radiance .hdr loading (Poly Haven), SH9 diffuse irradiance, GGX prefiltered specular, analytic split-sum BRDF, sky background (`--hdr file.hdr` in the Showcase)
-- [ ] Soft shadow maps
+- [x] Soft shadow maps: directional light shadow map with PCSS contact-hardening penumbrae (cascades still to do)
 - [ ] SSAO
 - [x] HDR pipeline (RGBA16F scene buffer) with exposure, Reinhard and ACES tonemapping, sRGB output encode
 

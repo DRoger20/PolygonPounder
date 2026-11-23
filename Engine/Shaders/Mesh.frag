@@ -10,6 +10,9 @@ layout(set = 0, binding = 0) uniform FView
 	mat4 InverseViewProjection;
 	vec4 EnvironmentParams; // x: intensity, y: highest mip level, z: 1 when an environment is bound
 	vec4 SH[9];             // cosine convolved radiance, already divided by pi
+	mat4 LightViewProjection;
+	vec4 ShadowParams;  // x: 1 when shadows are active, y: depth bias (0..1 depth units), z: normal offset in texels, w: tan(source angle)
+	vec4 ShadowParams2; // x: 1 / shadow map size, y: light depth range in world units
 } View;
 
 layout(push_constant) uniform FObject
@@ -17,7 +20,7 @@ layout(push_constant) uniform FObject
 	mat4 Model;
 	vec4 BaseColor;
 	vec4 UVTransform; // xy: UV scale
-	vec4 Material;    // x: metallic, y: roughness
+	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows
 } Object;
 
 // Texture slot 0 -> binding 16, sampler slot 0 -> binding 32 (see Graphics/BindingConventions.h).
@@ -26,6 +29,9 @@ layout(set = 0, binding = 32) uniform sampler BaseColorSampler;
 // Environment slot 1 -> binding 17, sampler slot 1 -> binding 33. Equirectangular, prefiltered by roughness per mip.
 layout(set = 0, binding = 17) uniform texture2D EnvironmentTexture;
 layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;
+// Shadow map slot 2 -> binding 18 (depth, 0..1 along the light), sampler slot 2 -> binding 34 (nearest, clamped).
+layout(set = 0, binding = 18) uniform texture2D ShadowTexture;
+layout(set = 0, binding = 34) uniform sampler ShadowSampler;
 
 layout(location = 0) in vec3 InWorldNormal;
 layout(location = 1) in vec2 InUV;
@@ -75,6 +81,102 @@ vec2 EnvironmentBRDF(float NdotV, float Roughness)
 	return vec2(-1.04, 1.04) * A004 + R.zw;
 }
 
+const vec2 PoissonDisk[16] = vec2[](
+	vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.094184101, -0.92938870),
+	vec2(0.34495938, 0.29387760), vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464),
+	vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379), vec2(0.44323325, -0.97511554),
+	vec2(0.53742981, -0.47373420), vec2(-0.26496911, -0.41893023), vec2(0.79197514, 0.19090188),
+	vec2(-0.24188840, 0.99706507), vec2(-0.81409955, 0.91437590), vec2(0.19984126, 0.78641367),
+	vec2(0.14383161, -0.14100790));
+
+float InterleavedGradientNoise(vec2 Position)
+{
+	return fract(52.9829189 * fract(dot(Position, vec2(0.06711056, 0.00583715))));
+}
+
+// Percentage closer soft shadows: a blocker search estimates the penumbra width from the distance between the
+// receiver and its occluders, then a PCF kernel of that width filters the shadow map.
+float ComputeShadow(vec3 WorldPosition, vec3 N, vec3 L)
+{
+	if (View.ShadowParams.x < 0.5 || Object.Material.z < 0.5)
+	{
+		return 1.0;
+	}
+
+	const float NdotL = clamp(dot(N, L), 0.0, 1.0);
+	const float SinTheta = sqrt(1.0 - NdotL * NdotL);
+	const float TexelUV = View.ShadowParams2.x;
+	const float TexelWorld = View.ShadowParams2.y * TexelUV;
+
+	const vec3 Offset = N * (View.ShadowParams.z * TexelWorld * SinTheta);
+	const vec4 LightSpace = View.LightViewProjection * vec4(WorldPosition + Offset, 1.0);
+	// NVRHI flips the viewport, so +Y in light clip space is the top row (v = 0) of the shadow map.
+	const vec2 UV = vec2(LightSpace.x * 0.5 + 0.5, 0.5 - LightSpace.y * 0.5);
+	if (UV.x < 0.0 || UV.x > 1.0 || UV.y < 0.0 || UV.y > 1.0 || LightSpace.z > 1.0)
+	{
+		return 1.0;
+	}
+
+	const float SlopeBias = TexelUV * min(SinTheta / max(NdotL, 0.05), 8.0);
+	const float Receiver = LightSpace.z - View.ShadowParams.y - SlopeBias;
+	const float TanAngle = View.ShadowParams.w;
+
+	// Receiver plane depth bias: depth changes linearly across the receiver's plane, so wide kernel taps must be
+	// compared against the receiver depth at their own offset or the surface shadows itself.
+	const vec3 DX = dFdx(vec3(UV, LightSpace.z));
+	const vec3 DY = dFdy(vec3(UV, LightSpace.z));
+	const float Determinant = DX.x * DY.y - DX.y * DY.x;
+	vec2 DepthGradient = vec2(0.0);
+	if (abs(Determinant) > 1e-14)
+	{
+		DepthGradient = vec2(DX.z * DY.y - DY.z * DX.y, DY.z * DX.x - DX.z * DY.x) / Determinant;
+		const float GradientLength = length(DepthGradient);
+		if (GradientLength > 8.0)
+		{
+			DepthGradient *= 8.0 / GradientLength;
+		}
+	}
+
+	const float Angle = InterleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
+	const vec2 Rotation = vec2(cos(Angle), sin(Angle));
+	const mat2 Rotate = mat2(Rotation.x, Rotation.y, -Rotation.y, Rotation.x);
+
+	// Blocker search.
+	const float SearchRadius = clamp(0.5 * TanAngle * max(Receiver, 0.0), 2.0 * TexelUV, 0.1);
+	float BlockerSum = 0.0;
+	float BlockerCount = 0.0;
+	for (int Index = 0; Index < 16; ++Index)
+	{
+		const vec2 SampleOffset = Rotate * PoissonDisk[Index] * SearchRadius;
+		const float Depth = texture(sampler2D(ShadowTexture, ShadowSampler), UV + SampleOffset).r;
+		if (Depth < Receiver + dot(DepthGradient, SampleOffset))
+		{
+			BlockerSum += Depth;
+			BlockerCount += 1.0;
+		}
+	}
+	if (BlockerCount < 0.5)
+	{
+		return 1.0;
+	}
+
+	// Penumbra width in shadow map UV units: world width = (receiver - blocker) depth range * tan(angle).
+	const float PenumbraUV = (Receiver - BlockerSum / BlockerCount) * TanAngle;
+	const float FilterRadius = clamp(0.5 * PenumbraUV, TexelUV, 0.1);
+
+	float Lit = 0.0;
+	for (int Index = 0; Index < 16; ++Index)
+	{
+		const vec2 Disk = PoissonDisk[Index];
+		const vec2 OffsetA = Rotate * Disk * FilterRadius;
+		// A second, rotated copy of the kernel doubles the taps without a second table.
+		const vec2 OffsetB = Rotate * vec2(-Disk.y, Disk.x) * (FilterRadius * 0.5);
+		Lit += texture(sampler2D(ShadowTexture, ShadowSampler), UV + OffsetA).r >= Receiver + dot(DepthGradient, OffsetA) ? 1.0 : 0.0;
+		Lit += texture(sampler2D(ShadowTexture, ShadowSampler), UV + OffsetB).r >= Receiver + dot(DepthGradient, OffsetB) ? 1.0 : 0.0;
+	}
+	return Lit / 32.0;
+}
+
 void main()
 {
 	const vec3 N = normalize(InWorldNormal);
@@ -101,7 +203,8 @@ void main()
 
 	// Diffuse keeps the legacy (un-divided by pi) radiometric scale so that light intensity 1 means "full albedo".
 	const vec3 Diffuse = Albedo.rgb * (1.0 - Metallic) * (1.0 - F);
-	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL;
+	const float Shadow = NdotL > 0.0 ? ComputeShadow(InWorldPosition, N, L) : 1.0;
+	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL * Shadow;
 	vec3 Ambient = Albedo.rgb * (1.0 - Metallic) * View.AmbientColor.rgb;
 	if (View.EnvironmentParams.z > 0.5)
 	{

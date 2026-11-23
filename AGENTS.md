@@ -63,6 +63,14 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 
 - World space is right-handed, +Y up, cameras look down local -Z. `FCameraComponent::GetProjectionMatrix` must NOT
   flip Y: NVRHI already flips the Vulkan viewport (a double flip rendered the scene upside down).
+- Because of that viewport flip, any screen or texture space UV derived from clip space has v = 0.5 - 0.5 * y
+  (see the shadow lookup in `Mesh.frag` and `Fullscreen.vert`). Texture rows are stored top row first.
+- Every draw that uses a binding layout containing push constants must call `setPushConstants` after
+  `setGraphicsState`, even if the shader ignores them (NVRHI validation reports it otherwise).
+- Binding slots: view constants 0, push constants 1, base colour texture 0, environment 1, shadow map 2 (GLSL
+  bindings 16/17/18 for textures, 32/33/34 for samplers).
+- Shadows: one orthographic shadow map fitted to the bounding sphere of everything drawn, PCSS filtering in the mesh
+  fragment shader with a receiver plane depth bias. Cascades are not implemented yet.
 - Commit early and often. A sandbox reset loses uncommitted work; only committed, packaged state survives.
 
 ## Review checklist (before every commit)

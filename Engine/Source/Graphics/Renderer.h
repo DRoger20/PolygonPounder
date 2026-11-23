@@ -33,10 +33,10 @@ struct FTonemapSettings
 
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
- * one directional light, a constant ambient term and optional image based lighting (FEnvironmentComponent). The scene
- * is shaded in linear HDR (RGBA16F) and then tone mapped into the caller's target; every mode except
- * ETonemapper::Linear also applies the sRGB transfer function unless the target format is an sRGB format (which the
- * hardware encodes).
+ * one directional light with PCSS soft shadows, a constant ambient term and optional image based lighting
+ * (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F) and then tone mapped into the caller's target;
+ * every mode except ETonemapper::Linear also applies the sRGB transfer function unless the target format is an sRGB
+ * format (which the hardware encodes).
  */
 class FRenderer
 {
@@ -86,6 +86,13 @@ public:
 	/** Constant ambient light added to every surface. */
 	void SetAmbientColor(const glm::vec3& NewAmbient) { AmbientColor = NewAmbient; }
 
+	/**
+	 * Resolution of the directional light shadow map (a square depth texture). 0 disables shadows entirely. The
+	 * default is 2048. Existing contents are discarded.
+	 */
+	bool SetShadowMapSize(uint32 Size);
+	uint32 GetShadowMapSize() const { return ShadowMapSize; }
+
 	void SetTonemapSettings(const FTonemapSettings& NewSettings) { Tonemap = NewSettings; }
 	const FTonemapSettings& GetTonemapSettings() const { return Tonemap; }
 
@@ -97,6 +104,7 @@ private:
 		nvrhi::BufferHandle VertexBuffer;
 		nvrhi::BufferHandle IndexBuffer;
 		uint32 IndexCount = 0;
+		FBounds Bounds;
 	};
 
 	/** A sampled texture together with the binding set that exposes it (and the view constants) to the shaders. */
@@ -114,6 +122,7 @@ private:
 	};
 
 	bool Initialize();
+	bool CreateShadowResources(uint32 Size);
 	nvrhi::TextureHandle UploadEnvironmentTexture(const std::vector<FHdrImage>& Chain, const char* DebugName);
 	nvrhi::BindingSetHandle CreateMeshBindingSet(nvrhi::ITexture* Albedo, nvrhi::ITexture* Environment);
 	void RebuildBindingSets(nvrhi::ITexture* Environment);
@@ -149,6 +158,15 @@ private:
 	nvrhi::ITexture* BoundEnvironment = nullptr;
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> SkyPipelines;
 	std::vector<FGpuEnvironment> Environments;
+	uint32 ShadowMapSize = 2048;
+	nvrhi::TextureHandle ShadowMap;
+	nvrhi::FramebufferHandle ShadowFramebuffer;
+	nvrhi::SamplerHandle ShadowSampler;
+	nvrhi::ShaderHandle ShadowVertexShader;
+	nvrhi::InputLayoutHandle ShadowInputLayout;
+	nvrhi::BindingLayoutHandle ShadowBindingLayout;
+	nvrhi::BindingSetHandle ShadowBindingSet;
+	nvrhi::GraphicsPipelineHandle ShadowPipeline;
 	// Pipelines depend on the colour format of the target, so cache one per format.
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	std::vector<FGpuMesh> Meshes;
