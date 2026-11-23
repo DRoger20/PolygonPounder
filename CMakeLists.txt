@@ -39,6 +39,24 @@ if (PP_HEADLESS_PLATFORM)
 endif()
 FetchContent_MakeAvailable(glm glfw)
 
+# NVRHI publishes no release tags, so it is pinned to an exact commit. Its Vulkan-Headers dependency is fetched
+# by NVRHI itself at the tag it was tested with.
+option(PP_WITH_GRAPHICS "Build the NVRHI/Vulkan graphics module" ON)
+if (PP_WITH_GRAPHICS)
+	FetchContent_Declare(nvrhi
+		GIT_REPOSITORY https://github.com/NVIDIA-RTX/NVRHI.git
+		GIT_TAG bf0bbd9b666a7297492beb1999a4ddc0dfded143
+		GIT_SHALLOW FALSE
+		SYSTEM)
+	set(NVRHI_WITH_VULKAN ON CACHE BOOL "" FORCE)
+	set(NVRHI_WITH_VALIDATION ON CACHE BOOL "" FORCE)
+	set(NVRHI_INSTALL OFF CACHE BOOL "" FORCE)
+	set(NVRHI_BUILD_SHARED OFF CACHE BOOL "" FORCE)
+	set(NVRHI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+	FetchContent_MakeAvailable(nvrhi)
+	find_package(Vulkan REQUIRED)
+endif()
+
 function(PP_ApplyCompileOptions Target)
 	if (MSVC)
 		target_compile_options(${Target} PRIVATE /W4 /permissive- /utf-8)
@@ -52,6 +70,7 @@ function(PP_ApplyCompileOptions Target)
 		endif()
 		if (PP_ENABLE_SANITIZERS)
 			target_compile_options(${Target} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+			target_compile_definitions(${Target} PRIVATE PP_SANITIZERS_ENABLED=1)
 			target_link_options(${Target} PRIVATE -fsanitize=address,undefined)
 		endif()
 	endif()

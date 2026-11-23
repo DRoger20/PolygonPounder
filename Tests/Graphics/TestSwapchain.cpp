@@ -1,0 +1,119 @@
+#include <doctest/doctest.h>
+
+#include "Core/Log.h"
+#include "Graphics/RenderDevice.h"
+#include "Platform/Window.h"
+
+#include <GLFW/glfw3.h>
+
+#include <string>
+
+namespace
+{
+// Presentation needs a real windowing system with Vulkan support (for CI, an X server such as Xvfb plus a
+// software Vulkan driver). When any piece is missing these tests skip instead of failing.
+struct FWindowedFixture
+{
+	std::unique_ptr<FWindow> Window;
+	std::unique_ptr<FRenderDevice> Device;
+
+	bool Init(int32 Width = 320, int32 Height = 200)
+	{
+		FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+		FWindowDesc Desc;
+		Desc.Width = Width;
+		Desc.Height = Height;
+		Window = FWindow::Create(Desc);
+		if (Window)
+		{
+			FRenderDeviceDesc DeviceDesc;
+			DeviceDesc.bEnableValidation = true;
+			Device = FRenderDevice::Create(DeviceDesc, Window.get());
+		}
+		FLog::SetSink(nullptr);
+		return Device != nullptr;
+	}
+
+	void RenderFrame(const nvrhi::Color& Color)
+	{
+		nvrhi::CommandListHandle CommandList = Device->GetDevice()->createCommandList();
+		CommandList->open();
+		CommandList->clearTextureFloat(Device->GetBackBuffer(), nvrhi::AllSubresources, Color);
+		CommandList->close();
+		Device->GetDevice()->executeCommandList(CommandList);
+	}
+};
+} // namespace
+
+#define REQUIRE_WINDOWED_DEVICE(Name)                                                                                  \
+	FWindowedFixture Name;                                                                                             \
+	if (!Name.Init())                                                                                                  \
+	{                                                                                                                  \
+		MESSAGE("No presentable Vulkan setup available - skipped");                                                    \
+		return;                                                                                                        \
+	}
+
+TEST_CASE("Swapchain renders and presents several frames without validation errors")
+{
+	REQUIRE_WINDOWED_DEVICE(Fixture);
+	CHECK(Fixture.Device->HasSwapchain());
+	CHECK(Fixture.Device->GetBackBufferFormat() != nvrhi::Format::UNKNOWN);
+
+	for (int32 Frame = 0; Frame < 10; ++Frame)
+	{
+		Fixture.Window->PollEvents();
+		REQUIRE(Fixture.Device->BeginFrame());
+		REQUIRE(Fixture.Device->GetBackBuffer() != nullptr);
+		REQUIRE(Fixture.Device->GetBackBufferFramebuffer() != nullptr);
+		Fixture.RenderFrame(nvrhi::Color(0.1f * static_cast<float>(Frame % 10), 0.2f, 0.3f, 1.0f));
+		CHECK(Fixture.Device->Present());
+	}
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Swapchain rebuilds itself when the window is resized")
+{
+	REQUIRE_WINDOWED_DEVICE(Fixture);
+
+	REQUIRE(Fixture.Device->BeginFrame());
+	const uint32 OriginalWidth = Fixture.Device->GetBackBuffer()->getDesc().width;
+	Fixture.RenderFrame(nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
+	REQUIRE(Fixture.Device->Present());
+
+	glfwSetWindowSize(Fixture.Window->GetNativeHandle(), 480, 300);
+	// Give the window system a few event-loop turns to apply the new size.
+	for (int32 Attempt = 0; Attempt < 50 && Fixture.Window->GetFramebufferSize().x == static_cast<int32>(OriginalWidth);
+		 ++Attempt)
+	{
+		Fixture.Window->PollEvents();
+	}
+	if (Fixture.Window->GetFramebufferSize().x == static_cast<int32>(OriginalWidth))
+	{
+		MESSAGE("Window manager did not apply the resize - skipped");
+		return;
+	}
+
+	REQUIRE(Fixture.Device->BeginFrame());
+	CHECK(Fixture.Device->GetBackBuffer()->getDesc().width ==
+		  static_cast<uint32>(Fixture.Window->GetFramebufferSize().x));
+	Fixture.RenderFrame(nvrhi::Color(1.0f, 1.0f, 1.0f, 1.0f));
+	CHECK(Fixture.Device->Present());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("BeginFrame and Present are inert without a swapchain")
+{
+	FRenderDeviceDesc Desc;
+	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(Desc);
+	FLog::SetSink(nullptr);
+	if (!Device)
+	{
+		MESSAGE("No Vulkan device available - skipped");
+		return;
+	}
+	CHECK_FALSE(Device->BeginFrame());
+	CHECK_FALSE(Device->Present());
+	CHECK(Device->GetBackBuffer() == nullptr);
+	CHECK(Device->GetBackBufferFramebuffer() == nullptr);
+}

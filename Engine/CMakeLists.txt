@@ -23,3 +23,17 @@ PP_ApplyCompileOptions(PolygonPounderPlatform)
 if (PP_HEADLESS_PLATFORM)
 	target_compile_definitions(PolygonPounderPlatform PRIVATE PP_HEADLESS_PLATFORM=1)
 endif()
+
+if (PP_WITH_GRAPHICS)
+	file(GLOB_RECURSE PP_GRAPHICS_SOURCES CONFIGURE_DEPENDS Source/Graphics/*.cpp)
+	file(GLOB_RECURSE PP_GRAPHICS_HEADERS CONFIGURE_DEPENDS Source/Graphics/*.h)
+
+	add_library(PolygonPounderGraphics STATIC ${PP_GRAPHICS_SOURCES} ${PP_GRAPHICS_HEADERS})
+	add_library(PolygonPounder::Graphics ALIAS PolygonPounderGraphics)
+
+	# nvrhi_vk is the Vulkan backend; nvrhi contains the core library and the validation layer. The Vulkan
+	# headers come from the Vulkan-Headers NVRHI fetched, so engine and NVRHI always agree on them.
+	target_link_libraries(PolygonPounderGraphics PUBLIC
+		PolygonPounder::Platform nvrhi_vk nvrhi Vulkan::Headers ${Vulkan_LIBRARY})
+	PP_ApplyCompileOptions(PolygonPounderGraphics)
+endif()

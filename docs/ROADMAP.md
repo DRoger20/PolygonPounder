@@ -14,8 +14,11 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 
 ## Phase 2 - Platform and rendering core
 - [x] Window and input via GLFW (`FWindow`, `FInputState`, `FApplication`); headless Null platform option for CI/containers
-- [ ] nvrhi + Vulkan device, swapchain, frame loop (needs a machine with a GPU; headless validation via software Vulkan)
-- [ ] Shader pipeline (GLSL/HLSL to SPIR-V)
+- [x] NVRHI + Vulkan device (`FVulkanContext`, `FRenderDevice`), validation layer integration, offscreen render + readback, tested on lavapipe
+- [x] Swapchain with resize handling and frames in flight (tested under Xvfb)
+- [ ] Render loop integrated into `FApplication` (frame graph / render passes)
+- [x] GLSL to embedded SPIR-V at build time (`PP_CompileShaders`)
+- [ ] Engine shader library, shader permutations, HLSL (via DXC) support
 - [ ] Camera, mesh and material render components
 
 ## Phase 3 - Renderer features
