@@ -48,6 +48,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 ## Phase 6 - Editor and export
 - [ ] Editor shell, viewport, gizmos, inspector, content browser
 - [ ] AI-agent control API for the editor (build a game like Tetris with no manual steps)
-- [~] Scene/prefab serialization (reflection and JSON done; scene serializer next)
+- [x] Scene/prefab serialization: `FSceneSerializer` JSON documents (format v1) for scenes and prefab subtrees; hierarchy and child order, entity reference remapping, asset references through `IAssetResolver` (raw ids without one), forgiving loads with entity/property specific warnings, file helpers
+- [ ] Asset manager implementing `IAssetResolver` (project relative paths, load on demand, built-in procedural meshes)
+- [ ] Prefab instances that keep a link to their prefab and store only overrides
 - [ ] Game export (runtime-only executable)
 - [ ] All-features test scene covering every component and the scripting API

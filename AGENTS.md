@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -108,6 +108,19 @@ Planned: an FBX importer, a C# runtime host.
   `Property<&FFoo::Bar>("Bar")` or `AssetProperty<...>` for uint32 asset ids. Reflected names drop C++ prefixes:
   `bCastShadows` is "CastShadows", `SoundId` is "Sound". They are a file format: never rename one without migration.
 - Name and hierarchy are not reflected components; scene files store them structurally.
+
+## Scenes and prefabs
+
+- `FSceneSerializer` (Core/SceneSerializer.h documents the format) saves whole scenes (`SaveScene`) or subtrees as
+  prefabs (`SaveEntities`), and `Load` adds a document's entities to a scene, optionally under a parent. Spawning a
+  prefab is loading its document again.
+- Documents are written by hand and by AI agents too, so loading only fails for structural problems (wrong format or
+  version, malformed entity list, duplicate ids) and creates nothing in that case. Everything else (unknown
+  components or properties, bad values, missing assets, parent cycles) becomes a warning that names the entity and
+  property, and the value keeps its default. Keep it that way: an agent fixes its documents from those warnings.
+- Asset ids are runtime handles. Through an `IAssetResolver` they are saved as stable references (paths); without
+  one they are saved as raw ids, which is only valid within one run (copy/paste, runtime prefabs).
+- Bump `FSceneSerializer::FormatVersion` and add a migration for any change that old documents would misread.
 
 ## Physics
 
