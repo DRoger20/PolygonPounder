@@ -32,7 +32,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] IBL from Poly Haven HDRIs
 - [ ] Soft shadow maps
 - [ ] SSAO
-- [ ] HDR pipeline with tonemapping
+- [x] HDR pipeline (RGBA16F scene buffer) with exposure, Reinhard and ACES tonemapping, sRGB output encode
 
 ## Phase 4 - Physics and audio
 - [ ] 3D physics library integration, rigid body and collider components

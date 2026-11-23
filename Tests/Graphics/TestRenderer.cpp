@@ -5,6 +5,8 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <cmath>
+
 namespace
 {
 constexpr uint32 Size = 64;
@@ -31,6 +33,11 @@ struct FRenderFixture
 			return false;
 		}
 		Renderer = FRenderer::Create(*Device);
+		if (Renderer)
+		{
+			// Existing tests assert exact linear values; tone mapping is covered by its own tests.
+			Renderer->SetTonemapSettings(FTonemapSettings{ETonemapper::Linear, 1.0f});
+		}
 		Target = Device->CreateRenderTarget(Size, Size, nvrhi::Format::RGBA8_UNORM, "RendererTest");
 		BoxMesh = Renderer->CreateMesh(FMeshPrimitives::CreateBox(glm::vec3(1.0f)));
 		return Renderer && Target && BoxMesh != InvalidMeshId;
@@ -467,4 +474,88 @@ TEST_CASE("Lower roughness gives a tighter and brighter specular highlight")
 	CHECK(SmoothCentre > RoughCentre);
 	// The smooth sphere falls off much faster away from the highlight.
 	CHECK(SmoothOff * RoughCentre < RoughOff * SmoothCentre);
+}
+
+namespace
+{
+/** Renders a head-on lit grey box and returns the centre pixel. Light intensity may exceed 1 (HDR). */
+FPixel RenderGreyBox(float Grey, float LightIntensity, const FTonemapSettings& Settings, bool& bOutOk)
+{
+	FRenderFixture Fixture;
+	bOutOk = Fixture.Init();
+	if (!bOutOk)
+	{
+		return FPixel{};
+	}
+	Fixture.Renderer->SetTonemapSettings(Settings);
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	const FEntity Light = Fixture.AddLight();
+	Fixture.Scene.GetRegistry().GetComponent<FDirectionalLightComponent>(Light).Intensity = LightIntensity;
+	// Fully rough dielectric keeps the specular contribution negligible.
+	AddMaterialBox(Fixture, glm::vec4(Grey, Grey, Grey, 1.0f), 0.0f, 1.0f);
+	bOutOk = Fixture.RenderAndRead() && Fixture.Device->GetErrorCount() == 0;
+	return Fixture.At(32, 32);
+}
+
+uint32 EncodeSRGB8(float Linear)
+{
+	const float Encoded = Linear <= 0.0031308f ? Linear * 12.92f : 1.055f * std::pow(Linear, 1.0f / 2.4f) - 0.055f;
+	return static_cast<uint32>(std::lround(Encoded * 255.0f));
+}
+} // namespace
+
+TEST_CASE("Linear tonemapper is a clamped passthrough")
+{
+	bool bOk = false;
+	const FPixel Pixel = RenderGreyBox(0.5f, 1.0f, FTonemapSettings{ETonemapper::Linear, 1.0f}, bOk);
+	REQUIRE(bOk);
+	CHECK(PixelNear(Pixel, 128, 128, 128));
+}
+
+TEST_CASE("Exposure scales the HDR scene colour before output")
+{
+	bool bOk = false;
+	// 0.25 * 2 = 0.5
+	FPixel Pixel = RenderGreyBox(0.25f, 1.0f, FTonemapSettings{ETonemapper::Linear, 2.0f}, bOk);
+	REQUIRE(bOk);
+	CHECK(PixelNear(Pixel, 128, 128, 128));
+
+	// The scene buffer is HDR: a value of 8 survives shading and is brought back to 0.5 by exposure.
+	Pixel = RenderGreyBox(1.0f, 8.0f, FTonemapSettings{ETonemapper::Linear, 0.0625f}, bOk);
+	REQUIRE(bOk);
+	CHECK(PixelNear(Pixel, 128, 128, 128));
+}
+
+TEST_CASE("Reinhard compresses highlights and applies the sRGB transfer function")
+{
+	bool bOk = false;
+	const FPixel Mid = RenderGreyBox(0.5f, 1.0f, FTonemapSettings{ETonemapper::Reinhard, 1.0f}, bOk);
+	REQUIRE(bOk);
+	const uint32 ExpectedMid = EncodeSRGB8(0.5f / 1.5f);
+	CHECK(std::abs(static_cast<int>(Mid.R) - static_cast<int>(ExpectedMid)) <= 3);
+
+	const FPixel Bright = RenderGreyBox(1.0f, 6.0f, FTonemapSettings{ETonemapper::Reinhard, 1.0f}, bOk);
+	REQUIRE(bOk);
+	CHECK(Bright.R < 255);
+	CHECK(Bright.R > Mid.R);
+	CHECK(std::abs(static_cast<int>(Bright.R) - static_cast<int>(EncodeSRGB8(6.0f / 7.0f))) <= 3);
+}
+
+TEST_CASE("ACES maps black to black, is monotonic and never exceeds the display range")
+{
+	bool bOk = false;
+	uint32 Previous = 0;
+	for (const float Intensity : {0.0f, 0.25f, 0.5f, 1.0f, 2.0f, 8.0f, 64.0f})
+	{
+		const FPixel Pixel = RenderGreyBox(1.0f, Intensity, FTonemapSettings{ETonemapper::ACES, 1.0f}, bOk);
+		REQUIRE(bOk);
+		if (Intensity == 0.0f)
+		{
+			CHECK(Pixel.R <= 1);
+		}
+		CHECK(Pixel.R >= Previous);
+		Previous = Pixel.R;
+	}
+	CHECK(Previous >= 250);
 }

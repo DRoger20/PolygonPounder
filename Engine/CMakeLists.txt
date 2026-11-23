@@ -41,5 +41,5 @@ if (PP_WITH_GRAPHICS)
 	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
 	PP_CompileShaders(PolygonPounderGraphics
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
-		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag)
+		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag)
 endif()

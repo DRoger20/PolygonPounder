@@ -12,9 +12,28 @@
 #include <unordered_map>
 #include <vector>
 
+/** How HDR scene colour is mapped to the displayable range. */
+enum class ETonemapper : uint8
+{
+	/** Clamp only, no colour space conversion. The output is the linear HDR value, useful for tests and data. */
+	Linear,
+	Reinhard,
+	/** Filmic ACES approximation. */
+	ACES,
+};
+
+struct FTonemapSettings
+{
+	ETonemapper Mode = ETonemapper::ACES;
+	/** Linear scale applied to scene colour before tone mapping. */
+	float Exposure = 1.0f;
+};
+
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
- * one directional light and a constant ambient term.
+ * one directional light and a constant ambient term. The scene is shaded in linear HDR (RGBA16F) and then tone mapped
+ * into the caller's target; every mode except ETonemapper::Linear also applies the sRGB transfer function unless the
+ * target format is an sRGB format (which the hardware encodes).
  */
 class FRenderer
 {
@@ -53,6 +72,9 @@ public:
 	/** Constant ambient light added to every surface. */
 	void SetAmbientColor(const glm::vec3& NewAmbient) { AmbientColor = NewAmbient; }
 
+	void SetTonemapSettings(const FTonemapSettings& NewSettings) { Tonemap = NewSettings; }
+	const FTonemapSettings& GetTonemapSettings() const { return Tonemap; }
+
 private:
 	explicit FRenderer(FRenderDevice& InDevice);
 
@@ -74,6 +96,8 @@ private:
 	FGpuTexture UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName);
 	nvrhi::IGraphicsPipeline* GetPipeline(nvrhi::IFramebuffer* Framebuffer);
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
+	bool EnsureHdrTexture(uint32 Width, uint32 Height);
+	nvrhi::IGraphicsPipeline* GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer);
 
 	FRenderDevice& Device;
 	nvrhi::ShaderHandle VertexShader;
@@ -86,6 +110,14 @@ private:
 	nvrhi::BufferHandle ViewConstants;
 	nvrhi::CommandListHandle CommandList;
 	nvrhi::TextureHandle DepthTexture;
+	nvrhi::TextureHandle HdrTexture;
+	nvrhi::ShaderHandle FullscreenVertexShader;
+	nvrhi::ShaderHandle TonemapPixelShader;
+	nvrhi::BindingLayoutHandle TonemapBindingLayout;
+	nvrhi::BindingSetHandle TonemapBindingSet;
+	nvrhi::SamplerHandle ClampSampler;
+	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> TonemapPipelines;
+	FTonemapSettings Tonemap;
 	// Pipelines depend on the colour format of the target, so cache one per format.
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	std::vector<FGpuMesh> Meshes;

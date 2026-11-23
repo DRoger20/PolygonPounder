@@ -5,6 +5,8 @@
 
 #include "Mesh_frag.spv.h"
 #include "Mesh_vert.spv.h"
+#include "Fullscreen_vert.spv.h"
+#include "Tonemap_frag.spv.h"
 
 #include <nvrhi/utils.h>
 
@@ -28,7 +30,7 @@ struct FObjectConstants
 	glm::mat4 Model;
 	glm::vec4 BaseColor;
 	glm::vec4 UVTransform; // xy: UV scale
-	glm::vec4 Material;    // x: metallic, y: roughness
+	glm::vec4 Material;	   // x: metallic, y: roughness
 };
 
 static_assert(sizeof(FViewConstants) == 128, "FViewConstants must match the std140 layout in the shaders");
@@ -36,6 +38,21 @@ static_assert(sizeof(FObjectConstants) == 112, "FObjectConstants must match the 
 static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
 
 constexpr nvrhi::Format DepthFormat = nvrhi::Format::D32;
+constexpr nvrhi::Format HdrFormat = nvrhi::Format::RGBA16_FLOAT;
+
+// Must match the FTonemap push constant block in Tonemap.frag.
+struct FTonemapConstants
+{
+	float Exposure;
+	uint32 Mode;
+	uint32 bEncodeSRGB;
+	uint32 Padding;
+};
+
+bool IsSRGBFormat(nvrhi::Format Format)
+{
+	return Format == nvrhi::Format::SRGBA8_UNORM || Format == nvrhi::Format::SBGRA8_UNORM;
+}
 
 struct FDrawItem
 {
@@ -114,6 +131,23 @@ bool FRenderer::Initialize()
 										  .setAllFilters(true)
 										  .setAllAddressModes(nvrhi::SamplerAddressMode::Wrap)
 										  .setMaxAnisotropy(1.0f));
+
+	ClampSampler = NvDevice->createSampler(
+		nvrhi::SamplerDesc().setAllFilters(false).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp));
+
+	FullscreenVertexShader =
+		Device.CreateShader(nvrhi::ShaderType::Vertex, Fullscreen_vert_spv, sizeof(Fullscreen_vert_spv));
+	TonemapPixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, Tonemap_frag_spv, sizeof(Tonemap_frag_spv));
+	nvrhi::BindingLayoutDesc TonemapLayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Pixel);
+	TonemapLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(FTonemapConstants)));
+	TonemapLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+	TonemapLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+	TonemapBindingLayout = NvDevice->createBindingLayout(TonemapLayoutDesc);
+	if (!FullscreenVertexShader || !TonemapPixelShader || !TonemapBindingLayout || !ClampSampler)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the tonemap resources");
+		return false;
+	}
 
 	CommandList = NvDevice->createCommandList();
 	if (!InputLayout || !BindingLayout || !ViewConstants || !Sampler || !CommandList)
@@ -259,6 +293,64 @@ bool FRenderer::EnsureDepthTexture(uint32 Width, uint32 Height)
 	return DepthTexture != nullptr;
 }
 
+bool FRenderer::EnsureHdrTexture(uint32 Width, uint32 Height)
+{
+	if (HdrTexture && HdrTexture->getDesc().width == Width && HdrTexture->getDesc().height == Height)
+	{
+		return true;
+	}
+	nvrhi::TextureDesc Desc;
+	Desc.width = Width;
+	Desc.height = Height;
+	Desc.format = HdrFormat;
+	Desc.debugName = "Scene HDR Colour";
+	Desc.isRenderTarget = true;
+	Desc.initialState = nvrhi::ResourceStates::ShaderResource;
+	Desc.keepInitialState = true;
+	Desc.setClearValue(nvrhi::Color(0.0f));
+	Desc.useClearValue = true;
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	HdrTexture = NvDevice->createTexture(Desc);
+	if (!HdrTexture)
+	{
+		return false;
+	}
+	nvrhi::BindingSetDesc SetDesc;
+	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(FTonemapConstants)));
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, HdrTexture));
+	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(0, ClampSampler));
+	TonemapBindingSet = NvDevice->createBindingSet(SetDesc, TonemapBindingLayout);
+	return TonemapBindingSet != nullptr;
+}
+
+nvrhi::IGraphicsPipeline* FRenderer::GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer)
+{
+	const nvrhi::FramebufferInfoEx& Info = Framebuffer->getFramebufferInfo();
+	const uint32 Key = static_cast<uint32>(Info.colorFormats[0]);
+	const auto Found = TonemapPipelines.find(Key);
+	if (Found != TonemapPipelines.end())
+	{
+		return Found->second;
+	}
+
+	nvrhi::GraphicsPipelineDesc Desc;
+	Desc.VS = FullscreenVertexShader;
+	Desc.PS = TonemapPixelShader;
+	Desc.primType = nvrhi::PrimitiveType::TriangleList;
+	Desc.bindingLayouts = {TonemapBindingLayout};
+	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+	Desc.renderState.depthStencilState.depthTestEnable = false;
+	Desc.renderState.depthStencilState.depthWriteEnable = false;
+
+	nvrhi::GraphicsPipelineHandle Pipeline = Device.GetDevice()->createGraphicsPipeline(Desc, Info);
+	if (!Pipeline)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the tonemap pipeline");
+		return nullptr;
+	}
+	return TonemapPipelines.emplace(Key, std::move(Pipeline)).first->second;
+}
+
 nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffer)
 {
 	const nvrhi::FramebufferInfoEx& Info = Framebuffer->getFramebufferInfo();
@@ -328,12 +420,20 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 		return false;
 	}
 
-	if (!EnsureDepthTexture(TargetDesc.width, TargetDesc.height))
+	if (!EnsureDepthTexture(TargetDesc.width, TargetDesc.height) ||
+		!EnsureHdrTexture(TargetDesc.width, TargetDesc.height))
 	{
 		return false;
 	}
 	nvrhi::FramebufferHandle Framebuffer = NvDevice->createFramebuffer(
-		nvrhi::FramebufferDesc().addColorAttachment(ColorTarget).setDepthAttachment(DepthTexture));
+		nvrhi::FramebufferDesc().addColorAttachment(HdrTexture).setDepthAttachment(DepthTexture));
+	nvrhi::FramebufferHandle TargetFramebuffer =
+		NvDevice->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(ColorTarget));
+	nvrhi::IGraphicsPipeline* TonemapPipeline = GetTonemapPipeline(TargetFramebuffer);
+	if (TonemapPipeline == nullptr)
+	{
+		return false;
+	}
 	nvrhi::IGraphicsPipeline* Pipeline = GetPipeline(Framebuffer);
 	if (Pipeline == nullptr)
 	{
@@ -383,7 +483,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 	CommandList->open();
 	CommandList->writeBuffer(ViewConstants, &ViewData, sizeof(ViewData));
 	CommandList->clearTextureFloat(
-		ColorTarget,
+		HdrTexture,
 		nvrhi::AllSubresources,
 		nvrhi::Color(Camera.ClearColor.r, Camera.ClearColor.g, Camera.ClearColor.b, Camera.ClearColor.a));
 	CommandList->clearDepthStencilTexture(DepthTexture, nvrhi::AllSubresources, true, 1.0f, false, 0);
@@ -414,6 +514,24 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 		Args.vertexCount = Mesh.IndexCount;
 		CommandList->drawIndexed(Args);
 	}
+
+	// ---- Tone map the HDR scene colour into the caller's target ----
+	nvrhi::GraphicsState TonemapState;
+	TonemapState.pipeline = TonemapPipeline;
+	TonemapState.framebuffer = TargetFramebuffer;
+	TonemapState.bindings = {TonemapBindingSet};
+	TonemapState.viewport.addViewportAndScissorRect(
+		nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
+	CommandList->setGraphicsState(TonemapState);
+
+	FTonemapConstants TonemapData{};
+	TonemapData.Exposure = Tonemap.Exposure;
+	TonemapData.Mode = static_cast<uint32>(Tonemap.Mode);
+	TonemapData.bEncodeSRGB = (Tonemap.Mode != ETonemapper::Linear && !IsSRGBFormat(TargetDesc.format)) ? 1u : 0u;
+	CommandList->setPushConstants(&TonemapData, sizeof(TonemapData));
+	nvrhi::DrawArguments FullscreenArgs;
+	FullscreenArgs.vertexCount = 3;
+	CommandList->draw(FullscreenArgs);
 
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
