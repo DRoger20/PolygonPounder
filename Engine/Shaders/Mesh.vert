@@ -17,6 +17,7 @@ layout(push_constant) uniform FObject
 {
 	mat4 Model;
 	vec4 BaseColor;
+	vec4 UVTransform; // xy: UV scale
 } Object;
 
 layout(location = 0) out vec3 OutWorldNormal;
@@ -27,5 +28,5 @@ void main()
 	gl_Position = View.ViewProjection * (Object.Model * vec4(InPosition, 1.0));
 	// The inverse transpose keeps normals perpendicular under non-uniform scale.
 	OutWorldNormal = transpose(inverse(mat3(Object.Model))) * InNormal;
-	OutUV = InUV;
+	OutUV = InUV * Object.UVTransform.xy;
 }

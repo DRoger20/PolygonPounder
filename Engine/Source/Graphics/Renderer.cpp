@@ -26,10 +26,11 @@ struct FObjectConstants
 {
 	glm::mat4 Model;
 	glm::vec4 BaseColor;
+	glm::vec4 UVTransform; // xy: UV scale
 };
 
 static_assert(sizeof(FViewConstants) == 112, "FViewConstants must match the std140 layout in the shaders");
-static_assert(sizeof(FObjectConstants) == 80, "FObjectConstants must match the push constant block");
+static_assert(sizeof(FObjectConstants) == 96, "FObjectConstants must match the push constant block");
 static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
 
 constexpr nvrhi::Format DepthFormat = nvrhi::Format::D32;
@@ -38,7 +39,9 @@ struct FDrawItem
 {
 	FEntity Entity;
 	FMeshId MeshId;
+	FTextureId TextureId;
 	glm::vec4 BaseColor;
+	glm::vec2 UVScale;
 };
 } // namespace
 
@@ -96,18 +99,92 @@ bool FRenderer::Initialize()
 	nvrhi::BindingLayoutDesc LayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(FObjectConstants)));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
 	BindingLayout = NvDevice->createBindingLayout(LayoutDesc);
 
 	ViewConstants = NvDevice->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
 		static_cast<uint32_t>(sizeof(FViewConstants)), "View Constants", 16));
 
+	Sampler = NvDevice->createSampler(nvrhi::SamplerDesc()
+										  .setAllFilters(true)
+										  .setAllAddressModes(nvrhi::SamplerAddressMode::Wrap)
+										  .setMaxAnisotropy(1.0f));
+
+	CommandList = NvDevice->createCommandList();
+	if (!InputLayout || !BindingLayout || !ViewConstants || !Sampler || !CommandList)
+	{
+		return false;
+	}
+
+	WhiteTexture = UploadTexture(FImageData::CreateSolid(1, 1, FColor8{255, 255, 255, 255}), false, false, "White");
+	return WhiteTexture.Texture && WhiteTexture.BindingSet;
+}
+
+FRenderer::FGpuTexture
+FRenderer::UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName)
+{
+	FGpuTexture Result;
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+
+	std::vector<FImageData> Mips;
+	if (bGenerateMips)
+	{
+		Mips = GenerateMipChain(Image);
+	}
+
+	nvrhi::TextureDesc Desc;
+	Desc.width = Image.Width;
+	Desc.height = Image.Height;
+	Desc.mipLevels = static_cast<uint32>(Mips.size()) + 1;
+	Desc.format = bSRGB ? nvrhi::Format::SRGBA8_UNORM : nvrhi::Format::RGBA8_UNORM;
+	Desc.debugName = DebugName;
+	Desc.initialState = nvrhi::ResourceStates::ShaderResource;
+	Desc.keepInitialState = true;
+	Result.Texture = NvDevice->createTexture(Desc);
+	if (!Result.Texture)
+	{
+		return Result;
+	}
+
+	CommandList->open();
+	CommandList->writeTexture(Result.Texture, 0, 0, Image.Pixels.data(), static_cast<size_t>(Image.Width) * 4);
+	for (uint32 Level = 0; Level < Mips.size(); ++Level)
+	{
+		CommandList->writeTexture(
+			Result.Texture, 0, Level + 1, Mips[Level].Pixels.data(), static_cast<size_t>(Mips[Level].Width) * 4);
+	}
+	CommandList->close();
+	NvDevice->executeCommandList(CommandList);
+
 	nvrhi::BindingSetDesc SetDesc;
 	SetDesc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, ViewConstants));
 	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(1, sizeof(FObjectConstants)));
-	BindingSet = NvDevice->createBindingSet(SetDesc, BindingLayout);
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, Result.Texture));
+	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(0, Sampler));
+	Result.BindingSet = NvDevice->createBindingSet(SetDesc, BindingLayout);
+	return Result;
+}
 
-	CommandList = NvDevice->createCommandList();
-	return InputLayout && BindingLayout && ViewConstants && BindingSet && CommandList;
+FTextureId FRenderer::CreateTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB)
+{
+	if (!Image.IsValid())
+	{
+		PP_LOG(Renderer, Error, "CreateTexture called with an invalid image");
+		return InvalidTextureId;
+	}
+	FGpuTexture Texture = UploadTexture(Image, bGenerateMips, bSRGB, "Texture");
+	if (!Texture.Texture || !Texture.BindingSet)
+	{
+		return InvalidTextureId;
+	}
+	Textures.push_back(std::move(Texture));
+	return static_cast<FTextureId>(Textures.size() - 1);
+}
+
+bool FRenderer::IsValidTexture(FTextureId Id) const
+{
+	return Id < Textures.size();
 }
 
 FMeshId FRenderer::CreateMesh(const FMeshData& Data)
@@ -287,7 +364,11 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 		{
 			if (IsValidMesh(MeshRenderer.MeshId))
 			{
-				Draws.push_back({Entity, MeshRenderer.MeshId, MeshRenderer.BaseColor});
+				Draws.push_back({Entity,
+								 MeshRenderer.MeshId,
+								 MeshRenderer.TextureId,
+								 MeshRenderer.BaseColor,
+								 MeshRenderer.UVScale});
 			}
 		});
 
@@ -305,11 +386,12 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 	State.framebuffer = Framebuffer;
 	State.viewport.addViewportAndScissorRect(
 		nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
-	State.bindings = {BindingSet};
 
 	for (const FDrawItem& Draw : Draws)
 	{
 		const FGpuMesh& Mesh = Meshes[Draw.MeshId];
+		State.bindings = {IsValidTexture(Draw.TextureId) ? Textures[Draw.TextureId].BindingSet
+														 : WhiteTexture.BindingSet};
 		State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
 		State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
 		CommandList->setGraphicsState(State);
@@ -317,6 +399,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 		FObjectConstants Object{};
 		Object.Model = Scene.GetWorldMatrix(Draw.Entity);
 		Object.BaseColor = Draw.BaseColor;
+		Object.UVTransform = glm::vec4(Draw.UVScale, 0.0f, 0.0f);
 		CommandList->setPushConstants(&Object, sizeof(Object));
 
 		nvrhi::DrawArguments Args;

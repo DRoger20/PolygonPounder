@@ -249,3 +249,132 @@ TEST_CASE("Spheres shade smoothly with a bright side toward the light")
 	CHECK(Lit.R > Dark.R + 40);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+namespace
+{
+const FColor8 TexRed{255, 0, 0, 255};
+const FColor8 TexBlue{0, 0, 255, 255};
+
+/** Adds a 2 unit box at the origin carrying the given texture, viewed head-on from +Z. */
+FEntity AddTexturedBox(FRenderFixture& Fixture, FTextureId Texture, const glm::vec2& UVScale = glm::vec2(1.0f))
+{
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.AddLight();
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(2.0f), glm::vec4(1.0f));
+	FMeshRendererComponent& Renderer = Fixture.Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Box);
+	Renderer.TextureId = Texture;
+	Renderer.UVScale = UVScale;
+	return Box;
+}
+} // namespace
+
+TEST_CASE("Textures appear upright and unmirrored on the front face")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	// 2x2 checker: top-left red, top-right blue, bottom-left blue, bottom-right red.
+	const FTextureId Texture =
+		Fixture.Renderer->CreateTexture(FImageData::CreateCheckerboard(2, 2, 1, TexRed, TexBlue), false);
+	REQUIRE(Fixture.Renderer->IsValidTexture(Texture));
+	AddTexturedBox(Fixture, Texture);
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	const FPixel TopLeft = Fixture.At(25, 25);
+	const FPixel TopRight = Fixture.At(39, 25);
+	const FPixel BottomLeft = Fixture.At(25, 39);
+	const FPixel BottomRight = Fixture.At(39, 39);
+	CHECK((TopLeft.R > 180 && TopLeft.B < 70));
+	CHECK((TopRight.B > 180 && TopRight.R < 70));
+	CHECK((BottomLeft.B > 180 && BottomLeft.R < 70));
+	CHECK((BottomRight.R > 180 && BottomRight.B < 70));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("UV scale tiles the texture with the repeat sampler")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FTextureId Texture =
+		Fixture.Renderer->CreateTexture(FImageData::CreateCheckerboard(2, 2, 1, TexRed, TexBlue), false);
+	AddTexturedBox(Fixture, Texture, glm::vec2(2.0f));
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	// The box now shows a 4x4 grid of cells, each about 7 pixels wide, red in the top-left cell.
+	CHECK((Fixture.At(21, 21).R > 200 && Fixture.At(21, 21).B < 60));
+	CHECK((Fixture.At(28, 21).B > 200 && Fixture.At(28, 21).R < 60));
+	CHECK((Fixture.At(35, 21).R > 200 && Fixture.At(35, 21).B < 60));
+	CHECK((Fixture.At(21, 28).B > 200 && Fixture.At(21, 28).R < 60));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Base colour tints the texture")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FTextureId Texture =
+		Fixture.Renderer->CreateTexture(FImageData::CreateSolid(1, 1, FColor8{255, 255, 255, 255}), false);
+	const FEntity Box = AddTexturedBox(Fixture, Texture);
+	Fixture.Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Box).BaseColor =
+		glm::vec4(0.5f, 0.25f, 0.1f, 1.0f);
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Textures with mip chains render without errors and minify to the average colour")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	// A 256x256 one pixel checkerboard squeezed into roughly 30 screen pixels must resolve to mid purple.
+	const FTextureId Texture =
+		Fixture.Renderer->CreateTexture(FImageData::CreateCheckerboard(256, 256, 1, TexRed, TexBlue), true);
+	REQUIRE(Fixture.Renderer->IsValidTexture(Texture));
+	AddTexturedBox(Fixture, Texture);
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	for (const uint32 X : {26u, 32u, 38u})
+	{
+		const FPixel Pixel = Fixture.At(X, 32);
+		CHECK(Pixel.R > 90);
+		CHECK(Pixel.R < 170);
+		CHECK(Pixel.B > 90);
+		CHECK(Pixel.B < 170);
+	}
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Non power of two textures upload and render")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FTextureId Texture =
+		Fixture.Renderer->CreateTexture(FImageData::CreateSolid(37, 19, FColor8{0, 255, 0, 255}), true);
+	REQUIRE(Fixture.Renderer->IsValidTexture(Texture));
+	AddTexturedBox(Fixture, Texture);
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	CHECK((Fixture.At(32, 32).G > 200 && Fixture.At(32, 32).R < 40));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Invalid textures and texture ids are handled")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	CHECK(Fixture.Renderer->GetNumTextures() == 0);
+	CHECK_FALSE(Fixture.Renderer->IsValidTexture(0));
+	CHECK_FALSE(Fixture.Renderer->IsValidTexture(InvalidTextureId));
+
+	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	CHECK(Fixture.Renderer->CreateTexture(FImageData{}) == InvalidTextureId);
+	FLog::SetSink(nullptr);
+	CHECK(Fixture.Renderer->GetNumTextures() == 0);
+
+	// A mesh pointing at a texture id that does not exist falls back to the white texture.
+	const FEntity Box = AddTexturedBox(Fixture, 77);
+	Fixture.Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Box).BaseColor =
+		glm::vec4(0.5f, 0.25f, 0.1f, 1.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

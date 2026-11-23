@@ -59,7 +59,10 @@ void BuildScene(FScene& Scene, FRenderer& Renderer)
 	Registry.AddComponent<FMeshRendererComponent>(
 		Floor,
 		FMeshRendererComponent{Renderer.CreateMesh(FMeshPrimitives::CreatePlane(14.0f, 14.0f)),
-							   glm::vec4(0.55f, 0.55f, 0.6f, 1.0f)});
+							   glm::vec4(1.0f),
+							   Renderer.CreateTexture(FImageData::CreateCheckerboard(
+								   256, 256, 32, FColor8{200, 200, 210, 255}, FColor8{90, 90, 105, 255})),
+							   glm::vec2(3.0f)});
 
 	const FEntity Box = Scene.CreateEntity("Box");
 	Registry.AddComponent<FMeshRendererComponent>(

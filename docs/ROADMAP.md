@@ -22,7 +22,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] GLSL to embedded SPIR-V at build time (`PP_CompileShaders`)
 - [ ] Engine shader library, shader permutations, HLSL (via DXC) support
 - [x] Camera, directional light and mesh renderer components
-- [ ] Material system (textures, samplers)
+- [x] Textures: image loading (stb), mip chains, repeat sampler, UV scale, base colour tint
+- [ ] Material system (PBR parameters, normal/metal-rough maps)
 
 ## Phase 3 - Renderer features
 - [ ] FBX import with materials and textures

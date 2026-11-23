@@ -50,11 +50,20 @@ struct FDirectionalLightComponent
 	float Intensity = 1.0f;
 };
 
-/** Draws a mesh at the entity's world transform. */
+/** Identifies a texture registered with the renderer. */
+using FTextureId = uint32;
+inline constexpr FTextureId InvalidTextureId = 0xFFFFFFFFu;
+
+/**
+ * Draws a mesh at the entity's world transform. The surface colour is BaseColor multiplied by the base colour
+ * texture (a plain white texture when TextureId is invalid). UVScale tiles the texture.
+ */
 struct FMeshRendererComponent
 {
 	FMeshId MeshId = InvalidMeshId;
 	glm::vec4 BaseColor{1.0f};
+	FTextureId TextureId = InvalidTextureId;
+	glm::vec2 UVScale{1.0f};
 };
 
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */
