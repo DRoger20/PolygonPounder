@@ -71,6 +71,9 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
   bindings 16/17/18 for textures, 32/33/34 for samplers).
 - Shadows: one orthographic shadow map fitted to the bounding sphere of everything drawn, PCSS filtering in the mesh
   fragment shader with a receiver plane depth bias. Cascades are not implemented yet.
+- Frame order in `FRenderer::Render`: shadow map, depth pre-pass (same vertex shader as the colour pass so depths are
+  bit identical; the colour pass uses LessOrEqual), SSAO + two blur passes, HDR colour (sky first), tonemap. SSAO
+  reconstructs normals from depth and its result only scales ambient and image based light, never direct light.
 - Commit early and often. A sandbox reset loses uncommitted work; only committed, packaged state survives.
 
 ## Review checklist (before every commit)

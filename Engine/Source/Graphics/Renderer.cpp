@@ -6,6 +6,8 @@
 #include "Mesh_frag.spv.h"
 #include "Mesh_vert.spv.h"
 #include "Shadow_vert.spv.h"
+#include "SSAOBlur_frag.spv.h"
+#include "SSAO_frag.spv.h"
 #include "Sky_frag.spv.h"
 #include "Fullscreen_vert.spv.h"
 #include "Tonemap_frag.spv.h"
@@ -36,6 +38,7 @@ struct FViewConstants
 	glm::mat4 LightViewProjection;
 	glm::vec4 ShadowParams;	 // x: active, y: depth bias, z: normal offset in texels, w: tan(source angle)
 	glm::vec4 ShadowParams2; // x: 1 / map size, y: light depth range in world units
+	glm::vec4 ScreenParams;	 // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
 };
 
 // Must match the FObject push constant block.
@@ -47,12 +50,29 @@ struct FObjectConstants
 	glm::vec4 Material;	   // x: metallic, y: roughness
 };
 
-static_assert(sizeof(FViewConstants) == 448, "FViewConstants must match the std140 layout in the shaders");
+static_assert(sizeof(FViewConstants) == 464, "FViewConstants must match the std140 layout in the shaders");
 static_assert(sizeof(FObjectConstants) == 112, "FObjectConstants must match the push constant block");
 static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
 
 constexpr nvrhi::Format DepthFormat = nvrhi::Format::D32;
 constexpr nvrhi::Format HdrFormat = nvrhi::Format::RGBA16_FLOAT;
+constexpr nvrhi::Format OcclusionFormat = nvrhi::Format::R8_UNORM;
+
+// Must match the FSSAO push constant block in SSAO.frag.
+struct FSSAOConstants
+{
+	glm::mat4 InverseProjection;
+	glm::vec4 Params0; // x: radius, y: falloff multiplier, z: falloff offset, w: power
+	glm::vec4 Params1; // x: 1 / width, y: 1 / height, z: 0.5 * proj[0][0], w: 0.5 * proj[1][1]
+	glm::vec4 Params2; // x: intensity
+};
+static_assert(sizeof(FSSAOConstants) == 112, "FSSAOConstants must match the push constant block");
+
+// Must match the FBlur push constant block in SSAOBlur.frag.
+struct FBlurConstants
+{
+	glm::vec4 Params; // xy: texel step along the blur axis, z: near plane, w: far plane
+};
 
 // Must match the FTonemap push constant block in Tonemap.frag.
 struct FTonemapConstants
@@ -142,6 +162,7 @@ bool FRenderer::Initialize()
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(1));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(2));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(2));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(3));
 	BindingLayout = NvDevice->createBindingLayout(LayoutDesc);
 
 	ViewConstants = NvDevice->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
@@ -195,10 +216,25 @@ bool FRenderer::Initialize()
 	ShadowSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(glm::mat4)));
 	ShadowBindingSet = NvDevice->createBindingSet(ShadowSetDesc, ShadowBindingLayout);
 
+	SSAOPixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, SSAO_frag_spv, sizeof(SSAO_frag_spv));
+	SSAOBlurPixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, SSAOBlur_frag_spv, sizeof(SSAOBlur_frag_spv));
+	nvrhi::BindingLayoutDesc SSAOLayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Pixel);
+	SSAOLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(FSSAOConstants)));
+	SSAOLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+	SSAOLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+	SSAOBindingLayout = NvDevice->createBindingLayout(SSAOLayoutDesc);
+	nvrhi::BindingLayoutDesc BlurLayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Pixel);
+	BlurLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(FBlurConstants)));
+	BlurLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+	BlurLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
+	BlurLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+	SSAOBlurBindingLayout = NvDevice->createBindingLayout(BlurLayoutDesc);
+
 	CommandList = NvDevice->createCommandList();
-	if (!ShadowSampler || !ShadowVertexShader || !ShadowInputLayout || !ShadowBindingLayout || !ShadowBindingSet ||
-		!CreateShadowResources(ShadowMapSize) || !EnvironmentSampler || !SkyPixelShader || !InputLayout ||
-		!BindingLayout || !ViewConstants || !Sampler || !CommandList)
+	if (!SSAOPixelShader || !SSAOBlurPixelShader || !SSAOBindingLayout || !SSAOBlurBindingLayout ||
+		!CreateAmbientOcclusionTextures(1, 1) || !ShadowSampler || !ShadowVertexShader || !ShadowInputLayout ||
+		!ShadowBindingLayout || !ShadowBindingSet || !CreateShadowResources(ShadowMapSize) || !EnvironmentSampler ||
+		!SkyPixelShader || !InputLayout || !BindingLayout || !ViewConstants || !Sampler || !CommandList)
 	{
 		return false;
 	}
@@ -261,7 +297,85 @@ nvrhi::BindingSetHandle FRenderer::CreateMeshBindingSet(nvrhi::ITexture* Albedo,
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(1, EnvironmentSampler));
 	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(2, ShadowMap));
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(2, ShadowSampler));
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(3, OcclusionTexture));
 	return Device.GetDevice()->createBindingSet(SetDesc, BindingLayout);
+}
+
+bool FRenderer::CreateAmbientOcclusionTextures(uint32 Width, uint32 Height)
+{
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	nvrhi::TextureDesc Desc;
+	Desc.width = Width;
+	Desc.height = Height;
+	Desc.format = OcclusionFormat;
+	Desc.isRenderTarget = true;
+	Desc.initialState = nvrhi::ResourceStates::ShaderResource;
+	Desc.keepInitialState = true;
+	Desc.setClearValue(nvrhi::Color(1.0f));
+	Desc.useClearValue = true;
+	Desc.debugName = "Ambient Occlusion";
+	OcclusionTexture = NvDevice->createTexture(Desc);
+	Desc.debugName = "Ambient Occlusion Blur Temp";
+	OcclusionTempTexture = NvDevice->createTexture(Desc);
+	if (!OcclusionTexture || !OcclusionTempTexture)
+	{
+		return false;
+	}
+	OcclusionFramebuffer = NvDevice->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(OcclusionTexture));
+	OcclusionTempFramebuffer =
+		NvDevice->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(OcclusionTempTexture));
+	OcclusionDepthSource = nullptr; // force the depth dependent binding sets to be rebuilt
+	return OcclusionFramebuffer && OcclusionTempFramebuffer;
+}
+
+void FRenderer::RebuildAmbientOcclusionBindings()
+{
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	OcclusionDepthSource = DepthTexture;
+
+	nvrhi::BindingSetDesc SSAOSet;
+	SSAOSet.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(FSSAOConstants)));
+	SSAOSet.addItem(nvrhi::BindingSetItem::Texture_SRV(0, DepthTexture));
+	SSAOSet.addItem(nvrhi::BindingSetItem::Sampler(0, ShadowSampler));
+	SSAOBindingSet = NvDevice->createBindingSet(SSAOSet, SSAOBindingLayout);
+
+	const auto MakeBlurSet = [&](nvrhi::ITexture* Source)
+	{
+		nvrhi::BindingSetDesc Set;
+		Set.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(FBlurConstants)));
+		Set.addItem(nvrhi::BindingSetItem::Texture_SRV(0, Source));
+		Set.addItem(nvrhi::BindingSetItem::Texture_SRV(1, DepthTexture));
+		Set.addItem(nvrhi::BindingSetItem::Sampler(0, ShadowSampler));
+		return NvDevice->createBindingSet(Set, SSAOBlurBindingLayout);
+	};
+	BlurHorizontalBindingSet = MakeBlurSet(OcclusionTexture);
+	BlurVerticalBindingSet = MakeBlurSet(OcclusionTempTexture);
+}
+
+nvrhi::IGraphicsPipeline* FRenderer::GetPostPipeline(nvrhi::GraphicsPipelineHandle& Cache,
+													 nvrhi::IShader* InPixelShader,
+													 nvrhi::IBindingLayout* Layout,
+													 nvrhi::IFramebuffer* Framebuffer,
+													 const char* DebugName)
+{
+	if (Cache)
+	{
+		return Cache;
+	}
+	nvrhi::GraphicsPipelineDesc Desc;
+	Desc.VS = FullscreenVertexShader;
+	Desc.PS = InPixelShader;
+	Desc.primType = nvrhi::PrimitiveType::TriangleList;
+	Desc.bindingLayouts = {Layout};
+	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+	Desc.renderState.depthStencilState.depthTestEnable = false;
+	Desc.renderState.depthStencilState.depthWriteEnable = false;
+	Cache = Device.GetDevice()->createGraphicsPipeline(Desc, Framebuffer->getFramebufferInfo());
+	if (!Cache)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the %s pipeline", DebugName);
+	}
+	return Cache;
 }
 
 bool FRenderer::CreateShadowResources(uint32 Size)
@@ -608,7 +722,9 @@ nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffe
 	Desc.renderState.rasterState.frontCounterClockwise = true;
 	Desc.renderState.depthStencilState.depthTestEnable = true;
 	Desc.renderState.depthStencilState.depthWriteEnable = true;
-	Desc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
+	// LessEqual so the colour pass accepts the depths the depth pre-pass already wrote (the same vertex shader runs
+	// in both, so the values are bit identical).
+	Desc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::LessOrEqual;
 
 	nvrhi::GraphicsPipelineHandle Pipeline = Device.GetDevice()->createGraphicsPipeline(Desc, Info);
 	if (!Pipeline)
@@ -675,6 +791,53 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 	if (Pipeline == nullptr)
 	{
 		return false;
+	}
+
+	// ---- Ambient occlusion resources (sized to the target) ----
+	nvrhi::FramebufferHandle DepthOnlyFramebuffer;
+	nvrhi::IGraphicsPipeline* PrepassGraphicsPipeline = nullptr;
+	nvrhi::IGraphicsPipeline* SSAOGraphicsPipeline = nullptr;
+	nvrhi::IGraphicsPipeline* BlurGraphicsPipeline = nullptr;
+	if (AmbientOcclusion.bEnabled)
+	{
+		if (OcclusionTexture->getDesc().width != TargetDesc.width ||
+			OcclusionTexture->getDesc().height != TargetDesc.height)
+		{
+			NvDevice->waitForIdle();
+			if (!CreateAmbientOcclusionTextures(TargetDesc.width, TargetDesc.height))
+			{
+				return false;
+			}
+			RebuildBindingSets(BoundEnvironment);
+		}
+		if (OcclusionDepthSource != DepthTexture.Get())
+		{
+			RebuildAmbientOcclusionBindings();
+		}
+		DepthOnlyFramebuffer = NvDevice->createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(DepthTexture));
+		if (!PrepassPipeline)
+		{
+			nvrhi::GraphicsPipelineDesc PrepassDesc;
+			PrepassDesc.inputLayout = InputLayout;
+			PrepassDesc.VS = VertexShader; // the same shader as the colour pass keeps depths bit identical
+			PrepassDesc.primType = nvrhi::PrimitiveType::TriangleList;
+			PrepassDesc.bindingLayouts = {BindingLayout};
+			PrepassDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
+			PrepassDesc.renderState.rasterState.frontCounterClockwise = true;
+			PrepassDesc.renderState.depthStencilState.depthTestEnable = true;
+			PrepassDesc.renderState.depthStencilState.depthWriteEnable = true;
+			PrepassDesc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
+			PrepassPipeline = NvDevice->createGraphicsPipeline(PrepassDesc, DepthOnlyFramebuffer->getFramebufferInfo());
+		}
+		PrepassGraphicsPipeline = PrepassPipeline;
+		SSAOGraphicsPipeline =
+			GetPostPipeline(SSAOPipeline, SSAOPixelShader, SSAOBindingLayout, OcclusionFramebuffer, "SSAO");
+		BlurGraphicsPipeline = GetPostPipeline(
+			SSAOBlurPipeline, SSAOBlurPixelShader, SSAOBlurBindingLayout, OcclusionFramebuffer, "SSAO blur");
+		if (!PrepassGraphicsPipeline || !SSAOGraphicsPipeline || !BlurGraphicsPipeline || !SSAOBindingSet)
+		{
+			return false;
+		}
 	}
 
 	// ---- Per view data ----
@@ -758,6 +921,12 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 			}
 		});
 
+	const bool bUseAmbientOcclusion = PrepassGraphicsPipeline != nullptr && !Draws.empty();
+	ViewData.ScreenParams = glm::vec4(1.0f / static_cast<float>(TargetDesc.width),
+									  1.0f / static_cast<float>(TargetDesc.height),
+									  bUseAmbientOcclusion ? 1.0f : 0.0f,
+									  0.0f);
+
 	// ---- Shadow setup: fit an orthographic light frustum around the bounding sphere of everything drawn ----
 	glm::mat4 LightViewProjection(1.0f);
 	bool bRenderShadows = false;
@@ -836,6 +1005,81 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 			ShadowArgs.vertexCount = Mesh.IndexCount;
 			CommandList->drawIndexed(ShadowArgs);
 		}
+	}
+
+	if (bUseAmbientOcclusion)
+	{
+		// Depth pre-pass: fills the depth buffer so the occlusion passes can read it before any shading happens.
+		nvrhi::GraphicsState PrepassState;
+		PrepassState.pipeline = PrepassGraphicsPipeline;
+		PrepassState.framebuffer = DepthOnlyFramebuffer;
+		PrepassState.bindings = {WhiteTexture.BindingSet};
+		PrepassState.viewport.addViewportAndScissorRect(
+			nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
+		for (const FDrawItem& Draw : Draws)
+		{
+			const FGpuMesh& Mesh = Meshes[Draw.MeshId];
+			PrepassState.vertexBuffers = {
+				nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
+			PrepassState.indexBuffer =
+				nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
+			CommandList->setGraphicsState(PrepassState);
+			FObjectConstants PrepassObject{};
+			PrepassObject.Model = Scene.GetWorldMatrix(Draw.Entity);
+			CommandList->setPushConstants(&PrepassObject, sizeof(PrepassObject));
+			nvrhi::DrawArguments PrepassArgs;
+			PrepassArgs.vertexCount = Mesh.IndexCount;
+			CommandList->drawIndexed(PrepassArgs);
+		}
+
+		const glm::mat4 Projection = Camera.GetProjectionMatrix(Aspect);
+		const float Radius = std::max(AmbientOcclusion.Radius, 0.01f);
+		const float FalloffRange = 0.615f * Radius;
+		const float FalloffFrom = Radius * (1.0f - 0.615f);
+
+		FSSAOConstants SSAOData{};
+		SSAOData.InverseProjection = glm::inverse(Projection);
+		SSAOData.Params0 = glm::vec4(
+			Radius, -1.0f / FalloffRange, FalloffFrom / FalloffRange + 1.0f, std::max(AmbientOcclusion.Power, 0.01f));
+		SSAOData.Params1 = glm::vec4(1.0f / static_cast<float>(TargetDesc.width),
+									 1.0f / static_cast<float>(TargetDesc.height),
+									 0.5f * Projection[0][0],
+									 0.5f * Projection[1][1]);
+		SSAOData.Params2 = glm::vec4(std::clamp(AmbientOcclusion.Intensity, 0.0f, 1.0f), 0.0f, 0.0f, 0.0f);
+
+		const nvrhi::Viewport FullViewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height));
+		nvrhi::GraphicsState OcclusionState;
+		OcclusionState.pipeline = SSAOGraphicsPipeline;
+		OcclusionState.framebuffer = OcclusionFramebuffer;
+		OcclusionState.bindings = {SSAOBindingSet};
+		OcclusionState.viewport.addViewportAndScissorRect(FullViewport);
+		CommandList->setGraphicsState(OcclusionState);
+		CommandList->setPushConstants(&SSAOData, sizeof(SSAOData));
+		nvrhi::DrawArguments FullscreenDraw;
+		FullscreenDraw.vertexCount = 3;
+		CommandList->draw(FullscreenDraw);
+
+		// Separable bilateral blur: horizontal into the temp target, vertical back into the final texture.
+		FBlurConstants BlurData{};
+		nvrhi::GraphicsState BlurState;
+		BlurState.pipeline = BlurGraphicsPipeline;
+		BlurState.viewport.addViewportAndScissorRect(FullViewport);
+
+		BlurState.framebuffer = OcclusionTempFramebuffer;
+		BlurState.bindings = {BlurHorizontalBindingSet};
+		BlurData.Params =
+			glm::vec4(1.0f / static_cast<float>(TargetDesc.width), 0.0f, Camera.NearPlane, Camera.FarPlane);
+		CommandList->setGraphicsState(BlurState);
+		CommandList->setPushConstants(&BlurData, sizeof(BlurData));
+		CommandList->draw(FullscreenDraw);
+
+		BlurState.framebuffer = OcclusionFramebuffer;
+		BlurState.bindings = {BlurVerticalBindingSet};
+		BlurData.Params =
+			glm::vec4(0.0f, 1.0f / static_cast<float>(TargetDesc.height), Camera.NearPlane, Camera.FarPlane);
+		CommandList->setGraphicsState(BlurState);
+		CommandList->setPushConstants(&BlurData, sizeof(BlurData));
+		CommandList->draw(FullscreenDraw);
 	}
 
 	nvrhi::GraphicsState State;

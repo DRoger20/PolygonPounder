@@ -904,3 +904,174 @@ TEST_CASE("Very soft shadows do not make lit receivers shadow themselves")
 	}
 	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
 }
+
+namespace
+{
+/**
+ * A floor with a 2x2x2 box on it, lit by constant ambient only (no light, so no shadows), seen from an elevated
+ * camera. Every surface has the same albedo, so any brightness difference between two floor points is occlusion.
+ */
+struct FOcclusionScene
+{
+	FRenderFixture Fixture;
+	FEntity Camera = NullEntity;
+	FEntity Box = NullEntity;
+
+	bool Init(float Radius = 1.0f)
+	{
+		if (!Fixture.Init())
+		{
+			return false;
+		}
+		Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+		FAmbientOcclusionSettings Settings;
+		Settings.Radius = Radius;
+		Fixture.Renderer->SetAmbientOcclusionSettings(Settings);
+
+		Camera = Fixture.AddCamera(glm::vec3(0.0f, 7.0f, 7.0f));
+		Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Camera).Rotation =
+			glm::angleAxis(glm::radians(-45.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+
+		const FEntity Floor = Fixture.Scene.CreateEntity("Floor");
+		Fixture.Scene.GetRegistry().AddComponent<FMeshRendererComponent>(
+			Floor,
+			FMeshRendererComponent{Fixture.Renderer->CreateMesh(FMeshPrimitives::CreatePlane(30.0f, 30.0f)),
+								   glm::vec4(0.5f, 0.5f, 0.5f, 1.0f),
+								   InvalidTextureId,
+								   glm::vec2(1.0f),
+								   0.0f,
+								   1.0f});
+		Box = Fixture.AddBox(glm::vec3(0.0f, 1.0f, 0.0f), glm::vec3(2.0f), glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
+		return true;
+	}
+
+	FPixel At(const glm::vec3& World) const
+	{
+		const glm::mat4 ViewProjection =
+			Fixture.Scene.GetRegistry().GetComponent<FCameraComponent>(Camera).GetProjectionMatrix(1.0f) *
+			glm::inverse(Fixture.Scene.GetWorldMatrix(Camera));
+		const glm::vec4 Clip = ViewProjection * glm::vec4(World, 1.0f);
+		const glm::vec3 Ndc = glm::vec3(Clip) / Clip.w;
+		const float X = (Ndc.x * 0.5f + 0.5f) * 64.0f - 0.5f;
+		const float Y = (0.5f - Ndc.y * 0.5f) * 64.0f - 0.5f;
+		REQUIRE_MESSAGE((X >= 0.0f && X <= 63.0f && Y >= 0.0f && Y <= 63.0f), "test point is outside the image");
+		return Fixture.At(static_cast<uint32>(std::lround(X)), static_cast<uint32>(std::lround(Y)));
+	}
+};
+
+void SetOcclusionEnabled(FOcclusionScene& Scene, bool bEnabled)
+{
+	FAmbientOcclusionSettings Settings = Scene.Fixture.Renderer->GetAmbientOcclusionSettings();
+	Settings.bEnabled = bEnabled;
+	Scene.Fixture.Renderer->SetAmbientOcclusionSettings(Settings);
+}
+} // namespace
+
+TEST_CASE("Ambient occlusion darkens creases between surfaces")
+{
+	FOcclusionScene Scene;
+	REQUIRE(Scene.Init());
+
+	SetOcclusionEnabled(Scene, false);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	const uint32 OpenWithout = Scene.At(glm::vec3(2.5f, 0.0f, 2.5f)).R;
+	const uint32 CreaseWithout = Scene.At(glm::vec3(0.0f, 0.0f, 1.15f)).R;
+	CHECK(OpenWithout > 100);
+	CHECK(std::abs(static_cast<int>(OpenWithout) - static_cast<int>(CreaseWithout)) <= 2);
+
+	SetOcclusionEnabled(Scene, true);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	const uint32 OpenWith = Scene.At(glm::vec3(2.5f, 0.0f, 2.5f)).R;
+	const uint32 CreaseWith = Scene.At(glm::vec3(0.0f, 0.0f, 1.15f)).R;
+	CHECK(std::abs(static_cast<int>(OpenWith) - static_cast<int>(OpenWithout)) <= 4);
+	CHECK(CreaseWith < OpenWith * 85 / 100);
+	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Ambient occlusion leaves flat and convex surfaces alone")
+{
+	FOcclusionScene Scene;
+	REQUIRE(Scene.Init());
+	const std::vector<glm::vec3> Points = {
+		glm::vec3(2.5f, 0.0f, 2.5f),
+		glm::vec3(-2.5f, 0.0f, 2.0f),
+		glm::vec3(0.0f, 0.0f, 4.0f), // flat floor
+		glm::vec3(0.0f, 2.0f, 0.0f), // box top centre
+	};
+
+	SetOcclusionEnabled(Scene, false);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	std::vector<int> Reference;
+	for (const glm::vec3& Point : Points)
+	{
+		Reference.push_back(static_cast<int>(Scene.At(Point).R));
+	}
+
+	SetOcclusionEnabled(Scene, true);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	for (size_t Index = 0; Index < Points.size(); ++Index)
+	{
+		CHECK(std::abs(static_cast<int>(Scene.At(Points[Index]).R) - Reference[Index]) <= 5);
+	}
+	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Ambient occlusion does not halo across depth discontinuities")
+{
+	FOcclusionScene Scene;
+	REQUIRE(Scene.Init(1.0f));
+	SetOcclusionEnabled(Scene, false);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	const int Reference = static_cast<int>(Scene.At(glm::vec3(0.0f, 0.0f, -5.0f)).R);
+
+	SetOcclusionEnabled(Scene, true);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	// Floor visible just past the far silhouette of the box, much further from the camera than the box itself.
+	CHECK(std::abs(static_cast<int>(Scene.At(glm::vec3(0.0f, 0.0f, -5.0f)).R) - Reference) <= 8);
+}
+
+TEST_CASE("Ambient occlusion intensity and enable flag control its strength")
+{
+	FOcclusionScene Scene;
+	REQUIRE(Scene.Init());
+	const glm::vec3 Crease(0.0f, 0.0f, 1.15f);
+
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	const uint32 Full = Scene.At(Crease).R;
+
+	FAmbientOcclusionSettings Settings = Scene.Fixture.Renderer->GetAmbientOcclusionSettings();
+	Settings.Intensity = 0.5f;
+	Scene.Fixture.Renderer->SetAmbientOcclusionSettings(Settings);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	const uint32 Half = Scene.At(Crease).R;
+
+	Settings.Intensity = 0.0f;
+	Scene.Fixture.Renderer->SetAmbientOcclusionSettings(Settings);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	const uint32 None = Scene.At(Crease).R;
+
+	CHECK(Full < Half);
+	CHECK(Half < None);
+	CHECK(None > 100);
+}
+
+TEST_CASE("Ambient occlusion survives render target resizes")
+{
+	FOcclusionScene Scene;
+	REQUIRE(Scene.Init());
+	const glm::vec3 Crease(0.0f, 0.0f, 1.15f);
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	const uint32 Reference = Scene.At(Crease).R;
+
+	// Render at a different size, then return to the original one.
+	nvrhi::TextureHandle Large = Scene.Fixture.Device->CreateRenderTarget(96, 80, nvrhi::Format::RGBA8_UNORM, "Large");
+	REQUIRE(Large);
+	REQUIRE(Scene.Fixture.Renderer->Render(Scene.Fixture.Scene, Large));
+	std::vector<uint8> LargePixels;
+	REQUIRE(Scene.Fixture.Device->ReadbackTexture(Large, LargePixels));
+	CHECK(LargePixels.size() == 96u * 80u * 4u);
+
+	REQUIRE(Scene.Fixture.RenderAndRead());
+	CHECK(std::abs(static_cast<int>(Scene.At(Crease).R) - static_cast<int>(Reference)) <= 2);
+	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+}

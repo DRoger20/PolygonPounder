@@ -24,6 +24,18 @@ enum class ETonemapper : uint8
 	ACES,
 };
 
+/** Screen space ambient occlusion (horizon based, from a depth pre-pass). It darkens ambient and image based light. */
+struct FAmbientOcclusionSettings
+{
+	bool bEnabled = true;
+	/** Maximum occlusion distance in world units. */
+	float Radius = 0.5f;
+	/** 0 = no effect, 1 = full strength. */
+	float Intensity = 1.0f;
+	/** Contrast: visibility is raised to this power. */
+	float Power = 1.5f;
+};
+
 struct FTonemapSettings
 {
 	ETonemapper Mode = ETonemapper::ACES;
@@ -33,10 +45,10 @@ struct FTonemapSettings
 
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
- * one directional light with PCSS soft shadows, a constant ambient term and optional image based lighting
- * (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F) and then tone mapped into the caller's target;
- * every mode except ETonemapper::Linear also applies the sRGB transfer function unless the target format is an sRGB
- * format (which the hardware encodes).
+ * one directional light with PCSS soft shadows, screen space ambient occlusion, a constant ambient term and optional
+ * image based lighting (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F) and then tone mapped into
+ * the caller's target; every mode except ETonemapper::Linear also applies the sRGB transfer function unless the target
+ * format is an sRGB format (which the hardware encodes).
  */
 class FRenderer
 {
@@ -96,6 +108,9 @@ public:
 	void SetTonemapSettings(const FTonemapSettings& NewSettings) { Tonemap = NewSettings; }
 	const FTonemapSettings& GetTonemapSettings() const { return Tonemap; }
 
+	void SetAmbientOcclusionSettings(const FAmbientOcclusionSettings& NewSettings) { AmbientOcclusion = NewSettings; }
+	const FAmbientOcclusionSettings& GetAmbientOcclusionSettings() const { return AmbientOcclusion; }
+
 private:
 	explicit FRenderer(FRenderDevice& InDevice);
 
@@ -123,6 +138,13 @@ private:
 
 	bool Initialize();
 	bool CreateShadowResources(uint32 Size);
+	bool CreateAmbientOcclusionTextures(uint32 Width, uint32 Height);
+	void RebuildAmbientOcclusionBindings();
+	nvrhi::IGraphicsPipeline* GetPostPipeline(nvrhi::GraphicsPipelineHandle& Cache,
+											  nvrhi::IShader* InPixelShader,
+											  nvrhi::IBindingLayout* Layout,
+											  nvrhi::IFramebuffer* Framebuffer,
+											  const char* DebugName);
 	nvrhi::TextureHandle UploadEnvironmentTexture(const std::vector<FHdrImage>& Chain, const char* DebugName);
 	nvrhi::BindingSetHandle CreateMeshBindingSet(nvrhi::ITexture* Albedo, nvrhi::ITexture* Environment);
 	void RebuildBindingSets(nvrhi::ITexture* Environment);
@@ -167,6 +189,22 @@ private:
 	nvrhi::BindingLayoutHandle ShadowBindingLayout;
 	nvrhi::BindingSetHandle ShadowBindingSet;
 	nvrhi::GraphicsPipelineHandle ShadowPipeline;
+	FAmbientOcclusionSettings AmbientOcclusion;
+	nvrhi::TextureHandle OcclusionTexture;	   // final, blurred visibility sampled by the mesh shader
+	nvrhi::TextureHandle OcclusionTempTexture; // ping pong target for the blur
+	nvrhi::FramebufferHandle OcclusionFramebuffer;
+	nvrhi::FramebufferHandle OcclusionTempFramebuffer;
+	nvrhi::ShaderHandle SSAOPixelShader;
+	nvrhi::ShaderHandle SSAOBlurPixelShader;
+	nvrhi::BindingLayoutHandle SSAOBindingLayout;
+	nvrhi::BindingLayoutHandle SSAOBlurBindingLayout;
+	nvrhi::BindingSetHandle SSAOBindingSet;
+	nvrhi::BindingSetHandle BlurHorizontalBindingSet;
+	nvrhi::BindingSetHandle BlurVerticalBindingSet;
+	nvrhi::GraphicsPipelineHandle SSAOPipeline;
+	nvrhi::GraphicsPipelineHandle SSAOBlurPipeline;
+	nvrhi::GraphicsPipelineHandle PrepassPipeline;
+	nvrhi::ITexture* OcclusionDepthSource = nullptr;
 	// Pipelines depend on the colour format of the target, so cache one per format.
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	std::vector<FGpuMesh> Meshes;

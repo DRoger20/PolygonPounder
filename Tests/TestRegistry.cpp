@@ -168,3 +168,15 @@ TEST_CASE("Entity handles hash and compare")
 	CHECK(std::hash<FEntity>{}(A) != std::hash<FEntity>{}(B));
 	CHECK(NullEntity.IsNull());
 }
+
+TEST_CASE("Const registries can read components")
+{
+	FRegistry Registry;
+	const FEntity E = Registry.CreateEntity();
+	Registry.AddComponent<FHealth>(E, FHealth{5});
+
+	const FRegistry& ConstRegistry = Registry;
+	CHECK(ConstRegistry.GetComponent<FHealth>(E).Value == 5);
+	CHECK(ConstRegistry.FindComponent<FHealth>(E) != nullptr);
+	CHECK_THROWS(ConstRegistry.GetComponent<FVelocity>(E));
+}

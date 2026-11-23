@@ -141,6 +141,14 @@ public:
 	}
 
 	template <typename T>
+	const T& GetComponent(FEntity Entity) const
+	{
+		const T* Component = FindComponent<T>(Entity);
+		PP_CHECKF(Component != nullptr, "Entity does not have the requested component");
+		return *Component;
+	}
+
+	template <typename T>
 	T* FindComponent(FEntity Entity)
 	{
 		TComponentPool<T>* Pool = FindPool<T>();

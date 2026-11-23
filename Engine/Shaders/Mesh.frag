@@ -13,6 +13,7 @@ layout(set = 0, binding = 0) uniform FView
 	mat4 LightViewProjection;
 	vec4 ShadowParams;  // x: 1 when shadows are active, y: depth bias (0..1 depth units), z: normal offset in texels, w: tan(source angle)
 	vec4 ShadowParams2; // x: 1 / shadow map size, y: light depth range in world units
+	vec4 ScreenParams;  // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
 } View;
 
 layout(push_constant) uniform FObject
@@ -32,6 +33,8 @@ layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;
 // Shadow map slot 2 -> binding 18 (depth, 0..1 along the light), sampler slot 2 -> binding 34 (nearest, clamped).
 layout(set = 0, binding = 18) uniform texture2D ShadowTexture;
 layout(set = 0, binding = 34) uniform sampler ShadowSampler;
+// Ambient occlusion slot 3 -> binding 19 (visibility, 1 = open), read with the nearest sampler above.
+layout(set = 0, binding = 19) uniform texture2D OcclusionTexture;
 
 layout(location = 0) in vec3 InWorldNormal;
 layout(location = 1) in vec2 InUV;
@@ -205,7 +208,20 @@ void main()
 	const vec3 Diffuse = Albedo.rgb * (1.0 - Metallic) * (1.0 - F);
 	const float Shadow = NdotL > 0.0 ? ComputeShadow(InWorldPosition, N, L) : 1.0;
 	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL * Shadow;
-	vec3 Ambient = Albedo.rgb * (1.0 - Metallic) * View.AmbientColor.rgb;
+	float Occlusion = 1.0;
+	if (View.ScreenParams.z > 0.5)
+	{
+		Occlusion = texture(sampler2D(OcclusionTexture, ShadowSampler), gl_FragCoord.xy * View.ScreenParams.xy).r;
+	}
+	// Multi-bounce approximation (Jimenez et al.): light bouncing between nearby surfaces brightens occluded
+	// regions of bright materials, so occlusion darkens them less than a plain multiply.
+	const vec3 DiffuseColor = Albedo.rgb * (1.0 - Metallic);
+	const vec3 MultiBounceA = 2.0404 * DiffuseColor - 0.3324;
+	const vec3 MultiBounceB = -4.7951 * DiffuseColor + 0.6417;
+	const vec3 MultiBounceC = 2.7552 * DiffuseColor + 0.6903;
+	const vec3 DiffuseOcclusion = max(vec3(Occlusion), ((Occlusion * MultiBounceA + MultiBounceB) * Occlusion + MultiBounceC) * Occlusion);
+
+	vec3 Ambient = DiffuseColor * View.AmbientColor.rgb * DiffuseOcclusion;
 	if (View.EnvironmentParams.z > 0.5)
 	{
 		const float Intensity = View.EnvironmentParams.x;
@@ -215,7 +231,10 @@ void main()
 			textureLod(sampler2D(EnvironmentTexture, EnvironmentSampler), DirectionToEquirectUV(R), Roughness * View.EnvironmentParams.y).rgb
 			* Intensity;
 		const vec2 Brdf = EnvironmentBRDF(NdotV, Roughness);
-		Ambient += Albedo.rgb * (1.0 - Metallic) * Irradiance + Prefiltered * (F0 * Brdf.x + Brdf.y);
+		// Specular occlusion (Lagarde): a reflection is only blocked where both the cone of the lobe and the
+		// occluders overlap, which depends on view angle and roughness.
+		const float SpecularOcclusion = clamp(pow(NdotV + Occlusion, exp2(-16.0 * Roughness - 1.0)) - 1.0 + Occlusion, 0.0, 1.0);
+		Ambient += DiffuseColor * Irradiance * DiffuseOcclusion + Prefiltered * (F0 * Brdf.x + Brdf.y) * SpecularOcclusion;
 	}
 	OutColor = vec4(Ambient + Direct, Albedo.a);
 }

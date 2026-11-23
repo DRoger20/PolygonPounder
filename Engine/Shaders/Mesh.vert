@@ -18,6 +18,7 @@ layout(set = 0, binding = 0) uniform FView
 	mat4 LightViewProjection;
 	vec4 ShadowParams;  // x: 1 when shadows are active, y: depth bias (0..1 depth units), z: normal offset in texels, w: tan(source angle)
 	vec4 ShadowParams2; // x: 1 / shadow map size, y: light depth range in world units
+	vec4 ScreenParams;  // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
 } View;
 
 layout(push_constant) uniform FObject

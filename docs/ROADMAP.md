@@ -31,7 +31,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] PBR materials
 - [x] IBL: Radiance .hdr loading (Poly Haven), SH9 diffuse irradiance, GGX prefiltered specular, analytic split-sum BRDF, sky background (`--hdr file.hdr` in the Showcase)
 - [x] Soft shadow maps: directional light shadow map with PCSS contact-hardening penumbrae (cascades still to do)
-- [ ] SSAO
+- [x] SSAO: horizon based (GTAO style) with depth pre-pass, bilateral blur, multi-bounce and specular occlusion
 - [x] HDR pipeline (RGBA16F scene buffer) with exposure, Reinhard and ACES tonemapping, sRGB output encode
 
 ## Phase 4 - Physics and audio
