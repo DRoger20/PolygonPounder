@@ -43,7 +43,15 @@ FetchContent_Declare(stb
 	GIT_REPOSITORY https://github.com/nothings/stb.git
 	GIT_TAG 6b5799bae8a1fe3792691ef4b72ae26434c3e799
 	SYSTEM)
-FetchContent_MakeAvailable(glm glfw stb)
+# nlohmann/json: the engine's JSON document type (scenes, prefabs, editor and agent protocols). Header only.
+FetchContent_Declare(nlohmann_json
+	GIT_REPOSITORY https://github.com/nlohmann/json.git
+	GIT_TAG v3.12.0
+	GIT_SHALLOW TRUE
+	SYSTEM)
+set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
+set(JSON_Install OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(glm glfw stb nlohmann_json)
 
 # NVRHI publishes no release tags, so it is pinned to an exact commit. Its Vulkan-Headers dependency is fetched
 # by NVRHI itself at the tag it was tested with.

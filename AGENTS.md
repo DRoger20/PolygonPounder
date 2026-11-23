@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -93,9 +93,21 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 
 ## Dependencies
 
-Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11, NVRHI (pinned to commit `bf0bbd9`, no release tags exist; it fetches
+Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11, nlohmann/json 3.12.0, NVRHI (pinned to commit `bf0bbd9`, no release tags exist; it fetches
 Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WITH_PHYSICS`), miniaudio 0.11.26 (audio only, behind `PP_WITH_AUDIO`).
 Planned: an FBX importer, a C# runtime host.
+
+## Reflection and JSON
+
+- `FJson` (Core/Json.h) is nlohmann/json with insertion ordered keys and float numbers. Never let it throw: parse
+  and print only with `ParseJson`/`WriteJson`/`LoadJsonFile`/`SaveJsonFile`, check `is_*()` before `get<T>()`, and use
+  `find()`/`contains()` rather than `at()`.
+- `FTypeRegistry` is an instance, not a global: whoever needs reflection (serialiser, editor, scripting) is handed
+  one. `RegisterEngineTypes` fills it with every engine component; games register theirs afterwards.
+- Every engine component must be registered in `Core/EngineTypes.cpp` (the reflection test lists them), using
+  `Property<&FFoo::Bar>("Bar")` or `AssetProperty<...>` for uint32 asset ids. Reflected names drop C++ prefixes:
+  `bCastShadows` is "CastShadows", `SoundId` is "Sound". They are a file format: never rename one without migration.
+- Name and hierarchy are not reflected components; scene files store them structurally.
 
 ## Physics
 

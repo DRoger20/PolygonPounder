@@ -10,9 +10,13 @@ description: Step by step recipe for adding a new ECS component to Polygon Pound
 2. Give every field a sensible default so `AddComponent<T>()` yields a valid component.
 3. If the component links entities (like `FHierarchyComponent`), expose all mutation through `FScene` so both
    directions stay consistent.
-4. Add unit tests in `Tests/` covering add/get/remove, defaults, destruction of the owning entity, and any
+4. Reflect it in `RegisterEngineTypes` (`Engine/Source/Core/EngineTypes.cpp`): register any enum it uses first, then
+   `RegisterComponent<F<Name>Component>("<Name>", "One line description")` with a `Property<&...>` (or
+   `AssetProperty<&...>` for uint32 asset ids) per field. Drop the `b` prefix of bools and the `Id` suffix of asset
+   ids in reflected names. Add the name to the list in the `Engine types cover every engine component` test.
+   Reflection is what makes the component saveable, editable and scriptable, so do not skip it.
+5. Add unit tests in `Tests/` covering add/get/remove, defaults, destruction of the owning entity, and any
    behaviour specific to the component.
-5. Extend the feature test scene so the component is exercised end to end.
-6. Once the editor and scripting layers exist: add inspector fields, serialization, and a C# binding, each
-   with tests.
-7. Update `docs/ROADMAP.md`.
+6. Extend the feature test scene so the component is exercised end to end.
+7. Once the editor and scripting layers exist: add inspector fields and a C# binding, each with tests.
+8. Update `docs/ROADMAP.md`.

@@ -10,6 +10,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Fixed timestep clock
 - [x] Unit tests (doctest), AGENTS.md, skills, `.clang-format`
 - [x] Systems and engine loop (`FSystem`, `FEngineLoop`): fixed update + variable update
+- [x] JSON (`FJson`, nlohmann/json 3.12.0, ordered keys, shortest floats, non-throwing parse with line/column errors)
+- [x] Reflection: `FTypeRegistry` with enums, component types and typed properties (bool, ints, float, vectors, quat, string, enum, entity, asset), flags (colour, transient), type erased add/find/remove; every engine component registered by `RegisterEngineTypes`
 - [ ] CI (GitHub Actions) for Windows, macOS, Linux
 
 ## Phase 2 - Platform and rendering core
@@ -46,6 +48,6 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 ## Phase 6 - Editor and export
 - [ ] Editor shell, viewport, gizmos, inspector, content browser
 - [ ] AI-agent control API for the editor (build a game like Tetris with no manual steps)
-- [ ] Scene/prefab serialization
+- [~] Scene/prefab serialization (reflection and JSON done; scene serializer next)
 - [ ] Game export (runtime-only executable)
 - [ ] All-features test scene covering every component and the scripting API

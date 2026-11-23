@@ -5,7 +5,7 @@ add_library(PolygonPounderCore STATIC ${PP_CORE_SOURCES} ${PP_CORE_HEADERS})
 add_library(PolygonPounder::Core ALIAS PolygonPounderCore)
 
 target_include_directories(PolygonPounderCore PUBLIC Source)
-target_link_libraries(PolygonPounderCore PUBLIC glm::glm)
+target_link_libraries(PolygonPounderCore PUBLIC glm::glm nlohmann_json::nlohmann_json)
 target_include_directories(PolygonPounderCore SYSTEM PRIVATE ${stb_SOURCE_DIR})
 target_compile_definitions(PolygonPounderCore PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 PP_ApplyCompileOptions(PolygonPounderCore)
