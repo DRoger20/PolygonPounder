@@ -76,7 +76,9 @@ The managed projects reference no NuGet packages, so the build works offline.
 
 Configure from an x64 Visual Studio 2022 developer prompt (MSVC, plus the CMake and Ninja that ship with Visual
 Studio) with the Vulkan SDK and the .NET 10 SDK installed: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug`.
-`PP_ENABLE_SANITIZERS` is GCC/Clang only. Engine targets are compiled with `NOMINMAX` and `WIN32_LEAN_AND_MEAN`
+MSVC has no UBSan, so `-DPP_ENABLE_SANITIZERS=ON` enables AddressSanitizer only, on every target including third
+party code, without `/RTC` or incremental linking; use a separate build directory (e.g. `build-asan`) and run the
+tests from the developer prompt, which puts the ASan runtime DLL on `PATH`. Engine targets are compiled with `NOMINMAX` and `WIN32_LEAN_AND_MEAN`
 because Vulkan pulls in `<windows.h>`. Scripting links `nethost.dll` (the static `libnethost.lib` needs the static
 CRT), so every executable that links `PolygonPounder::Scripting` must call `PP_CopyRuntimeDlls`. Graphics tests need a
 Vulkan driver (an installed GPU driver with Vulkan support); without one they skip, so check that they actually ran.
