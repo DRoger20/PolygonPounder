@@ -1,0 +1,96 @@
+# Builds Polygon Pounder with MSVC on Windows and runs both test executables, once as a plain Debug build and once
+# with AddressSanitizer. Hosted runners have no GPU and no Vulkan driver, so the graphics tests skip themselves here;
+# run them locally on a machine with a Vulkan driver.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  VULKAN_SDK_VERSION: 1.4.363.0
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+
+jobs:
+  build-and-test:
+    name: MSVC Debug${{ matrix.sanitizers == 'ON' && ' + ASan' || '' }}
+    runs-on: windows-2022
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        sanitizers: [OFF, ON]
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Cache Vulkan SDK
+        id: vulkan-cache
+        uses: actions/cache@v4
+        with:
+          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
+          key: vulkan-sdk-windows-${{ env.VULKAN_SDK_VERSION }}
+
+      - name: Install Vulkan SDK
+        if: steps.vulkan-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $Root = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
+          $Installer = Join-Path $env:RUNNER_TEMP "vulkansdk.exe"
+          $Url = "https://sdk.lunarg.com/sdk/download/$env:VULKAN_SDK_VERSION/windows/vulkansdk-windows-X64-$env:VULKAN_SDK_VERSION.exe"
+          Invoke-WebRequest $Url -OutFile $Installer
+          $Process = Start-Process $Installer -Wait -PassThru -ArgumentList `
+            "--root", $Root, "--accept-licenses", "--default-answer", "--confirm-command", "install"
+          if ($Process.ExitCode -ne 0) { throw "Vulkan SDK installer failed with exit code $($Process.ExitCode)" }
+          if (-not (Test-Path "$Root\Bin\glslangValidator.exe")) { throw "glslangValidator is missing from $Root" }
+
+      - name: Set up Vulkan SDK environment
+        shell: pwsh
+        run: |
+          $Root = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
+          "VULKAN_SDK=$Root" >> $env:GITHUB_ENV
+          # A cached SDK has no registry entries, so point the loader at the validation layer explicitly.
+          "VK_ADD_LAYER_PATH=$Root\Bin" >> $env:GITHUB_ENV
+          "$Root\Bin" >> $env:GITHUB_PATH
+
+      # The MSVC developer environment (compiler, CMake and Ninja from Visual Studio, and the ASan runtime DLL) is
+      # exported to the following steps.
+      - name: Set up MSVC developer environment
+        shell: pwsh
+        run: |
+          $VsWhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $Vs = & $VsWhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if (-not $Vs) { throw "No Visual Studio installation with the C++ tools was found" }
+          $Lines = cmd /c "`"$Vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set"
+          if ($LASTEXITCODE -ne 0) { throw "vcvars64.bat failed" }
+          foreach ($Line in $Lines) {
+            if ($Line -match '^([^=]+)=(.*)$') { "$($Matches[1])=$($Matches[2])" >> $env:GITHUB_ENV }
+          }
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=cl -DCMAKE_CXX_COMPILER=cl
+          -DPP_ENABLE_SANITIZERS=${{ matrix.sanitizers }}
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure

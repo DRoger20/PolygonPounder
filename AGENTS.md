@@ -82,6 +82,8 @@ tests from the developer prompt, which puts the ASan runtime DLL on `PATH`. Engi
 because Vulkan pulls in `<windows.h>`. Scripting links `nethost.dll` (the static `libnethost.lib` needs the static
 CRT), so every executable that links `PolygonPounder::Scripting` must call `PP_CopyRuntimeDlls`. Graphics tests need a
 Vulkan driver (an installed GPU driver with Vulkan support); without one they skip, so check that they actually ran.
+CI (`.github/workflows/windows.yml`) builds Debug and Debug + ASan with MSVC on every push to main and every pull
+request; its runners have no GPU, so graphics tests skip there.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
 (`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`.

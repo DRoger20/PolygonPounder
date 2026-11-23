@@ -12,7 +12,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Systems and engine loop (`FSystem`, `FEngineLoop`): fixed update + variable update
 - [x] JSON (`FJson`, nlohmann/json 3.12.0, ordered keys, shortest floats, non-throwing parse with line/column errors)
 - [x] Reflection: `FTypeRegistry` with enums, component types and typed properties (bool, ints, float, vectors, quat, string, enum, entity, asset), flags (colour, transient), type erased add/find/remove; every engine component registered by `RegisterEngineTypes`
-- [ ] CI (GitHub Actions) for Windows, macOS, Linux
+- [~] CI (GitHub Actions) for Windows, macOS, Linux: Windows done (`.github/workflows/windows.yml`, MSVC Debug and Debug + ASan, both test executables; graphics tests skip on the GPU-less runners); macOS and Linux still to do, and a software Vulkan driver on CI so graphics tests run there too
 
 ## Phase 2 - Platform and rendering core
 - [x] Window and input via GLFW (`FWindow`, `FInputState`, `FApplication`); headless Null platform option for CI/containers
