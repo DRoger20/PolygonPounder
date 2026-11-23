@@ -1,0 +1,746 @@
+#include <doctest/doctest.h>
+
+#include "Audio/AudioEngine.h"
+#include "Core/Log.h"
+
+#include <glm/gtc/quaternion.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace
+{
+constexpr uint32 SampleRate = 48000;
+/** Frames rendered before measuring spatial sounds, covering miniaudio's 8 ms gain smoothing. */
+constexpr uint32 WarmUpFrames = 2048;
+
+std::unique_ptr<FAudioEngine> MakeManualEngine(uint32 MaxVoices = 128)
+{
+	FAudioEngineDesc Desc;
+	Desc.bUseDevice = false;
+	Desc.SampleRate = SampleRate;
+	Desc.NumChannels = 2;
+	Desc.MaxVoices = MaxVoices;
+	std::unique_ptr<FAudioEngine> Engine = FAudioEngine::Create(Desc);
+	REQUIRE(Engine != nullptr);
+	return Engine;
+}
+
+/** A mono sound holding the same sample value throughout, so the mixed level is easy to predict. */
+FSoundId MakeConstantSound(FAudioEngine& Engine, float Value, uint32 NumFrames, uint32 Rate = SampleRate)
+{
+	const std::vector<float> Samples(NumFrames, Value);
+	const FSoundId Sound = Engine.CreateSound(Samples, 1, Rate);
+	REQUIRE(Sound != InvalidSoundId);
+	return Sound;
+}
+
+std::vector<float> Render(FAudioEngine& Engine, uint32 NumFrames)
+{
+	std::vector<float> Out(static_cast<size_t>(NumFrames) * Engine.GetNumChannels(), -123.0f);
+	Engine.RenderFrames(Out);
+	return Out;
+}
+
+struct FLevels
+{
+	float Left = 0.0f;
+	float Right = 0.0f;
+};
+
+/** Mean absolute sample value of each stereo channel. */
+FLevels MeasureLevels(const std::vector<float>& Stereo)
+{
+	FLevels Levels;
+	const size_t NumFrames = Stereo.size() / 2;
+	for (size_t Frame = 0; Frame < NumFrames; ++Frame)
+	{
+		Levels.Left += std::abs(Stereo[Frame * 2]);
+		Levels.Right += std::abs(Stereo[Frame * 2 + 1]);
+	}
+	Levels.Left /= static_cast<float>(NumFrames);
+	Levels.Right /= static_cast<float>(NumFrames);
+	return Levels;
+}
+
+bool IsSilent(const std::vector<float>& Samples)
+{
+	return std::all_of(Samples.begin(), Samples.end(), [](float Sample) { return Sample == 0.0f; });
+}
+
+/** Level of a spatial sound after the gain smoothing has settled. */
+FLevels MeasureSettledLevels(FAudioEngine& Engine)
+{
+	Render(Engine, WarmUpFrames);
+	return MeasureLevels(Render(Engine, 2048));
+}
+
+/** Minimal 16-bit PCM WAV encoder for test data. */
+std::vector<uint8> EncodeWav16(const std::vector<float>& Interleaved, uint16 NumChannels, uint32 Rate)
+{
+	std::vector<uint8> Bytes;
+	const auto Put16 = [&Bytes](uint32 Value)
+	{
+		Bytes.push_back(static_cast<uint8>(Value & 0xFFu));
+		Bytes.push_back(static_cast<uint8>((Value >> 8) & 0xFFu));
+	};
+	const auto Put32 = [&Put16](uint32 Value)
+	{
+		Put16(Value & 0xFFFFu);
+		Put16(Value >> 16);
+	};
+	const auto PutTag = [&Bytes](const char* Tag) { Bytes.insert(Bytes.end(), Tag, Tag + 4); };
+
+	const uint32 DataSize = static_cast<uint32>(Interleaved.size() * 2);
+	PutTag("RIFF");
+	Put32(36 + DataSize);
+	PutTag("WAVE");
+	PutTag("fmt ");
+	Put32(16);
+	Put16(1);
+	Put16(NumChannels);
+	Put32(Rate);
+	Put32(Rate * NumChannels * 2u);
+	Put16(NumChannels * 2u);
+	Put16(16);
+	PutTag("data");
+	Put32(DataSize);
+	for (float Sample : Interleaved)
+	{
+		const int32 Quantised = static_cast<int32>(std::lround(std::clamp(Sample, -1.0f, 1.0f) * 32767.0f));
+		Put16(static_cast<uint32>(static_cast<uint16>(static_cast<int16>(Quantised))));
+	}
+	return Bytes;
+}
+
+/** Captures error and warning log lines for the lifetime of the object. */
+struct FLogCapture
+{
+	std::vector<std::string> Messages;
+
+	FLogCapture()
+	{
+		FLog::SetSink(
+			[this](ELogVerbosity Verbosity, const char*, const std::string& Message)
+			{
+				if (Verbosity <= ELogVerbosity::Warning)
+				{
+					Messages.push_back(Message);
+				}
+			});
+	}
+
+	~FLogCapture() { FLog::SetSink(nullptr); }
+
+	FLogCapture(const FLogCapture&) = delete;
+	FLogCapture& operator=(const FLogCapture&) = delete;
+};
+
+struct FAudioFixture
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	FScene Scene;
+
+	FEntity MakeSource(FSoundId Sound, const glm::vec3& Position = glm::vec3(0.0f), bool bSpatial = false)
+	{
+		const FEntity Entity = Scene.CreateEntity("Source");
+		Scene.GetRegistry().GetComponent<FTransformComponent>(Entity).Position = Position;
+		FAudioSourceComponent& Source = Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Entity);
+		Source.SoundId = Sound;
+		Source.bSpatial = bSpatial;
+		return Entity;
+	}
+
+	FAudioSourceComponent& Source(FEntity Entity)
+	{
+		return Scene.GetRegistry().GetComponent<FAudioSourceComponent>(Entity);
+	}
+
+	FTransformComponent& Transform(FEntity Entity)
+	{
+		return Scene.GetRegistry().GetComponent<FTransformComponent>(Entity);
+	}
+
+	void Update() { Engine->Update(Scene, 1.0 / 60.0); }
+};
+} // namespace
+
+TEST_CASE("Audio engine in manual mode mixes silence when nothing plays")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	CHECK(Engine->GetOutputMode() == EAudioOutputMode::Manual);
+	CHECK(Engine->GetSampleRate() == SampleRate);
+	CHECK(Engine->GetNumChannels() == 2);
+	CHECK(Engine->GetNumActiveVoices() == 0);
+	CHECK(Engine->GetMasterVolume() == doctest::Approx(1.0f));
+	CHECK(IsSilent(Render(*Engine, 512)));
+}
+
+TEST_CASE("Audio engine in manual mode defaults to 48 kHz stereo and honours other formats")
+{
+	FAudioEngineDesc Desc;
+	Desc.bUseDevice = false;
+	std::unique_ptr<FAudioEngine> Default = FAudioEngine::Create(Desc);
+	REQUIRE(Default != nullptr);
+	CHECK(Default->GetSampleRate() == 48000);
+	CHECK(Default->GetNumChannels() == 2);
+
+	Desc.SampleRate = 44100;
+	Desc.NumChannels = 1;
+	std::unique_ptr<FAudioEngine> Mono = FAudioEngine::Create(Desc);
+	REQUIRE(Mono != nullptr);
+	CHECK(Mono->GetSampleRate() == 44100);
+	CHECK(Mono->GetNumChannels() == 1);
+	CHECK(Mono->PlayOneShot(MakeConstantSound(*Mono, 0.5f, 4410, 44100)));
+	const std::vector<float> Out = Render(*Mono, 1000);
+	CHECK(Out.size() == 1000);
+	CHECK(Out[500] == doctest::Approx(0.5f).epsilon(0.01));
+}
+
+TEST_CASE("Audio engine creates sounds from PCM and rejects invalid PCM")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	FLogCapture Log;
+
+	const std::vector<float> Stereo(9600, 0.25f);
+	const FSoundId Sound = Engine->CreateSound(Stereo, 2, 48000);
+	REQUIRE(Sound != InvalidSoundId);
+	CHECK(Engine->IsSoundLoaded(Sound));
+	CHECK(Engine->GetNumSounds() == 1);
+	CHECK(Engine->GetSoundDuration(Sound) == doctest::Approx(0.1));
+
+	CHECK(Engine->CreateSound(Stereo, 0, 48000) == InvalidSoundId);
+	CHECK(Engine->CreateSound(Stereo, 2, 0) == InvalidSoundId);
+	CHECK(Engine->CreateSound({}, 1, 48000) == InvalidSoundId);
+	const std::vector<float> Ragged(9601, 0.25f);
+	CHECK(Engine->CreateSound(Ragged, 2, 48000) == InvalidSoundId);
+	CHECK(Log.Messages.size() == 4);
+	CHECK(Engine->GetNumSounds() == 1);
+
+	Engine->UnloadSound(Sound);
+	CHECK_FALSE(Engine->IsSoundLoaded(Sound));
+	CHECK(Engine->GetSoundDuration(Sound) == 0.0);
+	CHECK(Engine->GetNumSounds() == 0);
+	Engine->UnloadSound(Sound);
+	Engine->UnloadSound(InvalidSoundId);
+
+	// Ids are never reused, so a stale id cannot silently refer to a newer sound.
+	const FSoundId Next = Engine->CreateSound(Stereo, 2, 48000);
+	CHECK(Next != Sound);
+	CHECK_FALSE(Engine->IsSoundLoaded(Sound));
+}
+
+TEST_CASE("Audio engine decodes WAV files from memory and from disk")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+
+	// Stereo at 22050 Hz with a constant level per channel: the voice resamples it to the 48 kHz mix.
+	std::vector<float> Interleaved;
+	for (int32 Frame = 0; Frame < 4410; ++Frame)
+	{
+		Interleaved.push_back(0.5f);
+		Interleaved.push_back(-0.25f);
+	}
+	const std::vector<uint8> Wav = EncodeWav16(Interleaved, 2, 22050);
+
+	const FSoundId FromMemory = Engine->LoadSoundFromMemory(Wav, "test.wav");
+	REQUIRE(FromMemory != InvalidSoundId);
+	CHECK(Engine->GetSoundDuration(FromMemory) == doctest::Approx(0.2));
+
+	REQUIRE(Engine->PlayOneShot(FromMemory));
+	const std::vector<float> Out = Render(*Engine, 4800);
+	CHECK(Out[2000 * 2] == doctest::Approx(0.5f).epsilon(0.001));
+	CHECK(Out[2000 * 2 + 1] == doctest::Approx(-0.25f).epsilon(0.001));
+
+	const std::filesystem::path Path = std::filesystem::temp_directory_path() / "pp_test_sound.wav";
+	{
+		std::ofstream File(Path, std::ios::binary | std::ios::trunc);
+		REQUIRE(File);
+		File.write(reinterpret_cast<const char*>(Wav.data()), static_cast<std::streamsize>(Wav.size()));
+	}
+	const FSoundId FromFile = Engine->LoadSound(Path);
+	std::filesystem::remove(Path);
+	REQUIRE(FromFile != InvalidSoundId);
+	CHECK(Engine->GetSoundDuration(FromFile) == doctest::Approx(0.2));
+}
+
+TEST_CASE("Audio engine decodes FLAC, Ogg Vorbis and MP3 files")
+{
+	// Each file holds 5512 frames (0.25 s) of a 440 Hz sine with a peak of 0.5 at 22050 Hz. The FLAC is stereo with a
+	// silent right channel; the lossy files are mono, which the mixer spreads to both channels.
+	struct FCase
+	{
+		const char* File;
+		bool bStereo;
+		/** Lossy encoders pad the stream, so their duration is less exact. */
+		double DurationTolerance;
+	};
+	const FCase Cases[] = {
+		{"Sine440Stereo.flac", true, 1e-6},
+		{"Sine440Mono.ogg", false, 1e-3},
+		{"Sine440Mono.mp3", false, 0.1},
+	};
+
+	for (const FCase& Case : Cases)
+	{
+		const std::string FileName = Case.File;
+		CAPTURE(FileName);
+		std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+		const FSoundId Sound = Engine->LoadSound(std::filesystem::path(PP_TEST_DATA_DIR) / "Audio" / Case.File);
+		REQUIRE(Sound != InvalidSoundId);
+		const double ExpectedDuration = 5512.0 / 22050.0;
+		CHECK(std::abs(Engine->GetSoundDuration(Sound) - ExpectedDuration) <= Case.DurationTolerance);
+
+		REQUIRE(Engine->PlayOneShot(Sound));
+		const std::vector<float> Out = Render(*Engine, 9600);
+		float PeakLeft = 0.0f;
+		float PeakRight = 0.0f;
+		for (size_t Frame = 0; Frame < 9600; ++Frame)
+		{
+			PeakLeft = std::max(PeakLeft, std::abs(Out[Frame * 2]));
+			PeakRight = std::max(PeakRight, std::abs(Out[Frame * 2 + 1]));
+		}
+		CHECK(PeakLeft == doctest::Approx(0.5f).epsilon(0.1));
+		if (Case.bStereo)
+		{
+			CHECK(PeakRight < 0.001f);
+		}
+		else
+		{
+			CHECK(PeakRight == doctest::Approx(PeakLeft));
+		}
+	}
+}
+
+TEST_CASE("Audio engine reports missing, empty and corrupt sound files")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	FLogCapture Log;
+
+	CHECK(Engine->LoadSound(std::filesystem::temp_directory_path() / "pp_missing_sound.wav") == InvalidSoundId);
+	CHECK(Engine->LoadSoundFromMemory({}, "empty") == InvalidSoundId);
+	const std::vector<uint8> Garbage(256, 0x5A);
+	CHECK(Engine->LoadSoundFromMemory(Garbage, "garbage") == InvalidSoundId);
+	CHECK(Log.Messages.size() == 3);
+	CHECK(Engine->GetNumSounds() == 0);
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Non-spatial sources play at their volume and stop at the end of the sound")
+{
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.8f, 4800);
+	const FEntity Entity = MakeSource(Sound);
+	Source(Entity).Volume = 0.5f;
+
+	Update();
+	CHECK(Engine->IsPlaying(Entity));
+	CHECK(Engine->GetNumActiveVoices() == 1);
+
+	const std::vector<float> First = Render(*Engine, 2400);
+	CHECK(First[1200 * 2] == doctest::Approx(0.4f).epsilon(0.001));
+	CHECK(First[1200 * 2 + 1] == doctest::Approx(0.4f).epsilon(0.001));
+	CHECK(Engine->GetPlaybackPosition(Entity) == doctest::Approx(0.05).epsilon(0.01));
+
+	const std::vector<float> Rest = Render(*Engine, 4800);
+	CHECK(IsSilent(std::vector<float>(Rest.begin() + 2600 * 2, Rest.end())));
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+	CHECK(Engine->GetPlaybackPosition(Entity) == 0.0);
+
+	Update();
+	CHECK(Engine->GetNumActiveVoices() == 0);
+	// bPlayOnStart fires once per component, not every time the sound finishes.
+	Update();
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+	CHECK(Engine->GetNumActiveVoices() == 0);
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Looping sources keep playing until stopped")
+{
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 480));
+	Source(Entity).bLoop = true;
+	Update();
+
+	const std::vector<float> Out = Render(*Engine, 480 * 10);
+	CHECK(Out[480 * 9 * 2 + 100] == doctest::Approx(0.5f).epsilon(0.001));
+	Update();
+	CHECK(Engine->IsPlaying(Entity));
+	CHECK(Engine->GetPlaybackPosition(Entity) < 0.01 + 1e-6);
+
+	Engine->Stop(Entity);
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+	CHECK(Engine->GetNumActiveVoices() == 0);
+	CHECK(IsSilent(Render(*Engine, 256)));
+	Engine->Stop(Entity);
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Sources without bPlayOnStart wait for Play, and Play restarts a playing source")
+{
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 48000));
+	Source(Entity).bPlayOnStart = false;
+	Update();
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+	CHECK(IsSilent(Render(*Engine, 256)));
+
+	REQUIRE(Engine->Play(Scene, Entity));
+	CHECK(Engine->IsPlaying(Entity));
+	Render(*Engine, 24000);
+	CHECK(Engine->GetPlaybackPosition(Entity) == doctest::Approx(0.5).epsilon(0.01));
+
+	REQUIRE(Engine->Play(Scene, Entity));
+	CHECK(Engine->GetNumActiveVoices() == 1);
+	CHECK(Engine->GetPlaybackPosition(Entity) == 0.0);
+	Update();
+	CHECK(Engine->IsPlaying(Entity));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Pausing a source holds its playback position until it is resumed")
+{
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 48000));
+	Update();
+	Render(*Engine, 4800);
+	const double Position = Engine->GetPlaybackPosition(Entity);
+	CHECK(Position == doctest::Approx(0.1).epsilon(0.01));
+
+	Engine->SetPaused(Entity, true);
+	CHECK(Engine->IsPaused(Entity));
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+	CHECK(IsSilent(Render(*Engine, 4800)));
+	Update();
+	CHECK(Engine->IsPaused(Entity));
+	CHECK(Engine->GetPlaybackPosition(Entity) == doctest::Approx(Position));
+
+	Engine->SetPaused(Entity, false);
+	CHECK(Engine->IsPlaying(Entity));
+	CHECK(Render(*Engine, 4800)[2000 * 2] == doctest::Approx(0.5f).epsilon(0.001));
+	CHECK(Engine->GetPlaybackPosition(Entity) == doctest::Approx(0.2).epsilon(0.01));
+
+	// Pausing something that is not playing is harmless.
+	Engine->SetPaused(NullEntity, true);
+	Engine->Stop(Entity);
+	Engine->SetPaused(Entity, true);
+	CHECK_FALSE(Engine->IsPaused(Entity));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Removing a source or destroying its entity stops the voice")
+{
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.5f, 48000);
+	const FEntity Removed = MakeSource(Sound);
+	const FEntity Destroyed = MakeSource(Sound);
+	Update();
+	CHECK(Engine->GetNumActiveVoices() == 2);
+
+	Scene.GetRegistry().RemoveComponent<FAudioSourceComponent>(Removed);
+	Scene.DestroyEntity(Destroyed);
+	Update();
+	CHECK(Engine->GetNumActiveVoices() == 0);
+	CHECK_FALSE(Engine->IsPlaying(Removed));
+	CHECK_FALSE(Engine->IsPlaying(Destroyed));
+	CHECK(IsSilent(Render(*Engine, 256)));
+
+	// A component added again counts as new and plays on start again.
+	Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Removed).SoundId = Sound;
+	Scene.GetRegistry().GetComponent<FAudioSourceComponent>(Removed).bSpatial = false;
+	Update();
+	CHECK(Engine->IsPlaying(Removed));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Changing the sound of a playing source switches to the new sound")
+{
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.2f, 48000));
+	Update();
+	CHECK(Render(*Engine, 1024)[512 * 2] == doctest::Approx(0.2f).epsilon(0.001));
+
+	Source(Entity).SoundId = MakeConstantSound(*Engine, 0.6f, 48000);
+	Update();
+	CHECK(Engine->IsPlaying(Entity));
+	CHECK(Engine->GetNumActiveVoices() == 1);
+	CHECK(Engine->GetPlaybackPosition(Entity) == 0.0);
+	CHECK(Render(*Engine, 1024)[512 * 2] == doctest::Approx(0.6f).epsilon(0.001));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Source settings changed while playing take effect on the next update")
+{
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 480));
+	Update();
+	Source(Entity).Volume = 0.25f;
+	Source(Entity).bLoop = true;
+	Update();
+	const std::vector<float> Out = Render(*Engine, 4800);
+	CHECK(Out[4000 * 2] == doctest::Approx(0.125f).epsilon(0.001));
+	CHECK(Engine->IsPlaying(Entity));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Spatial sources pan towards the side of the listener they are on")
+{
+	// No listener or camera: the listener is the world origin looking down -Z, so +X is to its right.
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 480), glm::vec3(2.0f, 0.0f, 0.0f), true);
+	Source(Entity).bLoop = true;
+	Update();
+	const FLevels Right = MeasureSettledLevels(*Engine);
+	CHECK(Right.Right > Right.Left * 1.5f);
+
+	Transform(Entity).Position = glm::vec3(-2.0f, 0.0f, 0.0f);
+	Update();
+	const FLevels Left = MeasureSettledLevels(*Engine);
+	CHECK(Left.Left > Left.Right * 1.5f);
+	CHECK(Left.Left == doctest::Approx(Right.Right).epsilon(0.01));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Spatial sources get quieter with distance following their attenuation model")
+{
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 480), glm::vec3(0.0f, 0.0f, -1.0f), true);
+	Source(Entity).bLoop = true;
+
+	const auto LevelAt = [this, Entity](float Distance)
+	{
+		Transform(Entity).Position = glm::vec3(0.0f, 0.0f, -Distance);
+		Update();
+		const FLevels Levels = MeasureSettledLevels(*Engine);
+		return Levels.Left + Levels.Right;
+	};
+
+	Update();
+	const float Near = LevelAt(1.0f);
+	CHECK(Near > 0.1f);
+	// Inverse with rolloff 1: MinDistance / distance.
+	CHECK(LevelAt(4.0f) / Near == doctest::Approx(0.25f).epsilon(0.02));
+	// Nothing gets quieter beyond MaxDistance.
+	Source(Entity).MaxDistance = 8.0f;
+	CHECK(LevelAt(50.0f) / Near == doctest::Approx(0.125f).epsilon(0.02));
+
+	Source(Entity).Attenuation = EAudioAttenuation::Linear;
+	Source(Entity).MaxDistance = 11.0f;
+	CHECK(LevelAt(6.0f) / Near == doctest::Approx(0.5f).epsilon(0.02));
+	CHECK(LevelAt(11.0f) / Near < 0.01f);
+
+	Source(Entity).Attenuation = EAudioAttenuation::Exponential;
+	Source(Entity).Rolloff = 2.0f;
+	CHECK(LevelAt(2.0f) / Near == doctest::Approx(0.25f).epsilon(0.02));
+
+	Source(Entity).Attenuation = EAudioAttenuation::None;
+	CHECK(LevelAt(10.0f) / Near == doctest::Approx(1.0f).epsilon(0.02));
+	// Without attenuation the sound is still positioned, and just as loud on its side at any distance.
+	Transform(Entity).Position = glm::vec3(1.0f, 0.0f, 0.0f);
+	Update();
+	const FLevels PannedNear = MeasureSettledLevels(*Engine);
+	Transform(Entity).Position = glm::vec3(10.0f, 0.0f, 0.0f);
+	Update();
+	const FLevels PannedFar = MeasureSettledLevels(*Engine);
+	CHECK(PannedFar.Right > PannedFar.Left * 1.5f);
+	CHECK(PannedFar.Right == doctest::Approx(PannedNear.Right).epsilon(0.02));
+	CHECK(PannedFar.Left == doctest::Approx(PannedNear.Left).epsilon(0.02));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "The listener component positions the ears, falling back to a camera")
+{
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 480), glm::vec3(5.0f, 0.0f, 0.0f), true);
+	Source(Entity).bLoop = true;
+
+	// A camera turned to face +Z has -X on its right, so a source at +X is on its left.
+	const FEntity Camera = Scene.CreateEntity("Camera");
+	Scene.GetRegistry().AddComponent<FCameraComponent>(Camera);
+	Transform(Camera).Rotation = glm::angleAxis(glm::pi<float>(), glm::vec3(0.0f, 1.0f, 0.0f));
+	Update();
+	const FLevels FromCamera = MeasureSettledLevels(*Engine);
+	CHECK(FromCamera.Left > FromCamera.Right * 1.5f);
+
+	// An explicit listener wins over the camera: standing at x = 4 facing -Z, the source is 1 m to its right.
+	const FEntity Listener = Scene.CreateEntity("Listener");
+	Scene.GetRegistry().AddComponent<FAudioListenerComponent>(Listener);
+	Transform(Listener).Position = glm::vec3(4.0f, 0.0f, 0.0f);
+	Update();
+	const FLevels FromListener = MeasureSettledLevels(*Engine);
+	CHECK(FromListener.Right > FromListener.Left * 1.5f);
+	// 1 m away instead of 5 m: louder, as the inverse falloff predicts.
+	CHECK(FromListener.Left + FromListener.Right > (FromCamera.Left + FromCamera.Right) * 3.0f);
+}
+
+TEST_CASE("One-shots play once and free their voice")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	FScene Scene;
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.5f, 2400);
+
+	REQUIRE(Engine->PlayOneShot(Sound, 0.5f));
+	CHECK(Engine->GetNumActiveVoices() == 1);
+	const std::vector<float> Out = Render(*Engine, 4800);
+	CHECK(Out[1000 * 2] == doctest::Approx(0.25f).epsilon(0.001));
+	CHECK(Out[1000 * 2 + 1] == doctest::Approx(0.25f).epsilon(0.001));
+	CHECK(IsSilent(std::vector<float>(Out.begin() + 2500 * 2, Out.end())));
+	Engine->Update(Scene, 0.0);
+	CHECK(Engine->GetNumActiveVoices() == 0);
+
+	REQUIRE(Engine->PlayOneShotAt(Sound, glm::vec3(3.0f, 0.0f, 0.0f)));
+	Render(*Engine, 512);
+	const FLevels Levels = MeasureLevels(Render(*Engine, 1024));
+	CHECK(Levels.Right > Levels.Left * 1.5f);
+
+	CHECK_FALSE(Engine->PlayOneShot(InvalidSoundId));
+	CHECK_FALSE(Engine->PlayOneShotAt(Sound + 100, glm::vec3(0.0f)));
+}
+
+TEST_CASE("The voice limit caps simultaneous sounds and frees up as sounds finish")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine(2);
+	FScene Scene;
+	FLogCapture Log;
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.1f, 480);
+
+	CHECK(Engine->PlayOneShot(Sound));
+	CHECK(Engine->PlayOneShot(Sound));
+	CHECK_FALSE(Engine->PlayOneShot(Sound));
+	CHECK_FALSE(Engine->PlayOneShot(Sound));
+	CHECK(Log.Messages.size() == 1);
+
+	const FEntity Entity = Scene.CreateEntity("Source");
+	Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Entity).SoundId = Sound;
+	CHECK_FALSE(Engine->Play(Scene, Entity));
+
+	Render(*Engine, 960);
+	Engine->Update(Scene, 0.0);
+	CHECK(Engine->GetNumActiveVoices() == 0);
+	CHECK(Engine->Play(Scene, Entity));
+	CHECK(Engine->PlayOneShot(Sound));
+	CHECK(Engine->GetNumActiveVoices() == 2);
+
+	Engine->StopAll();
+	CHECK(Engine->GetNumActiveVoices() == 0);
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+}
+
+TEST_CASE("Master volume scales the whole mix and never goes negative")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.8f, 48000);
+	Engine->SetMasterVolume(0.5f);
+	CHECK(Engine->GetMasterVolume() == doctest::Approx(0.5f));
+	REQUIRE(Engine->PlayOneShot(Sound));
+	CHECK(Render(*Engine, 1024)[512 * 2] == doctest::Approx(0.4f).epsilon(0.001));
+
+	Engine->SetMasterVolume(-1.0f);
+	CHECK(Engine->GetMasterVolume() == 0.0f);
+	CHECK(IsSilent(Render(*Engine, 1024)));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Pitch and the sound's own sample rate change how long a sound plays")
+{
+	// 4800 frames at 48 kHz: 0.1 s. At pitch 2 it is done after 0.05 s.
+	const FEntity Fast = MakeSource(MakeConstantSound(*Engine, 0.5f, 4800));
+	Source(Fast).Pitch = 2.0f;
+	// 2400 frames at 24 kHz: also 0.1 s, so at pitch 1 it plays for 4800 mixed frames.
+	const FSoundId HalfRate = MakeConstantSound(*Engine, 0.5f, 2400, 24000);
+	CHECK(Engine->GetSoundDuration(HalfRate) == doctest::Approx(0.1));
+	const FEntity Slow = MakeSource(HalfRate);
+	Update();
+
+	Render(*Engine, 2600);
+	CHECK_FALSE(Engine->IsPlaying(Fast));
+	CHECK(Engine->IsPlaying(Slow));
+	Render(*Engine, 2600);
+	CHECK_FALSE(Engine->IsPlaying(Slow));
+
+	// Nonsensical pitches are clamped instead of breaking the mixer.
+	const FEntity Broken = MakeSource(MakeConstantSound(*Engine, 0.5f, 480));
+	Source(Broken).Pitch = -3.0f;
+	Source(Broken).MinDistance = -1.0f;
+	Source(Broken).MaxDistance = -5.0f;
+	Update();
+	CHECK(Engine->IsPlaying(Broken));
+	Render(*Engine, 256);
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Unloading a sound stops every voice playing it")
+{
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.5f, 48000);
+	const FSoundId Other = MakeConstantSound(*Engine, 0.25f, 48000);
+	const FEntity Entity = MakeSource(Sound);
+	Update();
+	REQUIRE(Engine->PlayOneShot(Sound));
+	REQUIRE(Engine->PlayOneShot(Other));
+	CHECK(Engine->GetNumActiveVoices() == 3);
+
+	Engine->UnloadSound(Sound);
+	CHECK(Engine->GetNumActiveVoices() == 1);
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+	CHECK(Render(*Engine, 1024)[512 * 2] == doctest::Approx(0.25f).epsilon(0.001));
+	CHECK_FALSE(Engine->PlayOneShot(Sound));
+	CHECK_FALSE(Engine->Play(Scene, Entity));
+	Update();
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "Play fails without a source component or a loaded sound")
+{
+	const FEntity Plain = Scene.CreateEntity("Plain");
+	CHECK_FALSE(Engine->Play(Scene, Plain));
+	CHECK_FALSE(Engine->Play(Scene, NullEntity));
+	const FEntity NoSound = MakeSource(InvalidSoundId);
+	CHECK_FALSE(Engine->Play(Scene, NoSound));
+	Update();
+	CHECK_FALSE(Engine->IsPlaying(NoSound));
+	CHECK(Engine->GetNumActiveVoices() == 0);
+	CHECK(Engine->GetPlaybackPosition(Plain) == 0.0);
+}
+
+TEST_CASE("RenderFrames needs a whole number of frames")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	std::vector<float> Odd(3);
+	CHECK_THROWS([&] { Engine->RenderFrames(Odd); }());
+	std::vector<float> Empty;
+	Engine->RenderFrames(Empty);
+}
+
+TEST_CASE("An engine asked for a device plays through it or falls back to silent output that still advances")
+{
+	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	std::unique_ptr<FAudioEngine> Engine = FAudioEngine::Create();
+	FLog::SetSink(nullptr);
+	REQUIRE(Engine != nullptr);
+	CHECK(Engine->GetOutputMode() != EAudioOutputMode::Manual);
+	CHECK(Engine->GetSampleRate() > 0);
+	CHECK(Engine->GetNumChannels() > 0);
+
+	std::vector<float> Buffer(64);
+	CHECK_THROWS([&] { Engine->RenderFrames(Buffer); }());
+
+	if (Engine->GetOutputMode() != EAudioOutputMode::Silent)
+	{
+		MESSAGE("An audio device is present - silent fallback not exercised");
+		return;
+	}
+
+	FScene Scene;
+	const FEntity Entity = Scene.CreateEntity("Source");
+	FAudioSourceComponent& Source = Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Entity);
+	Source.SoundId = MakeConstantSound(*Engine, 0.5f, Engine->GetSampleRate() / 10);
+	Engine->Update(Scene, 0.0);
+	CHECK(Engine->IsPlaying(Entity));
+	Engine->Update(Scene, 0.05);
+	CHECK(Engine->IsPlaying(Entity));
+	Engine->Update(Scene, 0.06);
+	CHECK_FALSE(Engine->IsPlaying(Entity));
+	Engine->Update(Scene, 0.0);
+	CHECK(Engine->GetNumActiveVoices() == 0);
+}
+
+TEST_CASE("The audio system updates the audio engine from the engine loop")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.5f, 48000);
+
+	FEngineLoop Loop;
+	auto* System = static_cast<FAudioSystem*>(Loop.AddSystem(std::make_unique<FAudioSystem>(std::move(Engine))));
+	FScene Scene;
+	const FEntity Entity = Scene.CreateEntity("Source");
+	Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Entity).SoundId = Sound;
+
+	CHECK_FALSE(System->GetEngine().IsPlaying(Entity));
+	Loop.Tick(Scene, 1.0 / 60.0);
+	CHECK(System->GetEngine().IsPlaying(Entity));
+	const FAudioSystem& ConstSystem = *System;
+	CHECK(ConstSystem.GetEngine().GetNumActiveVoices() == 1);
+}

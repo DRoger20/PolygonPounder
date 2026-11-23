@@ -1,5 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
-project(PolygonPounder VERSION 0.1.0 LANGUAGES CXX)
+# C is only needed for third party single file libraries (miniaudio); engine code is C++20.
+project(PolygonPounder VERSION 0.1.0 LANGUAGES C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -89,6 +90,20 @@ if (PP_WITH_PHYSICS)
 	set(USE_F16C OFF CACHE BOOL "" FORCE)
 	set(USE_FMADD OFF CACHE BOOL "" FORCE)
 	FetchContent_MakeAvailable(JoltPhysics)
+endif()
+
+# miniaudio: audio device I/O, decoding (WAV, FLAC, MP3, Ogg Vorbis via its bundled stb_vorbis) and mixing.
+# Pinned to a release tag. Only the sources are fetched; the engine compiles its single implementation file itself
+# (Engine/ThirdParty/Miniaudio) so no miniaudio CMake options or extra targets leak into the build.
+option(PP_WITH_AUDIO "Build the miniaudio audio module" ON)
+if (PP_WITH_AUDIO)
+	FetchContent_Declare(miniaudio
+		GIT_REPOSITORY https://github.com/mackron/miniaudio.git
+		GIT_TAG 0.11.26
+		GIT_SHALLOW TRUE
+		SOURCE_SUBDIR DoNotAddSubdirectory
+		SYSTEM)
+	FetchContent_MakeAvailable(miniaudio)
 endif()
 
 function(PP_ApplyCompileOptions Target)

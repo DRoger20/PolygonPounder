@@ -56,3 +56,33 @@ if (PP_WITH_PHYSICS)
 	target_link_libraries(PolygonPounderPhysics PRIVATE Jolt)
 	PP_ApplyCompileOptions(PolygonPounderPhysics)
 endif()
+
+if (PP_WITH_AUDIO)
+	# miniaudio is third party C code: compiled on its own, with its headers marked as system headers so the engine's
+	# strict warning flags do not apply to it.
+	add_library(PolygonPounderMiniaudio STATIC ThirdParty/Miniaudio/MiniaudioImpl.c)
+	target_include_directories(PolygonPounderMiniaudio SYSTEM PUBLIC ${miniaudio_SOURCE_DIR})
+	target_compile_definitions(PolygonPounderMiniaudio PUBLIC
+		MA_NO_RESOURCE_MANAGER MA_NO_ENCODING MA_NO_GENERATION MA_NO_NULL)
+	find_package(Threads REQUIRED)
+	target_link_libraries(PolygonPounderMiniaudio PUBLIC Threads::Threads ${CMAKE_DL_LIBS})
+	if (APPLE)
+		# Link Core Audio directly instead of loading it at runtime, which Apple's notarisation rejects.
+		target_compile_definitions(PolygonPounderMiniaudio PUBLIC MA_NO_RUNTIME_LINKING)
+		target_link_libraries(PolygonPounderMiniaudio PUBLIC
+			"-framework CoreFoundation" "-framework CoreAudio" "-framework AudioToolbox")
+	elseif (UNIX)
+		target_link_libraries(PolygonPounderMiniaudio PUBLIC m)
+	endif()
+
+	file(GLOB_RECURSE PP_AUDIO_SOURCES CONFIGURE_DEPENDS Source/Audio/*.cpp)
+	file(GLOB_RECURSE PP_AUDIO_HEADERS CONFIGURE_DEPENDS Source/Audio/*.h)
+
+	add_library(PolygonPounderAudio STATIC ${PP_AUDIO_SOURCES} ${PP_AUDIO_HEADERS})
+	add_library(PolygonPounder::Audio ALIAS PolygonPounderAudio)
+
+	# miniaudio is an implementation detail: no miniaudio header appears in the public interface of this module.
+	target_link_libraries(PolygonPounderAudio PUBLIC PolygonPounder::Core)
+	target_link_libraries(PolygonPounderAudio PRIVATE PolygonPounderMiniaudio)
+	PP_ApplyCompileOptions(PolygonPounderAudio)
+endif()

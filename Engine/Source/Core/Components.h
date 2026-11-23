@@ -159,6 +159,57 @@ struct FRigidBodyComponent
 	glm::vec3 AngularVelocity{0.0f};
 };
 
+/** Identifies a sound loaded into the audio engine. Ids are never reused, so a stale id stays invalid. */
+using FSoundId = uint32;
+inline constexpr FSoundId InvalidSoundId = 0xFFFFFFFFu;
+
+/** How a spatial sound gets quieter with distance from the listener, between MinDistance and MaxDistance. */
+enum class EAudioAttenuation : uint8
+{
+	/** Constant volume at any distance. */
+	None,
+	/** Physically based 1/distance falloff (the default). */
+	Inverse,
+	/** Straight line from full volume at MinDistance to silence at MaxDistance. */
+	Linear,
+	/** Steeper than inverse: (distance / MinDistance) ^ -Rolloff. */
+	Exponential,
+};
+
+/**
+ * Plays a sound from the entity. Spatial sounds are panned and attenuated by the entity's world position relative
+ * to the listener; non-spatial sounds (music, UI) play exactly as authored. Start, stop and pause playback through
+ * FAudioEngine; every setting here may be changed while the sound plays and takes effect on the next update.
+ */
+struct FAudioSourceComponent
+{
+	FSoundId SoundId = InvalidSoundId;
+	/** Linear gain, 1 = as authored. */
+	float Volume = 1.0f;
+	/** Playback rate multiplier: 2 plays an octave higher and twice as fast. Must be greater than zero. */
+	float Pitch = 1.0f;
+	bool bLoop = false;
+	/** Starts playing the first time the audio engine sees this component. */
+	bool bPlayOnStart = true;
+	bool bSpatial = true;
+	EAudioAttenuation Attenuation = EAudioAttenuation::Inverse;
+	/** Distance in metres up to which the sound plays at full volume. */
+	float MinDistance = 1.0f;
+	/** Distance in metres beyond which the sound gets no quieter. */
+	float MaxDistance = 100.0f;
+	/** Strength of the distance falloff; 1 is physically based for Inverse. */
+	float Rolloff = 1.0f;
+};
+
+/**
+ * Marks the entity whose ears hear spatial sounds: its world position, its -Z forward and +Y up axes. Only one
+ * listener is used (which one is unspecified if several exist). Without any, a camera entity is the listener, and
+ * failing that the world origin looking down -Z.
+ */
+struct FAudioListenerComponent
+{
+};
+
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */
 struct FHierarchyComponent
 {

@@ -26,6 +26,15 @@ if (PP_WITH_PHYSICS)
 	target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Physics)
 endif()
 
+if (PP_WITH_AUDIO)
+	file(GLOB PP_AUDIO_TEST_SOURCES CONFIGURE_DEPENDS Audio/*.cpp)
+	target_sources(PolygonPounderTests PRIVATE ${PP_AUDIO_TEST_SOURCES})
+	target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Audio)
+endif()
+
+# Binary assets used by the tests (sound files and the like) live in Tests/Data.
+target_compile_definitions(PolygonPounderTests PRIVATE PP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data")
+
 PP_ApplyCompileOptions(PolygonPounderTests)
 
 add_test(NAME PolygonPounderTests COMMAND PolygonPounderTests)
