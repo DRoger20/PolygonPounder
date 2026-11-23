@@ -36,4 +36,9 @@ if (PP_WITH_GRAPHICS)
 	target_link_libraries(PolygonPounderGraphics PUBLIC
 		PolygonPounder::Platform nvrhi_vk nvrhi Vulkan::Headers ${Vulkan_LIBRARY})
 	PP_ApplyCompileOptions(PolygonPounderGraphics)
+
+	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
+	PP_CompileShaders(PolygonPounderGraphics
+		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
+		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag)
 endif()

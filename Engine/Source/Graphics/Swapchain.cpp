@@ -80,8 +80,7 @@ bool FSwapchain::Create()
 	{
 		const auto Match = std::find_if(SurfaceFormats.begin(),
 										SurfaceFormats.end(),
-										[&](const VkSurfaceFormatKHR& Surface)
-										{
+										[&](const VkSurfaceFormatKHR& Surface) {
 											return Surface.format == Candidate.VulkanFormat &&
 												   Surface.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 										});

@@ -1,7 +1,6 @@
 #include <doctest/doctest.h>
 
-#include "Core/Log.h"
-#include "Graphics/RenderDevice.h"
+#include "GraphicsTestUtils.h"
 
 #include "Triangle_frag.spv.h"
 #include "Triangle_vert.spv.h"
@@ -10,41 +9,6 @@
 
 #include <string>
 #include <vector>
-
-namespace
-{
-// Graphics tests run on whatever Vulkan device exists (llvmpipe in CI containers). Validation is always on
-// and every test asserts that no validation or NVRHI error was reported. If no Vulkan device is available
-// the tests skip instead of failing.
-std::unique_ptr<FRenderDevice> CreateTestDevice()
-{
-	FRenderDeviceDesc Desc;
-	Desc.bEnableValidation = true;
-	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
-	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(Desc);
-	FLog::SetSink(nullptr);
-	return Device;
-}
-
-struct FPixel
-{
-	uint8 R, G, B, A;
-};
-
-FPixel GetPixel(const std::vector<uint8>& Pixels, uint32 Width, uint32 X, uint32 Y)
-{
-	const size_t Offset = (static_cast<size_t>(Y) * Width + X) * 4;
-	return FPixel{Pixels[Offset], Pixels[Offset + 1], Pixels[Offset + 2], Pixels[Offset + 3]};
-}
-} // namespace
-
-#define REQUIRE_TEST_DEVICE(Name)                                                                                      \
-	std::unique_ptr<FRenderDevice> Name = CreateTestDevice();                                                          \
-	if (!Name)                                                                                                         \
-	{                                                                                                                  \
-		MESSAGE("No Vulkan device available - skipped");                                                               \
-		return;                                                                                                        \
-	}
 
 TEST_CASE("Render device initialises with validation and reports an adapter")
 {

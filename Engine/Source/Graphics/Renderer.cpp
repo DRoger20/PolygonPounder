@@ -1,0 +1,330 @@
+#include "Graphics/Renderer.h"
+
+#include "Core/Log.h"
+#include "Graphics/BindingConventions.h"
+
+#include "Mesh_frag.spv.h"
+#include "Mesh_vert.spv.h"
+
+#include <nvrhi/utils.h>
+
+#include <cstddef>
+
+namespace
+{
+// Must match the FView uniform block in Mesh.vert / Mesh.frag (std140).
+struct FViewConstants
+{
+	glm::mat4 ViewProjection;
+	glm::vec4 LightDirection;
+	glm::vec4 LightColor;
+	glm::vec4 AmbientColor;
+};
+
+// Must match the FObject push constant block.
+struct FObjectConstants
+{
+	glm::mat4 Model;
+	glm::vec4 BaseColor;
+};
+
+static_assert(sizeof(FViewConstants) == 112, "FViewConstants must match the std140 layout in the shaders");
+static_assert(sizeof(FObjectConstants) == 80, "FObjectConstants must match the push constant block");
+static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
+
+constexpr nvrhi::Format DepthFormat = nvrhi::Format::D32;
+
+struct FDrawItem
+{
+	FEntity Entity;
+	FMeshId MeshId;
+	glm::vec4 BaseColor;
+};
+} // namespace
+
+FRenderer::FRenderer(FRenderDevice& InDevice) : Device(InDevice) {}
+
+FRenderer::~FRenderer()
+{
+	if (Device.GetDevice() != nullptr)
+	{
+		Device.GetDevice()->waitForIdle();
+	}
+}
+
+std::unique_ptr<FRenderer> FRenderer::Create(FRenderDevice& InDevice)
+{
+	std::unique_ptr<FRenderer> Renderer(new FRenderer(InDevice));
+	if (!Renderer->Initialize())
+	{
+		return nullptr;
+	}
+	return Renderer;
+}
+
+bool FRenderer::Initialize()
+{
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+
+	VertexShader = Device.CreateShader(nvrhi::ShaderType::Vertex, Mesh_vert_spv, sizeof(Mesh_vert_spv));
+	PixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, Mesh_frag_spv, sizeof(Mesh_frag_spv));
+	if (!VertexShader || !PixelShader)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the mesh shaders");
+		return false;
+	}
+
+	const nvrhi::VertexAttributeDesc Attributes[] = {
+		nvrhi::VertexAttributeDesc()
+			.setName("POSITION")
+			.setFormat(nvrhi::Format::RGB32_FLOAT)
+			.setOffset(offsetof(FVertex, Position))
+			.setElementStride(sizeof(FVertex)),
+		nvrhi::VertexAttributeDesc()
+			.setName("NORMAL")
+			.setFormat(nvrhi::Format::RGB32_FLOAT)
+			.setOffset(offsetof(FVertex, Normal))
+			.setElementStride(sizeof(FVertex)),
+		nvrhi::VertexAttributeDesc()
+			.setName("TEXCOORD")
+			.setFormat(nvrhi::Format::RG32_FLOAT)
+			.setOffset(offsetof(FVertex, UV))
+			.setElementStride(sizeof(FVertex)),
+	};
+	InputLayout = NvDevice->createInputLayout(Attributes, 3, VertexShader);
+
+	nvrhi::BindingLayoutDesc LayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(FObjectConstants)));
+	BindingLayout = NvDevice->createBindingLayout(LayoutDesc);
+
+	ViewConstants = NvDevice->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
+		static_cast<uint32_t>(sizeof(FViewConstants)), "View Constants", 16));
+
+	nvrhi::BindingSetDesc SetDesc;
+	SetDesc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, ViewConstants));
+	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(1, sizeof(FObjectConstants)));
+	BindingSet = NvDevice->createBindingSet(SetDesc, BindingLayout);
+
+	CommandList = NvDevice->createCommandList();
+	return InputLayout && BindingLayout && ViewConstants && BindingSet && CommandList;
+}
+
+FMeshId FRenderer::CreateMesh(const FMeshData& Data)
+{
+	if (!Data.IsValid())
+	{
+		PP_LOG(Renderer, Error, "CreateMesh called with invalid mesh data");
+		return InvalidMeshId;
+	}
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+
+	FGpuMesh Mesh;
+	Mesh.IndexCount = static_cast<uint32>(Data.Indices.size());
+
+	nvrhi::BufferDesc VertexDesc;
+	VertexDesc.byteSize = Data.Vertices.size() * sizeof(FVertex);
+	VertexDesc.isVertexBuffer = true;
+	VertexDesc.debugName = "Mesh Vertices";
+	VertexDesc.initialState = nvrhi::ResourceStates::VertexBuffer;
+	VertexDesc.keepInitialState = true;
+	Mesh.VertexBuffer = NvDevice->createBuffer(VertexDesc);
+
+	nvrhi::BufferDesc IndexDesc;
+	IndexDesc.byteSize = Data.Indices.size() * sizeof(uint32);
+	IndexDesc.isIndexBuffer = true;
+	IndexDesc.debugName = "Mesh Indices";
+	IndexDesc.initialState = nvrhi::ResourceStates::IndexBuffer;
+	IndexDesc.keepInitialState = true;
+	Mesh.IndexBuffer = NvDevice->createBuffer(IndexDesc);
+
+	if (!Mesh.VertexBuffer || !Mesh.IndexBuffer)
+	{
+		return InvalidMeshId;
+	}
+
+	CommandList->open();
+	CommandList->writeBuffer(Mesh.VertexBuffer, Data.Vertices.data(), VertexDesc.byteSize);
+	CommandList->writeBuffer(Mesh.IndexBuffer, Data.Indices.data(), IndexDesc.byteSize);
+	CommandList->close();
+	NvDevice->executeCommandList(CommandList);
+
+	Meshes.push_back(std::move(Mesh));
+	return static_cast<FMeshId>(Meshes.size() - 1);
+}
+
+bool FRenderer::IsValidMesh(FMeshId Id) const
+{
+	return Id < Meshes.size();
+}
+
+bool FRenderer::EnsureDepthTexture(uint32 Width, uint32 Height)
+{
+	if (DepthTexture && DepthTexture->getDesc().width == Width && DepthTexture->getDesc().height == Height)
+	{
+		return true;
+	}
+	nvrhi::TextureDesc Desc;
+	Desc.width = Width;
+	Desc.height = Height;
+	Desc.format = DepthFormat;
+	Desc.debugName = "Scene Depth";
+	Desc.isRenderTarget = true;
+	Desc.initialState = nvrhi::ResourceStates::DepthWrite;
+	Desc.keepInitialState = true;
+	Desc.setClearValue(nvrhi::Color(1.0f));
+	Desc.useClearValue = true;
+	DepthTexture = Device.GetDevice()->createTexture(Desc);
+	return DepthTexture != nullptr;
+}
+
+nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffer)
+{
+	const nvrhi::FramebufferInfoEx& Info = Framebuffer->getFramebufferInfo();
+	const uint32 Key = static_cast<uint32>(Info.colorFormats[0]);
+	const auto Found = Pipelines.find(Key);
+	if (Found != Pipelines.end())
+	{
+		return Found->second;
+	}
+
+	nvrhi::GraphicsPipelineDesc Desc;
+	Desc.inputLayout = InputLayout;
+	Desc.VS = VertexShader;
+	Desc.PS = PixelShader;
+	Desc.primType = nvrhi::PrimitiveType::TriangleList;
+	Desc.bindingLayouts = {BindingLayout};
+	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
+	Desc.renderState.rasterState.frontCounterClockwise = true;
+	Desc.renderState.depthStencilState.depthTestEnable = true;
+	Desc.renderState.depthStencilState.depthWriteEnable = true;
+	Desc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
+
+	nvrhi::GraphicsPipelineHandle Pipeline = Device.GetDevice()->createGraphicsPipeline(Desc, Info);
+	if (!Pipeline)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the mesh pipeline");
+		return nullptr;
+	}
+	return Pipelines.emplace(Key, std::move(Pipeline)).first->second;
+}
+
+bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
+{
+	if (ColorTarget == nullptr)
+	{
+		return false;
+	}
+	const nvrhi::TextureDesc& TargetDesc = ColorTarget->getDesc();
+	if (!TargetDesc.isRenderTarget || TargetDesc.dimension != nvrhi::TextureDimension::Texture2D)
+	{
+		PP_LOG(Renderer, Error, "Render target must be a 2D render target texture");
+		return false;
+	}
+
+	const FRegistry& Registry = Scene.GetRegistry();
+
+	FEntity CameraEntity = NullEntity;
+	FCameraComponent Camera;
+	Registry.ForEach<FCameraComponent>(
+		[&](FEntity Entity, const FCameraComponent& Component)
+		{
+			if (CameraEntity.IsNull())
+			{
+				CameraEntity = Entity;
+				Camera = Component;
+			}
+		});
+
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+
+	if (CameraEntity.IsNull())
+	{
+		CommandList->open();
+		CommandList->clearTextureFloat(ColorTarget, nvrhi::AllSubresources, nvrhi::Color(0.05f, 0.06f, 0.08f, 1.0f));
+		CommandList->close();
+		NvDevice->executeCommandList(CommandList);
+		return false;
+	}
+
+	if (!EnsureDepthTexture(TargetDesc.width, TargetDesc.height))
+	{
+		return false;
+	}
+	nvrhi::FramebufferHandle Framebuffer = NvDevice->createFramebuffer(
+		nvrhi::FramebufferDesc().addColorAttachment(ColorTarget).setDepthAttachment(DepthTexture));
+	nvrhi::IGraphicsPipeline* Pipeline = GetPipeline(Framebuffer);
+	if (Pipeline == nullptr)
+	{
+		return false;
+	}
+
+	// ---- Per view data ----
+	const float Aspect = static_cast<float>(TargetDesc.width) / static_cast<float>(TargetDesc.height);
+	const glm::mat4 View = glm::inverse(Scene.GetWorldMatrix(CameraEntity));
+
+	FViewConstants ViewData{};
+	ViewData.ViewProjection = Camera.GetProjectionMatrix(Aspect) * View;
+	ViewData.AmbientColor = glm::vec4(AmbientColor, 1.0f);
+	ViewData.LightDirection = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
+	ViewData.LightColor = glm::vec4(0.0f);
+	bool bFoundLight = false;
+	Registry.ForEach<FDirectionalLightComponent>(
+		[&](FEntity Entity, const FDirectionalLightComponent& Light)
+		{
+			if (!bFoundLight)
+			{
+				bFoundLight = true;
+				const glm::vec3 Forward = glm::normalize(glm::mat3(Scene.GetWorldMatrix(Entity)) * glm::vec3(0, 0, -1));
+				ViewData.LightDirection = glm::vec4(Forward, 0.0f);
+				ViewData.LightColor = glm::vec4(Light.Color * Light.Intensity, 1.0f);
+			}
+		});
+
+	std::vector<FDrawItem> Draws;
+	Registry.ForEach<FMeshRendererComponent>(
+		[&](FEntity Entity, const FMeshRendererComponent& MeshRenderer)
+		{
+			if (IsValidMesh(MeshRenderer.MeshId))
+			{
+				Draws.push_back({Entity, MeshRenderer.MeshId, MeshRenderer.BaseColor});
+			}
+		});
+
+	// ---- Record ----
+	CommandList->open();
+	CommandList->writeBuffer(ViewConstants, &ViewData, sizeof(ViewData));
+	CommandList->clearTextureFloat(
+		ColorTarget,
+		nvrhi::AllSubresources,
+		nvrhi::Color(Camera.ClearColor.r, Camera.ClearColor.g, Camera.ClearColor.b, Camera.ClearColor.a));
+	CommandList->clearDepthStencilTexture(DepthTexture, nvrhi::AllSubresources, true, 1.0f, false, 0);
+
+	nvrhi::GraphicsState State;
+	State.pipeline = Pipeline;
+	State.framebuffer = Framebuffer;
+	State.viewport.addViewportAndScissorRect(
+		nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
+	State.bindings = {BindingSet};
+
+	for (const FDrawItem& Draw : Draws)
+	{
+		const FGpuMesh& Mesh = Meshes[Draw.MeshId];
+		State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
+		State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
+		CommandList->setGraphicsState(State);
+
+		FObjectConstants Object{};
+		Object.Model = Scene.GetWorldMatrix(Draw.Entity);
+		Object.BaseColor = Draw.BaseColor;
+		CommandList->setPushConstants(&Object, sizeof(Object));
+
+		nvrhi::DrawArguments Args;
+		Args.vertexCount = Mesh.IndexCount;
+		CommandList->drawIndexed(Args);
+	}
+
+	CommandList->close();
+	NvDevice->executeCommandList(CommandList);
+	return true;
+}

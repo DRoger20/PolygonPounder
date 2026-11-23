@@ -2,6 +2,9 @@
 
 #include "Core/Log.h"
 #include "Graphics/RenderDevice.h"
+#include "Graphics/RenderSystem.h"
+#include "Graphics/Renderer.h"
+#include "Platform/Application.h"
 #include "Platform/Window.h"
 
 #include <GLFW/glfw3.h>
@@ -116,4 +119,49 @@ TEST_CASE("BeginFrame and Present are inert without a swapchain")
 	CHECK_FALSE(Device->Present());
 	CHECK(Device->GetBackBuffer() == nullptr);
 	CHECK(Device->GetBackBufferFramebuffer() == nullptr);
+}
+
+TEST_CASE("Application renders a scene to the window through the render system")
+{
+	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	FWindowDesc WindowDesc;
+	WindowDesc.Width = 320;
+	WindowDesc.Height = 200;
+	std::unique_ptr<FApplication> Application = FApplication::Create(WindowDesc);
+	std::unique_ptr<FRenderDevice> Device;
+	std::unique_ptr<FRenderer> Renderer;
+	if (Application)
+	{
+		FRenderDeviceDesc DeviceDesc;
+		DeviceDesc.bEnableValidation = true;
+		Device = FRenderDevice::Create(DeviceDesc, &Application->GetWindow());
+		if (Device)
+		{
+			Renderer = FRenderer::Create(*Device);
+		}
+	}
+	FLog::SetSink(nullptr);
+	if (!Renderer)
+	{
+		MESSAGE("No presentable Vulkan setup available - skipped");
+		return;
+	}
+
+	FScene& Scene = Application->GetScene();
+	const FEntity Camera = Scene.CreateEntity("Camera");
+	Scene.GetRegistry().AddComponent<FCameraComponent>(Camera);
+	Scene.GetRegistry().GetComponent<FTransformComponent>(Camera).Position = glm::vec3(0.0f, 0.0f, 4.0f);
+	const FEntity Light = Scene.CreateEntity("Light");
+	Scene.GetRegistry().AddComponent<FDirectionalLightComponent>(Light);
+	const FEntity Cube = Scene.CreateEntity("Cube");
+	Scene.GetRegistry().AddComponent<FMeshRendererComponent>(
+		Cube,
+		FMeshRendererComponent{Renderer->CreateMesh(FMeshPrimitives::CreateBox(glm::vec3(1.0f))), glm::vec4(1.0f)});
+
+	FRenderSystem* RenderSystem = static_cast<FRenderSystem*>(
+		Application->GetLoop().AddSystem(std::make_unique<FRenderSystem>(*Device, *Renderer)));
+
+	CHECK(Application->Run(8) == 8);
+	CHECK(RenderSystem->GetPresentedFrames() == 8);
+	CHECK(Device->GetErrorCount() == 0);
 }
