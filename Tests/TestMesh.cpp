@@ -1,0 +1,135 @@
+#include <doctest/doctest.h>
+
+#include "Core/Components.h"
+#include "Core/MeshData.h"
+
+namespace
+{
+/** Every triangle's geometric normal must agree with its vertex normals (counter-clockwise = outward). */
+void CheckOutwardWinding(const FMeshData& Mesh)
+{
+	for (uint32 Tri = 0; Tri < Mesh.GetNumTriangles(); ++Tri)
+	{
+		const FVertex& A = Mesh.Vertices[Mesh.Indices[Tri * 3 + 0]];
+		const FVertex& B = Mesh.Vertices[Mesh.Indices[Tri * 3 + 1]];
+		const FVertex& C = Mesh.Vertices[Mesh.Indices[Tri * 3 + 2]];
+		const glm::vec3 Face = glm::cross(B.Position - A.Position, C.Position - A.Position);
+		if (glm::length(Face) < 1e-6f)
+		{
+			continue; // Degenerate (sphere poles); contributes no surface.
+		}
+		CHECK(glm::dot(glm::normalize(Face), A.Normal + B.Normal + C.Normal) > 0.0f);
+	}
+}
+
+void CheckUnitNormals(const FMeshData& Mesh)
+{
+	for (const FVertex& Vertex : Mesh.Vertices)
+	{
+		CHECK(glm::length(Vertex.Normal) == doctest::Approx(1.0f).epsilon(1e-4));
+	}
+}
+} // namespace
+
+TEST_CASE("Box mesh has hard edged faces, correct bounds and outward winding")
+{
+	const FMeshData Box = FMeshPrimitives::CreateBox(glm::vec3(2.0f, 4.0f, 6.0f));
+	CHECK(Box.IsValid());
+	CHECK(Box.Vertices.size() == 24);
+	CHECK(Box.Indices.size() == 36);
+	CHECK(Box.GetNumTriangles() == 12);
+
+	const FBounds Bounds = Box.ComputeBounds();
+	CHECK(Bounds.Min == glm::vec3(-1.0f, -2.0f, -3.0f));
+	CHECK(Bounds.Max == glm::vec3(1.0f, 2.0f, 3.0f));
+	CHECK(Bounds.GetCenter() == glm::vec3(0.0f));
+	CHECK(Bounds.GetExtent() == glm::vec3(2.0f, 4.0f, 6.0f));
+
+	CheckUnitNormals(Box);
+	CheckOutwardWinding(Box);
+}
+
+TEST_CASE("Plane mesh faces up")
+{
+	const FMeshData Plane = FMeshPrimitives::CreatePlane(10.0f, 4.0f);
+	CHECK(Plane.IsValid());
+	CHECK(Plane.GetNumTriangles() == 2);
+	CHECK(Plane.ComputeBounds().GetExtent() == glm::vec3(10.0f, 0.0f, 4.0f));
+	for (const FVertex& Vertex : Plane.Vertices)
+	{
+		CHECK(Vertex.Normal == glm::vec3(0.0f, 1.0f, 0.0f));
+	}
+	CheckOutwardWinding(Plane);
+}
+
+TEST_CASE("Sphere mesh lies on its radius with outward winding")
+{
+	const FMeshData Sphere = FMeshPrimitives::CreateSphere(2.0f, 16, 8);
+	CHECK(Sphere.IsValid());
+	CHECK(Sphere.Vertices.size() == 17 * 9);
+	CHECK(Sphere.GetNumTriangles() == 16 * 8 * 2);
+	for (const FVertex& Vertex : Sphere.Vertices)
+	{
+		CHECK(glm::length(Vertex.Position) == doctest::Approx(2.0f).epsilon(1e-4));
+	}
+	CheckUnitNormals(Sphere);
+	CheckOutwardWinding(Sphere);
+
+	const FBounds Bounds = Sphere.ComputeBounds();
+	CHECK(Bounds.Max.y == doctest::Approx(2.0f));
+	CHECK(Bounds.Min.y == doctest::Approx(-2.0f));
+}
+
+TEST_CASE("Sphere clamps degenerate tessellation")
+{
+	const FMeshData Sphere = FMeshPrimitives::CreateSphere(1.0f, 0, 0);
+	CHECK(Sphere.IsValid());
+	CHECK(Sphere.GetNumTriangles() == 3 * 2 * 2);
+}
+
+TEST_CASE("Mesh validation rejects broken meshes")
+{
+	FMeshData Mesh;
+	CHECK_FALSE(Mesh.IsValid());
+	CHECK(Mesh.ComputeBounds().GetExtent() == glm::vec3(0.0f));
+
+	Mesh = FMeshPrimitives::CreateBox(glm::vec3(1.0f));
+	Mesh.Indices.pop_back();
+	CHECK_FALSE(Mesh.IsValid()); // Not a multiple of three.
+
+	Mesh = FMeshPrimitives::CreateBox(glm::vec3(1.0f));
+	Mesh.Indices[5] = 999;
+	CHECK_FALSE(Mesh.IsValid()); // Out of range.
+}
+
+TEST_CASE("Camera projection maps depth to 0..1 with +Y up")
+{
+	FCameraComponent Camera;
+	Camera.FovYDegrees = 90.0f;
+	Camera.NearPlane = 1.0f;
+	Camera.FarPlane = 100.0f;
+	const glm::mat4 Projection = Camera.GetProjectionMatrix(2.0f);
+
+	const glm::vec4 Near = Projection * glm::vec4(0.0f, 0.0f, -1.0f, 1.0f);
+	const glm::vec4 Far = Projection * glm::vec4(0.0f, 0.0f, -100.0f, 1.0f);
+	CHECK(Near.z / Near.w == doctest::Approx(0.0f).epsilon(1e-4));
+	CHECK(Far.z / Far.w == doctest::Approx(1.0f).epsilon(1e-4));
+	CHECK(Near.x / Near.w == doctest::Approx(0.0f));
+
+	// World-up appears at positive NDC y (NVRHI maps +Y NDC to the top of the image).
+	const glm::vec4 Up = Projection * glm::vec4(0.0f, 1.0f, -1.0f, 1.0f);
+	CHECK(Up.y / Up.w == doctest::Approx(1.0f).epsilon(1e-4));
+
+	// At 90 degrees vertical FOV and aspect 2, x = 2 is the screen edge.
+	const glm::vec4 Right = Projection * glm::vec4(2.0f, 0.0f, -1.0f, 1.0f);
+	CHECK(Right.x / Right.w == doctest::Approx(1.0f).epsilon(1e-4));
+}
+
+TEST_CASE("New components have sane defaults")
+{
+	const FMeshRendererComponent Renderer;
+	CHECK(Renderer.MeshId == InvalidMeshId);
+	CHECK(Renderer.BaseColor == glm::vec4(1.0f));
+	const FDirectionalLightComponent Light;
+	CHECK(Light.Intensity == 1.0f);
+}

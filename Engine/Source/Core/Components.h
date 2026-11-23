@@ -24,6 +24,39 @@ struct FTransformComponent
 	glm::mat4 GetLocalMatrix() const;
 };
 
+/** Identifies a mesh registered with the renderer. */
+using FMeshId = uint32;
+inline constexpr FMeshId InvalidMeshId = 0xFFFFFFFFu;
+
+/**
+ * Perspective camera. Engine conventions: right-handed, +Y up, the camera looks down its local -Z axis.
+ * The projection uses depth range 0..1 and +Y up in NDC (NVRHI flips the Vulkan viewport itself, so the matrix
+ * must not flip Y again).
+ */
+struct FCameraComponent
+{
+	float FovYDegrees = 60.0f;
+	float NearPlane = 0.1f;
+	float FarPlane = 1000.0f;
+	glm::vec4 ClearColor{0.05f, 0.06f, 0.08f, 1.0f};
+
+	glm::mat4 GetProjectionMatrix(float AspectRatio) const;
+};
+
+/** Infinitely distant light shining along the entity's local -Z axis. */
+struct FDirectionalLightComponent
+{
+	glm::vec3 Color{1.0f};
+	float Intensity = 1.0f;
+};
+
+/** Draws a mesh at the entity's world transform. */
+struct FMeshRendererComponent
+{
+	FMeshId MeshId = InvalidMeshId;
+	glm::vec4 BaseColor{1.0f};
+};
+
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */
 struct FHierarchyComponent
 {
