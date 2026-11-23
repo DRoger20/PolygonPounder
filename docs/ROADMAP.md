@@ -29,7 +29,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 ## Phase 3 - Renderer features
 - [ ] FBX import with materials and textures
 - [ ] PBR materials
-- [ ] IBL from Poly Haven HDRIs
+- [ ] IBL from Poly Haven HDRIs (CPU side done: Radiance .hdr IO, SH9 irradiance, GGX prefilter chain, procedural sky; GPU integration pending)
 - [ ] Soft shadow maps
 - [ ] SSAO
 - [x] HDR pipeline (RGBA16F scene buffer) with exposure, Reinhard and ACES tonemapping, sRGB output encode
