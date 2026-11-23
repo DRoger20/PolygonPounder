@@ -21,6 +21,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
+| `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless) |
 | `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers) |
@@ -91,8 +92,20 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 ## Dependencies
 
 Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11, NVRHI (pinned to commit `bf0bbd9`, no release tags exist; it fetches
-Vulkan-Headers 1.4.352 itself). Planned:
-miniaudio, a 3D physics library, an FBX importer, a C# runtime host.
+Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WITH_PHYSICS`). Planned:
+miniaudio, an FBX importer, a C# runtime host.
+
+## Physics
+
+- Jolt is hidden behind the `FPhysicsWorld` pimpl in `Engine/Source/Physics`; no Jolt header may appear in a public
+  header or outside that directory. Jolt is built with RTTI and exceptions enabled to match the engine.
+- Gameplay only edits `FRigidBodyComponent` / `FColliderComponent`. `FPhysicsWorld::Step` creates, rebuilds and destroys
+  bodies to match the scene, so never talk to Jolt directly.
+- Dynamic bodies write their world pose back to the transform (in the parent's space for children) and their velocities
+  to the component. Editing the transform of a dynamic body teleports it; editing a kinematic body's transform drives it
+  as a moving platform; assigning a different velocity to a dynamic body applies it.
+- Collision events (`GetCollisionEvents`) are valid until the next `Step`.
+- Tests in `Tests/Physics` run on the calling thread (`NumWorkerThreads = 0`) for determinism, except one thread-pool test.
 
 ## Skills
 

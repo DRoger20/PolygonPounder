@@ -62,6 +62,35 @@ if (PP_WITH_GRAPHICS)
 	find_package(Vulkan REQUIRED)
 endif()
 
+# Jolt Physics: rigid bodies and collision. Pinned to a release tag; its CMake project lives in the Build folder.
+# Instruction set extensions beyond SSE4.2 are disabled so exported games run on any reasonably modern x86-64 CPU.
+option(PP_WITH_PHYSICS "Build the Jolt Physics module" ON)
+if (PP_WITH_PHYSICS)
+	FetchContent_Declare(JoltPhysics
+		GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+		GIT_TAG v5.3.0
+		GIT_SHALLOW TRUE
+		SOURCE_SUBDIR Build
+		SYSTEM)
+	set(TARGET_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+	set(TARGET_HELLO_WORLD OFF CACHE BOOL "" FORCE)
+	set(TARGET_PERFORMANCE_TEST OFF CACHE BOOL "" FORCE)
+	set(TARGET_SAMPLES OFF CACHE BOOL "" FORCE)
+	set(TARGET_VIEWER OFF CACHE BOOL "" FORCE)
+	set(USE_STATIC_MSVC_RUNTIME_LIBRARY OFF CACHE BOOL "" FORCE)
+	set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
+	set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "" FORCE)
+	set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+	set(USE_AVX OFF CACHE BOOL "" FORCE)
+	set(USE_AVX2 OFF CACHE BOOL "" FORCE)
+	set(USE_AVX512 OFF CACHE BOOL "" FORCE)
+	set(USE_LZCNT OFF CACHE BOOL "" FORCE)
+	set(USE_TZCNT OFF CACHE BOOL "" FORCE)
+	set(USE_F16C OFF CACHE BOOL "" FORCE)
+	set(USE_FMADD OFF CACHE BOOL "" FORCE)
+	FetchContent_MakeAvailable(JoltPhysics)
+endif()
+
 function(PP_ApplyCompileOptions Target)
 	if (MSVC)
 		target_compile_options(${Target} PRIVATE /W4 /permissive- /utf-8)

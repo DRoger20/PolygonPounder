@@ -35,7 +35,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] HDR pipeline (RGBA16F scene buffer) with exposure, Reinhard and ACES tonemapping, sRGB output encode
 
 ## Phase 4 - Physics and audio
-- [ ] 3D physics library integration, rigid body and collider components
+- [x] Physics: Jolt 5.3.0 behind `FPhysicsWorld`; rigid body + collider components (box, sphere, capsule), static/kinematic/dynamic, triggers, friction/restitution, forces and impulses, raycast and sphere overlap, collision begin/end events, hierarchy-aware write back
+- [ ] Physics: joints/constraints, character controller, mesh and convex-hull colliders, collision layers and filtering
 - [ ] miniaudio integration, audio source/listener components
 
 ## Phase 5 - Scripting

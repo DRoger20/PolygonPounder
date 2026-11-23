@@ -98,6 +98,67 @@ struct FMeshRendererComponent
 	bool bReceiveShadows = true;
 };
 
+/** How the physics engine treats a body. */
+enum class EBodyType : uint8
+{
+	/** Never moves. Cheapest; use for level geometry. */
+	Static,
+	/** Moved only by gameplay code (its transform), pushing dynamic bodies out of the way. */
+	Kinematic,
+	/** Fully simulated: gravity, forces and collisions move it, and the simulation writes its transform. */
+	Dynamic,
+};
+
+enum class EColliderShape : uint8
+{
+	Box,
+	Sphere,
+	/** Capsule aligned with the local Y axis. */
+	Capsule,
+};
+
+/**
+ * Collision shape. Together with an FRigidBodyComponent it creates a physics body; the entity's world scale at
+ * creation time is applied to the dimensions (changing the scale later rebuilds the body).
+ */
+struct FColliderComponent
+{
+	EColliderShape Shape = EColliderShape::Box;
+	/**
+	 * Box: half size on each axis. Sphere: x is the radius. Capsule: x is the radius and y the half height of the
+	 * cylindrical part (the full height is 2 * y + 2 * x).
+	 */
+	glm::vec3 HalfExtents{0.5f};
+	/** Shape centre relative to the entity origin, in the entity's local space. */
+	glm::vec3 Offset{0.0f};
+	/** Triggers detect overlaps and report collision events but never push anything. */
+	bool bIsTrigger = false;
+	float Friction = 0.5f;
+	float Restitution = 0.0f;
+};
+
+/**
+ * Physics body settings. Needs an FColliderComponent on the same entity. For dynamic bodies the velocities are two
+ * way: the simulation writes them after every step, and assigning a different value (from gameplay or scripts)
+ * applies it to the body. Kinematic bodies are driven by editing their transform instead, which also carries any
+ * dynamic bodies resting on them; the velocity fields are ignored for kinematic and static bodies.
+ */
+struct FRigidBodyComponent
+{
+	EBodyType Type = EBodyType::Dynamic;
+	/** Kilograms, dynamic bodies only. */
+	float Mass = 1.0f;
+	float LinearDamping = 0.05f;
+	float AngularDamping = 0.05f;
+	float GravityScale = 1.0f;
+	/** Prevents the body from rotating (useful for characters). */
+	bool bLockRotation = false;
+	/** Metres per second, world space. */
+	glm::vec3 LinearVelocity{0.0f};
+	/** Radians per second, world space. */
+	glm::vec3 AngularVelocity{0.0f};
+};
+
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */
 struct FHierarchyComponent
 {

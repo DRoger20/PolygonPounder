@@ -43,3 +43,16 @@ if (PP_WITH_GRAPHICS)
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
 		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Shadow.vert Shaders/SSAO.frag Shaders/SSAOBlur.frag)
 endif()
+
+if (PP_WITH_PHYSICS)
+	file(GLOB_RECURSE PP_PHYSICS_SOURCES CONFIGURE_DEPENDS Source/Physics/*.cpp)
+	file(GLOB_RECURSE PP_PHYSICS_HEADERS CONFIGURE_DEPENDS Source/Physics/*.h)
+
+	add_library(PolygonPounderPhysics STATIC ${PP_PHYSICS_SOURCES} ${PP_PHYSICS_HEADERS})
+	add_library(PolygonPounder::Physics ALIAS PolygonPounderPhysics)
+
+	# Jolt is an implementation detail: no Jolt header appears in the public interface of this module.
+	target_link_libraries(PolygonPounderPhysics PUBLIC PolygonPounder::Core)
+	target_link_libraries(PolygonPounderPhysics PRIVATE Jolt)
+	PP_ApplyCompileOptions(PolygonPounderPhysics)
+endif()
