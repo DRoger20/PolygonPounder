@@ -107,14 +107,17 @@ bool SupportsRequiredFeatures(VkPhysicalDevice Device)
 } // namespace
 
 VKAPI_ATTR VkBool32 VKAPI_CALL FVulkanContext::OnDebugMessage(VkDebugUtilsMessageSeverityFlagBitsEXT Severity,
-															  VkDebugUtilsMessageTypeFlagsEXT,
+															  VkDebugUtilsMessageTypeFlagsEXT Types,
 															  const VkDebugUtilsMessengerCallbackDataEXT* Data,
 															  void* UserData)
 {
 	FVulkanContext* Context = static_cast<FVulkanContext*>(UserData);
 	if ((Severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) != 0)
 	{
-		Context->ValidationErrorCount.fetch_add(1);
+		if (IsVulkanValidationError(Severity, Types))
+		{
+			Context->ValidationErrorCount.fetch_add(1);
+		}
 		PP_LOG(Vulkan, Error, "%s", Data->pMessage);
 	}
 	else if ((Severity & VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT) != 0)

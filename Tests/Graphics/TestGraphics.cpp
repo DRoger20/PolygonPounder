@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "GraphicsTestUtils.h"
+#include "Graphics/VulkanUtils.h"
 
 #include "Triangle_frag.spv.h"
 #include "Triangle_vert.spv.h"
@@ -9,6 +10,24 @@
 
 #include <string>
 #include <vector>
+
+TEST_CASE("Only validation errors count as Vulkan validation errors")
+{
+	constexpr VkDebugUtilsMessageTypeFlagsEXT Validation = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
+	constexpr VkDebugUtilsMessageTypeFlagsEXT General = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT;
+	constexpr VkDebugUtilsMessageTypeFlagsEXT Performance = VK_DEBUG_UTILS_MESSAGE_TYPE_PERFORMANCE_BIT_EXT;
+
+	CHECK(IsVulkanValidationError(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT, Validation));
+	CHECK(IsVulkanValidationError(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT, Validation | General));
+
+	// Loader errors about the machine's setup (for example a missing implicit layer manifest) are general messages.
+	CHECK_FALSE(IsVulkanValidationError(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT, General));
+	CHECK_FALSE(IsVulkanValidationError(VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT, Performance));
+
+	CHECK_FALSE(IsVulkanValidationError(VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT, Validation));
+	CHECK_FALSE(IsVulkanValidationError(VK_DEBUG_UTILS_MESSAGE_SEVERITY_INFO_BIT_EXT, Validation));
+	CHECK_FALSE(IsVulkanValidationError(VK_DEBUG_UTILS_MESSAGE_SEVERITY_VERBOSE_BIT_EXT, Validation));
+}
 
 TEST_CASE("Render device initialises with validation and reports an adapter")
 {

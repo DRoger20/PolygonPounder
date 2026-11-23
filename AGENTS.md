@@ -58,7 +58,9 @@ sudo apt install mesa-vulkan-drivers xvfb libx11-dev libxrandr-dev libxinerama-d
 ```
 
 `mesa-vulkan-drivers` provides lavapipe, a software Vulkan driver, so the graphics tests run without a GPU.
-Graphics tests always run with Vulkan validation enabled and assert that zero validation errors occurred.
+Graphics tests always run with Vulkan validation enabled and assert that zero validation errors occurred. Only
+messages of the validation type count (`IsVulkanValidationError`): loader errors about the machine's setup, such as
+a stale overlay layer manifest on a gaming PC, are logged but not counted.
 Disable the whole module with `-DPP_WITH_GRAPHICS=OFF`. Swapchain tests need a window system: run them under
 `xvfb-run` on a build configured with `-DGLFW_BUILD_WAYLAND=OFF` (and without `PP_HEADLESS_PLATFORM`); in
 headless builds they skip themselves.
