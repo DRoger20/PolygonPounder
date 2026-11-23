@@ -102,6 +102,7 @@ if (PP_WITH_SCRIPTING)
 	add_executable(PolygonPounderBindGen Tools/BindGen/BindGen.cpp)
 	target_link_libraries(PolygonPounderBindGen PRIVATE PolygonPounder::Scripting)
 	PP_ApplyCompileOptions(PolygonPounderBindGen)
+	PP_CopyRuntimeDlls(PolygonPounderBindGen)
 
 	set(PP_SCRIPT_BINDINGS "${CMAKE_BINARY_DIR}/Managed/Generated/EngineComponents.g.cs")
 	add_custom_command(

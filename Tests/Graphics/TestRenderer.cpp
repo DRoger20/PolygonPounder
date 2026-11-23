@@ -454,6 +454,7 @@ TEST_CASE("Metal specular is tinted by the base colour")
 
 TEST_CASE("Lower roughness gives a tighter and brighter specular highlight")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	auto Measure = [](float Roughness, uint32& OutCentre, uint32& OutOffCentre)
 	{
 		REQUIRE_RENDER_FIXTURE(Fixture);
@@ -507,6 +508,7 @@ uint32 EncodeSRGB8(float Linear)
 
 TEST_CASE("Linear tonemapper is a clamped passthrough")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	bool bOk = false;
 	const FPixel Pixel = RenderGreyBox(0.5f, 1.0f, FTonemapSettings{ETonemapper::Linear, 1.0f}, bOk);
 	REQUIRE(bOk);
@@ -515,6 +517,7 @@ TEST_CASE("Linear tonemapper is a clamped passthrough")
 
 TEST_CASE("Exposure scales the HDR scene colour before output")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	bool bOk = false;
 	// 0.25 * 2 = 0.5
 	FPixel Pixel = RenderGreyBox(0.25f, 1.0f, FTonemapSettings{ETonemapper::Linear, 2.0f}, bOk);
@@ -529,6 +532,7 @@ TEST_CASE("Exposure scales the HDR scene colour before output")
 
 TEST_CASE("Reinhard compresses highlights and applies the sRGB transfer function")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	bool bOk = false;
 	const FPixel Mid = RenderGreyBox(0.5f, 1.0f, FTonemapSettings{ETonemapper::Reinhard, 1.0f}, bOk);
 	REQUIRE(bOk);
@@ -544,6 +548,7 @@ TEST_CASE("Reinhard compresses highlights and applies the sRGB transfer function
 
 TEST_CASE("ACES maps black to black, is monotonic and never exceeds the display range")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	bool bOk = false;
 	uint32 Previous = 0;
 	for (const float Intensity : {0.0f, 0.25f, 0.5f, 1.0f, 2.0f, 8.0f, 64.0f})
@@ -625,17 +630,17 @@ TEST_CASE("Background can be disabled and invalid environments are ignored")
 	REQUIRE_RENDER_FIXTURE(Fixture);
 	const FEntity Camera = Fixture.AddCamera(glm::vec3(0.0f));
 	const glm::vec4 Clear = Fixture.Scene.GetRegistry().GetComponent<FCameraComponent>(Camera).ClearColor;
-	const uint32 ClearR = static_cast<uint32>(std::lround(Clear.r * 255.0f));
+	const uint32 CameraClearR = static_cast<uint32>(std::lround(Clear.r * 255.0f));
 
 	const FEntity Environment =
 		AddEnvironment(Fixture, Fixture.Renderer->CreateEnvironment(CreateRedBlueSky()), 1.0f, false);
 	REQUIRE(Fixture.RenderAndRead());
-	CHECK(std::abs(static_cast<int>(Fixture.At(32, 3).R) - static_cast<int>(ClearR)) <= 2);
+	CHECK(std::abs(static_cast<int>(Fixture.At(32, 3).R) - static_cast<int>(CameraClearR)) <= 2);
 
 	Fixture.Scene.GetRegistry().GetComponent<FEnvironmentComponent>(Environment) =
 		FEnvironmentComponent{InvalidEnvironmentId, 1.0f, true};
 	REQUIRE(Fixture.RenderAndRead());
-	CHECK(std::abs(static_cast<int>(Fixture.At(32, 3).R) - static_cast<int>(ClearR)) <= 2);
+	CHECK(std::abs(static_cast<int>(Fixture.At(32, 3).R) - static_cast<int>(CameraClearR)) <= 2);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
@@ -789,6 +794,7 @@ struct FShadowScene
 
 TEST_CASE("Objects cast shadows onto receivers on the side away from the light")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FShadowScene Scene;
 	REQUIRE(Scene.Init(0.5f));
 	REQUIRE(Scene.Fixture.RenderAndRead());
@@ -803,6 +809,7 @@ TEST_CASE("Objects cast shadows onto receivers on the side away from the light")
 
 TEST_CASE("Shadows can be turned off per light, per caster, per receiver and globally")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FShadowScene Scene;
 	REQUIRE(Scene.Init(0.5f));
 	FRegistry& Registry = Scene.Fixture.Scene.GetRegistry();
@@ -838,6 +845,7 @@ TEST_CASE("Shadows can be turned off per light, per caster, per receiver and glo
 
 TEST_CASE("A larger light source gives a wider penumbra")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	auto CountPenumbraPixels = [](float SourceAngle)
 	{
 		FShadowScene Scene;
@@ -867,6 +875,7 @@ TEST_CASE("A larger light source gives a wider penumbra")
 
 TEST_CASE("Shadows contact harden where the caster touches the receiver")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FShadowScene Scene;
 	REQUIRE(Scene.Init(25.0f));
 	REQUIRE(Scene.Fixture.RenderAndRead());
@@ -893,6 +902,7 @@ TEST_CASE("Shadows contact harden where the caster touches the receiver")
 
 TEST_CASE("Very soft shadows do not make lit receivers shadow themselves")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FShadowScene Scene;
 	REQUIRE(Scene.Init(45.0f));
 	REQUIRE(Scene.Fixture.RenderAndRead());
@@ -969,6 +979,7 @@ void SetOcclusionEnabled(FOcclusionScene& Scene, bool bEnabled)
 
 TEST_CASE("Ambient occlusion darkens creases between surfaces")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FOcclusionScene Scene;
 	REQUIRE(Scene.Init());
 
@@ -990,6 +1001,7 @@ TEST_CASE("Ambient occlusion darkens creases between surfaces")
 
 TEST_CASE("Ambient occlusion leaves flat and convex surfaces alone")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FOcclusionScene Scene;
 	REQUIRE(Scene.Init());
 	const std::vector<glm::vec3> Points = {
@@ -1018,6 +1030,7 @@ TEST_CASE("Ambient occlusion leaves flat and convex surfaces alone")
 
 TEST_CASE("Ambient occlusion does not halo across depth discontinuities")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FOcclusionScene Scene;
 	REQUIRE(Scene.Init(1.0f));
 	SetOcclusionEnabled(Scene, false);
@@ -1032,6 +1045,7 @@ TEST_CASE("Ambient occlusion does not halo across depth discontinuities")
 
 TEST_CASE("Ambient occlusion intensity and enable flag control its strength")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FOcclusionScene Scene;
 	REQUIRE(Scene.Init());
 	const glm::vec3 Crease(0.0f, 0.0f, 1.15f);
@@ -1057,6 +1071,7 @@ TEST_CASE("Ambient occlusion intensity and enable flag control its strength")
 
 TEST_CASE("Ambient occlusion survives render target resizes")
 {
+	SKIP_WITHOUT_TEST_DEVICE();
 	FOcclusionScene Scene;
 	REQUIRE(Scene.Init());
 	const glm::vec3 Crease(0.0f, 0.0f, 1.15f);

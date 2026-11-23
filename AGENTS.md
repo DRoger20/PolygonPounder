@@ -70,6 +70,15 @@ Windows and macOS). CMake finds `dotnet` and its `nethost` library and builds th
 `dotnet build`; it stops with instructions if the SDK is missing. Disable scripting with `-DPP_WITH_SCRIPTING=OFF`.
 The managed projects reference no NuGet packages, so the build works offline.
 
+### Windows
+
+Configure from an x64 Visual Studio 2022 developer prompt (MSVC, plus the CMake and Ninja that ship with Visual
+Studio) with the Vulkan SDK and the .NET 10 SDK installed: `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug`.
+`PP_ENABLE_SANITIZERS` is GCC/Clang only. Engine targets are compiled with `NOMINMAX` and `WIN32_LEAN_AND_MEAN`
+because Vulkan pulls in `<windows.h>`. Scripting links `nethost.dll` (the static `libnethost.lib` needs the static
+CRT), so every executable that links `PolygonPounder::Scripting` must call `PP_CopyRuntimeDlls`. Graphics tests need a
+Vulkan driver (an installed GPU driver with Vulkan support); without one they skip, so check that they actually ran.
+
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
 (`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`.
 

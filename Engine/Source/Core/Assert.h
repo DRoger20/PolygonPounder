@@ -14,10 +14,22 @@ void SetAssertHandler(FAssertHandler NewHandler);
 /** Reports a failed check. Never returns. */
 [[noreturn]] void ReportAssertFailure(const char* Expression, const char* File, int32 Line, const char* Message);
 
+namespace PPAssertPrivate
+{
+/**
+ * Evaluates a check condition. Deliberately not constexpr: it keeps checks on compile time constant conditions
+ * (for example sizes inside templates) from tripping MSVC's "conditional expression is constant" warning (C4127).
+ */
+inline bool Passed(bool bCondition)
+{
+	return bCondition;
+}
+} // namespace PPAssertPrivate
+
 #define PP_CHECK(Expression)                                                                                           \
 	do                                                                                                                 \
 	{                                                                                                                  \
-		if (!(Expression)) [[unlikely]]                                                                                \
+		if (!PPAssertPrivate::Passed(static_cast<bool>(Expression))) [[unlikely]]                                      \
 		{                                                                                                              \
 			ReportAssertFailure(#Expression, __FILE__, __LINE__, nullptr);                                             \
 		}                                                                                                              \
@@ -26,7 +38,7 @@ void SetAssertHandler(FAssertHandler NewHandler);
 #define PP_CHECKF(Expression, Message)                                                                                 \
 	do                                                                                                                 \
 	{                                                                                                                  \
-		if (!(Expression)) [[unlikely]]                                                                                \
+		if (!PPAssertPrivate::Passed(static_cast<bool>(Expression))) [[unlikely]]                                      \
 		{                                                                                                              \
 			ReportAssertFailure(#Expression, __FILE__, __LINE__, Message);                                             \
 		}                                                                                                              \

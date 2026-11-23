@@ -14,9 +14,9 @@
 
 #include <glm/gtc/quaternion.hpp>
 
-#include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <optional>
 #include <string>
 
@@ -146,18 +146,23 @@ int RunScreenshot(const std::string& Path)
 		return EXIT_FAILURE;
 	}
 
-	std::FILE* File = std::fopen(Path.c_str(), "wb");
-	if (File == nullptr)
+	std::ofstream File(Path, std::ios::binary | std::ios::trunc);
+	if (!File)
 	{
 		PP_LOG(Showcase, Error, "Cannot open %s for writing", Path.c_str());
 		return EXIT_FAILURE;
 	}
-	std::fprintf(File, "P6\n%u %u\n255\n", Width, Height);
+	File << "P6\n" << Width << ' ' << Height << "\n255\n";
 	for (size_t Index = 0; Index < Pixels.size(); Index += 4)
 	{
-		std::fwrite(&Pixels[Index], 1, 3, File);
+		File.write(reinterpret_cast<const char*>(&Pixels[Index]), 3);
 	}
-	std::fclose(File);
+	File.close();
+	if (!File)
+	{
+		PP_LOG(Showcase, Error, "Cannot write %s", Path.c_str());
+		return EXIT_FAILURE;
+	}
 	PP_LOG(Showcase, Log, "Wrote %s", Path.c_str());
 	return EXIT_SUCCESS;
 }

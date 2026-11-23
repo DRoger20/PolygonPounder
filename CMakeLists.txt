@@ -121,6 +121,11 @@ if (PP_WITH_SCRIPTING)
 endif()
 
 function(PP_ApplyCompileOptions Target)
+	if (WIN32)
+		# Vulkan (VK_USE_PLATFORM_WIN32_KHR, set by NVRHI) and other headers pull in <windows.h>, whose min/max
+		# macros break std::min/std::max and glm. Every engine translation unit must see the same definitions.
+		target_compile_definitions(${Target} PRIVATE NOMINMAX WIN32_LEAN_AND_MEAN)
+	endif()
 	if (MSVC)
 		target_compile_options(${Target} PRIVATE /W4 /permissive- /utf-8)
 		if (PP_WARNINGS_AS_ERRORS)
@@ -136,6 +141,16 @@ function(PP_ApplyCompileOptions Target)
 			target_compile_definitions(${Target} PRIVATE PP_SANITIZERS_ENABLED=1)
 			target_link_options(${Target} PRIVATE -fsanitize=address,undefined)
 		endif()
+	endif()
+endfunction()
+
+# Copies the shared libraries an executable links (such as nethost.dll for scripting on Windows) next to it, so it
+# runs straight from the build tree. Only Windows needs this: elsewhere those libraries are linked statically.
+function(PP_CopyRuntimeDlls Target)
+	if (WIN32)
+		add_custom_command(TARGET ${Target} POST_BUILD
+			COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:${Target}> $<TARGET_FILE_DIR:${Target}>
+			COMMAND_EXPAND_LISTS)
 	endif()
 endfunction()
 

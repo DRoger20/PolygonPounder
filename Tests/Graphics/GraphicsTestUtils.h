@@ -41,9 +41,27 @@ inline bool PixelNear(const FPixel& Pixel, int32 R, int32 G, int32 B, int32 Tole
 	return Close(Pixel.R, R) && Close(Pixel.G, G) && Close(Pixel.B, B);
 }
 
+/** True when a test device can be created. Probed once per process: device availability does not change mid run. */
+inline bool HasTestDevice()
+{
+	static const bool bAvailable = CreateTestDevice() != nullptr;
+	return bAvailable;
+}
+
 #define REQUIRE_TEST_DEVICE(Name)                                                                                      \
 	std::unique_ptr<FRenderDevice> Name = CreateTestDevice();                                                          \
 	if (!Name)                                                                                                         \
+	{                                                                                                                  \
+		MESSAGE("No Vulkan device available - skipped");                                                               \
+		return;                                                                                                        \
+	}
+
+/**
+ * Skips the current test when no Vulkan device exists. For tests that create their devices inside helpers or
+ * lambdas, where returning early would only leave the helper and the test would then fail instead of skipping.
+ */
+#define SKIP_WITHOUT_TEST_DEVICE()                                                                                     \
+	if (!HasTestDevice())                                                                                              \
 	{                                                                                                                  \
 		MESSAGE("No Vulkan device available - skipped");                                                               \
 		return;                                                                                                        \
