@@ -21,6 +21,8 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
+| `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
+| `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless) |
 | `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers) |
 | `Tests` | doctest unit tests, one `Test<Area>.cpp` per area |
 | `docs/ROADMAP.md` | Phase plan and current status |
@@ -56,6 +58,12 @@ Disable the whole module with `-DPP_WITH_GRAPHICS=OFF`. Swapchain tests need a w
 headless builds they skip themselves.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing.
+
+## Conventions worth knowing
+
+- World space is right-handed, +Y up, cameras look down local -Z. `FCameraComponent::GetProjectionMatrix` must NOT
+  flip Y: NVRHI already flips the Vulkan viewport (a double flip rendered the scene upside down).
+- Commit early and often. A sandbox reset loses uncommitted work; only committed, packaged state survives.
 
 ## Review checklist (before every commit)
 

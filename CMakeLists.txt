@@ -78,6 +78,10 @@ endfunction()
 
 add_subdirectory(Engine)
 
+if (PP_WITH_GRAPHICS)
+	add_subdirectory(Samples)
+endif()
+
 if (PP_BUILD_TESTS)
 	enable_testing()
 	add_subdirectory(Tests)
