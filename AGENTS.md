@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -121,6 +121,11 @@ Planned: an FBX importer, a C# runtime host.
 - Asset ids are runtime handles. Through an `IAssetResolver` they are saved as stable references (paths); without
   one they are saved as raw ids, which is only valid within one run (copy/paste, runtime prefabs).
 - Bump `FSceneSerializer::FormatVersion` and add a migration for any change that old documents would misread.
+- `FAssetManager` (Core) is the resolver to use: references are project relative paths with forward slashes, or
+  code registered names with a `builtin:` prefix. It refuses anything that could leave the project (absolute paths,
+  drive letters, colons, escaping `..`). Each module installs its own loaders (`RegisterRendererAssets`,
+  `RegisterAudioAssets`) so Core never depends on graphics or audio. Built-in meshes: `builtin:Cube` (1 m),
+  `builtin:Sphere` (0.5 m radius), `builtin:Plane` (1 m), sized to match the default collider.
 
 ## Physics
 

@@ -49,7 +49,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] Editor shell, viewport, gizmos, inspector, content browser
 - [ ] AI-agent control API for the editor (build a game like Tetris with no manual steps)
 - [x] Scene/prefab serialization: `FSceneSerializer` JSON documents (format v1) for scenes and prefab subtrees; hierarchy and child order, entity reference remapping, asset references through `IAssetResolver` (raw ids without one), forgiving loads with entity/property specific warnings, file helpers
-- [ ] Asset manager implementing `IAssetResolver` (project relative paths, load on demand, built-in procedural meshes)
+- [x] Asset manager (`FAssetManager`): project relative references with path escape protection, load once on demand, per type loaders installed by the renderer (sRGB textures, HDR or LDR environments, built-in cube/sphere/plane) and the audio engine (sounds)
+- [ ] Asset manager: unloading/reference counting, hot reload, mesh file loader (with FBX import)
 - [ ] Prefab instances that keep a link to their prefab and store only overrides
 - [ ] Game export (runtime-only executable)
 - [ ] All-features test scene covering every component and the scripting API

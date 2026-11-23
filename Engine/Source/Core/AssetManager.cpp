@@ -1,0 +1,152 @@
+#include "Core/AssetManager.h"
+
+#include "Core/Log.h"
+
+#include <vector>
+
+FAssetManager::FAssetManager(std::filesystem::path InProjectRoot) : ProjectRoot(std::move(InProjectRoot)) {}
+
+void FAssetManager::SetLoader(EAssetType Type, FAssetLoader Loader)
+{
+	GetTable(Type).Loader = std::move(Loader);
+}
+
+bool FAssetManager::HasLoader(EAssetType Type) const
+{
+	return static_cast<bool>(GetTable(Type).Loader);
+}
+
+bool FAssetManager::Register(EAssetType Type, std::string Reference, uint32 Id)
+{
+	if (Reference.empty() || Id == InvalidAssetId)
+	{
+		return false;
+	}
+	FTypeTable& Table = GetTable(Type);
+	const auto ExistingReference = Table.IdsByReference.find(Reference);
+	if (ExistingReference != Table.IdsByReference.end())
+	{
+		return ExistingReference->second == Id;
+	}
+	if (Table.ReferencesById.contains(Id))
+	{
+		return false;
+	}
+	Table.ReferencesById.emplace(Id, Reference);
+	Table.IdsByReference.emplace(std::move(Reference), Id);
+	return true;
+}
+
+uint32 FAssetManager::Load(EAssetType Type, std::string_view Reference)
+{
+	FTypeTable& Table = GetTable(Type);
+	if (const uint32 Known = Find(Type, Reference); Known != InvalidAssetId)
+	{
+		return Known;
+	}
+
+	const std::string ReferenceText(Reference);
+	const std::optional<std::string> Normalized = NormalizeReference(Reference);
+	if (!Normalized)
+	{
+		PP_LOG(Assets, Warning, "%s \"%s\" is not a path inside the project", LexToString(Type), ReferenceText.c_str());
+		return InvalidAssetId;
+	}
+	if (!Table.Loader)
+	{
+		PP_LOG(Assets, Warning, "No loader for %s assets, cannot load \"%s\"", LexToString(Type), Normalized->c_str());
+		return InvalidAssetId;
+	}
+
+	const std::filesystem::path File =
+		ProjectRoot / std::filesystem::path(std::u8string(Normalized->begin(), Normalized->end()));
+	const uint32 Id = Table.Loader(File);
+	if (Id == InvalidAssetId)
+	{
+		PP_LOG(Assets, Warning, "Cannot load %s \"%s\"", LexToString(Type), Normalized->c_str());
+		return InvalidAssetId;
+	}
+	Table.ReferencesById.emplace(Id, *Normalized);
+	Table.IdsByReference.emplace(*Normalized, Id);
+	return Id;
+}
+
+uint32 FAssetManager::Find(EAssetType Type, std::string_view Reference) const
+{
+	const FTypeTable& Table = GetTable(Type);
+	const auto Exact = Table.IdsByReference.find(Reference);
+	if (Exact != Table.IdsByReference.end())
+	{
+		return Exact->second;
+	}
+	const std::optional<std::string> Normalized = NormalizeReference(Reference);
+	if (!Normalized)
+	{
+		return InvalidAssetId;
+	}
+	const auto Found = Table.IdsByReference.find(*Normalized);
+	return Found != Table.IdsByReference.end() ? Found->second : InvalidAssetId;
+}
+
+uint32 FAssetManager::GetNumAssets(EAssetType Type) const
+{
+	return static_cast<uint32>(GetTable(Type).IdsByReference.size());
+}
+
+std::optional<std::string> FAssetManager::NormalizeReference(std::string_view Reference)
+{
+	// Colons cover drive letters ("C:"), Windows alternate data streams and URLs; a leading slash is an absolute
+	// path. Neither can be a path inside the project.
+	if (Reference.empty() || Reference.find(':') != std::string_view::npos ||
+		Reference.find('\0') != std::string_view::npos || Reference.front() == '/' || Reference.front() == '\\')
+	{
+		return std::nullopt;
+	}
+
+	std::vector<std::string_view> Segments;
+	size_t Start = 0;
+	while (Start <= Reference.size())
+	{
+		size_t End = Reference.find_first_of("/\\", Start);
+		if (End == std::string_view::npos)
+		{
+			End = Reference.size();
+		}
+		const std::string_view Segment = Reference.substr(Start, End - Start);
+		if (Segment == "..")
+		{
+			if (Segments.empty())
+			{
+				return std::nullopt;
+			}
+			Segments.pop_back();
+		}
+		else if (!Segment.empty() && Segment != ".")
+		{
+			Segments.push_back(Segment);
+		}
+		Start = End + 1;
+	}
+	if (Segments.empty())
+	{
+		return std::nullopt;
+	}
+
+	std::string Normalized;
+	for (const std::string_view Segment : Segments)
+	{
+		if (!Normalized.empty())
+		{
+			Normalized += '/';
+		}
+		Normalized += Segment;
+	}
+	return Normalized;
+}
+
+std::string FAssetManager::GetAssetPath(EAssetType Type, uint32 Id) const
+{
+	const FTypeTable& Table = GetTable(Type);
+	const auto Found = Table.ReferencesById.find(Id);
+	return Found != Table.ReferencesById.end() ? Found->second : std::string();
+}

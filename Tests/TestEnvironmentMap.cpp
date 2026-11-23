@@ -2,6 +2,8 @@
 
 #include "Core/EnvironmentMap.h"
 #include "Core/HdrImage.h"
+#include "Core/ImageData.h"
+#include "Core/ImageIO.h"
 
 #include <algorithm>
 #include <cmath>
@@ -213,6 +215,19 @@ TEST_CASE("Invalid HDR input is rejected")
 	CHECK_FALSE(LoadHdrImageFromMemory(Garbage, sizeof(Garbage)).has_value());
 	CHECK_FALSE(LoadHdrImageFromFile("/definitely/not/here.hdr").has_value());
 	CHECK(EncodeHdr(FHdrImage{}).empty());
+}
+
+TEST_CASE("LDR images decode as HDR images converted to linear light")
+{
+	const std::vector<uint8> Png = EncodePng(FImageData::CreateSolid(4, 2, FColor8{255, 128, 0, 255}));
+	const std::optional<FHdrImage> Decoded = LoadHdrImageFromMemory(Png.data(), Png.size());
+	REQUIRE(Decoded.has_value());
+	CHECK(Decoded->Width == 4);
+	CHECK(Decoded->Height == 2);
+	const glm::vec3 Pixel = Decoded->Pixels[0];
+	CHECK(Pixel.r == doctest::Approx(1.0f));
+	CHECK(Pixel.g == doctest::Approx(std::pow(128.0f / 255.0f, 2.2f)).epsilon(0.001));
+	CHECK(Pixel.b == 0.0f);
 }
 
 TEST_CASE("Packed SH9 evaluates like the reference through the shader polynomial")

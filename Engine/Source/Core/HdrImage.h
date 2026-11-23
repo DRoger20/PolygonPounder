@@ -44,10 +44,13 @@ struct FHdrImage
 									   float SunRadiusRadians = 0.0f);
 };
 
-/** Decodes Radiance .hdr bytes. Returns nullopt for corrupt or unsupported data. */
+/**
+ * Decodes Radiance .hdr bytes. 8-bit formats (PNG, JPEG, BMP, TGA) are accepted too and converted from sRGB-like
+ * gamma 2.2 to linear, so LDR panoramas can serve as environments. Returns nullopt for corrupt or unsupported data.
+ */
 std::optional<FHdrImage> LoadHdrImageFromMemory(const uint8* Data, size_t Size);
 
-/** Reads and decodes a Radiance .hdr file. Returns nullopt if the file is missing or cannot be decoded. */
+/** Reads and decodes a file as LoadHdrImageFromMemory does. Returns nullopt if it is missing or cannot be decoded. */
 std::optional<FHdrImage> LoadHdrImageFromFile(const std::string& Path);
 
 /** Encodes as Radiance .hdr. Returns an empty vector for invalid images. */

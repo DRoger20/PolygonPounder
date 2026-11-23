@@ -1,5 +1,6 @@
 #include <doctest/doctest.h>
 
+#include "Audio/AudioAssets.h"
 #include "Audio/AudioEngine.h"
 #include "Core/Log.h"
 
@@ -743,4 +744,24 @@ TEST_CASE("The audio system updates the audio engine from the engine loop")
 	CHECK(System->GetEngine().IsPlaying(Entity));
 	const FAudioSystem& ConstSystem = *System;
 	CHECK(ConstSystem.GetEngine().GetNumActiveVoices() == 1);
+}
+
+TEST_CASE("Audio assets load sound files through the asset manager once each")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	FAssetManager Assets(PP_TEST_DATA_DIR);
+	RegisterAudioAssets(Assets, *Engine);
+	REQUIRE(Assets.HasLoader(EAssetType::Sound));
+
+	const FSoundId Sound = Assets.Load(EAssetType::Sound, "Audio/Sine440Mono.ogg");
+	REQUIRE(Sound != InvalidSoundId);
+	CHECK(Engine->IsSoundLoaded(Sound));
+	CHECK(Assets.Load(EAssetType::Sound, "Audio\\Sine440Mono.ogg") == Sound);
+	CHECK(Engine->GetNumSounds() == 1);
+	CHECK(Assets.GetAssetPath(EAssetType::Sound, Sound) == "Audio/Sine440Mono.ogg");
+
+	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	CHECK(Assets.Load(EAssetType::Sound, "Audio/Missing.ogg") == InvalidSoundId);
+	FLog::SetSink(nullptr);
+	CHECK(Engine->GetNumSounds() == 1);
 }
