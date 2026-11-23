@@ -559,3 +559,177 @@ TEST_CASE("ACES maps black to black, is monotonic and never exceeds the display 
 	}
 	CHECK(Previous >= 250);
 }
+
+namespace
+{
+const glm::vec3 SkyRed(1.0f, 0.0f, 0.0f);
+const glm::vec3 SkyBlue(0.0f, 0.0f, 1.0f);
+
+/** Red above the horizon, blue below. */
+FHdrImage CreateRedBlueSky()
+{
+	FHdrImage Image = FHdrImage::CreateSolid(64, 32, SkyRed);
+	for (uint32 Y = 16; Y < 32; ++Y)
+	{
+		for (uint32 X = 0; X < 64; ++X)
+		{
+			Image.SetPixel(X, Y, SkyBlue);
+		}
+	}
+	return Image;
+}
+
+FEntity AddEnvironment(FRenderFixture& Fixture, FEnvironmentId Id, float Intensity = 1.0f, bool bBackground = true)
+{
+	const FEntity Entity = Fixture.Scene.CreateEntity("Environment");
+	Fixture.Scene.GetRegistry().AddComponent<FEnvironmentComponent>(Entity,
+																	FEnvironmentComponent{Id, Intensity, bBackground});
+	return Entity;
+}
+} // namespace
+
+TEST_CASE("Environment creation validates its input")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	CHECK(Fixture.Renderer->GetNumEnvironments() == 0);
+	CHECK_FALSE(Fixture.Renderer->IsValidEnvironment(0));
+
+	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	CHECK(Fixture.Renderer->CreateEnvironment(FHdrImage{}) == InvalidEnvironmentId);
+	FLog::SetSink(nullptr);
+
+	const FEnvironmentId Id = Fixture.Renderer->CreateEnvironment(FHdrImage::CreateSolid(32, 16, glm::vec3(1.0f)));
+	CHECK(Id == 0);
+	CHECK(Fixture.Renderer->IsValidEnvironment(Id));
+	CHECK(Fixture.Renderer->GetNumEnvironments() == 1);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("The environment is drawn as the background and follows the camera orientation")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f));
+	AddEnvironment(Fixture, Fixture.Renderer->CreateEnvironment(CreateRedBlueSky()));
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	const FPixel Top = Fixture.At(32, 3);
+	const FPixel Bottom = Fixture.At(32, 60);
+	CHECK((Top.R > 230 && Top.B < 30));
+	CHECK((Bottom.B > 230 && Bottom.R < 30));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Background can be disabled and invalid environments are ignored")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FEntity Camera = Fixture.AddCamera(glm::vec3(0.0f));
+	const glm::vec4 Clear = Fixture.Scene.GetRegistry().GetComponent<FCameraComponent>(Camera).ClearColor;
+	const uint32 ClearR = static_cast<uint32>(std::lround(Clear.r * 255.0f));
+
+	const FEntity Environment =
+		AddEnvironment(Fixture, Fixture.Renderer->CreateEnvironment(CreateRedBlueSky()), 1.0f, false);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(std::abs(static_cast<int>(Fixture.At(32, 3).R) - static_cast<int>(ClearR)) <= 2);
+
+	Fixture.Scene.GetRegistry().GetComponent<FEnvironmentComponent>(Environment) =
+		FEnvironmentComponent{InvalidEnvironmentId, 1.0f, true};
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(std::abs(static_cast<int>(Fixture.At(32, 3).R) - static_cast<int>(ClearR)) <= 2);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Switching environments at run time updates the output")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f));
+	const FEntity Environment =
+		AddEnvironment(Fixture, Fixture.Renderer->CreateEnvironment(FHdrImage::CreateSolid(16, 8, SkyRed)));
+	const FEnvironmentId Blue = Fixture.Renderer->CreateEnvironment(FHdrImage::CreateSolid(16, 8, SkyBlue));
+
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.At(32, 32).R > 230);
+
+	Fixture.Scene.GetRegistry().GetComponent<FEnvironmentComponent>(Environment).EnvironmentId = Blue;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.At(32, 32).B > 230);
+	CHECK(Fixture.At(32, 32).R < 10);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Diffuse image based lighting scales with environment radiance and intensity")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	const FEntity Environment = AddEnvironment(
+		Fixture, Fixture.Renderer->CreateEnvironment(FHdrImage::CreateSolid(32, 16, glm::vec3(0.5f))), 1.0f, false);
+	AddMaterialBox(Fixture, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f), 0.0f, 1.0f);
+
+	REQUIRE(Fixture.RenderAndRead());
+	const FPixel Base = Fixture.At(32, 32);
+	// albedo 0.5 * radiance 0.5 = 0.25 diffuse, plus a small specular term from F0 = 0.04.
+	CHECK(Base.R > 60);
+	CHECK(Base.R < 85);
+
+	Fixture.Scene.GetRegistry().GetComponent<FEnvironmentComponent>(Environment).Intensity = 2.0f;
+	REQUIRE(Fixture.RenderAndRead());
+	const FPixel Doubled = Fixture.At(32, 32);
+	CHECK(Doubled.R > Base.R * 19 / 10);
+	CHECK(Doubled.R < Base.R * 21 / 10);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Textures created after an environment is active still receive it")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	AddEnvironment(
+		Fixture, Fixture.Renderer->CreateEnvironment(FHdrImage::CreateSolid(32, 16, glm::vec3(0.5f))), 1.0f, false);
+	REQUIRE(Fixture.RenderAndRead());
+
+	const FTextureId Texture =
+		Fixture.Renderer->CreateTexture(FImageData::CreateSolid(2, 2, FColor8{255, 255, 255, 255}), false);
+	const FEntity Box = AddMaterialBox(Fixture, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f), 0.0f, 1.0f);
+	Fixture.Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Box).TextureId = Texture;
+
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.At(32, 32).R > 60);
+	CHECK(Fixture.At(32, 32).R < 85);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Smooth metals reflect the environment")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 6.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	AddEnvironment(Fixture, Fixture.Renderer->CreateEnvironment(CreateRedBlueSky()), 1.0f, false);
+	AddMaterialSphere(Fixture, 1.0f, 0.05f);
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	const FPixel Top = Fixture.At(32, 22);
+	const FPixel Bottom = Fixture.At(32, 42);
+	CHECK((Top.R > 150 && Top.B < 50));
+	CHECK((Bottom.B > 150 && Bottom.R < 50));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Rough metals blur the reflection")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 6.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	AddEnvironment(Fixture, Fixture.Renderer->CreateEnvironment(CreateRedBlueSky()), 1.0f, false);
+	AddMaterialSphere(Fixture, 1.0f, 1.0f);
+
+	REQUIRE(Fixture.RenderAndRead());
+
+	// A rough surface mixes both halves of the sky even where a mirror would show a single colour.
+	const FPixel Top = Fixture.At(32, 22);
+	CHECK(Top.R > 40);
+	CHECK(Top.B > 20);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

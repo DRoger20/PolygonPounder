@@ -128,6 +128,19 @@ glm::vec3 EvaluateIrradianceSH9(const FSphericalHarmonics9& SH, const glm::vec3&
 	return glm::max(Result, glm::vec3(0.0f));
 }
 
+FSphericalHarmonics9 PackSH9ForShader(const FSphericalHarmonics9& SH)
+{
+	constexpr float BandFactor[9] = {1.0f, 2.0f / 3, 2.0f / 3, 2.0f / 3, 0.25f, 0.25f, 0.25f, 0.25f, 0.25f};
+	constexpr float BasisConstant[9] = {
+		0.282095f, 0.488603f, 0.488603f, 0.488603f, 1.092548f, 1.092548f, 0.315392f, 1.092548f, 0.546274f};
+	FSphericalHarmonics9 Packed;
+	for (int Index = 0; Index < 9; ++Index)
+	{
+		Packed.Coefficients[Index] = SH.Coefficients[Index] * (BandFactor[Index] * BasisConstant[Index]);
+	}
+	return Packed;
+}
+
 std::vector<FHdrImage> BuildPrefilteredEnvironmentChain(const FHdrImage& Source, uint32 NumLevels, uint32 NumSamples)
 {
 	std::vector<FHdrImage> Chain;

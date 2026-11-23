@@ -50,6 +50,23 @@ struct FDirectionalLightComponent
 	float Intensity = 1.0f;
 };
 
+/** Identifies an image based lighting environment registered with the renderer. */
+using FEnvironmentId = uint32;
+inline constexpr FEnvironmentId InvalidEnvironmentId = 0xFFFFFFFFu;
+
+/**
+ * Image based lighting: diffuse irradiance and specular reflections from an HDR environment map. The first valid
+ * one in the scene is used. Add it to any entity; its transform is currently ignored.
+ */
+struct FEnvironmentComponent
+{
+	FEnvironmentId EnvironmentId = InvalidEnvironmentId;
+	/** Linear multiplier for both lighting and the background. */
+	float Intensity = 1.0f;
+	/** Draws the environment behind the scene instead of the camera clear colour. */
+	bool bDrawBackground = true;
+};
+
 /** Identifies a texture registered with the renderer. */
 using FTextureId = uint32;
 inline constexpr FTextureId InvalidTextureId = 0xFFFFFFFFu;

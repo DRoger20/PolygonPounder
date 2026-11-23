@@ -26,6 +26,14 @@ FSphericalHarmonics9 ProjectToSH9(const FHdrImage& Environment);
 glm::vec3 EvaluateIrradianceSH9(const FSphericalHarmonics9& SH, const glm::vec3& Normal);
 
 /**
+ * Premultiplies the SH basis constants and cosine band factors into the coefficients so a shader can evaluate
+ * irradiance with a plain polynomial in the normal:
+ *   C0 + C1 y + C2 z + C3 x + C4 xy + C5 yz + C6 (3z^2 - 1) + C7 xz + C8 (x^2 - y^2)
+ * The result matches EvaluateIrradianceSH9 (before its clamp to zero).
+ */
+FSphericalHarmonics9 PackSH9ForShader(const FSphericalHarmonics9& SH);
+
+/**
  * Builds the specular prefilter chain. Level 0 is the source and level i is the GGX convolution for roughness
  * i / (NumLevels - 1) at half the previous resolution (never below 1x1), using filtered importance sampling.
  * NumLevels is clamped to the number of levels a full mip chain would have.

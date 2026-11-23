@@ -1,6 +1,8 @@
 #pragma once
 
 #include "Core/Components.h"
+#include "Core/EnvironmentMap.h"
+#include "Core/HdrImage.h"
 #include "Core/ImageData.h"
 #include "Core/MeshData.h"
 #include "Core/Scene.h"
@@ -31,9 +33,10 @@ struct FTonemapSettings
 
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
- * one directional light and a constant ambient term. The scene is shaded in linear HDR (RGBA16F) and then tone mapped
- * into the caller's target; every mode except ETonemapper::Linear also applies the sRGB transfer function unless the
- * target format is an sRGB format (which the hardware encodes).
+ * one directional light, a constant ambient term and optional image based lighting (FEnvironmentComponent). The scene
+ * is shaded in linear HDR (RGBA16F) and then tone mapped into the caller's target; every mode except
+ * ETonemapper::Linear also applies the sRGB transfer function unless the target format is an sRGB format (which the
+ * hardware encodes).
  */
 class FRenderer
 {
@@ -61,6 +64,17 @@ public:
 
 	bool IsValidTexture(FTextureId Id) const;
 	uint32 GetNumTextures() const { return static_cast<uint32>(Textures.size()); }
+
+	/**
+	 * Registers an equirectangular HDR environment for image based lighting and returns its id, or
+	 * InvalidEnvironmentId if the image is invalid. The image is reduced to at most MaxWidth pixels wide; the CPU
+	 * builds the SH9 diffuse irradiance and the GGX prefiltered mip chain (which can take a moment for large maps).
+	 * Use it by adding an FEnvironmentComponent to an entity.
+	 */
+	FEnvironmentId CreateEnvironment(const FHdrImage& Image, uint32 MaxWidth = 512);
+
+	bool IsValidEnvironment(FEnvironmentId Id) const;
+	uint32 GetNumEnvironments() const { return static_cast<uint32>(Environments.size()); }
 
 	/**
 	 * Renders the scene into ColorTarget (a 2D render target). The depth buffer is managed internally and resized to
@@ -92,7 +106,18 @@ private:
 		nvrhi::BindingSetHandle BindingSet;
 	};
 
+	struct FGpuEnvironment
+	{
+		nvrhi::TextureHandle Texture;
+		FSphericalHarmonics9 SH;
+		float HighestMip = 0.0f;
+	};
+
 	bool Initialize();
+	nvrhi::TextureHandle UploadEnvironmentTexture(const std::vector<FHdrImage>& Chain, const char* DebugName);
+	nvrhi::BindingSetHandle CreateMeshBindingSet(nvrhi::ITexture* Albedo, nvrhi::ITexture* Environment);
+	void RebuildBindingSets(nvrhi::ITexture* Environment);
+	nvrhi::IGraphicsPipeline* GetSkyPipeline(nvrhi::IFramebuffer* Framebuffer);
 	FGpuTexture UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName);
 	nvrhi::IGraphicsPipeline* GetPipeline(nvrhi::IFramebuffer* Framebuffer);
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
@@ -118,6 +143,12 @@ private:
 	nvrhi::SamplerHandle ClampSampler;
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> TonemapPipelines;
 	FTonemapSettings Tonemap;
+	nvrhi::ShaderHandle SkyPixelShader;
+	nvrhi::SamplerHandle EnvironmentSampler;
+	nvrhi::TextureHandle DummyEnvironment;
+	nvrhi::ITexture* BoundEnvironment = nullptr;
+	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> SkyPipelines;
+	std::vector<FGpuEnvironment> Environments;
 	// Pipelines depend on the colour format of the target, so cache one per format.
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	std::vector<FGpuMesh> Meshes;

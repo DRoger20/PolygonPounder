@@ -214,3 +214,20 @@ TEST_CASE("Invalid HDR input is rejected")
 	CHECK_FALSE(LoadHdrImageFromFile("/definitely/not/here.hdr").has_value());
 	CHECK(EncodeHdr(FHdrImage{}).empty());
 }
+
+TEST_CASE("Packed SH9 evaluates like the reference through the shader polynomial")
+{
+	const FSphericalHarmonics9 SH = ProjectToSH9(FHdrImage::CreateGradientSky(
+		64, 32, glm::vec3(0.2f, 0.4f, 1.0f), glm::vec3(1.0f, 0.9f, 0.7f), glm::vec3(0.1f, 0.08f, 0.05f)));
+	const FSphericalHarmonics9 Packed = PackSH9ForShader(SH);
+	for (const glm::vec3& Raw :
+		 {glm::vec3(0, 1, 0), glm::vec3(1, 0, 0), glm::vec3(0, 0, -1), glm::vec3(1, 2, -3), glm::vec3(-1, -1, 1)})
+	{
+		const glm::vec3 N = glm::normalize(Raw);
+		const glm::vec3* C = Packed.Coefficients;
+		const glm::vec3 Polynomial = C[0] + C[1] * N.y + C[2] * N.z + C[3] * N.x + C[4] * (N.x * N.y) +
+									 C[5] * (N.y * N.z) + C[6] * (3.0f * N.z * N.z - 1.0f) + C[7] * (N.x * N.z) +
+									 C[8] * (N.x * N.x - N.y * N.y);
+		CHECK(Near(glm::max(Polynomial, glm::vec3(0.0f)), EvaluateIrradianceSH9(SH, N), 1e-4f));
+	}
+}

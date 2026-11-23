@@ -4,6 +4,8 @@
 //   Showcase --screenshot out.ppm renders one frame offscreen (no window needed) and writes a PPM image
 //   Showcase --frames N           closes the window after N frames (used by smoke tests)
 
+#include "Core/EnvironmentMap.h"
+#include "Core/HdrImage.h"
 #include "Core/Log.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/RenderSystem.h"
@@ -15,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <optional>
 #include <string>
 
 namespace
@@ -39,6 +42,29 @@ public:
 	}
 };
 
+// Optional Radiance .hdr environment (for example from polyhaven.com); empty selects a procedural sky.
+std::string GHdrPath;
+
+FEnvironmentId CreateShowcaseEnvironment(FRenderer& Renderer, const glm::vec3& TowardSun)
+{
+	if (!GHdrPath.empty())
+	{
+		if (const std::optional<FHdrImage> Loaded = LoadHdrImageFromFile(GHdrPath))
+		{
+			return Renderer.CreateEnvironment(*Loaded);
+		}
+		PP_LOG(Showcase, Warning, "Could not load %s, using the procedural sky", GHdrPath.c_str());
+	}
+	return Renderer.CreateEnvironment(FHdrImage::CreateGradientSky(256,
+																   128,
+																   glm::vec3(0.15f, 0.35f, 0.8f),
+																   glm::vec3(0.85f, 0.9f, 1.0f),
+																   glm::vec3(0.25f, 0.23f, 0.2f),
+																   TowardSun,
+																   glm::vec3(60.0f, 55.0f, 45.0f),
+																   glm::radians(2.5f)));
+}
+
 void BuildScene(FScene& Scene, FRenderer& Renderer)
 {
 	FRegistry& Registry = Scene.GetRegistry();
@@ -54,6 +80,15 @@ void BuildScene(FScene& Scene, FRenderer& Renderer)
 	Registry.GetComponent<FTransformComponent>(Sun).Rotation =
 		glm::angleAxis(glm::radians(25.0f), glm::vec3(0.0f, 1.0f, 0.0f)) *
 		glm::angleAxis(glm::radians(-40.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+
+	const glm::quat SunRotation = Registry.GetComponent<FTransformComponent>(Sun).Rotation;
+	const FEntity Sky = Scene.CreateEntity("Sky");
+	Registry.AddComponent<FEnvironmentComponent>(
+		Sky,
+		FEnvironmentComponent{
+			CreateShowcaseEnvironment(Renderer, -(SunRotation * glm::vec3(0.0f, 0.0f, -1.0f))), 1.0f, true});
+	Renderer.SetAmbientColor(glm::vec3(0.0f));
+	Renderer.SetTonemapSettings(FTonemapSettings{ETonemapper::ACES, 0.6f});
 
 	const FEntity Floor = Scene.CreateEntity("Floor");
 	Registry.AddComponent<FMeshRendererComponent>(
@@ -164,6 +199,10 @@ int main(int Argc, char** Argv)
 		if (std::strcmp(Argv[Index], "--screenshot") == 0 && Index + 1 < Argc)
 		{
 			ScreenshotPath = Argv[++Index];
+		}
+		else if (std::strcmp(Argv[Index], "--hdr") == 0 && Index + 1 < Argc)
+		{
+			GHdrPath = Argv[++Index];
 		}
 		else if (std::strcmp(Argv[Index], "--frames") == 0 && Index + 1 < Argc)
 		{

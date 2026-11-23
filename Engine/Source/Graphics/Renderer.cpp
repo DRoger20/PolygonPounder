@@ -5,10 +5,14 @@
 
 #include "Mesh_frag.spv.h"
 #include "Mesh_vert.spv.h"
+#include "Sky_frag.spv.h"
 #include "Fullscreen_vert.spv.h"
 #include "Tonemap_frag.spv.h"
 
+#include <glm/gtc/packing.hpp>
 #include <nvrhi/utils.h>
+
+#include <algorithm>
 
 #include <cstddef>
 
@@ -22,6 +26,9 @@ struct FViewConstants
 	glm::vec4 LightColor;
 	glm::vec4 AmbientColor;
 	glm::vec4 CameraPosition;
+	glm::mat4 InverseViewProjection;
+	glm::vec4 EnvironmentParams; // x: intensity, y: highest mip, z: 1 when an environment is bound
+	glm::vec4 SH[9];
 };
 
 // Must match the FObject push constant block.
@@ -33,7 +40,7 @@ struct FObjectConstants
 	glm::vec4 Material;	   // x: metallic, y: roughness
 };
 
-static_assert(sizeof(FViewConstants) == 128, "FViewConstants must match the std140 layout in the shaders");
+static_assert(sizeof(FViewConstants) == 352, "FViewConstants must match the std140 layout in the shaders");
 static_assert(sizeof(FObjectConstants) == 112, "FObjectConstants must match the push constant block");
 static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
 
@@ -122,6 +129,8 @@ bool FRenderer::Initialize()
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(FObjectConstants)));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(1));
 	BindingLayout = NvDevice->createBindingLayout(LayoutDesc);
 
 	ViewConstants = NvDevice->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
@@ -149,14 +158,25 @@ bool FRenderer::Initialize()
 		return false;
 	}
 
+	EnvironmentSampler = NvDevice->createSampler(nvrhi::SamplerDesc()
+													 .setAllFilters(true)
+													 .setAddressU(nvrhi::SamplerAddressMode::Wrap)
+													 .setAddressV(nvrhi::SamplerAddressMode::Clamp)
+													 .setAddressW(nvrhi::SamplerAddressMode::Clamp));
+	SkyPixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, Sky_frag_spv, sizeof(Sky_frag_spv));
+
 	CommandList = NvDevice->createCommandList();
-	if (!InputLayout || !BindingLayout || !ViewConstants || !Sampler || !CommandList)
+	if (!EnvironmentSampler || !SkyPixelShader || !InputLayout || !BindingLayout || !ViewConstants || !Sampler ||
+		!CommandList)
 	{
 		return false;
 	}
 
+	// With no environment, shaders still need something bound at the environment slot.
+	DummyEnvironment = UploadEnvironmentTexture({FHdrImage::CreateSolid(1, 1, glm::vec3(0.0f))}, "Dummy Environment");
+	BoundEnvironment = DummyEnvironment;
 	WhiteTexture = UploadTexture(FImageData::CreateSolid(1, 1, FColor8{255, 255, 255, 255}), false, false, "White");
-	return WhiteTexture.Texture && WhiteTexture.BindingSet;
+	return DummyEnvironment && WhiteTexture.Texture && WhiteTexture.BindingSet;
 }
 
 FRenderer::FGpuTexture
@@ -195,13 +215,111 @@ FRenderer::UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
 
+	Result.BindingSet = CreateMeshBindingSet(Result.Texture, BoundEnvironment);
+	return Result;
+}
+
+nvrhi::BindingSetHandle FRenderer::CreateMeshBindingSet(nvrhi::ITexture* Albedo, nvrhi::ITexture* Environment)
+{
 	nvrhi::BindingSetDesc SetDesc;
 	SetDesc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, ViewConstants));
 	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(1, sizeof(FObjectConstants)));
-	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, Result.Texture));
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, Albedo));
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(0, Sampler));
-	Result.BindingSet = NvDevice->createBindingSet(SetDesc, BindingLayout);
-	return Result;
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(1, Environment));
+	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(1, EnvironmentSampler));
+	return Device.GetDevice()->createBindingSet(SetDesc, BindingLayout);
+}
+
+void FRenderer::RebuildBindingSets(nvrhi::ITexture* Environment)
+{
+	BoundEnvironment = Environment;
+	WhiteTexture.BindingSet = CreateMeshBindingSet(WhiteTexture.Texture, Environment);
+	for (FGpuTexture& Texture : Textures)
+	{
+		Texture.BindingSet = CreateMeshBindingSet(Texture.Texture, Environment);
+	}
+}
+
+nvrhi::TextureHandle FRenderer::UploadEnvironmentTexture(const std::vector<FHdrImage>& Chain, const char* DebugName)
+{
+	if (Chain.empty() || !Chain[0].IsValid())
+	{
+		return nullptr;
+	}
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	nvrhi::TextureDesc Desc;
+	Desc.width = Chain[0].Width;
+	Desc.height = Chain[0].Height;
+	Desc.mipLevels = static_cast<uint32>(Chain.size());
+	Desc.format = nvrhi::Format::RGBA16_FLOAT;
+	Desc.debugName = DebugName;
+	Desc.initialState = nvrhi::ResourceStates::ShaderResource;
+	Desc.keepInitialState = true;
+	nvrhi::TextureHandle Texture = NvDevice->createTexture(Desc);
+	if (!Texture)
+	{
+		return nullptr;
+	}
+
+	CommandList->open();
+	for (uint32 Level = 0; Level < Chain.size(); ++Level)
+	{
+		const FHdrImage& Image = Chain[Level];
+		std::vector<uint16> Halves;
+		Halves.reserve(Image.Pixels.size() * 4);
+		for (const glm::vec3& Pixel : Image.Pixels)
+		{
+			// Half floats top out at 65504; clamp so very bright suns do not become infinities.
+			const glm::vec3 Clamped = glm::clamp(Pixel, glm::vec3(0.0f), glm::vec3(65000.0f));
+			Halves.push_back(glm::packHalf1x16(Clamped.r));
+			Halves.push_back(glm::packHalf1x16(Clamped.g));
+			Halves.push_back(glm::packHalf1x16(Clamped.b));
+			Halves.push_back(glm::packHalf1x16(1.0f));
+		}
+		CommandList->writeTexture(Texture, 0, Level, Halves.data(), static_cast<size_t>(Image.Width) * 8);
+	}
+	CommandList->close();
+	NvDevice->executeCommandList(CommandList);
+	return Texture;
+}
+
+FEnvironmentId FRenderer::CreateEnvironment(const FHdrImage& Image, uint32 MaxWidth)
+{
+	if (!Image.IsValid())
+	{
+		PP_LOG(Renderer, Error, "CreateEnvironment called with an invalid image");
+		return InvalidEnvironmentId;
+	}
+
+	FHdrImage Reduced = Image;
+	while (Reduced.Width > std::max(MaxWidth, 2u) && Reduced.Width > 1)
+	{
+		Reduced = Reduced.Downsampled();
+	}
+	FHdrImage ForSH = Reduced;
+	while (ForSH.Width > 128)
+	{
+		ForSH = ForSH.Downsampled();
+	}
+
+	constexpr uint32 MaxLevels = 8;
+	const std::vector<FHdrImage> Chain = BuildPrefilteredEnvironmentChain(Reduced, MaxLevels);
+	FGpuEnvironment Environment;
+	Environment.Texture = UploadEnvironmentTexture(Chain, "Environment");
+	if (!Environment.Texture)
+	{
+		return InvalidEnvironmentId;
+	}
+	Environment.SH = PackSH9ForShader(ProjectToSH9(ForSH));
+	Environment.HighestMip = static_cast<float>(Chain.size() - 1);
+	Environments.push_back(std::move(Environment));
+	return static_cast<FEnvironmentId>(Environments.size() - 1);
+}
+
+bool FRenderer::IsValidEnvironment(FEnvironmentId Id) const
+{
+	return Id < Environments.size();
 }
 
 FTextureId FRenderer::CreateTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB)
@@ -351,6 +469,34 @@ nvrhi::IGraphicsPipeline* FRenderer::GetTonemapPipeline(nvrhi::IFramebuffer* Fra
 	return TonemapPipelines.emplace(Key, std::move(Pipeline)).first->second;
 }
 
+nvrhi::IGraphicsPipeline* FRenderer::GetSkyPipeline(nvrhi::IFramebuffer* Framebuffer)
+{
+	const nvrhi::FramebufferInfoEx& Info = Framebuffer->getFramebufferInfo();
+	const uint32 Key = static_cast<uint32>(Info.colorFormats[0]);
+	const auto Found = SkyPipelines.find(Key);
+	if (Found != SkyPipelines.end())
+	{
+		return Found->second;
+	}
+
+	nvrhi::GraphicsPipelineDesc Desc;
+	Desc.VS = FullscreenVertexShader;
+	Desc.PS = SkyPixelShader;
+	Desc.primType = nvrhi::PrimitiveType::TriangleList;
+	Desc.bindingLayouts = {BindingLayout};
+	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+	Desc.renderState.depthStencilState.depthTestEnable = false;
+	Desc.renderState.depthStencilState.depthWriteEnable = false;
+
+	nvrhi::GraphicsPipelineHandle Pipeline = Device.GetDevice()->createGraphicsPipeline(Desc, Info);
+	if (!Pipeline)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the sky pipeline");
+		return nullptr;
+	}
+	return SkyPipelines.emplace(Key, std::move(Pipeline)).first->second;
+}
+
 nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffer)
 {
 	const nvrhi::FramebufferInfoEx& Info = Framebuffer->getFramebufferInfo();
@@ -447,6 +593,42 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 	FViewConstants ViewData{};
 	ViewData.ViewProjection = Camera.GetProjectionMatrix(Aspect) * View;
 	ViewData.CameraPosition = glm::vec4(glm::vec3(Scene.GetWorldMatrix(CameraEntity)[3]), 1.0f);
+	ViewData.InverseViewProjection = glm::inverse(ViewData.ViewProjection);
+	const FGpuEnvironment* ActiveEnvironment = nullptr;
+	FEnvironmentComponent ActiveEnvironmentSettings;
+	Registry.ForEach<FEnvironmentComponent>(
+		[&](FEntity, const FEnvironmentComponent& Component)
+		{
+			if (ActiveEnvironment == nullptr && IsValidEnvironment(Component.EnvironmentId))
+			{
+				ActiveEnvironment = &Environments[Component.EnvironmentId];
+				ActiveEnvironmentSettings = Component;
+			}
+		});
+	if (ActiveEnvironment != nullptr)
+	{
+		ViewData.EnvironmentParams =
+			glm::vec4(ActiveEnvironmentSettings.Intensity, ActiveEnvironment->HighestMip, 1.0f, 0.0f);
+		for (int Index = 0; Index < 9; ++Index)
+		{
+			ViewData.SH[Index] = glm::vec4(ActiveEnvironment->SH.Coefficients[Index], 0.0f);
+		}
+	}
+	nvrhi::ITexture* const DesiredEnvironment =
+		ActiveEnvironment ? ActiveEnvironment->Texture.Get() : DummyEnvironment.Get();
+	if (DesiredEnvironment != BoundEnvironment)
+	{
+		RebuildBindingSets(DesiredEnvironment);
+	}
+	nvrhi::IGraphicsPipeline* SkyPipeline = nullptr;
+	if (ActiveEnvironment != nullptr && ActiveEnvironmentSettings.bDrawBackground)
+	{
+		SkyPipeline = GetSkyPipeline(Framebuffer);
+		if (SkyPipeline == nullptr)
+		{
+			return false;
+		}
+	}
 	ViewData.AmbientColor = glm::vec4(AmbientColor, 1.0f);
 	ViewData.LightDirection = glm::vec4(0.0f, -1.0f, 0.0f, 0.0f);
 	ViewData.LightColor = glm::vec4(0.0f);
@@ -493,6 +675,22 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 	State.framebuffer = Framebuffer;
 	State.viewport.addViewportAndScissorRect(
 		nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
+
+	if (SkyPipeline != nullptr)
+	{
+		nvrhi::GraphicsState SkyState = State;
+		SkyState.pipeline = SkyPipeline;
+		SkyState.bindings = {WhiteTexture.BindingSet};
+		CommandList->setGraphicsState(SkyState);
+		// The shared binding layout declares push constants, which NVRHI insists are set even though the sky ignores
+		// them.
+		const FObjectConstants UnusedObject{};
+		CommandList->setPushConstants(&UnusedObject, sizeof(UnusedObject));
+		nvrhi::DrawArguments SkyArgs;
+		SkyArgs.vertexCount = 3;
+		CommandList->draw(SkyArgs);
+		State.pipeline = Pipeline;
+	}
 
 	for (const FDrawItem& Draw : Draws)
 	{

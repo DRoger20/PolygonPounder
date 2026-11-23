@@ -12,6 +12,9 @@ layout(set = 0, binding = 0) uniform FView
 	vec4 LightColor;     // rgb: colour * intensity
 	vec4 AmbientColor;
 	vec4 CameraPosition;
+	mat4 InverseViewProjection;
+	vec4 EnvironmentParams; // x: intensity, y: highest mip level, z: 1 when an environment is bound
+	vec4 SH[9];             // cosine convolved radiance, already divided by pi
 } View;
 
 layout(push_constant) uniform FObject
