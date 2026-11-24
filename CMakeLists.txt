@@ -1,4 +1,9 @@
 cmake_minimum_required(VERSION 3.25)
+# De-duplicate libraries on link lines where the linker allows it (CMake 3.29+). Apple's linker otherwise warns
+# about the engine libraries that appear more than once because the modules depend on each other.
+if (POLICY CMP0156)
+	cmake_policy(SET CMP0156 NEW)
+endif()
 # C is only needed for third party single file libraries (miniaudio); engine code is C++20.
 project(PolygonPounder VERSION 0.1.0 LANGUAGES C CXX)
 
