@@ -83,7 +83,9 @@ because Vulkan pulls in `<windows.h>`. Scripting links `nethost.dll` (the static
 CRT), so every executable that links `PolygonPounder::Scripting` must call `PP_CopyRuntimeDlls`. Graphics tests need a
 Vulkan driver (an installed GPU driver with Vulkan support); without one they skip, so check that they actually ran.
 CI (`.github/workflows/windows.yml`) builds Debug and Debug + ASan with MSVC on every push to main and every pull
-request; its runners have no GPU, so graphics tests skip there.
+request; its runners have no GPU, so graphics tests skip there. `.github/workflows/linux.yml` builds with GCC and
+Clang (Debug + ASan/UBSan) and runs the graphics tests on lavapipe; Clang warns about things GCC does not (for
+example unused constants), so check with both before relying on one.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
 (`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`.
