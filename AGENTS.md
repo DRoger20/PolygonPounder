@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), the physics interface (`IPhysicsWorld`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -194,6 +194,9 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   `FScriptHost::FixedUpdate` delivers each new physics step's collision events once, after starting new scripts and
   before OnFixedUpdate: OnCollisionEnter/Exit, or OnTriggerEnter/Exit when either entity is a trigger, on the scripts of
   both entities. Add the script system after the physics system so events arrive in the same fixed update.
+- Audio from scripts: the C# `Audio` class (Play/Stop/Pause/Resume an entity's AudioSource, IsPlaying, IsPaused,
+  GetPlaybackPosition, PlayOneShot/PlayOneShotAt, GetDuration, MasterVolume) works through the host's `IAudioEngine`
+  (`FScriptHostDesc::Audio`, `SetAudio`). Sounds are `Asset`s of type Sound, loaded with `Assets.Load`.
 - Scripting tests run in their own executable (`PolygonPounderScriptingTests`) because the runtime outlives every
   test; its LeakSanitizer suppressions cover only the runtime's own modules. `TestScripts.ApiCoverage` exercises the
   whole C# API: extend it whenever the API grows.
@@ -229,6 +232,8 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   `bPlayOnStart` fires once per component instance. `EAudioAttenuation::None` maps to the inverse curve with zero
   rolloff, because miniaudio's own "none" model also disables panning.
 - Spatial sounds are gain smoothed over 8 ms by miniaudio: tests render a warm-up block before measuring levels.
+- Other modules use audio only through `IAudioEngine` (`Core/AudioTypes.h`), which `FAudioEngine` implements, so
+  nothing but the game depends on the optional audio module.
 
 ## Skills
 

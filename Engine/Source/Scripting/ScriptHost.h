@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/AssetManager.h"
+#include "Core/AudioTypes.h"
 #include "Core/Components.h"
 #include "Core/Entity.h"
 #include "Core/PhysicsTypes.h"
@@ -28,6 +29,8 @@ struct FScriptHostDesc
 	const FInputState* Input = nullptr;
 	/** The physics world the Physics class uses and whose collision events scripts receive. Optional. */
 	IPhysicsWorld* Physics = nullptr;
+	/** The audio engine the Audio class plays through. Optional. */
+	IAudioEngine* Audio = nullptr;
 };
 
 /**
@@ -81,6 +84,9 @@ public:
 	 * new world ran before are not delivered.
 	 */
 	void SetPhysics(IPhysicsWorld* Physics);
+
+	/** Swaps the audio engine scripts use; nullptr makes the Audio class throw. */
+	void SetAudio(IAudioEngine* Audio);
 
 	/** Script instances currently alive, as counted by the managed side. */
 	uint32 GetNumScripts() const;

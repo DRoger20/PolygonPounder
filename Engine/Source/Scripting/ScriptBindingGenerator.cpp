@@ -13,6 +13,7 @@ constexpr auto ReservedTypeNames = std::to_array<std::string_view>({
 	"AssetFieldAttribute",
 	"Assets",
 	"AssetType",
+	"Audio",
 	"ComponentType",
 	"Entity",
 	"IComponent",

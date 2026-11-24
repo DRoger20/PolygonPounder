@@ -10,10 +10,15 @@
 #if defined(PP_TEST_WITH_PHYSICS)
 #include "Physics/PhysicsWorld.h"
 #endif
+#if defined(PP_TEST_WITH_AUDIO)
+#include "Audio/AudioAssets.h"
+#include "Audio/AudioEngine.h"
+#endif
 
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -95,6 +100,18 @@ struct FScriptFixture
 
 	void Update(double DeltaSeconds = 1.0 / 60.0) { Host->Update(Scene, DeltaSeconds); }
 };
+
+#if defined(PP_TEST_WITH_AUDIO)
+/** An audio engine without an output device: the test mixes with RenderFrames, so playback is deterministic. */
+std::unique_ptr<FAudioEngine> MakeManualAudio()
+{
+	FAudioEngineDesc Desc;
+	Desc.bUseDevice = false;
+	std::unique_ptr<FAudioEngine> Audio = FAudioEngine::Create(Desc);
+	REQUIRE(Audio != nullptr);
+	return Audio;
+}
+#endif
 } // namespace
 
 TEST_CASE("Entity handles for C# are never zero for a real entity and round trip")
@@ -275,6 +292,12 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	World->Step(Scene, 1.0 / 60.0);
 	Host->SetPhysics(World.get());
 #endif
+#if defined(PP_TEST_WITH_AUDIO)
+	std::unique_ptr<FAudioEngine> Audio = MakeManualAudio();
+	RegisterAudioAssets(Assets, *Audio);
+	Registry.AddComponent<FAudioSourceComponent>(Scene.CreateEntity("Speaker")).bLoop = true;
+	Host->SetAudio(Audio.get());
+#endif
 
 	// One frame to establish the cursor, then a frame in which A and the left button go down.
 	Input.SetCursorPosition(glm::dvec2(97.0, 46.0));
@@ -299,6 +322,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 #if defined(PP_TEST_WITH_PHYSICS)
 	// The world goes away before the fixture's host does.
 	Host->SetPhysics(nullptr);
+#endif
+#if defined(PP_TEST_WITH_AUDIO)
+	Host->SetAudio(nullptr);
 #endif
 }
 
@@ -746,5 +772,123 @@ TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collisions from steps before the world
 	Host->FixedUpdate(Scene, PhysicsStep);
 	CHECK(CountLog(ELogVerbosity::Log, "OnCollisionEnter") == 0);
 	CHECK(CountErrors() == 0);
+}
+#endif
+TEST_CASE_FIXTURE(FScriptFixture, "Without an audio engine the Audio class throws")
+{
+	const FEntity Entity = AddScripted("Probe", "TestScripts.AudioAvailability");
+	Update();
+	CHECK(NameOf(Scene, Entity) == "Cannot read the master volume: the game runs without audio");
+	CHECK(CountErrors() == 0);
+}
+
+#if defined(PP_TEST_WITH_AUDIO)
+namespace
+{
+/** A script fixture with a manually mixed audio engine the host uses and the asset manager loads sounds into. */
+struct FAudioScriptFixture : FScriptFixture
+{
+	std::unique_ptr<FAudioEngine> Audio = MakeManualAudio();
+	FSoundId Sound = InvalidSoundId;
+
+	FAudioScriptFixture()
+	{
+		RegisterAudioAssets(Assets, *Audio);
+		Sound = Assets.Load(EAssetType::Sound, "Audio/Sine440Stereo.flac");
+		REQUIRE(Sound != InvalidSoundId);
+		Host->SetAudio(Audio.get());
+	}
+
+	~FAudioScriptFixture() { Host->SetAudio(nullptr); }
+
+	FAudioScriptFixture(const FAudioScriptFixture&) = delete;
+	FAudioScriptFixture& operator=(const FAudioScriptFixture&) = delete;
+
+	/** Sends a command to an AudioRemote script by renaming its entity, runs an update, and returns the reply. */
+	std::string Command(FEntity Remote, const char* Name)
+	{
+		Scene.GetRegistry().GetComponent<FNameComponent>(Remote).Name = Name;
+		Update();
+		return NameOf(Scene, Remote);
+	}
+
+	/** Mixes Seconds of audio, as a device would while the game runs. */
+	void Mix(double Seconds)
+	{
+		const uint32 Frames = static_cast<uint32>(Seconds * Audio->GetSampleRate());
+		std::vector<float> Out(static_cast<size_t>(Frames) * Audio->GetNumChannels());
+		Audio->RenderFrames(Out);
+	}
+};
+} // namespace
+
+TEST_CASE_FIXTURE(FAudioScriptFixture, "Scripts play, pause, resume and stop their entity's audio source")
+{
+	const FEntity Remote = AddScripted("Idle", "TestScripts.AudioRemote");
+	FAudioSourceComponent& Source = Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Remote);
+	Source.SoundId = Sound;
+	Source.bLoop = true;
+	Update();
+
+	CHECK(Command(Remote, "Play") == "Play -> True; playing True paused False");
+	CHECK(Audio->IsPlaying(Remote));
+	Mix(0.1);
+	// Scripts read the engine's playback position (which the resampler moves in whole processing chunks).
+	const double Played = Audio->GetPlaybackPosition(Remote);
+	CHECK(Played > 0.05);
+	char Expected[64];
+	std::snprintf(Expected, sizeof(Expected), "Position -> %.2f; playing True paused False", Played);
+	CHECK(Command(Remote, "Position") == Expected);
+	CHECK(Command(Remote, "Pause") == "Pause -> done; playing False paused True");
+	CHECK(Audio->IsPaused(Remote));
+	Mix(0.1);
+	// A paused source keeps its place.
+	CHECK(Audio->GetPlaybackPosition(Remote) == Played);
+	std::snprintf(Expected, sizeof(Expected), "Position -> %.2f; playing False paused True", Played);
+	CHECK(Command(Remote, "Position") == Expected);
+	CHECK(Command(Remote, "Resume") == "Resume -> done; playing True paused False");
+	CHECK(Command(Remote, "Stop") == "Stop -> done; playing False paused False");
+	CHECK_FALSE(Audio->IsPlaying(Remote));
+	CHECK(Command(Remote, "Position") == "Position -> 0.00; playing False paused False");
+
+	// A source without a loaded sound cannot play.
+	Source.SoundId = InvalidSoundId;
+	CHECK(Command(Remote, "Play") == "Play -> False; playing False paused False");
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FAudioScriptFixture, "Scripts play one-shots, read durations and set the master volume")
+{
+	const FEntity Remote = AddScripted("Idle", "TestScripts.AudioRemote");
+	Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Remote);
+	Update();
+
+	CHECK(Command(Remote, "OneShot").starts_with("OneShot -> True;"));
+	CHECK(Command(Remote, "OneShotAt").starts_with("OneShotAt -> True;"));
+	CHECK(Audio->GetNumActiveVoices() == 2);
+	CHECK(Command(Remote, "Duration").starts_with("Duration -> 0.250;"));
+	CHECK(Command(Remote, "Volume").starts_with("Volume -> 0.5;"));
+	CHECK(Audio->GetMasterVolume() == 0.5f);
+
+	// The one-shots finish after the sound's length and their voices are reclaimed.
+	Mix(0.3);
+	Audio->Update(Scene, 0.3);
+	CHECK(Audio->GetNumActiveVoices() == 0);
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FAudioScriptFixture, "Audio calls on entities without an audio source throw, and the script goes on")
+{
+	const FEntity Silent = AddScripted("Silent", "TestScripts.AudioStarter");
+	const FEntity Speaker = AddScripted("Speaker", "TestScripts.AudioStarter");
+	Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Speaker).SoundId = Sound;
+	Update();
+
+	CHECK(CountLog(ELogVerbosity::Error, "Cannot play the audio of Entity 'Silent': it has no AudioSource") == 1);
+	CHECK(CountErrors() == 1);
+	CHECK(NameOf(Scene, Silent) == "Silent");
+	CHECK(NameOf(Scene, Speaker) == "Started True");
+	CHECK(Audio->IsPlaying(Speaker));
+	CHECK(Host->HasScript(Silent));
 }
 #endif

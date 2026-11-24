@@ -765,3 +765,29 @@ TEST_CASE("Audio assets load sound files through the asset manager once each")
 	FLog::SetSink(nullptr);
 	CHECK(Engine->GetNumSounds() == 1);
 }
+
+TEST_CASE("The audio engine works through the interface other modules use")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.5f, SampleRate / 10);
+	IAudioEngine& Audio = *Engine;
+	CHECK(Audio.IsSoundLoaded(Sound));
+	CHECK(Audio.GetSoundDuration(Sound) == doctest::Approx(0.1));
+
+	FScene Scene;
+	const FEntity Entity = Scene.CreateEntity("Source");
+	Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Entity).SoundId = Sound;
+	REQUIRE(Audio.Play(Scene, Entity));
+	CHECK(Audio.IsPlaying(Entity));
+	Audio.SetPaused(Entity, true);
+	CHECK(Audio.IsPaused(Entity));
+	Audio.Stop(Entity);
+	CHECK_FALSE(Audio.IsPlaying(Entity));
+	CHECK(Audio.GetPlaybackPosition(Entity) == 0.0);
+
+	CHECK(Audio.PlayOneShot(Sound, 0.5f));
+	CHECK(Audio.PlayOneShotAt(Sound, glm::vec3(1.0f, 0.0f, 0.0f)));
+	CHECK(Engine->GetNumActiveVoices() == 2);
+	Audio.SetMasterVolume(0.25f);
+	CHECK(Audio.GetMasterVolume() == doctest::Approx(0.25f));
+}

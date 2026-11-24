@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 2;
+	static constexpr uint32 CurrentVersion = 3;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -93,6 +93,28 @@ struct FScriptNativeApi
 	int32 (*AddForce)(uint64 Entity, int32 Kind, const float* Vector);
 	int32 (*GetGravity)(float* OutGravity);
 	int32 (*SetGravity)(const float* Gravity);
+
+	/* Audio. Every function returns InvalidArgument when the host has no audio engine. */
+
+	/**
+	 * Action 0 plays the entity's AudioSource from the start, 1 stops it, 2 pauses it and 3 resumes it. Returns Ok, 1
+	 * if Play could not start (its sound is not loaded, or every voice is busy), InvalidEntity, or MissingComponent if
+	 * the entity has no AudioSource.
+	 */
+	int32 (*ControlAudioSource)(uint64 Entity, int32 Action);
+	/** Whether the entity's source is playing and paused, and how many seconds it has played; fails as above. */
+	int32 (*GetAudioSourceState)(uint64 Entity, uint8* OutPlaying, uint8* OutPaused, double* OutPosition);
+	/**
+	 * Plays a sound once, at Position (three floats) or unpanned if Position is null. Returns 1 if it plays and 0 if
+	 * it cannot (unknown sound, every voice busy); InvalidArgument also for a negative or non-finite volume or
+	 * position.
+	 */
+	int32 (*PlayOneShot)(uint32 Sound, float Volume, const float* Position);
+	/** Seconds at normal pitch; InvalidArgument also for a sound that is not loaded. */
+	int32 (*GetSoundDuration)(uint32 Sound, double* OutSeconds);
+	int32 (*GetMasterVolume)(float* OutVolume);
+	/** InvalidArgument also for a negative or non-finite volume. */
+	int32 (*SetMasterVolume)(float Volume);
 };
 
 /** Script lifecycle events passed to FScriptManagedApi::CallScript. */

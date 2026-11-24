@@ -180,6 +180,7 @@ struct FScriptContext
 	FAssetManager* Assets = nullptr;
 	const FInputState* Input = nullptr;
 	IPhysicsWorld* Physics = nullptr;
+	IAudioEngine* Audio = nullptr;
 	/** Keeps strings returned to C# alive until the next call that returns one. */
 	std::string Scratch;
 	/** Keeps entity lists returned to C# alive until the next call that returns one. */
@@ -851,6 +852,120 @@ int32 NativeSetGravity(const float* Gravity)
 	return ToStatus(EScriptStatus::Ok);
 }
 
+// ---- Audio ----
+
+IAudioEngine* GetAudio()
+{
+	return GContext != nullptr ? GContext->Audio : nullptr;
+}
+
+/** Finds the entity an audio source call refers to, or the status that explains why it cannot be used. */
+EScriptStatus ResolveAudioSource(uint64 Handle, FEntity& OutEntity)
+{
+	if (GetAudio() == nullptr || GContext->Scene == nullptr)
+	{
+		return EScriptStatus::InvalidArgument;
+	}
+	if (!ResolveEntity(Handle, OutEntity))
+	{
+		return EScriptStatus::InvalidEntity;
+	}
+	return GContext->Scene->GetRegistry().HasComponent<FAudioSourceComponent>(OutEntity)
+			   ? EScriptStatus::Ok
+			   : EScriptStatus::MissingComponent;
+}
+
+int32 NativeControlAudioSource(uint64 Handle, int32 Action)
+{
+	FEntity Entity;
+	const EScriptStatus Status = ResolveAudioSource(Handle, Entity);
+	if (Status != EScriptStatus::Ok)
+	{
+		return ToStatus(Status);
+	}
+	IAudioEngine& Audio = *GContext->Audio;
+	switch (Action)
+	{
+		case 0:
+			return Audio.Play(*GContext->Scene, Entity) ? ToStatus(EScriptStatus::Ok) : 1;
+		case 1:
+			Audio.Stop(Entity);
+			return ToStatus(EScriptStatus::Ok);
+		case 2:
+		case 3:
+			Audio.SetPaused(Entity, Action == 2);
+			return ToStatus(EScriptStatus::Ok);
+		default:
+			return ToStatus(EScriptStatus::InvalidArgument);
+	}
+}
+
+int32 NativeGetAudioSourceState(uint64 Handle, uint8* OutPlaying, uint8* OutPaused, double* OutPosition)
+{
+	FEntity Entity;
+	const EScriptStatus Status = ResolveAudioSource(Handle, Entity);
+	if (Status != EScriptStatus::Ok)
+	{
+		return ToStatus(Status);
+	}
+	const IAudioEngine& Audio = *GContext->Audio;
+	*OutPlaying = Audio.IsPlaying(Entity) ? 1 : 0;
+	*OutPaused = Audio.IsPaused(Entity) ? 1 : 0;
+	*OutPosition = Audio.GetPlaybackPosition(Entity);
+	return ToStatus(EScriptStatus::Ok);
+}
+
+bool IsVolume(float Volume)
+{
+	return std::isfinite(Volume) && Volume >= 0.0f;
+}
+
+int32 NativePlayOneShot(uint32 Sound, float Volume, const float* Position)
+{
+	IAudioEngine* Audio = GetAudio();
+	glm::vec3 At(0.0f);
+	if (Audio == nullptr || !IsVolume(Volume) || (Position != nullptr && !ReadVector(Position, At)))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	const bool bPlaying =
+		Position != nullptr ? Audio->PlayOneShotAt(Sound, At, Volume) : Audio->PlayOneShot(Sound, Volume);
+	return bPlaying ? 1 : 0;
+}
+
+int32 NativeGetSoundDuration(uint32 Sound, double* OutSeconds)
+{
+	IAudioEngine* Audio = GetAudio();
+	if (Audio == nullptr || !Audio->IsSoundLoaded(Sound))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	*OutSeconds = Audio->GetSoundDuration(Sound);
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeGetMasterVolume(float* OutVolume)
+{
+	IAudioEngine* Audio = GetAudio();
+	if (Audio == nullptr)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	*OutVolume = Audio->GetMasterVolume();
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeSetMasterVolume(float Volume)
+{
+	IAudioEngine* Audio = GetAudio();
+	if (Audio == nullptr || !IsVolume(Volume))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	Audio->SetMasterVolume(Volume);
+	return ToStatus(EScriptStatus::Ok);
+}
+
 FScriptNativeApi MakeNativeApi()
 {
 	FScriptNativeApi Api;
@@ -886,6 +1001,12 @@ FScriptNativeApi MakeNativeApi()
 	Api.AddForce = &NativeAddForce;
 	Api.GetGravity = &NativeGetGravity;
 	Api.SetGravity = &NativeSetGravity;
+	Api.ControlAudioSource = &NativeControlAudioSource;
+	Api.GetAudioSourceState = &NativeGetAudioSourceState;
+	Api.PlayOneShot = &NativePlayOneShot;
+	Api.GetSoundDuration = &NativeGetSoundDuration;
+	Api.GetMasterVolume = &NativeGetMasterVolume;
+	Api.SetMasterVolume = &NativeSetMasterVolume;
 	return Api;
 }
 
@@ -1321,6 +1442,7 @@ std::unique_ptr<FScriptHost> FScriptHost::Create(const FScriptHostDesc& Desc)
 	Impl.Context.Assets = Desc.Assets;
 	Impl.Context.Input = Desc.Input;
 	Impl.UsePhysics(Desc.Physics);
+	Impl.Context.Audio = Desc.Audio;
 	GContext = &Impl.Context;
 	if (Initialize(&Impl.NativeApi, &Impl.ManagedApi) != 0)
 	{
@@ -1396,6 +1518,11 @@ void FScriptHost::SetInput(const FInputState* Input)
 void FScriptHost::SetPhysics(IPhysicsWorld* Physics)
 {
 	Impl->UsePhysics(Physics);
+}
+
+void FScriptHost::SetAudio(IAudioEngine* Audio)
+{
+	Impl->Context.Audio = Audio;
 }
 
 uint32 FScriptHost::GetNumScripts() const

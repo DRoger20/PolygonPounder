@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/AudioTypes.h"
 #include "Core/Entity.h"
 #include "Core/Scene.h"
 #include "Core/System.h"
@@ -45,13 +46,13 @@ struct FAudioEngineDesc
  * All methods must be called from one thread (the game thread). In Device mode the mixing itself runs on
  * miniaudio's audio thread.
  */
-class FAudioEngine
+class FAudioEngine final : public IAudioEngine
 {
 public:
 	/** Returns nullptr (after logging) if the mixer cannot be created. A missing output device is not an error. */
 	static std::unique_ptr<FAudioEngine> Create(const FAudioEngineDesc& Desc = FAudioEngineDesc{});
 
-	~FAudioEngine();
+	~FAudioEngine() override;
 
 	FAudioEngine(const FAudioEngine&) = delete;
 	FAudioEngine& operator=(const FAudioEngine&) = delete;
@@ -70,42 +71,24 @@ public:
 	/** Stops every voice playing the sound, then frees it. Unknown ids are ignored. */
 	void UnloadSound(FSoundId Sound);
 
-	bool IsSoundLoaded(FSoundId Sound) const;
-
-	/** Length in seconds at normal pitch, or 0 for an unknown id. */
-	double GetSoundDuration(FSoundId Sound) const;
+	bool IsSoundLoaded(FSoundId Sound) const override;
+	double GetSoundDuration(FSoundId Sound) const override;
 
 	uint32 GetNumSounds() const;
 
-	// ---- Entity playback (FAudioSourceComponent) ----
+	// ---- Entity playback (FAudioSourceComponent), documented on IAudioEngine ----
 
-	/**
-	 * Starts the entity's source from the beginning, restarting it if it is already playing. Returns false if the
-	 * entity has no FAudioSourceComponent, its sound is not loaded, or every voice is busy.
-	 */
-	bool Play(FScene& Scene, FEntity Entity);
-
-	/** Stops the entity's source. Does nothing if it is not playing. */
-	void Stop(FEntity Entity);
-
-	/** Pauses or resumes the entity's source, keeping its position. Does nothing if it is not playing. */
-	void SetPaused(FEntity Entity, bool bPaused);
-
-	/** True while the entity's source is producing sound (started, not paused, not finished). */
-	bool IsPlaying(FEntity Entity) const;
-
-	bool IsPaused(FEntity Entity) const;
-
-	/** Seconds into the sound the entity's source has played (wrapping when looping), or 0 when stopped. */
-	double GetPlaybackPosition(FEntity Entity) const;
+	bool Play(FScene& Scene, FEntity Entity) override;
+	void Stop(FEntity Entity) override;
+	void SetPaused(FEntity Entity, bool bPaused) override;
+	bool IsPlaying(FEntity Entity) const override;
+	bool IsPaused(FEntity Entity) const override;
+	double GetPlaybackPosition(FEntity Entity) const override;
 
 	// ---- One-shots ----
 
-	/** Plays a sound once, unattenuated and unpanned (UI, music stings). Returns false if it cannot play. */
-	bool PlayOneShot(FSoundId Sound, float Volume = 1.0f);
-
-	/** Plays a sound once at a fixed world position with the default source distance settings. */
-	bool PlayOneShotAt(FSoundId Sound, const glm::vec3& Position, float Volume = 1.0f);
+	bool PlayOneShot(FSoundId Sound, float Volume = 1.0f) override;
+	bool PlayOneShotAt(FSoundId Sound, const glm::vec3& Position, float Volume = 1.0f) override;
 
 	// ---- Mixing ----
 
@@ -125,9 +108,8 @@ public:
 	/** Stops every voice, entity sources and one-shots alike. */
 	void StopAll();
 
-	/** Linear gain applied to the whole mix. */
-	void SetMasterVolume(float Volume);
-	float GetMasterVolume() const;
+	void SetMasterVolume(float Volume) override;
+	float GetMasterVolume() const override;
 
 	/** Voices currently allocated: playing, paused, or finished but not yet reclaimed by Update. */
 	uint32 GetNumActiveVoices() const;

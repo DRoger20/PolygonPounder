@@ -14,7 +14,9 @@ namespace TestScripts;
 /// engine's key count; the asset manager knows "builtin:Cube"; key A is held and was pressed this frame, the left
 /// mouse button is held, the cursor is at (100, 50), moved by (3, 4), and the wheel scrolled (0, 1). With a physics
 /// world, a static "Ground" box covers x and z from -5 to 5 with its top at y = 0, gravity is the default, and the
-/// world has stepped once so the bodies exist; without one there is no "Ground" entity.
+/// world has stepped once so the bodies exist; without one there is no "Ground" entity. With an audio engine (mixed
+/// manually, master volume 1), a root entity "Speaker" has a looping AudioSource playing nothing yet, and the asset
+/// manager loads sounds, among them "Audio/Sine440Stereo.flac"; without one there is no "Speaker" entity.
 /// </remarks>
 public sealed class ApiCoverage : Script
 {
@@ -27,6 +29,7 @@ public sealed class ApiCoverage : Script
 		Run("hierarchy", CheckHierarchy);
 		Run("components", CheckComponents);
 		Run("physics", CheckPhysics);
+		Run("audio", CheckAudio);
 		Run("property types", CheckPropertyTypes);
 		Run("assets", CheckAssets);
 		Run("destroyed entities", CheckDestroyedEntities);
@@ -150,6 +153,59 @@ public sealed class ApiCoverage : Script
 		Throws<InvalidOperationException>(() => Physics.AddForce(target, Vector3.UnitY), "an entity without a body");
 		Throws<InvalidOperationException>(() => Physics.AddImpulse(Entity.Null, Vector3.UnitY), "the null entity");
 		Throws<ArgumentException>(() => Physics.AddTorque(Entity, new Vector3(float.NaN)), "a NaN torque");
+	}
+
+	private void CheckAudio()
+	{
+		Entity speaker = Scene.FindEntity("Speaker");
+		Entity target = Scene.FindEntity("Target");
+		Asset cube = Assets.Load(AssetType.Mesh, "builtin:Cube");
+		if (speaker.IsNull)
+		{
+			Throws<InvalidOperationException>(() => _ = Audio.MasterVolume, "MasterVolume without audio");
+			Throws<InvalidOperationException>(() => Audio.Play(Entity), "Play without audio");
+			Throws<InvalidOperationException>(() => Audio.PlayOneShot(default), "PlayOneShot without audio");
+			Throws<InvalidOperationException>(() => Audio.GetDuration(default), "GetDuration without audio");
+			return;
+		}
+
+		Asset sound = Assets.Load(AssetType.Sound, "Audio/Sine440Stereo.flac");
+		Check(sound.IsValid && sound.Type == AssetType.Sound, "sounds load as assets");
+		Check(Math.Abs(Audio.GetDuration(sound) - 5512.0 / 22050.0) < 1e-6, "GetDuration");
+		Throws<ArgumentException>(() => Audio.GetDuration(default), "GetDuration of no sound");
+		Throws<ArgumentException>(() => Audio.GetDuration(cube), "GetDuration of a mesh");
+
+		Check(!Audio.Play(speaker) && !Audio.IsPlaying(speaker), "Play fails while the source has no sound");
+		speaker.GetComponent<AudioSource>().Sound = sound;
+		Check(Audio.Play(speaker) && Audio.IsPlaying(speaker) && !Audio.IsPaused(speaker), "Play");
+		Check(Audio.GetPlaybackPosition(speaker) == 0, "a source that has not mixed yet is at the start");
+		Audio.Pause(speaker);
+		Check(!Audio.IsPlaying(speaker) && Audio.IsPaused(speaker), "Pause");
+		Audio.Resume(speaker);
+		Check(Audio.IsPlaying(speaker) && !Audio.IsPaused(speaker), "Resume");
+		Audio.Stop(speaker);
+		Check(!Audio.IsPlaying(speaker) && !Audio.IsPaused(speaker), "Stop");
+		Audio.Stop(speaker);
+		Audio.Resume(speaker);
+		Check(!Audio.IsPlaying(speaker), "stopping or resuming a stopped source does nothing");
+		Throws<InvalidOperationException>(() => Audio.Play(target), "Play of an entity without an AudioSource");
+		Throws<InvalidOperationException>(() => Audio.IsPlaying(target), "IsPlaying of one without an AudioSource");
+		Throws<InvalidOperationException>(() => Audio.Stop(Entity.Null), "Stop of the null entity");
+
+		Check(Audio.PlayOneShot(sound) && Audio.PlayOneShot(sound, 0.25f), "PlayOneShot");
+		Check(Audio.PlayOneShotAt(sound, new Vector3(1, 2, 3), 0.5f), "PlayOneShotAt");
+		Check(!Audio.PlayOneShot(default), "a one-shot of no sound does not play");
+		Throws<ArgumentException>(() => Audio.PlayOneShot(cube), "a one-shot of a mesh");
+		Throws<ArgumentException>(() => Audio.PlayOneShot(sound, -1), "a negative volume");
+		Throws<ArgumentException>(() => Audio.PlayOneShot(sound, float.NaN), "a NaN volume");
+		Throws<ArgumentException>(() => Audio.PlayOneShotAt(sound, new Vector3(float.NaN)), "a NaN position");
+
+		Check(Audio.MasterVolume == 1, "MasterVolume reads the mix gain");
+		Audio.MasterVolume = 0.25f;
+		Check(Audio.MasterVolume == 0.25f, "MasterVolume sets the mix gain");
+		Audio.MasterVolume = 1;
+		Throws<ArgumentException>(() => Audio.MasterVolume = -0.5f, "a negative master volume");
+		Throws<ArgumentException>(() => Audio.MasterVolume = float.PositiveInfinity, "an infinite master volume");
 	}
 
 	private static bool Near(float value, float expected) => MathF.Abs(value - expected) < 1e-3f;
