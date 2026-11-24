@@ -585,6 +585,7 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 {
 	FImpl& I = *Impl;
 	CollisionEvents.clear();
+	++StepCount;
 	if (DeltaSeconds <= 0.0)
 	{
 		return;

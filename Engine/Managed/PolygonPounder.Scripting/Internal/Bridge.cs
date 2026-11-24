@@ -13,7 +13,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ManagedApi
 {
-	public const uint CurrentVersion = 2;
+	public const uint CurrentVersion = 3;
 
 	public uint StructSize;
 	public uint Version;
@@ -26,6 +26,7 @@ internal unsafe struct ManagedApi
 	public delegate* unmanaged[Cdecl]<nint, byte*, int, int, int, void*, int, int> SetScriptField;
 	public delegate* unmanaged[Cdecl]<byte*, int, void*, delegate* unmanaged[Cdecl]<void*, byte*, int, int, int, void*, int, void>, int>
 		DescribeScript;
+	public delegate* unmanaged[Cdecl]<nint, int, ulong, int> CallScriptCollision;
 }
 
 /// <summary>
@@ -38,6 +39,10 @@ internal static unsafe class Bridge
 	private const int EventUpdate = 1;
 	private const int EventFixedUpdate = 2;
 	private const int EventDestroy = 3;
+	private const int EventCollisionEnter = 4;
+	private const int EventCollisionExit = 5;
+	private const int EventTriggerEnter = 6;
+	private const int EventTriggerExit = 7;
 
 	private const int StatusOk = 0;
 	private const int StatusScriptThrew = 1;
@@ -69,6 +74,7 @@ internal static unsafe class Bridge
 			managed->Shutdown = &Shutdown;
 			managed->SetScriptField = &SetScriptField;
 			managed->DescribeScript = &DescribeScript;
+			managed->CallScriptCollision = &CallScriptCollision;
 			return StatusOk;
 		}
 		catch
@@ -184,6 +190,44 @@ internal static unsafe class Bridge
 	}
 
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int CallScriptCollision(nint handle, int scriptEvent, ulong other)
+	{
+		if (!s_LiveScripts.Contains(handle))
+		{
+			return StatusFailed;
+		}
+		var script = (Script)GCHandle.FromIntPtr(handle).Target!;
+		var otherEntity = new Entity(other);
+		try
+		{
+			switch (scriptEvent)
+			{
+				case EventCollisionEnter:
+					script.OnCollisionEnter(otherEntity);
+					break;
+				case EventCollisionExit:
+					script.OnCollisionExit(otherEntity);
+					break;
+				case EventTriggerEnter:
+					script.OnTriggerEnter(otherEntity);
+					break;
+				case EventTriggerExit:
+					script.OnTriggerExit(otherEntity);
+					break;
+				default:
+					return StatusFailed;
+			}
+			return StatusOk;
+		}
+		catch (Exception exception)
+		{
+			ReportFailure($"Script '{script.GetType().FullName}' on {SafeDescribe(script.Entity.Handle)} threw in " +
+						  EventName(scriptEvent), exception);
+			return StatusScriptThrew;
+		}
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
 	private static void SetTime(double totalTime, float deltaTime, float fixedDeltaTime, long frameCount)
 	{
 		Time.TotalTime = totalTime;
@@ -284,6 +328,10 @@ internal static unsafe class Bridge
 		EventStart => "OnStart",
 		EventUpdate => "OnUpdate",
 		EventFixedUpdate => "OnFixedUpdate",
+		EventCollisionEnter => "OnCollisionEnter",
+		EventCollisionExit => "OnCollisionExit",
+		EventTriggerEnter => "OnTriggerEnter",
+		EventTriggerExit => "OnTriggerExit",
 		_ => "OnDestroy",
 	};
 

@@ -792,3 +792,25 @@ TEST_CASE("The physics system steps the world from the fixed update")
 	CHECK(System.GetWorld().HasBody(Box));
 	CHECK(Scene.GetRegistry().GetComponent<FTransformComponent>(Box).Position.y < 10.0f - 0.5f);
 }
+
+TEST_CASE("Every step is counted, and the collision events belong to the latest step")
+{
+	FPhysicsFixture Fixture;
+	CHECK(Fixture.World->GetStepCount() == 0);
+	const FEntity Box = Fixture.MakeBox(glm::vec3(0.0f, 0.49f, 0.0f));
+	Fixture.Step(1);
+	CHECK(Fixture.World->GetStepCount() == 1);
+	CHECK(HasEvent(Fixture.World->GetCollisionEvents(), ECollisionEventType::Begin, Fixture.Floor, Box));
+	Fixture.Step(1);
+	CHECK(Fixture.World->GetStepCount() == 2);
+	CHECK_FALSE(HasEvent(Fixture.World->GetCollisionEvents(), ECollisionEventType::Begin, Fixture.Floor, Box));
+	// Steps that simulate nothing still count: they replace the event list too.
+	Fixture.World->Step(Fixture.Scene, 0.0);
+	CHECK(Fixture.World->GetStepCount() == 3);
+	CHECK(Fixture.World->GetCollisionEvents().empty());
+
+	// The world is usable through the interface scripts and other modules see.
+	const IPhysicsWorld& Interface = *Fixture.World;
+	CHECK(Interface.GetStepCount() == 3);
+	CHECK(Interface.GetGravity() == glm::vec3(0.0f, -9.81f, 0.0f));
+}

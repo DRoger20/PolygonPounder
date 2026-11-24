@@ -10,6 +10,7 @@ namespace
 /** Type names the hand-written C# API (Engine/Managed/PolygonPounder.Scripting) already defines. */
 constexpr auto ReservedTypeNames = std::to_array<std::string_view>({
 	"Asset",
+	"AssetFieldAttribute",
 	"Assets",
 	"AssetType",
 	"ComponentType",
@@ -19,6 +20,8 @@ constexpr auto ReservedTypeNames = std::to_array<std::string_view>({
 	"Key",
 	"Log",
 	"MouseButton",
+	"Physics",
+	"RaycastHit",
 	"Scene",
 	"Script",
 	"Time",

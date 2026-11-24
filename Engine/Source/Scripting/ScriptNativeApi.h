@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 1;
+	static constexpr uint32 CurrentVersion = 2;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -67,6 +67,32 @@ struct FScriptNativeApi
 	uint8 (*GetMouseButtonState)(int32 Button, int32 Query);
 	/** Writes six doubles: cursor position x, y, cursor delta x, y, scroll x, y. */
 	void (*GetMouseState)(double* OutState);
+
+	/*
+	 * Physics. Vectors are three floats. Every function returns InvalidArgument when the host has no physics world
+	 * or an input is not finite (or a distance or radius is negative).
+	 */
+
+	/**
+	 * Closest non-trigger hit along a ray from Origin in Direction (any length but zero) within MaxDistance, ignoring
+	 * IgnoreEntity (0 for none). Returns 1 and writes the entity and seven floats (position, normal, distance) for a
+	 * hit, 0 for none.
+	 */
+	int32 (*Raycast)(const float* Origin,
+					 const float* Direction,
+					 float MaxDistance,
+					 uint64 IgnoreEntity,
+					 uint64* OutEntity,
+					 float* OutHit);
+	/** Number of entities whose colliders overlap the sphere; *OutEntities stays valid until the next call. */
+	int32 (*OverlapSphere)(const float* Center, float Radius, const uint64** OutEntities);
+	/**
+	 * Kind 0 adds a force, 1 an impulse, 2 a torque and 3 an angular impulse. MissingComponent if the entity has
+	 * no physics body (bodies are created by the next physics step).
+	 */
+	int32 (*AddForce)(uint64 Entity, int32 Kind, const float* Vector);
+	int32 (*GetGravity)(float* OutGravity);
+	int32 (*SetGravity)(const float* Gravity);
 };
 
 /** Script lifecycle events passed to FScriptManagedApi::CallScript. */
@@ -77,6 +103,11 @@ enum class EScriptEvent : int32
 	FixedUpdate = 2,
 	/** Calls OnDestroy and frees the instance. */
 	Destroy = 3,
+	/** The collision events, passed to FScriptManagedApi::CallScriptCollision with the other entity. */
+	CollisionEnter = 4,
+	CollisionExit = 5,
+	TriggerEnter = 6,
+	TriggerExit = 7,
 };
 
 /**
@@ -88,7 +119,7 @@ using FScriptAddField = void (*)(
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 2;
+	static constexpr uint32 CurrentVersion = 3;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;
@@ -123,6 +154,11 @@ struct FScriptManagedApi
 	 * scripts receive them. Returns 0 on success, negative if the class is unknown or cannot be created (logged).
 	 */
 	int32 (*DescribeScript)(const uint8* ClassName, int32 Length, void* Context, FScriptAddField AddField) = nullptr;
+	/**
+	 * Runs a collision event (EScriptEvent CollisionEnter to TriggerExit) with the other entity's handle. Returns
+	 * as CallScript does.
+	 */
+	int32 (*CallScriptCollision)(intptr_t Script, int32 Event, uint64 Other) = nullptr;
 };
 
 /** Signature of PolygonPounder.Internal.Bridge.Initialize. */

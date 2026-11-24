@@ -14,7 +14,9 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <cstring>
+#include <iterator>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -177,8 +179,11 @@ struct FScriptContext
 	const FTypeRegistry* Types = nullptr;
 	FAssetManager* Assets = nullptr;
 	const FInputState* Input = nullptr;
+	IPhysicsWorld* Physics = nullptr;
 	/** Keeps strings returned to C# alive until the next call that returns one. */
 	std::string Scratch;
+	/** Keeps entity lists returned to C# alive until the next call that returns one. */
+	std::vector<uint64> ScratchHandles;
 	/** Parsed prefab documents by normalised reference. */
 	std::unordered_map<std::string, FJson> Prefabs;
 };
@@ -732,6 +737,120 @@ void NativeGetMouseState(double* OutState)
 	}
 }
 
+// ---- Physics ----
+
+/** Reads three floats into Out; false if any is not finite. */
+bool ReadVector(const float* Values, glm::vec3& Out)
+{
+	Out = glm::vec3(Values[0], Values[1], Values[2]);
+	return std::isfinite(Out.x) && std::isfinite(Out.y) && std::isfinite(Out.z);
+}
+
+IPhysicsWorld* GetPhysics()
+{
+	return GContext != nullptr ? GContext->Physics : nullptr;
+}
+
+int32 NativeRaycast(const float* Origin,
+					const float* Direction,
+					float MaxDistance,
+					uint64 IgnoreHandle,
+					uint64* OutEntity,
+					float* OutHit)
+{
+	IPhysicsWorld* Physics = GetPhysics();
+	glm::vec3 From;
+	glm::vec3 Along;
+	if (Physics == nullptr || !ReadVector(Origin, From) || !ReadVector(Direction, Along) || Along == glm::vec3(0.0f) ||
+		!std::isfinite(MaxDistance) || MaxDistance < 0.0f)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	FRaycastHit Hit;
+	if (!Physics->Raycast(From, Along, MaxDistance, Hit, FScriptHost::FromHandle(IgnoreHandle)))
+	{
+		return 0;
+	}
+	*OutEntity = FScriptHost::ToHandle(Hit.Entity);
+	const float Values[7] = {
+		Hit.Position.x, Hit.Position.y, Hit.Position.z, Hit.Normal.x, Hit.Normal.y, Hit.Normal.z, Hit.Distance};
+	std::copy(std::begin(Values), std::end(Values), OutHit);
+	return 1;
+}
+
+int32 NativeOverlapSphere(const float* Center, float Radius, const uint64** OutEntities)
+{
+	IPhysicsWorld* Physics = GetPhysics();
+	glm::vec3 Position;
+	if (Physics == nullptr || !ReadVector(Center, Position) || !std::isfinite(Radius) || Radius < 0.0f)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	GContext->ScratchHandles.clear();
+	for (FEntity Entity : Physics->OverlapSphere(Position, Radius))
+	{
+		GContext->ScratchHandles.push_back(FScriptHost::ToHandle(Entity));
+	}
+	*OutEntities = GContext->ScratchHandles.data();
+	return static_cast<int32>(GContext->ScratchHandles.size());
+}
+
+int32 NativeAddForce(uint64 Handle, int32 Kind, const float* Vector)
+{
+	IPhysicsWorld* Physics = GetPhysics();
+	glm::vec3 Value;
+	if (Physics == nullptr || Kind < 0 || Kind > 3 || !ReadVector(Vector, Value))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	bool bApplied = false;
+	switch (Kind)
+	{
+		case 0:
+			bApplied = Physics->AddForce(Entity, Value);
+			break;
+		case 1:
+			bApplied = Physics->AddImpulse(Entity, Value);
+			break;
+		case 2:
+			bApplied = Physics->AddTorque(Entity, Value);
+			break;
+		default:
+			bApplied = Physics->AddAngularImpulse(Entity, Value);
+			break;
+	}
+	return bApplied ? ToStatus(EScriptStatus::Ok) : ToStatus(EScriptStatus::MissingComponent);
+}
+
+int32 NativeGetGravity(float* OutGravity)
+{
+	IPhysicsWorld* Physics = GetPhysics();
+	if (Physics == nullptr)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	const glm::vec3 Gravity = Physics->GetGravity();
+	std::copy(&Gravity.x, &Gravity.x + 3, OutGravity);
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeSetGravity(const float* Gravity)
+{
+	IPhysicsWorld* Physics = GetPhysics();
+	glm::vec3 Value;
+	if (Physics == nullptr || !ReadVector(Gravity, Value))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	Physics->SetGravity(Value);
+	return ToStatus(EScriptStatus::Ok);
+}
+
 FScriptNativeApi MakeNativeApi()
 {
 	FScriptNativeApi Api;
@@ -762,6 +881,11 @@ FScriptNativeApi MakeNativeApi()
 	Api.GetKeyState = &NativeGetKeyState;
 	Api.GetMouseButtonState = &NativeGetMouseButtonState;
 	Api.GetMouseState = &NativeGetMouseState;
+	Api.Raycast = &NativeRaycast;
+	Api.OverlapSphere = &NativeOverlapSphere;
+	Api.AddForce = &NativeAddForce;
+	Api.GetGravity = &NativeGetGravity;
+	Api.SetGravity = &NativeSetGravity;
 	return Api;
 }
 
@@ -925,6 +1049,8 @@ struct FScriptHost::FImpl
 	double TotalSeconds = 0.0;
 	float FixedDeltaSeconds = 0.0f;
 	int64 FrameCount = 0;
+	/** The physics step whose collision events were delivered last, so each step's events go out exactly once. */
+	uint64 DeliveredStep = 0;
 
 	~FImpl()
 	{
@@ -1070,6 +1196,49 @@ struct FScriptHost::FImpl
 		}
 	}
 
+	/** Passes the collision events of a physics step not delivered yet to the scripts of the entities involved. */
+	void DeliverCollisions(FScene& Scene)
+	{
+		IPhysicsWorld* Physics = Context.Physics;
+		if (Physics == nullptr || Physics->GetStepCount() == DeliveredStep)
+		{
+			return;
+		}
+		DeliveredStep = Physics->GetStepCount();
+		// A copy, so nothing a script does while handling one event can change the list being walked.
+		const std::vector<FCollisionEvent> Events = Physics->GetCollisionEvents();
+		for (const FCollisionEvent& Event : Events)
+		{
+			const bool bBegin = Event.Type == ECollisionEventType::Begin;
+			const EScriptEvent ScriptEvent =
+				Event.bTrigger ? (bBegin ? EScriptEvent::TriggerEnter : EScriptEvent::TriggerExit)
+							   : (bBegin ? EScriptEvent::CollisionEnter : EScriptEvent::CollisionExit);
+			DeliverCollision(Scene, Event.EntityA, ScriptEvent, Event.EntityB);
+			DeliverCollision(Scene, Event.EntityB, ScriptEvent, Event.EntityA);
+		}
+	}
+
+	void DeliverCollision(FScene& Scene, FEntity Entity, EScriptEvent Event, FEntity Other)
+	{
+		const auto Found = Instances.find(Entity);
+		if (Found == Instances.end() || Found->second.Handle == 0 || !Found->second.bStarted)
+		{
+			return;
+		}
+		// An earlier handler may have destroyed the entity or removed its script; it is cleaned up next Sync.
+		const FRegistry& Registry = Scene.GetRegistry();
+		if (Registry.IsValid(Entity) && Registry.HasComponent<FScriptComponent>(Entity))
+		{
+			ManagedApi.CallScriptCollision(Found->second.Handle, static_cast<int32>(Event), ToHandle(Other));
+		}
+	}
+
+	void UsePhysics(IPhysicsWorld* Physics)
+	{
+		Context.Physics = Physics;
+		DeliveredStep = Physics != nullptr ? Physics->GetStepCount() : 0;
+	}
+
 	void PublishTime(float DeltaSeconds)
 	{
 		ManagedApi.SetTime(TotalSeconds, DeltaSeconds, FixedDeltaSeconds, FrameCount);
@@ -1151,6 +1320,7 @@ std::unique_ptr<FScriptHost> FScriptHost::Create(const FScriptHostDesc& Desc)
 	Impl.Context.Types = Desc.Types;
 	Impl.Context.Assets = Desc.Assets;
 	Impl.Context.Input = Desc.Input;
+	Impl.UsePhysics(Desc.Physics);
 	GContext = &Impl.Context;
 	if (Initialize(&Impl.NativeApi, &Impl.ManagedApi) != 0)
 	{
@@ -1194,6 +1364,7 @@ void FScriptHost::FixedUpdate(FScene& Scene, double FixedDeltaSeconds)
 	Impl->FixedDeltaSeconds = static_cast<float>(FixedDeltaSeconds);
 	Impl->PublishTime(static_cast<float>(FixedDeltaSeconds));
 	Impl->Sync(Scene);
+	Impl->DeliverCollisions(Scene);
 	Impl->Broadcast(Scene, EScriptEvent::FixedUpdate, static_cast<float>(FixedDeltaSeconds));
 }
 
@@ -1220,6 +1391,11 @@ void FScriptHost::DestroyAllScripts(FScene& Scene)
 void FScriptHost::SetInput(const FInputState* Input)
 {
 	Impl->Context.Input = Input;
+}
+
+void FScriptHost::SetPhysics(IPhysicsWorld* Physics)
+{
+	Impl->UsePhysics(Physics);
 }
 
 uint32 FScriptHost::GetNumScripts() const

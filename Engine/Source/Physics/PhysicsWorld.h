@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Entity.h"
+#include "Core/PhysicsTypes.h"
 #include "Core/Scene.h"
 #include "Core/System.h"
 
@@ -17,31 +18,6 @@ struct FPhysicsWorldDesc
 	glm::vec3 Gravity{0.0f, -9.81f, 0.0f};
 };
 
-struct FRaycastHit
-{
-	FEntity Entity;
-	glm::vec3 Position{0.0f};
-	glm::vec3 Normal{0.0f, 1.0f, 0.0f};
-	float Distance = 0.0f;
-};
-
-enum class ECollisionEventType : uint8
-{
-	/** Two bodies started touching (or a body entered a trigger). */
-	Begin,
-	/** Two bodies stopped touching (or a body left a trigger). */
-	End,
-};
-
-struct FCollisionEvent
-{
-	ECollisionEventType Type = ECollisionEventType::Begin;
-	FEntity EntityA;
-	FEntity EntityB;
-	/** True when either entity is a trigger. */
-	bool bTrigger = false;
-};
-
 /**
  * Rigid body simulation (Jolt Physics) driven by components. Entities with both an FRigidBodyComponent and an
  * FColliderComponent get a physics body; the world creates, updates and destroys bodies to match the scene, so
@@ -49,47 +25,43 @@ struct FCollisionEvent
  * the parent's space for child entities); moving an entity's transform yourself teleports its body, or drives it
  * as a moving platform if the body is kinematic.
  */
-class FPhysicsWorld
+class FPhysicsWorld final : public IPhysicsWorld
 {
 public:
 	/** Returns nullptr (after logging) if Jolt cannot be set up. */
 	static std::unique_ptr<FPhysicsWorld> Create(const FPhysicsWorldDesc& Desc = FPhysicsWorldDesc{});
 
-	~FPhysicsWorld();
+	~FPhysicsWorld() override;
 
 	FPhysicsWorld(const FPhysicsWorld&) = delete;
 	FPhysicsWorld& operator=(const FPhysicsWorld&) = delete;
 
 	/**
 	 * Synchronises bodies with the scene, simulates DeltaSeconds and writes results back. Collision events from the
-	 * step are available afterwards (the list is replaced on every call).
+	 * step are available afterwards (the list is replaced on every call, which also counts as a step).
 	 */
 	void Step(FScene& Scene, double DeltaSeconds);
 
-	/** Closest hit along a ray, ignoring triggers and, optionally, one entity. Direction need not be normalised. */
 	bool Raycast(const glm::vec3& Origin,
 				 const glm::vec3& Direction,
 				 float MaxDistance,
 				 FRaycastHit& OutHit,
-				 FEntity IgnoreEntity = NullEntity) const;
+				 FEntity IgnoreEntity = NullEntity) const override;
+	std::vector<FEntity> OverlapSphere(const glm::vec3& Center, float Radius) const override;
 
-	/** Entities whose colliders overlap the sphere. Triggers are included. */
-	std::vector<FEntity> OverlapSphere(const glm::vec3& Center, float Radius) const;
+	bool AddForce(FEntity Entity, const glm::vec3& Force) override;
+	bool AddImpulse(FEntity Entity, const glm::vec3& Impulse) override;
+	bool AddTorque(FEntity Entity, const glm::vec3& Torque) override;
+	bool AddAngularImpulse(FEntity Entity, const glm::vec3& Impulse) override;
 
-	/** Force in newtons, applied at the centre of mass for the next step. Returns false if the entity has no body. */
-	bool AddForce(FEntity Entity, const glm::vec3& Force);
-	/** Instant change of momentum (kg m/s) at the centre of mass. */
-	bool AddImpulse(FEntity Entity, const glm::vec3& Impulse);
-	bool AddTorque(FEntity Entity, const glm::vec3& Torque);
-	bool AddAngularImpulse(FEntity Entity, const glm::vec3& Impulse);
-
-	void SetGravity(const glm::vec3& NewGravity);
-	glm::vec3 GetGravity() const;
+	void SetGravity(const glm::vec3& NewGravity) override;
+	glm::vec3 GetGravity() const override;
 
 	bool HasBody(FEntity Entity) const;
 	uint32 GetNumBodies() const;
 
-	const std::vector<FCollisionEvent>& GetCollisionEvents() const { return CollisionEvents; }
+	const std::vector<FCollisionEvent>& GetCollisionEvents() const override { return CollisionEvents; }
+	uint64 GetStepCount() const override { return StepCount; }
 
 private:
 	FPhysicsWorld();
@@ -97,6 +69,7 @@ private:
 	struct FImpl;
 	std::unique_ptr<FImpl> Impl;
 	std::vector<FCollisionEvent> CollisionEvents;
+	uint64 StepCount = 0;
 };
 
 /** Runs an FPhysicsWorld from the fixed update of the engine loop. */

@@ -1,0 +1,73 @@
+using System;
+using System.Numerics;
+using PolygonPounder;
+
+namespace TestScripts;
+
+/// <summary>
+/// On start: casts a ray straight down, ignoring itself, and counts the colliders within 1 m of the origin, then
+/// names its entity after the results ("Hit Ground normal 1 at y = 0 True; near 1"); pushes itself along +Z with an
+/// impulse of 2 and halves gravity.
+/// </summary>
+public sealed class PhysicsProbe : Script
+{
+	protected override void OnStart()
+	{
+		string hit = Physics.Raycast(Entity.WorldPosition, -Vector3.UnitY, 100, out RaycastHit result, Entity)
+			? FormattableString.Invariant(
+				$"Hit {result.Entity.Name} normal {result.Normal.Y:F0} at y = 0 {MathF.Abs(result.Position.Y) < 1e-3f}")
+			: "Missed";
+		Entity.Name = $"{hit}; near {Physics.OverlapSphere(Vector3.Zero, 1).Length}";
+		Physics.AddImpulse(Entity, new Vector3(0, 0, 2));
+		Physics.Gravity /= 2;
+	}
+}
+
+/// <summary>Logs every collision callback as "Name Callback OtherName" for the native test to count.</summary>
+public sealed class CollisionLogger : Script
+{
+	protected override void OnCollisionEnter(Entity other) => Report(nameof(OnCollisionEnter), other);
+
+	protected override void OnCollisionExit(Entity other) => Report(nameof(OnCollisionExit), other);
+
+	protected override void OnTriggerEnter(Entity other) => Report(nameof(OnTriggerEnter), other);
+
+	protected override void OnTriggerExit(Entity other) => Report(nameof(OnTriggerExit), other);
+
+	private void Report(string callback, Entity other)
+	{
+		Log.Info($"{Entity.Name} {callback} {(other.IsValid ? other.Name : "(destroyed)")}");
+	}
+}
+
+/// <summary>Destroys every entity that touches it.</summary>
+public sealed class Destroyer : Script
+{
+	protected override void OnCollisionEnter(Entity other) => other.Destroy();
+}
+
+/// <summary>Throws when it touches something, and counts its updates in Transform.Scale.X afterwards.</summary>
+public sealed class CollisionThrower : Script
+{
+	protected override void OnCollisionEnter(Entity other) =>
+		throw new InvalidOperationException("Collision went wrong");
+
+	protected override void OnUpdate(float deltaTime) => Transform.Scale += Vector3.UnitX;
+}
+
+/// <summary>Names its entity after what reading Physics.Gravity does: "Has physics" or the exception message.</summary>
+public sealed class PhysicsAvailability : Script
+{
+	protected override void OnStart()
+	{
+		try
+		{
+			_ = Physics.Gravity;
+			Entity.Name = "Has physics";
+		}
+		catch (InvalidOperationException exception)
+		{
+			Entity.Name = exception.Message;
+		}
+	}
+}

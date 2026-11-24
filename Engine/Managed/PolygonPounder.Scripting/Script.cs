@@ -56,4 +56,34 @@ public abstract class Script
 	protected internal virtual void OnDestroy()
 	{
 	}
+
+	/// <summary>
+	/// Called when this entity's physics body starts touching another solid body. Collision callbacks run in the
+	/// fixed update after the physics step that detected them, before <see cref="OnFixedUpdate"/>.
+	/// </summary>
+	/// <param name="other">The entity touched.</param>
+	protected internal virtual void OnCollisionEnter(Entity other)
+	{
+	}
+
+	/// <summary>Called when this entity's physics body stops touching another solid body.</summary>
+	/// <param name="other">The entity no longer touched; it may have been destroyed.</param>
+	protected internal virtual void OnCollisionExit(Entity other)
+	{
+	}
+
+	/// <summary>
+	/// Called when a body enters a trigger: on the trigger's script with the body, and on the body's script with the
+	/// trigger.
+	/// </summary>
+	/// <param name="other">The other entity, the trigger or the body.</param>
+	protected internal virtual void OnTriggerEnter(Entity other)
+	{
+	}
+
+	/// <summary>Called when a body leaves a trigger, on the scripts of both.</summary>
+	/// <param name="other">The other entity; it may have been destroyed.</param>
+	protected internal virtual void OnTriggerExit(Entity other)
+	{
+	}
 }

@@ -7,6 +7,10 @@
 #include "Platform/Input.h"
 #include "Scripting/ScriptHost.h"
 
+#if defined(PP_TEST_WITH_PHYSICS)
+#include "Physics/PhysicsWorld.h"
+#endif
+
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
@@ -258,6 +262,19 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	Scene.CreateEntity("Target");
 	const FEntity Config = Scene.CreateEntity("Config");
 	Registry.GetComponent<FTransformComponent>(Config).Scale.x = static_cast<float>(EKey::Count);
+#if defined(PP_TEST_WITH_PHYSICS)
+	Registry.AddComponent<FColliderComponent>(Entity);
+	// Clear of the ground, so the first step does not push or turn it (the hierarchy checks expect no rotation).
+	Registry.GetComponent<FTransformComponent>(Entity).Position = glm::vec3(20.0f, 20.0f, 0.0f);
+	std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create();
+	REQUIRE(World != nullptr);
+	const FEntity Ground = Scene.CreateEntity("Ground");
+	Registry.GetComponent<FTransformComponent>(Ground).Position = glm::vec3(0.0f, -0.5f, 0.0f);
+	Registry.AddComponent<FRigidBodyComponent>(Ground).Type = EBodyType::Static;
+	Registry.AddComponent<FColliderComponent>(Ground).HalfExtents = glm::vec3(5.0f, 0.5f, 5.0f);
+	World->Step(Scene, 1.0 / 60.0);
+	Host->SetPhysics(World.get());
+#endif
 
 	// One frame to establish the cursor, then a frame in which A and the left button go down.
 	Input.SetCursorPosition(glm::dvec2(97.0, 46.0));
@@ -279,6 +296,10 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	CHECK(CountLog(ELogVerbosity::Log, "API coverage info") == 1);
 	CHECK(CountLog(ELogVerbosity::Warning, "API coverage warning") == 1);
 	CHECK(CountLog(ELogVerbosity::Error, "API coverage error") == 1);
+#if defined(PP_TEST_WITH_PHYSICS)
+	// The world goes away before the fixture's host does.
+	Host->SetPhysics(nullptr);
+#endif
 }
 
 TEST_CASE_FIXTURE(FScriptFixture, "Without input every key and button reads as released")
@@ -562,3 +583,168 @@ TEST_CASE_FIXTURE(FScriptFixture, "Script fields saved in a scene reach the scri
 	CHECK(Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Result.Entities[1]).MeshId == CubeMeshId);
 	CHECK(CountErrors() == 0);
 }
+TEST_CASE_FIXTURE(FScriptFixture, "Without a physics world the Physics class throws and no collision callbacks run")
+{
+	const FEntity Entity = AddScripted("Probe", "TestScripts.PhysicsAvailability");
+	AddScripted("Logger", "TestScripts.CollisionLogger");
+	Host->FixedUpdate(Scene, 1.0 / 60.0);
+	CHECK(NameOf(Scene, Entity) == "Cannot read gravity: the game runs without a physics world");
+	CHECK(CountLog(ELogVerbosity::Log, "OnCollision") == 0);
+	CHECK(CountErrors() == 0);
+}
+
+#if defined(PP_TEST_WITH_PHYSICS)
+namespace
+{
+constexpr double PhysicsStep = 1.0 / 60.0;
+
+/** A script fixture with a physics world the host uses, and helpers to build bodies and run both together. */
+struct FPhysicsScriptFixture : FScriptFixture
+{
+	std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create();
+
+	FPhysicsScriptFixture()
+	{
+		REQUIRE(World != nullptr);
+		Host->SetPhysics(World.get());
+	}
+
+	~FPhysicsScriptFixture() { Host->SetPhysics(nullptr); }
+
+	FPhysicsScriptFixture(const FPhysicsScriptFixture&) = delete;
+	FPhysicsScriptFixture& operator=(const FPhysicsScriptFixture&) = delete;
+
+	/** A box body; ScriptClass may be null for none. */
+	FEntity AddBody(const char* Name,
+					const char* ScriptClass,
+					EBodyType Type,
+					const glm::vec3& Position,
+					const glm::vec3& HalfExtents,
+					bool bTrigger = false)
+	{
+		const FEntity Entity = ScriptClass != nullptr ? AddScripted(Name, ScriptClass) : Scene.CreateEntity(Name);
+		FRegistry& Registry = Scene.GetRegistry();
+		Registry.GetComponent<FTransformComponent>(Entity).Position = Position;
+		FRigidBodyComponent& Body = Registry.AddComponent<FRigidBodyComponent>(Entity);
+		Body.Type = Type;
+		Body.LinearDamping = 0.0f;
+		FColliderComponent& Collider = Registry.AddComponent<FColliderComponent>(Entity);
+		Collider.HalfExtents = HalfExtents;
+		Collider.bIsTrigger = bTrigger;
+		return Entity;
+	}
+
+	FEntity AddGround(const char* ScriptClass = nullptr)
+	{
+		return AddBody(
+			"Ground", ScriptClass, EBodyType::Static, glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(10.0f, 0.5f, 10.0f));
+	}
+
+	/** One fixed update the way the engine loop runs it: the physics system, then the script system. */
+	void FixedStep(int32 NumSteps = 1)
+	{
+		for (int32 Index = 0; Index < NumSteps; ++Index)
+		{
+			World->Step(Scene, PhysicsStep);
+			Host->FixedUpdate(Scene, PhysicsStep);
+		}
+	}
+};
+} // namespace
+
+TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Scripts cast rays, find overlaps, push bodies and change gravity")
+{
+	AddGround();
+	const FEntity Probe =
+		AddBody("Probe", "TestScripts.PhysicsProbe", EBodyType::Dynamic, glm::vec3(0.0f, 5.0f, 0.0f), glm::vec3(0.5f));
+	FixedStep();
+
+	// The ray starts inside the probe, which it ignores, and lands on the top of the ground.
+	CHECK(NameOf(Scene, Probe) == "Hit Ground normal 1 at y = 0 True; near 1");
+	CHECK(World->GetGravity() == glm::vec3(0.0f, -9.81f / 2.0f, 0.0f));
+	FixedStep();
+	// An impulse of 2 on a 1 kg body.
+	CHECK(Scene.GetRegistry().GetComponent<FRigidBodyComponent>(Probe).LinearVelocity.z == doctest::Approx(2.0f));
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collision and trigger callbacks reach the scripts of both entities once")
+{
+	AddGround("TestScripts.CollisionLogger");
+	AddBody("Zone",
+			"TestScripts.CollisionLogger",
+			EBodyType::Static,
+			glm::vec3(0.0f, 3.0f, 0.0f),
+			glm::vec3(2.0f, 0.5f, 2.0f),
+			true);
+	const FEntity Ball = AddBody(
+		"Ball", "TestScripts.CollisionLogger", EBodyType::Dynamic, glm::vec3(0.0f, 6.0f, 0.0f), glm::vec3(0.5f));
+
+	int32 LandedAfter = -1;
+	for (int32 Index = 0; Index < 180 && LandedAfter < 0; ++Index)
+	{
+		FixedStep();
+		if (CountLog(ELogVerbosity::Log, "Ball OnCollisionEnter Ground") > 0)
+		{
+			LandedAfter = Index;
+		}
+	}
+	REQUIRE(LandedAfter > 0);
+	// The ball fell through the trigger on its way down.
+	CHECK(CountLog(ELogVerbosity::Log, "Ball OnTriggerEnter Zone") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Zone OnTriggerEnter Ball") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Ball OnTriggerExit Zone") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Zone OnTriggerExit Ball") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Ground OnCollisionEnter Ball") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "OnCollisionExit") == 0);
+
+	// A script update without a new physics step delivers nothing again.
+	Host->FixedUpdate(Scene, PhysicsStep);
+	CHECK(CountLog(ELogVerbosity::Log, "Ball OnCollisionEnter Ground") == 1);
+
+	// Lifting the ball off the ground ends the contact.
+	Scene.GetRegistry().GetComponent<FTransformComponent>(Ball).Position = glm::vec3(0.0f, 20.0f, 0.0f);
+	FixedStep(2);
+	CHECK(CountLog(ELogVerbosity::Log, "Ball OnCollisionExit Ground") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Ground OnCollisionExit Ball") == 1);
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Handlers may destroy entities or throw without stopping other callbacks")
+{
+	AddGround();
+	// A pad that destroys whatever lands on it, under the doomed box only.
+	AddBody(
+		"Pad", "TestScripts.Destroyer", EBodyType::Static, glm::vec3(-3.0f, 0.25f, 0.0f), glm::vec3(1.0f, 0.25f, 1.0f));
+	const FEntity Doomed = AddBody(
+		"Doomed", "TestScripts.CollisionLogger", EBodyType::Dynamic, glm::vec3(-3.0f, 1.2f, 0.0f), glm::vec3(0.5f));
+	const FEntity Thrower = AddBody(
+		"Thrower", "TestScripts.CollisionThrower", EBodyType::Dynamic, glm::vec3(3.0f, 0.7f, 0.0f), glm::vec3(0.5f));
+	FixedStep(60);
+	Update();
+
+	CHECK_FALSE(Scene.GetRegistry().IsValid(Doomed));
+	CHECK(CountLog(ELogVerbosity::Error,
+				   "Script 'TestScripts.CollisionThrower' on Entity 'Thrower' threw in "
+				   "OnCollisionEnter") == 1);
+	CHECK(CountLog(ELogVerbosity::Error, "Collision went wrong") == 1);
+	CHECK(CountErrors() == 1);
+	// The thrower keeps running: its update counter moved.
+	CHECK(Scene.GetRegistry().GetComponent<FTransformComponent>(Thrower).Scale.x == 2.0f);
+}
+
+TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collisions from steps before the world was attached are not delivered")
+{
+	AddGround("TestScripts.CollisionLogger");
+	AddBody(
+		"Resting", "TestScripts.CollisionLogger", EBodyType::Dynamic, glm::vec3(0.0f, 0.49f, 0.0f), glm::vec3(0.5f));
+	Host->FixedUpdate(Scene, PhysicsStep);
+	Host->SetPhysics(nullptr);
+	World->Step(Scene, PhysicsStep);
+	World->Step(Scene, PhysicsStep);
+	Host->SetPhysics(World.get());
+	Host->FixedUpdate(Scene, PhysicsStep);
+	CHECK(CountLog(ELogVerbosity::Log, "OnCollisionEnter") == 0);
+	CHECK(CountErrors() == 0);
+}
+#endif

@@ -11,7 +11,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeApi
 {
-	public const uint CurrentVersion = 1;
+	public const uint CurrentVersion = 2;
 
 	public uint StructSize;
 	public uint Version;
@@ -47,6 +47,12 @@ internal unsafe struct NativeApi
 	public delegate* unmanaged[Cdecl]<int, int, byte> GetKeyState;
 	public delegate* unmanaged[Cdecl]<int, int, byte> GetMouseButtonState;
 	public delegate* unmanaged[Cdecl]<double*, void> GetMouseState;
+
+	public delegate* unmanaged[Cdecl]<float*, float*, float, ulong, ulong*, float*, int> Raycast;
+	public delegate* unmanaged[Cdecl]<float*, float, ulong**, int> OverlapSphere;
+	public delegate* unmanaged[Cdecl]<ulong, int, float*, int> AddForce;
+	public delegate* unmanaged[Cdecl]<float*, int> GetGravity;
+	public delegate* unmanaged[Cdecl]<float*, int> SetGravity;
 }
 
 /// <summary>Status codes returned by the native functions.</summary>

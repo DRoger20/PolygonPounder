@@ -49,7 +49,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Tests: 20 native tests driving C# test scripts, including `ApiCoverage`, which checks the whole API from C#
 - [x] Script fields: public fields and get/set properties (bool, int, uint, float, Vector2/3/4, Quaternion, string, Entity, Asset) stored on the Script component as typed values (`FScriptField`, `FDynamicValue`, `EPropertyType::ScriptFields`), saved in scenes and prefabs with entity remapping and asset paths, applied before OnStart, listed with defaults by `FScriptHost::DescribeScript`, `[AssetField]` for the asset type of empty asset fields
 - [ ] Script fields, later: C# enum fields, opting private fields in with an attribute, pushing edits into running instances (live inspector)
-- [ ] Physics and audio from scripts: raycasts, collision callbacks (OnCollisionEnter/Exit), playing sounds
+- [x] Physics from scripts: C# `Physics` class (Raycast, OverlapSphere, forces, impulses, torques, Gravity) through `IPhysicsWorld`, and OnCollisionEnter/Exit and OnTriggerEnter/Exit callbacks delivered once per physics step
+- [ ] Audio from scripts: playing, stopping and pausing sounds (`FAudioEngine` behind a Core interface, like physics); later contact points and impulses in collision callbacks
 - [ ] Several scripts per entity
 - [ ] Script hot reload (unload the collectible context, rebuild, reload, restore state)
 

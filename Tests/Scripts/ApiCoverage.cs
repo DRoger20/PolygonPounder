@@ -9,10 +9,12 @@ namespace TestScripts;
 /// described below, runs one update, and expects the log to contain "API coverage: PASS" and no "API coverage FAIL".
 /// </summary>
 /// <remarks>
-/// Expected setup: this entity is named "ApiCoverage" and has a RigidBody and a MeshRenderer, plus two children
-/// "Child A" and "Child B"; a root entity "Target" and a root entity "Config" whose Transform.Scale.X is the
+/// Expected setup: this entity is named "ApiCoverage" and has a RigidBody, a Collider and a MeshRenderer, plus two
+/// children "Child A" and "Child B"; a root entity "Target" and a root entity "Config" whose Transform.Scale.X is the
 /// engine's key count; the asset manager knows "builtin:Cube"; key A is held and was pressed this frame, the left
-/// mouse button is held, the cursor is at (100, 50), moved by (3, 4), and the wheel scrolled (0, 1).
+/// mouse button is held, the cursor is at (100, 50), moved by (3, 4), and the wheel scrolled (0, 1). With a physics
+/// world, a static "Ground" box covers x and z from -5 to 5 with its top at y = 0, gravity is the default, and the
+/// world has stepped once so the bodies exist; without one there is no "Ground" entity.
 /// </remarks>
 public sealed class ApiCoverage : Script
 {
@@ -24,6 +26,7 @@ public sealed class ApiCoverage : Script
 		Run("entities", CheckEntities);
 		Run("hierarchy", CheckHierarchy);
 		Run("components", CheckComponents);
+		Run("physics", CheckPhysics);
 		Run("property types", CheckPropertyTypes);
 		Run("assets", CheckAssets);
 		Run("destroyed entities", CheckDestroyedEntities);
@@ -100,6 +103,56 @@ public sealed class ApiCoverage : Script
 		Check(RigidBody.ComponentType.Name == "RigidBody", "component types know their engine name");
 		Check(Entity.GetComponent<ScriptComponent>().Class == typeof(ApiCoverage).FullName, "the Script component");
 	}
+
+	private void CheckPhysics()
+	{
+		Entity ground = Scene.FindEntity("Ground");
+		Entity target = Scene.FindEntity("Target");
+		if (ground.IsNull)
+		{
+			Throws<InvalidOperationException>(() => _ = Physics.Gravity, "Gravity without a physics world");
+			Throws<InvalidOperationException>(() => Physics.Gravity = Vector3.Zero, "setting it without a world");
+			Throws<InvalidOperationException>(() => Physics.Raycast(Vector3.Zero, Vector3.UnitY, 1, out _),
+				"Raycast without a physics world");
+			Throws<InvalidOperationException>(() => Physics.OverlapSphere(Vector3.Zero, 1), "OverlapSphere too");
+			Throws<InvalidOperationException>(() => Physics.AddForce(Entity, Vector3.UnitY), "AddForce too");
+			return;
+		}
+
+		Check(Physics.Raycast(new Vector3(3, 10, 3), -Vector3.UnitY, 100, out RaycastHit hit), "Raycast hits");
+		Check(hit.Entity == ground && Near(hit.Distance, 10) && Near(hit.Position.Y, 0) && hit.Position.X == 3 &&
+			Near(hit.Normal.Y, 1), "RaycastHit holds the entity, distance, position and normal");
+		Check(Physics.Raycast(new Vector3(3, 10, 3), new Vector3(0, -7, 0), 100, out _), "directions need no length");
+		Check(!Physics.Raycast(new Vector3(3, 10, 3), -Vector3.UnitY, 5, out hit) && hit.Entity.IsNull,
+			"a ray stops at its distance and a miss is the default hit");
+		Check(!Physics.Raycast(new Vector3(3, 10, 3), -Vector3.UnitY, 100, out _, ground), "a ray ignores an entity");
+		Check(!Physics.Raycast(new Vector3(100, 10, 100), -Vector3.UnitY, 100, out _), "a ray past everything");
+		Throws<ArgumentException>(() => Physics.Raycast(Vector3.Zero, Vector3.Zero, 1, out _), "a ray needs a direction");
+		Throws<ArgumentException>(() => Physics.Raycast(new Vector3(float.NaN), Vector3.UnitY, 1, out _), "NaN origin");
+		Throws<ArgumentException>(() => Physics.Raycast(Vector3.Zero, Vector3.UnitY, -1, out _), "negative distance");
+
+		Entity[] near = Physics.OverlapSphere(new Vector3(3, 0, 3), 0.5f);
+		Check(near.Length == 1 && near[0] == ground, "OverlapSphere finds the colliders it touches");
+		Check(Physics.OverlapSphere(new Vector3(100, 0, 100), 1).Length == 0, "OverlapSphere far away");
+		Throws<ArgumentException>(() => Physics.OverlapSphere(Vector3.Zero, -1), "a negative radius is rejected");
+		Throws<ArgumentException>(() => Physics.OverlapSphere(new Vector3(float.PositiveInfinity), 1), "infinity");
+
+		Check(Physics.Gravity == new Vector3(0, -9.81f, 0), "Gravity reads the world's gravity");
+		Physics.Gravity = new Vector3(0, -1, 0);
+		Check(Physics.Gravity == new Vector3(0, -1, 0), "Gravity sets the world's gravity");
+		Physics.Gravity = new Vector3(0, -9.81f, 0);
+		Throws<ArgumentException>(() => Physics.Gravity = new Vector3(float.NaN), "gravity must be finite");
+
+		Physics.AddForce(Entity, new Vector3(0, 1, 0));
+		Physics.AddImpulse(Entity, new Vector3(0, 1, 0));
+		Physics.AddTorque(Entity, new Vector3(0, 1, 0));
+		Physics.AddAngularImpulse(Entity, new Vector3(0, 1, 0));
+		Throws<InvalidOperationException>(() => Physics.AddForce(target, Vector3.UnitY), "an entity without a body");
+		Throws<InvalidOperationException>(() => Physics.AddImpulse(Entity.Null, Vector3.UnitY), "the null entity");
+		Throws<ArgumentException>(() => Physics.AddTorque(Entity, new Vector3(float.NaN)), "a NaN torque");
+	}
+
+	private static bool Near(float value, float expected) => MathF.Abs(value - expected) < 1e-3f;
 
 	private void CheckPropertyTypes()
 	{

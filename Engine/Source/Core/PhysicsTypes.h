@@ -1,0 +1,73 @@
+#pragma once
+
+#include "Core/CoreTypes.h"
+#include "Core/Entity.h"
+
+#include <glm/glm.hpp>
+
+#include <vector>
+
+struct FRaycastHit
+{
+	FEntity Entity;
+	glm::vec3 Position{0.0f};
+	glm::vec3 Normal{0.0f, 1.0f, 0.0f};
+	float Distance = 0.0f;
+};
+
+enum class ECollisionEventType : uint8
+{
+	/** Two bodies started touching (or a body entered a trigger). */
+	Begin,
+	/** Two bodies stopped touching (or a body left a trigger). */
+	End,
+};
+
+struct FCollisionEvent
+{
+	ECollisionEventType Type = ECollisionEventType::Begin;
+	FEntity EntityA;
+	FEntity EntityB;
+	/** True when either entity is a trigger. */
+	bool bTrigger = false;
+};
+
+/**
+ * What gameplay code, such as the script host, may do with a physics world: queries, forces and collision events.
+ * FPhysicsWorld (the Physics module) implements it. Code that only needs this interface does not depend on the
+ * physics module, which is optional.
+ */
+class IPhysicsWorld
+{
+public:
+	virtual ~IPhysicsWorld() = default;
+
+	/** Closest hit along a ray, ignoring triggers and, optionally, one entity. Direction need not be normalised. */
+	virtual bool Raycast(const glm::vec3& Origin,
+						 const glm::vec3& Direction,
+						 float MaxDistance,
+						 FRaycastHit& OutHit,
+						 FEntity IgnoreEntity = NullEntity) const = 0;
+
+	/** Entities whose colliders overlap the sphere. Triggers are included. */
+	virtual std::vector<FEntity> OverlapSphere(const glm::vec3& Center, float Radius) const = 0;
+
+	/** Force in newtons, applied at the centre of mass for the next step. Returns false if the entity has no body. */
+	virtual bool AddForce(FEntity Entity, const glm::vec3& Force) = 0;
+	/** Instant change of momentum (kg m/s) at the centre of mass. */
+	virtual bool AddImpulse(FEntity Entity, const glm::vec3& Impulse) = 0;
+	virtual bool AddTorque(FEntity Entity, const glm::vec3& Torque) = 0;
+	virtual bool AddAngularImpulse(FEntity Entity, const glm::vec3& Impulse) = 0;
+
+	virtual void SetGravity(const glm::vec3& NewGravity) = 0;
+	virtual glm::vec3 GetGravity() const = 0;
+
+	/** The collision events of the most recent step; the next step replaces them. */
+	virtual const std::vector<FCollisionEvent>& GetCollisionEvents() const = 0;
+
+	/**
+	 * How many steps have run. A consumer that remembers it can tell whether GetCollisionEvents holds events it has
+	 * not seen yet, so it handles each step's events exactly once.
+	 */
+	virtual uint64 GetStepCount() const = 0;
+};

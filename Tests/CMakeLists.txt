@@ -58,6 +58,11 @@ if (PP_WITH_SCRIPTING)
 		PP_MANAGED_DIR="${PP_MANAGED_OUTPUT_DIR}"
 		PP_TEST_SCRIPTS_ASSEMBLY="${PP_MANAGED_OUTPUT_DIR}/TestScripts/PolygonPounder.TestScripts.dll")
 	add_dependencies(PolygonPounderScriptingTests PolygonPounderManaged PolygonPounderTestScripts)
+	if (PP_WITH_PHYSICS)
+		# Physics from scripts is tested against the real physics world.
+		target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::Physics)
+		target_compile_definitions(PolygonPounderScriptingTests PRIVATE PP_TEST_WITH_PHYSICS=1)
+	endif()
 	PP_ApplyCompileOptions(PolygonPounderScriptingTests)
 	PP_CopyRuntimeDlls(PolygonPounderScriptingTests)
 	add_test(NAME PolygonPounderScriptingTests COMMAND PolygonPounderScriptingTests)

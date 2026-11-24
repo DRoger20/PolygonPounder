@@ -3,6 +3,7 @@
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/Entity.h"
+#include "Core/PhysicsTypes.h"
 #include "Core/Reflection.h"
 #include "Core/Scene.h"
 #include "Core/System.h"
@@ -25,6 +26,8 @@ struct FScriptHostDesc
 	FAssetManager* Assets = nullptr;
 	/** Keyboard and mouse state read by the Input class. Optional (input then reads as released). */
 	const FInputState* Input = nullptr;
+	/** The physics world the Physics class uses and whose collision events scripts receive. Optional. */
+	IPhysicsWorld* Physics = nullptr;
 };
 
 /**
@@ -40,6 +43,11 @@ struct FScriptHostDesc
  * Script fields: the public fields and settable properties of a script class whose type is bool, int, uint, float,
  * Vector2/3/4, Quaternion, string, Entity or Asset. Each new instance receives the values stored in its component's
  * FScriptComponent::Fields before OnStart.
+ *
+ * Collisions: in FixedUpdate, after starting new scripts and before OnFixedUpdate, the host passes each collision
+ * event of the physics world's latest step to the scripts of both entities (OnCollisionEnter/Exit, or
+ * OnTriggerEnter/Exit when either is a trigger), once per step. Run the script system right after the physics
+ * system in every fixed update so scripts hear about each step's collisions in the same fixed update.
  */
 class FScriptHost
 {
@@ -67,6 +75,12 @@ public:
 
 	/** Swaps the input that scripts read; nullptr makes every key and button read as released. */
 	void SetInput(const FInputState* Input);
+
+	/**
+	 * Swaps the physics world scripts use; nullptr makes the Physics class throw. Collision events of steps the
+	 * new world ran before are not delivered.
+	 */
+	void SetPhysics(IPhysicsWorld* Physics);
 
 	/** Script instances currently alive, as counted by the managed side. */
 	uint32 GetNumScripts() const;

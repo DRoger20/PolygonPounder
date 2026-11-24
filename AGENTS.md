@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), the physics interface (`IPhysicsWorld`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -189,6 +189,11 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   retyped is skipped with a warning. `FScriptHost::DescribeScript` lists a class's fields with defaults (for an
   editor). Scene files store them with explicit types (see `SceneSerializer.h`), so entity fields are remapped and
   asset fields saved as paths like any property. The C# binding generator skips `ScriptFields` properties.
+- Physics from scripts: the C# `Physics` class (Raycast, OverlapSphere, AddForce/AddImpulse/AddTorque/
+  AddAngularImpulse, Gravity) works through the host's `IPhysicsWorld` (`FScriptHostDesc::Physics`, `SetPhysics`).
+  `FScriptHost::FixedUpdate` delivers each new physics step's collision events once, after starting new scripts and
+  before OnFixedUpdate: OnCollisionEnter/Exit, or OnTriggerEnter/Exit when either entity is a trigger, on the scripts of
+  both entities. Add the script system after the physics system so events arrive in the same fixed update.
 - Scripting tests run in their own executable (`PolygonPounderScriptingTests`) because the runtime outlives every
   test; its LeakSanitizer suppressions cover only the runtime's own modules. `TestScripts.ApiCoverage` exercises the
   whole C# API: extend it whenever the API grows.
@@ -203,7 +208,10 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 - Dynamic bodies write their world pose back to the transform (in the parent's space for children) and their velocities
   to the component. Editing the transform of a dynamic body teleports it; editing a kinematic body's transform drives it
   as a moving platform; assigning a different velocity to a dynamic body applies it.
-- Collision events (`GetCollisionEvents`) are valid until the next `Step`.
+- Collision events (`GetCollisionEvents`) are valid until the next `Step`; `GetStepCount` tells consumers whether they
+  are new.
+- Other modules use physics only through `IPhysicsWorld` (`Core/PhysicsTypes.h`, with `FRaycastHit` and
+  `FCollisionEvent`), which `FPhysicsWorld` implements, so nothing but the game depends on the optional physics module.
 - Tests in `Tests/Physics` run on the calling thread (`NumWorkerThreads = 0`) for determinism, except one thread-pool test.
 
 ## Audio
