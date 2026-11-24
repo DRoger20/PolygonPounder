@@ -1,0 +1,82 @@
+# Builds Polygon Pounder on Ubuntu 24.04 with GCC and Clang, with AddressSanitizer and UndefinedBehaviorSanitizer, and
+# runs both test executables. Mesa's lavapipe provides a software Vulkan driver and Xvfb an X server, so the graphics
+# tests, swapchain tests included, really run here.
+name: Linux
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: 1
+
+jobs:
+  build-and-test:
+    name: ${{ matrix.name }} Debug + ASan/UBSan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: GCC
+            cc: gcc
+            cxx: g++
+          - name: Clang
+            cc: clang
+            cxx: clang++
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up .NET 10
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install packages
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build \
+            libvulkan-dev glslang-tools vulkan-validationlayers mesa-vulkan-drivers \
+            xvfb xauth libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+
+      # Ubuntu 24.04 kernels randomise mmap addresses with 32 bits, which collides with the sanitizer runtimes'
+      # fixed shadow memory layout and makes sanitized programs crash at startup.
+      - name: Make room for the sanitizer shadow memory
+        run: sudo sysctl -w vm.mmap_rnd_bits=28
+
+      - name: Configure
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DPP_ENABLE_SANITIZERS=ON -DGLFW_BUILD_WAYLAND=OFF
+
+      - name: Build
+        run: cmake --build build
+
+      - name: Test
+        run: xvfb-run -a ctest --test-dir build --output-on-failure
+
+      # Graphics tests skip themselves when no Vulkan device exists. lavapipe is installed here, so a skip means the
+      # driver setup broke and the graphics code went untested.
+      - name: Check that the graphics tests ran
+        run: |
+          Output=$(xvfb-run -a build/Tests/PolygonPounderTests \
+            -tc="Render device initialises*,Swapchain renders*,Application renders*" -s 2>&1)
+          echo "$Output" | tail -n 20
+          if echo "$Output" | grep -Eq "No (Vulkan device|presentable Vulkan setup|windowing system) available - skipped"; then
+            echo "::error::Graphics tests skipped: no Vulkan device or window system was available"
+            exit 1
+          fi
