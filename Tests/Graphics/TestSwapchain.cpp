@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "GraphicsTestUtils.h"
+
 #include "Core/Log.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/RenderSystem.h"
@@ -19,10 +21,11 @@ struct FWindowedFixture
 {
 	std::unique_ptr<FWindow> Window;
 	std::unique_ptr<FRenderDevice> Device;
+	std::string Failure;
 
 	bool Init(int32 Width = 320, int32 Height = 200)
 	{
-		FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+		FScopedLogCapture Capture;
 		FWindowDesc Desc;
 		Desc.Width = Width;
 		Desc.Height = Height;
@@ -33,7 +36,10 @@ struct FWindowedFixture
 			DeviceDesc.bEnableValidation = true;
 			Device = FRenderDevice::Create(DeviceDesc, Window.get());
 		}
-		FLog::SetSink(nullptr);
+		if (!Device)
+		{
+			Failure = Capture.GetErrors();
+		}
 		return Device != nullptr;
 	}
 
@@ -52,7 +58,7 @@ struct FWindowedFixture
 	FWindowedFixture Name;                                                                                             \
 	if (!Name.Init())                                                                                                  \
 	{                                                                                                                  \
-		MESSAGE("No presentable Vulkan setup available - skipped");                                                    \
+		MESSAGE("No presentable Vulkan setup available - skipped: " << Name.Failure);                                  \
 		return;                                                                                                        \
 	}
 
@@ -107,12 +113,16 @@ TEST_CASE("Swapchain rebuilds itself when the window is resized")
 TEST_CASE("BeginFrame and Present are inert without a swapchain")
 {
 	FRenderDeviceDesc Desc;
-	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
-	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(Desc);
-	FLog::SetSink(nullptr);
+	std::unique_ptr<FRenderDevice> Device;
+	std::string Failure;
+	{
+		FScopedLogCapture Capture;
+		Device = FRenderDevice::Create(Desc);
+		Failure = Capture.GetErrors();
+	}
 	if (!Device)
 	{
-		MESSAGE("No Vulkan device available - skipped");
+		MESSAGE("No Vulkan device available - skipped: " << Failure);
 		return;
 	}
 	CHECK_FALSE(Device->BeginFrame());
@@ -123,27 +133,31 @@ TEST_CASE("BeginFrame and Present are inert without a swapchain")
 
 TEST_CASE("Application renders a scene to the window through the render system")
 {
-	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
-	FWindowDesc WindowDesc;
-	WindowDesc.Width = 320;
-	WindowDesc.Height = 200;
-	std::unique_ptr<FApplication> Application = FApplication::Create(WindowDesc);
+	std::unique_ptr<FApplication> Application;
 	std::unique_ptr<FRenderDevice> Device;
 	std::unique_ptr<FRenderer> Renderer;
-	if (Application)
+	std::string Failure;
 	{
-		FRenderDeviceDesc DeviceDesc;
-		DeviceDesc.bEnableValidation = true;
-		Device = FRenderDevice::Create(DeviceDesc, &Application->GetWindow());
-		if (Device)
+		FScopedLogCapture Capture;
+		FWindowDesc WindowDesc;
+		WindowDesc.Width = 320;
+		WindowDesc.Height = 200;
+		Application = FApplication::Create(WindowDesc);
+		if (Application)
 		{
-			Renderer = FRenderer::Create(*Device);
+			FRenderDeviceDesc DeviceDesc;
+			DeviceDesc.bEnableValidation = true;
+			Device = FRenderDevice::Create(DeviceDesc, &Application->GetWindow());
+			if (Device)
+			{
+				Renderer = FRenderer::Create(*Device);
+			}
 		}
+		Failure = Capture.GetErrors();
 	}
-	FLog::SetSink(nullptr);
 	if (!Renderer)
 	{
-		MESSAGE("No presentable Vulkan setup available - skipped");
+		MESSAGE("No presentable Vulkan setup available - skipped: " << Failure);
 		return;
 	}
 

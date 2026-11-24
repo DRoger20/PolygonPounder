@@ -12,13 +12,56 @@
 // Graphics tests run on whatever Vulkan device exists (llvmpipe in CI containers). Validation is always on and
 // every test asserts that no validation or NVRHI error was reported. If no Vulkan device is available the tests
 // skip instead of failing.
+
+/**
+ * Keeps log output out of the test output while alive and collects the errors, so a test that skips because setup
+ * failed can say why. Restores the default sink when destroyed.
+ */
+class FScopedLogCapture
+{
+public:
+	FScopedLogCapture()
+	{
+		FLog::SetSink(
+			[this](ELogVerbosity Verbosity, const char* Category, const std::string& Message)
+			{
+				if (Verbosity <= ELogVerbosity::Error)
+				{
+					Errors += std::string(Errors.empty() ? "" : "; ") + Category + ": " + Message;
+				}
+			});
+	}
+
+	~FScopedLogCapture() { FLog::SetSink(nullptr); }
+
+	FScopedLogCapture(const FScopedLogCapture&) = delete;
+	FScopedLogCapture& operator=(const FScopedLogCapture&) = delete;
+
+	/** The errors logged so far, or a note that there were none. */
+	std::string GetErrors() const { return Errors.empty() ? std::string("no error was logged") : Errors; }
+
+private:
+	std::string Errors;
+};
+
+/** Errors logged by the most recent CreateTestDevice call that failed, so skipped tests can say why. */
+inline std::string& GetTestDeviceFailure()
+{
+	static std::string Failure;
+	return Failure;
+}
+
+/** Creates a device with validation enabled; on failure the logged errors go to GetTestDeviceFailure(). */
 inline std::unique_ptr<FRenderDevice> CreateTestDevice()
 {
 	FRenderDeviceDesc Desc;
 	Desc.bEnableValidation = true;
-	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	FScopedLogCapture Capture;
 	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(Desc);
-	FLog::SetSink(nullptr);
+	if (!Device)
+	{
+		GetTestDeviceFailure() = Capture.GetErrors();
+	}
 	return Device;
 }
 
@@ -52,7 +95,7 @@ inline bool HasTestDevice()
 	std::unique_ptr<FRenderDevice> Name = CreateTestDevice();                                                          \
 	if (!Name)                                                                                                         \
 	{                                                                                                                  \
-		MESSAGE("No Vulkan device available - skipped");                                                               \
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());                                   \
 		return;                                                                                                        \
 	}
 
@@ -63,6 +106,6 @@ inline bool HasTestDevice()
 #define SKIP_WITHOUT_TEST_DEVICE()                                                                                     \
 	if (!HasTestDevice())                                                                                              \
 	{                                                                                                                  \
-		MESSAGE("No Vulkan device available - skipped");                                                               \
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());                                   \
 		return;                                                                                                        \
 	}

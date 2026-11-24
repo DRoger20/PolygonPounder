@@ -11,6 +11,18 @@
 #include <string>
 #include <vector>
 
+TEST_CASE("Scoped log capture collects only errors, in order")
+{
+	FScopedLogCapture Capture;
+	CHECK(Capture.GetErrors() == "no error was logged");
+
+	PP_LOG(Test, Warning, "ignored");
+	PP_LOG(Test, Log, "ignored");
+	PP_LOG(Test, Error, "first %d", 1);
+	PP_LOG(Other, Error, "second");
+	CHECK(Capture.GetErrors() == "Test: first 1; Other: second");
+}
+
 TEST_CASE("Only validation errors count as Vulkan validation errors")
 {
 	constexpr VkDebugUtilsMessageTypeFlagsEXT Validation = VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
@@ -163,12 +175,11 @@ TEST_CASE("A preferred adapter name that matches nothing still falls back to a w
 {
 	FRenderDeviceDesc Desc;
 	Desc.Context.PreferredAdapterName = "NoSuchAdapterXYZ";
-	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	FScopedLogCapture Capture;
 	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(Desc);
-	FLog::SetSink(nullptr);
 	if (!Device)
 	{
-		MESSAGE("No Vulkan device available - skipped");
+		MESSAGE("No Vulkan device available - skipped: " << Capture.GetErrors());
 		return;
 	}
 	CHECK_FALSE(Device->GetAdapterName().empty());

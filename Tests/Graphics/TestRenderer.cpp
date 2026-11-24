@@ -84,7 +84,7 @@ struct FRenderFixture
 	FRenderFixture Name;                                                                                               \
 	if (!Name.Init())                                                                                                  \
 	{                                                                                                                  \
-		MESSAGE("No Vulkan device available - skipped");                                                               \
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());                                   \
 		return;                                                                                                        \
 	}
 
