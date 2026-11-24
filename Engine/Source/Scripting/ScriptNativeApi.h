@@ -79,9 +79,16 @@ enum class EScriptEvent : int32
 	Destroy = 3,
 };
 
+/**
+ * Receives one field from FScriptManagedApi::DescribeScript. Type is an EPropertyType (never Enum or ScriptFields) and
+ * Value is laid out as for FScriptManagedApi::SetScriptField.
+ */
+using FScriptAddField = void (*)(
+	void* Context, const uint8* Name, int32 NameLength, int32 Type, int32 AssetType, const void* Value, int32 Size);
+
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 1;
+	static constexpr uint32 CurrentVersion = 2;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;
@@ -96,6 +103,26 @@ struct FScriptManagedApi
 	int32 (*GetLiveScriptCount)() = nullptr;
 	/** Frees every instance without calling OnDestroy and unloads the script assemblies. */
 	void (*Shutdown)() = nullptr;
+	/**
+	 * Copies a saved value into a public field (or settable property) of a script instance. Type is an EPropertyType
+	 * other than Enum and ScriptFields; Value holds one byte for Bool, the int32, uint32, float or floats of numbers,
+	 * vectors and quaternions, a uint64 handle for Entity, a uint32 asset id of AssetType (an EAssetType) for Asset,
+	 * and UTF-8 text for String; Size is its length in bytes. Returns 0 if the field was set, 1 if the value was
+	 * skipped (logged: no such field, a field of another type, or a setter that threw), and negative for an unknown
+	 * script or a malformed value.
+	 */
+	int32 (*SetScriptField)(intptr_t Script,
+							const uint8* Name,
+							int32 NameLength,
+							int32 Type,
+							int32 AssetType,
+							const void* Value,
+							int32 Size) = nullptr;
+	/**
+	 * Calls AddField(Context, ...) for every public field of a script class, with its default value, in the order
+	 * scripts receive them. Returns 0 on success, negative if the class is unknown or cannot be created (logged).
+	 */
+	int32 (*DescribeScript)(const uint8* ClassName, int32 Length, void* Context, FScriptAddField AddField) = nullptr;
 };
 
 /** Signature of PolygonPounder.Internal.Bridge.Initialize. */

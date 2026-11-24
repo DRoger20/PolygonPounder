@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <type_traits>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -26,6 +27,108 @@ FJson FloatsToJson(const float* Values, int32 Count)
 		Array.push_back(FloatToJson(Values[Index]));
 	}
 	return Array;
+}
+
+/** What writing a value needs besides the value: document ids of the saved entities and the asset resolver. */
+struct FWriteContext
+{
+	const std::unordered_map<FEntity, int64>& Ids;
+	IAssetResolver* Assets = nullptr;
+};
+
+/** Writes the value of any type except Enum and ScriptFields stored at Address (asset ids for Asset). */
+FJson WriteValue(EPropertyType Type, EAssetType AssetType, const void* Address, const FWriteContext& Context)
+{
+	switch (Type)
+	{
+		case EPropertyType::Bool:
+			return *static_cast<const bool*>(Address);
+		case EPropertyType::Int32:
+			return *static_cast<const int32*>(Address);
+		case EPropertyType::UInt32:
+			return *static_cast<const uint32*>(Address);
+		case EPropertyType::Float:
+			return FloatToJson(*static_cast<const float*>(Address));
+		case EPropertyType::Vec2:
+			return FloatsToJson(&static_cast<const glm::vec2*>(Address)->x, 2);
+		case EPropertyType::Vec3:
+			return FloatsToJson(&static_cast<const glm::vec3*>(Address)->x, 3);
+		case EPropertyType::Vec4:
+			return FloatsToJson(&static_cast<const glm::vec4*>(Address)->x, 4);
+		case EPropertyType::Quat:
+		{
+			const glm::quat& Rotation = *static_cast<const glm::quat*>(Address);
+			const float Components[4] = {Rotation.x, Rotation.y, Rotation.z, Rotation.w};
+			return FloatsToJson(Components, 4);
+		}
+		case EPropertyType::String:
+			return *static_cast<const std::string*>(Address);
+		case EPropertyType::Entity:
+		{
+			const auto Target = Context.Ids.find(*static_cast<const FEntity*>(Address));
+			return Target != Context.Ids.end() ? FJson(Target->second) : FJson(nullptr);
+		}
+		case EPropertyType::Asset:
+		{
+			const uint32 Id = *static_cast<const uint32*>(Address);
+			if (Id == InvalidAssetId)
+			{
+				return nullptr;
+			}
+			if (Context.Assets == nullptr)
+			{
+				return Id;
+			}
+			const std::string Path = Context.Assets->GetAssetPath(AssetType, Id);
+			return Path.empty() ? FJson(nullptr) : FJson(Path);
+		}
+		case EPropertyType::Enum:
+		case EPropertyType::ScriptFields:
+			break;
+	}
+	return nullptr;
+}
+
+/** The address of the value a dynamic value holds, as WriteValue and ReadValue expect it, and its asset type. */
+template <typename TValue>
+auto GetValueAddress(TValue& Value, EAssetType& OutAssetType)
+{
+	using FAddress = std::conditional_t<std::is_const_v<TValue>, const void*, void*>;
+	return std::visit(
+		[&OutAssetType](auto& Stored) -> FAddress
+		{
+			if constexpr (std::is_same_v<std::decay_t<decltype(Stored)>, FAssetRef>)
+			{
+				OutAssetType = Stored.Type;
+				return &Stored.Id;
+			}
+			else
+			{
+				return &Stored;
+			}
+		},
+		Value);
+}
+
+/** Script fields as { "Name": { "Type": "Float", "Value": 1.5 }, ... }, assets with an "AssetType" too. */
+FJson WriteScriptFields(const std::vector<FScriptField>& Fields, const FWriteContext& Context)
+{
+	FJson Json = FJson::object();
+	for (const FScriptField& Field : Fields)
+	{
+		const EPropertyType Type = GetDynamicValueType(Field.Value);
+		EAssetType AssetType = EAssetType::Mesh;
+		const void* Address = GetValueAddress(Field.Value, AssetType);
+		FJson FieldJson = FJson::object();
+		FieldJson["Type"] = LexToString(Type);
+		if (Type == EPropertyType::Asset)
+		{
+			FieldJson["AssetType"] = LexToString(AssetType);
+		}
+		FieldJson["Value"] = WriteValue(Type, AssetType, Address, Context);
+		Json[Field.Name] = std::move(FieldJson);
+	}
+	return Json;
 }
 
 // ---- Reading values ----
@@ -102,9 +205,9 @@ bool ReadFloats(const FJson& Json, float* OutValues, int32 Count)
 	return true;
 }
 
-const char* DescribeExpected(const FPropertyInfo& Property)
+const char* DescribeExpected(EPropertyType Type)
 {
-	switch (Property.Type)
+	switch (Type)
 	{
 		case EPropertyType::Bool:
 			return "true or false";
@@ -130,8 +233,211 @@ const char* DescribeExpected(const FPropertyInfo& Property)
 			return "the Id of an entity in the document, or null";
 		case EPropertyType::Asset:
 			return "an asset reference, an asset id, or null";
+		case EPropertyType::ScriptFields:
+			return "an object mapping field names to {\"Type\": ..., \"Value\": ...}";
 	}
 	return "a valid value";
+}
+
+/** What reading a value needs besides the JSON: the loaded entities by document id, assets, and the warnings. */
+struct FReadContext
+{
+	const std::unordered_map<int64, size_t>& IndexById;
+	const std::vector<FEntity>& Entities;
+	IAssetResolver* Assets = nullptr;
+	std::vector<std::string>& Warnings;
+};
+
+/**
+ * Reads a value of any type except Enum and ScriptFields into Address (an asset id for Asset). Returns false, leaving
+ * the value alone, if Json does not hold such a value. A well formed asset reference that cannot be resolved still
+ * counts as read: it becomes InvalidAssetId with a warning that starts with Where.
+ */
+bool ReadValue(EPropertyType Type,
+			   EAssetType AssetType,
+			   const FJson& Json,
+			   void* Address,
+			   FReadContext& Context,
+			   const std::string& Where)
+{
+	int64 Integer = 0;
+	switch (Type)
+	{
+		case EPropertyType::Bool:
+			if (!Json.is_boolean())
+			{
+				return false;
+			}
+			*static_cast<bool*>(Address) = Json.get<bool>();
+			return true;
+		case EPropertyType::Int32:
+			if (!ReadInteger(Json, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max(), Integer))
+			{
+				return false;
+			}
+			*static_cast<int32*>(Address) = static_cast<int32>(Integer);
+			return true;
+		case EPropertyType::UInt32:
+			if (!ReadInteger(Json, 0, std::numeric_limits<uint32>::max(), Integer))
+			{
+				return false;
+			}
+			*static_cast<uint32*>(Address) = static_cast<uint32>(Integer);
+			return true;
+		case EPropertyType::Float:
+			return ReadFloat(Json, *static_cast<float*>(Address));
+		case EPropertyType::Vec2:
+			return ReadFloats(Json, &static_cast<glm::vec2*>(Address)->x, 2);
+		case EPropertyType::Vec3:
+			return ReadFloats(Json, &static_cast<glm::vec3*>(Address)->x, 3);
+		case EPropertyType::Vec4:
+			return ReadFloats(Json, &static_cast<glm::vec4*>(Address)->x, 4);
+		case EPropertyType::Quat:
+		{
+			float Xyzw[4] = {};
+			if (!ReadFloats(Json, Xyzw, 4))
+			{
+				return false;
+			}
+			const glm::quat Rotation(Xyzw[3], Xyzw[0], Xyzw[1], Xyzw[2]);
+			const float Length = glm::length(Rotation);
+			if (!std::isfinite(Length) || Length <= 1e-6f)
+			{
+				return false;
+			}
+			// Hand written rotations are rarely unit length. Saved ones already are, and are kept bit for bit so a
+			// save and load round trip is exact.
+			*static_cast<glm::quat*>(Address) = std::abs(Length - 1.0f) > 1e-5f ? Rotation / Length : Rotation;
+			return true;
+		}
+		case EPropertyType::String:
+			if (!Json.is_string())
+			{
+				return false;
+			}
+			*static_cast<std::string*>(Address) = Json.get<std::string>();
+			return true;
+		case EPropertyType::Entity:
+		{
+			if (Json.is_null())
+			{
+				*static_cast<FEntity*>(Address) = NullEntity;
+				return true;
+			}
+			if (!ReadInteger(Json, std::numeric_limits<int64>::min(), std::numeric_limits<int64>::max(), Integer))
+			{
+				return false;
+			}
+			const auto Found = Context.IndexById.find(Integer);
+			if (Found == Context.IndexById.end())
+			{
+				return false;
+			}
+			*static_cast<FEntity*>(Address) = Context.Entities[Found->second];
+			return true;
+		}
+		case EPropertyType::Asset:
+			if (Json.is_null())
+			{
+				*static_cast<uint32*>(Address) = InvalidAssetId;
+				return true;
+			}
+			if (Json.is_string())
+			{
+				const std::string& Path = Json.get_ref<const std::string&>();
+				uint32 Id = InvalidAssetId;
+				if (Context.Assets == nullptr)
+				{
+					Context.Warnings.push_back(Where + ": no asset resolver to find \"" + Path + "\"");
+				}
+				else
+				{
+					Id = Context.Assets->ResolveAssetPath(AssetType, Path);
+					if (Id == InvalidAssetId)
+					{
+						Context.Warnings.push_back(Where + ": cannot find " + LexToString(AssetType) + " \"" + Path +
+												   "\"");
+					}
+				}
+				*static_cast<uint32*>(Address) = Id;
+				// The value itself was well formed; any problem finding it was reported above.
+				return true;
+			}
+			if (!ReadInteger(Json, 0, std::numeric_limits<uint32>::max(), Integer))
+			{
+				return false;
+			}
+			*static_cast<uint32*>(Address) = static_cast<uint32>(Integer);
+			return true;
+		case EPropertyType::Enum:
+		case EPropertyType::ScriptFields:
+			break;
+	}
+	return false;
+}
+
+/**
+ * Reads script fields written by WriteScriptFields. Returns false if Json is not an object. A field that is malformed
+ * is skipped with a warning naming it (Where + "." + name); the others are still read.
+ */
+bool ReadScriptFields(const FJson& Json,
+					  std::vector<FScriptField>& OutFields,
+					  FReadContext& Context,
+					  const std::string& Where)
+{
+	if (!Json.is_object())
+	{
+		return false;
+	}
+	std::vector<FScriptField> Fields;
+	for (const auto& [Name, FieldJson] : Json.items())
+	{
+		const std::string FieldWhere = Where + "." + Name;
+		const auto Skip = [&Context, &FieldWhere](const std::string& Problem)
+		{ Context.Warnings.push_back(FieldWhere + " " + Problem + "; the field was skipped"); };
+		if (!FieldJson.is_object())
+		{
+			Skip("must be an object with \"Type\" and \"Value\"");
+			continue;
+		}
+
+		EPropertyType Type = EPropertyType::Bool;
+		const auto TypeIt = FieldJson.find("Type");
+		std::optional<FDynamicValue> Value;
+		if (TypeIt != FieldJson.end() && TypeIt->is_string() &&
+			LexFromString(TypeIt->get_ref<const std::string&>(), Type))
+		{
+			Value = MakeDynamicValue(Type);
+		}
+		if (!Value)
+		{
+			Skip("needs a \"Type\": Bool, Int32, UInt32, Float, Vec2, Vec3, Vec4, Quat, String, Entity or Asset");
+			continue;
+		}
+		EAssetType AssetType = EAssetType::Mesh;
+		if (Type == EPropertyType::Asset)
+		{
+			const auto AssetTypeIt = FieldJson.find("AssetType");
+			if (AssetTypeIt == FieldJson.end() || !AssetTypeIt->is_string() ||
+				!LexFromString(AssetTypeIt->get_ref<const std::string&>(), AssetType))
+			{
+				Skip("needs an \"AssetType\": Mesh, Texture, Environment or Sound");
+				continue;
+			}
+			Value = MakeDynamicValue(Type, AssetType);
+		}
+		const auto ValueIt = FieldJson.find("Value");
+		EAssetType StoredAssetType = AssetType;
+		if (ValueIt == FieldJson.end() ||
+			!ReadValue(Type, AssetType, *ValueIt, GetValueAddress(*Value, StoredAssetType), Context, FieldWhere))
+		{
+			Skip(std::string("needs a \"Value\" that is ") + DescribeExpected(Type));
+			continue;
+		}
+		Fields.push_back({Name, std::move(*Value)});
+	}
+	OutFields = std::move(Fields);
+	return true;
 }
 
 std::string DescribeEntity(const FJson& EntityJson, size_t Index)
@@ -221,6 +527,7 @@ FJson FSceneSerializer::SaveEntities(const FScene& Scene, std::span<const FEntit
 	{
 		Ids.emplace(Ordered[Index], static_cast<int64>(Index));
 	}
+	const FWriteContext Context{Ids, Assets};
 
 	const FRegistry& Registry = Scene.GetRegistry();
 	FJson EntitiesJson = FJson::array();
@@ -253,70 +560,20 @@ FJson FSceneSerializer::SaveEntities(const FScene& Scene, std::span<const FEntit
 					continue;
 				}
 				FJson& Value = PropertiesJson[Property.Name];
-				switch (Property.Type)
+				if (Property.Type == EPropertyType::Enum)
 				{
-					case EPropertyType::Bool:
-						Value = Property.GetRef<bool>(Component);
-						break;
-					case EPropertyType::Int32:
-						Value = Property.GetRef<int32>(Component);
-						break;
-					case EPropertyType::UInt32:
-						Value = Property.GetRef<uint32>(Component);
-						break;
-					case EPropertyType::Float:
-						Value = FloatToJson(Property.GetRef<float>(Component));
-						break;
-					case EPropertyType::Vec2:
-						Value = FloatsToJson(&Property.GetRef<glm::vec2>(Component).x, 2);
-						break;
-					case EPropertyType::Vec3:
-						Value = FloatsToJson(&Property.GetRef<glm::vec3>(Component).x, 3);
-						break;
-					case EPropertyType::Vec4:
-						Value = FloatsToJson(&Property.GetRef<glm::vec4>(Component).x, 4);
-						break;
-					case EPropertyType::Quat:
-					{
-						const glm::quat& Rotation = Property.GetRef<glm::quat>(Component);
-						const float Components[4] = {Rotation.x, Rotation.y, Rotation.z, Rotation.w};
-						Value = FloatsToJson(Components, 4);
-						break;
-					}
-					case EPropertyType::String:
-						Value = Property.GetRef<std::string>(Component);
-						break;
-					case EPropertyType::Enum:
-					{
-						const int64 Raw = Property.GetEnumValue(Component);
-						const FEnumEntry* Entry = Property.Enum->FindByValue(Raw);
-						Value = Entry != nullptr ? FJson(Entry->Name) : FJson(Raw);
-						break;
-					}
-					case EPropertyType::Entity:
-					{
-						const auto Target = Ids.find(Property.GetRef<FEntity>(Component));
-						Value = Target != Ids.end() ? FJson(Target->second) : FJson(nullptr);
-						break;
-					}
-					case EPropertyType::Asset:
-					{
-						const uint32 Id = Property.GetRef<uint32>(Component);
-						if (Id == InvalidAssetId)
-						{
-							Value = nullptr;
-						}
-						else if (Assets != nullptr)
-						{
-							const std::string Path = Assets->GetAssetPath(Property.AssetType, Id);
-							Value = Path.empty() ? FJson(nullptr) : FJson(Path);
-						}
-						else
-						{
-							Value = Id;
-						}
-						break;
-					}
+					const int64 Raw = Property.GetEnumValue(Component);
+					const FEnumEntry* Entry = Property.Enum->FindByValue(Raw);
+					Value = Entry != nullptr ? FJson(Entry->Name) : FJson(Raw);
+				}
+				else if (Property.Type == EPropertyType::ScriptFields)
+				{
+					Value = WriteScriptFields(Property.GetRef<std::vector<FScriptField>>(Component), Context);
+				}
+				else
+				{
+					Value = WriteValue(
+						Property.Type, Property.AssetType, Property.Access(const_cast<void*>(Component)), Context);
 				}
 			}
 			ComponentsJson[Type->Name] = std::move(PropertiesJson);
@@ -461,6 +718,7 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 		}
 	}
 
+	FReadContext Context{IndexById, Result.Entities, Assets, Result.Warnings};
 	FRegistry& Registry = Scene.GetRegistry();
 	for (size_t Index = 0; Index < EntitiesJson.size(); ++Index)
 	{
@@ -508,146 +766,42 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 				}
 
 				bool bValid = false;
-				int64 Integer = 0;
-				switch (Property->Type)
+				if (Property->Type == EPropertyType::Enum)
 				{
-					case EPropertyType::Bool:
-						if (Value.is_boolean())
-						{
-							Property->GetRef<bool>(Component) = Value.get<bool>();
-							bValid = true;
-						}
-						break;
-					case EPropertyType::Int32:
-						if (ReadInteger(
-								Value, std::numeric_limits<int32>::min(), std::numeric_limits<int32>::max(), Integer))
-						{
-							Property->GetRef<int32>(Component) = static_cast<int32>(Integer);
-							bValid = true;
-						}
-						break;
-					case EPropertyType::UInt32:
-						if (ReadInteger(Value, 0, std::numeric_limits<uint32>::max(), Integer))
-						{
-							Property->GetRef<uint32>(Component) = static_cast<uint32>(Integer);
-							bValid = true;
-						}
-						break;
-					case EPropertyType::Float:
-						bValid = ReadFloat(Value, Property->GetRef<float>(Component));
-						break;
-					case EPropertyType::Vec2:
-						bValid = ReadFloats(Value, &Property->GetRef<glm::vec2>(Component).x, 2);
-						break;
-					case EPropertyType::Vec3:
-						bValid = ReadFloats(Value, &Property->GetRef<glm::vec3>(Component).x, 3);
-						break;
-					case EPropertyType::Vec4:
-						bValid = ReadFloats(Value, &Property->GetRef<glm::vec4>(Component).x, 4);
-						break;
-					case EPropertyType::Quat:
+					const FEnumEntry* Entry = nullptr;
+					int64 Integer = 0;
+					if (Value.is_string())
 					{
-						float Xyzw[4] = {};
-						if (ReadFloats(Value, Xyzw, 4))
-						{
-							const glm::quat Rotation(Xyzw[3], Xyzw[0], Xyzw[1], Xyzw[2]);
-							const float Length = glm::length(Rotation);
-							if (std::isfinite(Length) && Length > 1e-6f)
-							{
-								// Hand written rotations are rarely unit length. Saved ones already are, and are kept
-								// bit for bit so a save and load round trip is exact.
-								Property->GetRef<glm::quat>(Component) =
-									std::abs(Length - 1.0f) > 1e-5f ? Rotation / Length : Rotation;
-								bValid = true;
-							}
-						}
-						break;
+						Entry = Property->Enum->FindByName(Value.get_ref<const std::string&>());
 					}
-					case EPropertyType::String:
-						if (Value.is_string())
-						{
-							Property->GetRef<std::string>(Component) = Value.get<std::string>();
-							bValid = true;
-						}
-						break;
-					case EPropertyType::Enum:
+					else if (ReadInteger(
+								 Value, std::numeric_limits<int64>::min(), std::numeric_limits<int64>::max(), Integer))
 					{
-						const FEnumEntry* Entry = nullptr;
-						if (Value.is_string())
-						{
-							Entry = Property->Enum->FindByName(Value.get_ref<const std::string&>());
-						}
-						else if (ReadInteger(Value,
-											 std::numeric_limits<int64>::min(),
-											 std::numeric_limits<int64>::max(),
-											 Integer))
-						{
-							Entry = Property->Enum->FindByValue(Integer);
-						}
-						if (Entry != nullptr)
-						{
-							Property->SetEnumValue(Component, Entry->Value);
-							bValid = true;
-						}
-						break;
+						Entry = Property->Enum->FindByValue(Integer);
 					}
-					case EPropertyType::Entity:
-						if (Value.is_null())
-						{
-							Property->GetRef<FEntity>(Component) = NullEntity;
-							bValid = true;
-						}
-						else if (ReadInteger(Value,
-											 std::numeric_limits<int64>::min(),
-											 std::numeric_limits<int64>::max(),
-											 Integer))
-						{
-							const auto Found = IndexById.find(Integer);
-							if (Found != IndexById.end())
-							{
-								Property->GetRef<FEntity>(Component) = Result.Entities[Found->second];
-								bValid = true;
-							}
-						}
-						break;
-					case EPropertyType::Asset:
-						if (Value.is_null())
-						{
-							Property->GetRef<uint32>(Component) = InvalidAssetId;
-							bValid = true;
-						}
-						else if (Value.is_string())
-						{
-							const std::string& Path = Value.get_ref<const std::string&>();
-							uint32 Id = InvalidAssetId;
-							if (Assets == nullptr)
-							{
-								Result.Warnings.push_back(PropertyWhere + ": no asset resolver to find \"" + Path +
-														  "\"");
-							}
-							else
-							{
-								Id = Assets->ResolveAssetPath(Property->AssetType, Path);
-								if (Id == InvalidAssetId)
-								{
-									Result.Warnings.push_back(PropertyWhere + ": cannot find " +
-															  LexToString(Property->AssetType) + " \"" + Path + "\"");
-								}
-							}
-							Property->GetRef<uint32>(Component) = Id;
-							// The value itself was well formed; any problem finding it was reported above.
-							bValid = true;
-						}
-						else if (ReadInteger(Value, 0, std::numeric_limits<uint32>::max(), Integer))
-						{
-							Property->GetRef<uint32>(Component) = static_cast<uint32>(Integer);
-							bValid = true;
-						}
-						break;
+					if (Entry != nullptr)
+					{
+						Property->SetEnumValue(Component, Entry->Value);
+						bValid = true;
+					}
+				}
+				else if (Property->Type == EPropertyType::ScriptFields)
+				{
+					bValid = ReadScriptFields(
+						Value, Property->GetRef<std::vector<FScriptField>>(Component), Context, PropertyWhere);
+				}
+				else
+				{
+					bValid = ReadValue(Property->Type,
+									   Property->AssetType,
+									   Value,
+									   Property->Access(Component),
+									   Context,
+									   PropertyWhere);
 				}
 				if (!bValid)
 				{
-					Result.Warnings.push_back(PropertyWhere + " must be " + DescribeExpected(*Property) +
+					Result.Warnings.push_back(PropertyWhere + " must be " + DescribeExpected(Property->Type) +
 											  "; kept its previous value");
 				}
 			}

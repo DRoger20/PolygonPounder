@@ -94,6 +94,8 @@ TEST_CASE("Script bindings wrap every engine component and enum")
 	CHECK(GetScriptComponentName(*Types.FindComponentType("Script")) == "ScriptComponent");
 	CHECK(GetScriptComponentName(*Types.FindComponentType("RigidBody")) == "RigidBody");
 	CHECK(Contains(Source, "public string Class"));
+	// Script field lists are for the editor and scene files; they have no C# property (nor an unused index field).
+	CHECK_FALSE(Contains(Source, "Fields"));
 }
 
 TEST_CASE("Script bindings map every property type and avoid member name clashes")

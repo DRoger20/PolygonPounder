@@ -36,6 +36,15 @@ Reflect it (see `polygon-add-component`). The build regenerates the C# class; no
 Managed entry points called by native code live in `Bridge.cs` as `[UnmanagedCallersOnly]` methods listed in
 `ManagedApi`; each must catch every exception.
 
+## Script fields
+
+A script's public fields and get/set properties of the supported types are its script fields (`Internal/ScriptFields.cs`).
+Their values are stored natively in `FScriptComponent::Fields` and applied by `FScriptManagedApi::SetScriptField` before
+OnStart; `DescribeScript` lists them with defaults. To support a new field type, add it everywhere `FDynamicValue` is
+handled: the variant and `GetDynamicValueType`/`MakeDynamicValue` (`Core/Reflection`), the serializer's
+`WriteValue`/`ReadValue`, `MarshalValue`/`UnmarshalValue` in `ScriptHost.cpp`, and `FieldType`, `Encode` and `TryRead`
+in `ScriptFields.cs`, with tests on each side.
+
 ## C# pitfalls
 
 - Property setters on a struct returned by value do not compile (CS1612). Anything a script assigns through

@@ -292,6 +292,7 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	CHECK(Types.FindComponentType("AudioSource")->FindProperty("Sound")->AssetType == EAssetType::Sound);
 	CHECK(Types.FindComponentType("Environment")->FindProperty("Map")->AssetType == EAssetType::Environment);
 	CHECK(Types.FindComponentType("Script")->FindProperty("Class")->Type == EPropertyType::String);
+	CHECK(Types.FindComponentType("Script")->FindProperty("Fields")->Type == EPropertyType::ScriptFields);
 	CHECK(Types.FindComponentType("Collider")->FindProperty("Shape")->Enum->Entries.size() == 3);
 
 	FRigidBodyComponent Body;
@@ -305,4 +306,68 @@ TEST_CASE("Property and asset types have display names")
 	CHECK(std::string(LexToString(EPropertyType::Asset)) == "Asset");
 	CHECK(std::string(LexToString(EAssetType::Sound)) == "Sound");
 	CHECK(std::string(LexToString(EAssetType::Environment)) == "Environment");
+	CHECK(std::string(LexToString(EPropertyType::ScriptFields)) == "ScriptFields");
+}
+
+TEST_CASE("Property and asset type names parse back, and nothing else does")
+{
+	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::ScriptFields); ++Index)
+	{
+		const EPropertyType Type = static_cast<EPropertyType>(Index);
+		EPropertyType Parsed = EPropertyType::Bool;
+		CHECK(LexFromString(LexToString(Type), Parsed));
+		CHECK(Parsed == Type);
+	}
+	for (uint8 Index = 0; Index <= static_cast<uint8>(EAssetType::Sound); ++Index)
+	{
+		const EAssetType Type = static_cast<EAssetType>(Index);
+		EAssetType Parsed = EAssetType::Mesh;
+		CHECK(LexFromString(LexToString(Type), Parsed));
+		CHECK(Parsed == Type);
+	}
+
+	EPropertyType Property = EPropertyType::Vec3;
+	for (const char* Text : {"", "float", "Floats", "Unknown", " Float"})
+	{
+		CAPTURE(Text);
+		CHECK_FALSE(LexFromString(Text, Property));
+	}
+	CHECK(Property == EPropertyType::Vec3);
+	EAssetType Asset = EAssetType::Sound;
+	CHECK_FALSE(LexFromString("mesh", Asset));
+	CHECK(Asset == EAssetType::Sound);
+}
+
+TEST_CASE("Dynamic values report the property type they hold and default to empty values")
+{
+	CHECK(GetDynamicValueType(FDynamicValue(true)) == EPropertyType::Bool);
+	CHECK(GetDynamicValueType(FDynamicValue(int32(-3))) == EPropertyType::Int32);
+	CHECK(GetDynamicValueType(FDynamicValue(uint32(3))) == EPropertyType::UInt32);
+	CHECK(GetDynamicValueType(FDynamicValue(1.5f)) == EPropertyType::Float);
+	CHECK(GetDynamicValueType(FDynamicValue(glm::vec2(1.0f))) == EPropertyType::Vec2);
+	CHECK(GetDynamicValueType(FDynamicValue(glm::vec3(1.0f))) == EPropertyType::Vec3);
+	CHECK(GetDynamicValueType(FDynamicValue(glm::vec4(1.0f))) == EPropertyType::Vec4);
+	CHECK(GetDynamicValueType(FDynamicValue(glm::quat(1.0f, 0.0f, 0.0f, 0.0f))) == EPropertyType::Quat);
+	CHECK(GetDynamicValueType(FDynamicValue(std::string("text"))) == EPropertyType::String);
+	CHECK(GetDynamicValueType(FDynamicValue(FEntity{4, 2})) == EPropertyType::Entity);
+	CHECK(GetDynamicValueType(FDynamicValue(FAssetRef{EAssetType::Sound, 9})) == EPropertyType::Asset);
+
+	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::ScriptFields); ++Index)
+	{
+		const EPropertyType Type = static_cast<EPropertyType>(Index);
+		CAPTURE(LexToString(Type));
+		const std::optional<FDynamicValue> Value = MakeDynamicValue(Type, EAssetType::Texture);
+		if (Type == EPropertyType::Enum || Type == EPropertyType::ScriptFields)
+		{
+			CHECK_FALSE(Value.has_value());
+			continue;
+		}
+		REQUIRE(Value.has_value());
+		CHECK(GetDynamicValueType(*Value) == Type);
+	}
+	CHECK(*MakeDynamicValue(EPropertyType::Quat) == FDynamicValue(glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+	CHECK(*MakeDynamicValue(EPropertyType::Entity) == FDynamicValue(NullEntity));
+	CHECK(*MakeDynamicValue(EPropertyType::Asset, EAssetType::Texture) ==
+		  FDynamicValue(FAssetRef{EAssetType::Texture, InvalidAssetId}));
+	CHECK(*MakeDynamicValue(EPropertyType::String) == FDynamicValue(std::string()));
 }

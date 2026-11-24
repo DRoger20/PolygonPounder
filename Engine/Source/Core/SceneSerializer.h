@@ -10,9 +10,6 @@
 #include <string_view>
 #include <vector>
 
-/** The invalid value of every asset id type (InvalidMeshId, InvalidSoundId, ...). */
-inline constexpr uint32 InvalidAssetId = 0xFFFFFFFFu;
-
 /**
  * Maps runtime asset ids to stable references (normally project relative paths) while saving, and back while
  * loading. The renderer and the audio engine hand out the ids; an asset manager implements this interface.
@@ -59,6 +56,14 @@ struct FSceneLoadResult
  * Property values: booleans, numbers, strings, [x, y(, z(, w))] arrays for vectors, [x, y, z, w] for quaternions,
  * entry names for enums, document ids (or null) for entities, and for assets either the resolver's reference
  * (or null) or, without a resolver, the raw runtime id, which is only meaningful within one run of the program.
+ *
+ * Script fields (the Script component's "Fields") carry their own types, because the C# class that defines them is
+ * not known here. Each value is written as a property of that type would be:
+ *
+ *     "Fields": { "Speed": { "Type": "Float", "Value": 2.5 }, "Target": { "Type": "Entity", "Value": 0 },
+ *                 "Model": { "Type": "Asset", "AssetType": "Mesh", "Value": "builtin:Cube" } }
+ *
+ * Types are the EPropertyType names except Enum and ScriptFields. A malformed field is skipped with a warning.
  *
  * Loading is forgiving, because documents are also written by hand and by AI agents: properties and components a
  * document leaves out keep their defaults, and unknown names or bad values are skipped with a warning rather than

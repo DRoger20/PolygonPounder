@@ -626,3 +626,143 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Scenes save to and load from files")
 	CHECK(Result.Error == "cannot open file");
 	CHECK_FALSE(Serializer().SaveSceneToFile(Scene, std::filesystem::temp_directory_path() / "pp_no_dir" / "x.json"));
 }
+
+TEST_CASE_FIXTURE(FSerializerFixture, "Script fields of every type round trip with their types, entities and assets")
+{
+	const FEntity Target = Scene.CreateEntity("Target");
+	const FEntity Scripted = Scene.CreateEntity("Scripted");
+	FScriptComponent& Script = Add<FScriptComponent>(Scripted);
+	Script.ClassName = "Game.Turret";
+	Script.Fields = {
+		{"Armed", FDynamicValue(true)},
+		{"Ammo", FDynamicValue(int32(-12))},
+		{"Mask", FDynamicValue(uint32(0xFFFFFFFFu))},
+		{"Range", FDynamicValue(42.5f)},
+		{"Size", FDynamicValue(glm::vec2(1.0f, 2.0f))},
+		{"Tint", FDynamicValue(glm::vec3(0.25f, 0.5f, 1.0f))},
+		{"Rect", FDynamicValue(glm::vec4(1.0f, 2.0f, 3.0f, 4.0f))},
+		{"Aim", FDynamicValue(glm::normalize(glm::quat(0.9f, 0.1f, 0.3f, 0.2f)))},
+		{"Label", FDynamicValue(std::string("Tower \"A\""))},
+		{"Target", FDynamicValue(Target)},
+		{"Nobody", FDynamicValue(NullEntity)},
+		{"Model", FDynamicValue(FAssetRef{EAssetType::Mesh, 3})},
+		{"Icon", FDynamicValue(FAssetRef{EAssetType::Texture, InvalidAssetId})},
+	};
+
+	const FJson Saved = Serializer().SaveScene(Scene);
+	const FJson& Fields = Saved["Entities"][1]["Components"]["Script"]["Fields"];
+	CHECK(Fields["Range"] == FJson({{"Type", "Float"}, {"Value", 42.5f}}));
+	CHECK(Fields["Target"] == FJson({{"Type", "Entity"}, {"Value", 0}}));
+	CHECK(Fields["Nobody"]["Value"].is_null());
+	CHECK(Fields["Model"] == FJson({{"Type", "Asset"}, {"AssetType", "Mesh"}, {"Value", "Meshes/Crate.mesh"}}));
+	CHECK(Fields["Icon"]["Value"].is_null());
+	CHECK(Fields.size() == Script.Fields.size());
+
+	FScene Loaded;
+	Loaded.CreateEntity("Existing");
+	std::string Error;
+	const std::optional<FJson> Reparsed = ParseJson(WriteJson(Saved), &Error);
+	REQUIRE(Reparsed);
+	const FSceneLoadResult Result = Serializer().Load(Loaded, *Reparsed);
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings.empty());
+	const FScriptComponent& LoadedScript = Get<FScriptComponent>(Loaded, Result.Entities[1]);
+	CHECK(LoadedScript.ClassName == "Game.Turret");
+	REQUIRE(LoadedScript.Fields.size() == Script.Fields.size());
+	for (size_t Index = 0; Index < Script.Fields.size(); ++Index)
+	{
+		CAPTURE(Script.Fields[Index].Name);
+		CHECK(LoadedScript.Fields[Index].Name == Script.Fields[Index].Name);
+		if (Script.Fields[Index].Name == "Target")
+		{
+			// Entity fields point at the loaded copy of the target.
+			CHECK(LoadedScript.Fields[Index].Value == FDynamicValue(Result.Entities[0]));
+			CHECK(LoadedScript.Fields[Index].Value != FDynamicValue(Target));
+		}
+		else
+		{
+			CHECK(LoadedScript.Fields[Index].Value == Script.Fields[Index].Value);
+		}
+	}
+}
+
+TEST_CASE_FIXTURE(FSerializerFixture, "Script fields referring to entities stay inside each prefab copy")
+{
+	const FEntity Root = Scene.CreateEntity("Root");
+	const FEntity Child = Scene.CreateEntity("Child");
+	REQUIRE(Scene.SetParent(Child, Root));
+	const FEntity Outside = Scene.CreateEntity("Outside");
+	Add<FScriptComponent>(Child).Fields = {{"Owner", FDynamicValue(Root)}, {"Stranger", FDynamicValue(Outside)}};
+
+	const FEntity Roots[] = {Root};
+	const FJson Prefab = Serializer().SaveEntities(Scene, Roots);
+	FScene World;
+	const FSceneLoadResult First = Serializer().Load(World, Prefab);
+	const FSceneLoadResult Second = Serializer().Load(World, Prefab);
+	REQUIRE(First.bSuccess);
+	REQUIRE(Second.bSuccess);
+	const std::vector<FScriptField>& FirstFields = Get<FScriptComponent>(World, First.Entities[1]).Fields;
+	const std::vector<FScriptField>& SecondFields = Get<FScriptComponent>(World, Second.Entities[1]).Fields;
+	CHECK(FirstFields[0].Value == FDynamicValue(First.Roots[0]));
+	CHECK(SecondFields[0].Value == FDynamicValue(Second.Roots[0]));
+	// A reference that leaves the prefab is cut, like an entity property's.
+	CHECK(FirstFields[1].Value == FDynamicValue(NullEntity));
+}
+
+TEST_CASE_FIXTURE(FSerializerFixture, "Malformed script fields are skipped with warnings naming the field")
+{
+	const FJson Fields = {
+		{"Good", {{"Type", "Int32"}, {"Value", 7}}},
+		{"NotAnObject", 5},
+		{"NoType", {{"Value", 1}}},
+		{"UnknownType", {{"Type", "Double"}, {"Value", 1}}},
+		{"EnumType", {{"Type", "Enum"}, {"Value", "Box"}}},
+		{"NestedFields", {{"Type", "ScriptFields"}, {"Value", FJson::object()}}},
+		{"NoAssetType", {{"Type", "Asset"}, {"Value", "Meshes/Crate.mesh"}}},
+		{"BadAssetType", {{"Type", "Asset"}, {"AssetType", "Model"}, {"Value", "Meshes/Crate.mesh"}}},
+		{"NoValue", {{"Type", "Float"}}},
+		{"WrongValue", {{"Type", "Vec3"}, {"Value", {1, 2}}}},
+		{"OutOfRange", {{"Type", "UInt32"}, {"Value", -1}}},
+		{"UnknownEntity", {{"Type", "Entity"}, {"Value", 99}}},
+		{"MissingAsset", {{"Type", "Asset"}, {"AssetType", "Sound"}, {"Value", "Sounds/Nope.wav"}}},
+		{"Last", {{"Type", "String"}, {"Value", "kept"}}},
+	};
+	FScene Loaded;
+	const FSceneLoadResult Result =
+		Serializer().Load(Loaded, OneEntity({{"Script", {{"Class", "Game.X"}, {"Fields", Fields}}}}));
+	REQUIRE(Result.bSuccess);
+
+	for (const char* Name : {"NotAnObject",
+							 "NoType",
+							 "UnknownType",
+							 "EnumType",
+							 "NestedFields",
+							 "NoAssetType",
+							 "BadAssetType",
+							 "NoValue",
+							 "WrongValue",
+							 "OutOfRange",
+							 "UnknownEntity"})
+	{
+		CAPTURE(Name);
+		CHECK(HasWarningContaining(Result, std::string("Script.Fields.") + Name + " "));
+	}
+	CHECK(HasWarningContaining(Result, "Script.Fields.NoType needs a \"Type\""));
+	CHECK(HasWarningContaining(Result, "Script.Fields.WrongValue needs a \"Value\" that is an array of 3 numbers"));
+	// A well formed asset reference that cannot be found keeps its field, empty, with a warning.
+	CHECK(HasWarningContaining(Result, "Script.Fields.MissingAsset: cannot find Sound \"Sounds/Nope.wav\""));
+
+	const FScriptComponent& Script = Get<FScriptComponent>(Loaded, Result.Entities[0]);
+	CHECK(Script.ClassName == "Game.X");
+	REQUIRE(Script.Fields.size() == 3);
+	CHECK(Script.Fields[0] == FScriptField{"Good", FDynamicValue(int32(7))});
+	CHECK(Script.Fields[1] ==
+		  FScriptField{"MissingAsset", FDynamicValue(FAssetRef{EAssetType::Sound, InvalidAssetId})});
+	CHECK(Script.Fields[2] == FScriptField{"Last", FDynamicValue(std::string("kept"))});
+
+	// Fields that are not an object at all leave the component's fields alone.
+	const FSceneLoadResult NotObject =
+		Serializer().Load(Loaded, OneEntity({{"Script", {{"Class", "Game.X"}, {"Fields", {1, 2}}}}}));
+	CHECK(HasWarningContaining(NotObject, "Script.Fields must be an object mapping field names"));
+	CHECK(Get<FScriptComponent>(Loaded, NotObject.Entities[0]).Fields.empty());
+}

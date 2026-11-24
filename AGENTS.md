@@ -182,6 +182,13 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 - Lifecycle per entity with a Script component: OnStart (in the first update or fixed update after the instance is
   created), OnFixedUpdate, OnUpdate, and OnDestroy at the start of the update after the entity, the component or the
   class name goes away. Unknown or unusable classes are reported once and retried after `LoadAssembly`.
+- Script fields: public non-readonly fields and public get/set properties of a script class whose type is bool, int,
+  uint, float, Vector2/3/4, Quaternion, string, Entity or Asset (`Internal/ScriptFields.cs` finds them). Their saved
+  values live in `FScriptComponent::Fields` (`FScriptField`: a name plus an `FDynamicValue`, a variant whose
+  alternative is its type) and are copied into each new instance before OnStart; a value whose field is missing or
+  retyped is skipped with a warning. `FScriptHost::DescribeScript` lists a class's fields with defaults (for an
+  editor). Scene files store them with explicit types (see `SceneSerializer.h`), so entity fields are remapped and
+  asset fields saved as paths like any property. The C# binding generator skips `ScriptFields` properties.
 - Scripting tests run in their own executable (`PolygonPounderScriptingTests`) because the runtime outlives every
   test; its LeakSanitizer suppressions cover only the runtime's own modules. `TestScripts.ApiCoverage` exercises the
   whole C# API: extend it whenever the API grows.

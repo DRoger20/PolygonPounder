@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Entity.h"
+#include "Core/Reflection.h"
 
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -210,6 +211,22 @@ struct FAudioListenerComponent
 {
 };
 
+/** A saved value for one public field (or settable property) of a C# script. */
+struct FScriptField
+{
+	/** The C# member name, e.g. "Speed". */
+	std::string Name;
+	FDynamicValue Value;
+
+	bool operator==(const FScriptField&) const = default;
+};
+
+template <>
+struct TPropertyTypeOf<std::vector<FScriptField>>
+{
+	static constexpr EPropertyType Value = EPropertyType::ScriptFields;
+};
+
 /**
  * Attaches a C# script to the entity: an instance of the named class (which derives from PolygonPounder.Script) is
  * created by the script host and receives the entity's lifecycle events. Changing the class replaces the instance.
@@ -218,6 +235,12 @@ struct FScriptComponent
 {
 	/** Full name of the script class, e.g. "MyGame.PlayerController". */
 	std::string ClassName;
+	/**
+	 * Values for the script's public fields, copied into each new instance before OnStart. Fields not listed keep
+	 * the value the class gives them; a value whose field is missing or has another type is skipped with a warning.
+	 * Changing them does not affect an instance that already exists. FScriptHost::DescribeScript lists the fields.
+	 */
+	std::vector<FScriptField> Fields;
 };
 
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/AssetManager.h"
+#include "Core/Components.h"
 #include "Core/Entity.h"
 #include "Core/Reflection.h"
 #include "Core/Scene.h"
@@ -8,6 +9,9 @@
 
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <string_view>
+#include <vector>
 
 class FInputState;
 
@@ -32,6 +36,10 @@ struct FScriptHostDesc
  * The .NET runtime starts once per process and is never unloaded; script assemblies are unloaded with the host.
  * Only one host may exist at a time. All calls must come from one thread (the game thread). Script exceptions are
  * caught and logged; they never propagate into the engine.
+ *
+ * Script fields: the public fields and settable properties of a script class whose type is bool, int, uint, float,
+ * Vector2/3/4, Quaternion, string, Entity or Asset. Each new instance receives the values stored in its component's
+ * FScriptComponent::Fields before OnStart.
  */
 class FScriptHost
 {
@@ -65,6 +73,14 @@ public:
 
 	/** True if the entity has a live script instance. */
 	bool HasScript(FEntity Entity) const;
+
+	/**
+	 * The script fields of a class with the values a new instance starts with, fields before properties, each in
+	 * declaration order (base classes first). This is what an editor lists for a Script component. Creates a
+	 * throwaway instance, so the class's constructor runs. Returns nothing (after logging why) if the class is
+	 * unknown or cannot be created.
+	 */
+	std::optional<std::vector<FScriptField>> DescribeScript(std::string_view ClassName);
 
 	/** Converts between entities and the 64-bit handles C# uses (generation high, index plus one low; 0 is null). */
 	static uint64 ToHandle(FEntity Entity);

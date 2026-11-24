@@ -221,6 +221,8 @@ int32 GetPropertySize(EPropertyType Type)
 		case EPropertyType::Quat:
 			return 16;
 		case EPropertyType::String:
+		case EPropertyType::ScriptFields:
+			// Strings have their own calls; script field lists are not reachable from C# property calls.
 			return 0;
 	}
 	return 0;
@@ -763,6 +765,144 @@ FScriptNativeApi MakeNativeApi()
 	return Api;
 }
 
+// ---- Script field values, laid out as FScriptManagedApi::SetScriptField describes ----
+
+/** A dynamic value in the layout C# reads, with storage for the values that need converting. */
+struct FMarshalledValue
+{
+	int32 Type = 0;
+	int32 AssetType = 0;
+	const void* Data = nullptr;
+	int32 Size = 0;
+	uint8 Bool = 0;
+	uint64 Handle = 0;
+};
+
+/** Fills Out from Value. Out must not be copied afterwards: Data may point into it or into Value. */
+void MarshalValue(const FDynamicValue& Value, FMarshalledValue& Out)
+{
+	Out.Type = static_cast<int32>(GetDynamicValueType(Value));
+	std::visit(
+		[&Out](const auto& Stored)
+		{
+			using FStored = std::decay_t<decltype(Stored)>;
+			if constexpr (std::is_same_v<FStored, bool>)
+			{
+				Out.Bool = Stored ? 1 : 0;
+				Out.Data = &Out.Bool;
+				Out.Size = 1;
+			}
+			else if constexpr (std::is_same_v<FStored, std::string>)
+			{
+				Out.Data = Stored.data();
+				Out.Size = static_cast<int32>(Stored.size());
+			}
+			else if constexpr (std::is_same_v<FStored, FEntity>)
+			{
+				Out.Handle = FScriptHost::ToHandle(Stored);
+				Out.Data = &Out.Handle;
+				Out.Size = sizeof(Out.Handle);
+			}
+			else if constexpr (std::is_same_v<FStored, FAssetRef>)
+			{
+				Out.AssetType = static_cast<int32>(Stored.Type);
+				Out.Data = &Stored.Id;
+				Out.Size = sizeof(Stored.Id);
+			}
+			else
+			{
+				// Numbers, vectors and quaternions are laid out exactly as C# reads them.
+				Out.Data = &Stored;
+				Out.Size = static_cast<int32>(sizeof(Stored));
+			}
+		},
+		Value);
+}
+
+/** The dynamic value C# described, or nothing if the type, asset type or size is not one SetScriptField accepts. */
+std::optional<FDynamicValue> UnmarshalValue(int32 Type, int32 AssetType, const void* Data, int32 Size)
+{
+	if (Type < 0 || Type > static_cast<int32>(EPropertyType::ScriptFields) || !IsAssetType(AssetType) || Size < 0 ||
+		(Data == nullptr && Size > 0))
+	{
+		return std::nullopt;
+	}
+	std::optional<FDynamicValue> Value =
+		MakeDynamicValue(static_cast<EPropertyType>(Type), static_cast<EAssetType>(AssetType));
+	if (!Value)
+	{
+		return std::nullopt;
+	}
+	const bool bRead = std::visit(
+		[Data, Size](auto& Stored) -> bool
+		{
+			using FStored = std::decay_t<decltype(Stored)>;
+			if constexpr (std::is_same_v<FStored, bool>)
+			{
+				if (Size != 1)
+				{
+					return false;
+				}
+				uint8 Raw = 0;
+				std::memcpy(&Raw, Data, 1);
+				Stored = Raw != 0;
+			}
+			else if constexpr (std::is_same_v<FStored, std::string>)
+			{
+				Stored = std::string(ToView(static_cast<const uint8*>(Data), Size));
+			}
+			else if constexpr (std::is_same_v<FStored, FEntity>)
+			{
+				uint64 Handle = 0;
+				if (Size != sizeof(Handle))
+				{
+					return false;
+				}
+				std::memcpy(&Handle, Data, sizeof(Handle));
+				Stored = FScriptHost::FromHandle(Handle);
+			}
+			else if constexpr (std::is_same_v<FStored, FAssetRef>)
+			{
+				if (Size != sizeof(Stored.Id))
+				{
+					return false;
+				}
+				std::memcpy(&Stored.Id, Data, sizeof(Stored.Id));
+			}
+			else
+			{
+				if (Size != static_cast<int32>(sizeof(Stored)))
+				{
+					return false;
+				}
+				std::memcpy(&Stored, Data, sizeof(Stored));
+			}
+			return true;
+		},
+		*Value);
+	return bRead ? Value : std::nullopt;
+}
+
+/** Collects the fields FScriptManagedApi::DescribeScript reports. */
+struct FDescribedFields
+{
+	std::vector<FScriptField> Fields;
+	bool bValid = true;
+};
+
+void AddDescribedField(
+	void* Context, const uint8* Name, int32 NameLength, int32 Type, int32 AssetType, const void* Value, int32 Size)
+{
+	FDescribedFields& Described = *static_cast<FDescribedFields*>(Context);
+	std::optional<FDynamicValue> Unmarshalled = UnmarshalValue(Type, AssetType, Value, Size);
+	if (!Unmarshalled)
+	{
+		Described.bValid = false;
+		return;
+	}
+	Described.Fields.push_back({std::string(ToView(Name, NameLength)), std::move(*Unmarshalled)});
+}
+
 struct FScriptInstance
 {
 	/** 0 when the class could not be instantiated; creation is retried when the class or the assemblies change. */
@@ -824,6 +964,31 @@ struct FScriptHost::FImpl
 		}
 	}
 
+	/** Copies the saved field values of the entity's Script component into a new instance. */
+	void ApplyFields(FRegistry& Registry, FEntity Entity, intptr_t Handle)
+	{
+		const FScriptComponent* Script = Registry.FindComponent<FScriptComponent>(Entity);
+		if (Script == nullptr)
+		{
+			return;
+		}
+		// Setters run script code that may add components and move this one, so work on a copy.
+		const std::vector<FScriptField> Fields = Script->Fields;
+		for (const FScriptField& Field : Fields)
+		{
+			FMarshalledValue Value;
+			MarshalValue(Field.Value, Value);
+			// Problems are logged by the managed side, naming the script, entity and field.
+			ManagedApi.SetScriptField(Handle,
+									  reinterpret_cast<const uint8*>(Field.Name.data()),
+									  static_cast<int32>(Field.Name.size()),
+									  Value.Type,
+									  Value.AssetType,
+									  Value.Data,
+									  Value.Size);
+		}
+	}
+
 	/** Destroys instances whose entity or component went away, creates new ones, and starts them. */
 	void Sync(FScene& Scene)
 	{
@@ -857,6 +1022,10 @@ struct FScriptHost::FImpl
 				Instance.Handle = ManagedApi.CreateScript(ToHandle(Entity),
 														  reinterpret_cast<const uint8*>(ClassName.data()),
 														  static_cast<int32>(ClassName.size()));
+			}
+			if (Instance.Handle != 0)
+			{
+				ApplyFields(Registry, Entity, Instance.Handle);
 			}
 			Instance.ClassName = std::move(ClassName);
 			Instances.emplace(Entity, std::move(Instance));
@@ -1062,4 +1231,26 @@ bool FScriptHost::HasScript(FEntity Entity) const
 {
 	const auto Found = Impl->Instances.find(Entity);
 	return Found != Impl->Instances.end() && Found->second.Handle != 0;
+}
+
+std::optional<std::vector<FScriptField>> FScriptHost::DescribeScript(std::string_view ClassName)
+{
+	FDescribedFields Described;
+	if (Impl->ManagedApi.DescribeScript(reinterpret_cast<const uint8*>(ClassName.data()),
+										static_cast<int32>(ClassName.size()),
+										&Described,
+										&AddDescribedField) != 0)
+	{
+		return std::nullopt;
+	}
+	if (!Described.bValid)
+	{
+		PP_LOG(Script,
+			   Error,
+			   "Script '%.*s' described a field the engine cannot store",
+			   static_cast<int>(ClassName.size()),
+			   ClassName.data());
+		return std::nullopt;
+	}
+	return std::move(Described.Fields);
 }

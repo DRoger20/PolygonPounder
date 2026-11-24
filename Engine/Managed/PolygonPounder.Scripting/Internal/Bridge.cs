@@ -13,7 +13,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ManagedApi
 {
-	public const uint CurrentVersion = 1;
+	public const uint CurrentVersion = 2;
 
 	public uint StructSize;
 	public uint Version;
@@ -23,6 +23,9 @@ internal unsafe struct ManagedApi
 	public delegate* unmanaged[Cdecl]<double, float, float, long, void> SetTime;
 	public delegate* unmanaged[Cdecl]<int> GetLiveScriptCount;
 	public delegate* unmanaged[Cdecl]<void> Shutdown;
+	public delegate* unmanaged[Cdecl]<nint, byte*, int, int, int, void*, int, int> SetScriptField;
+	public delegate* unmanaged[Cdecl]<byte*, int, void*, delegate* unmanaged[Cdecl]<void*, byte*, int, int, int, void*, int, void>, int>
+		DescribeScript;
 }
 
 /// <summary>
@@ -64,6 +67,8 @@ internal static unsafe class Bridge
 			managed->SetTime = &SetTime;
 			managed->GetLiveScriptCount = &GetLiveScriptCount;
 			managed->Shutdown = &Shutdown;
+			managed->SetScriptField = &SetScriptField;
+			managed->DescribeScript = &DescribeScript;
 			return StatusOk;
 		}
 		catch
@@ -190,6 +195,49 @@ internal static unsafe class Bridge
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
 	private static int GetLiveScriptCount() => s_LiveScripts.Count;
 
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int SetScriptField(nint handle, byte* name, int nameLength, int type, int assetType, void* value,
+		int size)
+	{
+		if (!s_LiveScripts.Contains(handle))
+		{
+			return StatusFailed;
+		}
+		var script = (Script)GCHandle.FromIntPtr(handle).Target!;
+		try
+		{
+			return ScriptFields.Apply(script, Utf8.Decode(name, nameLength), type, assetType, value, size);
+		}
+		catch (Exception exception)
+		{
+			ReportFailure($"Cannot set a field of script '{script.GetType().FullName}' on " +
+						  SafeDescribe(script.Entity.Handle), exception);
+			return StatusScriptThrew;
+		}
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int DescribeScript(byte* className, int length, void* context,
+		delegate* unmanaged[Cdecl]<void*, byte*, int, int, int, void*, int, void> addField)
+	{
+		string name = Utf8.Decode(className, length);
+		try
+		{
+			if (!s_ScriptTypes.TryGetValue(name, out Type? type))
+			{
+				Log.Error($"Cannot describe unknown script class '{name}'");
+				return StatusFailed;
+			}
+			ScriptFields.Describe(Activator.CreateInstance(type)!, context, addField);
+			return StatusOk;
+		}
+		catch (Exception exception)
+		{
+			ReportFailure($"Cannot describe script '{name}'", Unwrap(exception));
+			return StatusFailed;
+		}
+	}
+
 	/// <summary>Frees every script without calling OnDestroy, unloads the script assemblies and detaches.</summary>
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
 	private static void Shutdown()
@@ -213,6 +261,8 @@ internal static unsafe class Bridge
 		}
 		s_LiveScripts.Clear();
 		s_ScriptTypes.Clear();
+		// The field cache holds script types; it must let go of them for the load context to unload.
+		ScriptFields.Clear();
 		s_LoadContext?.Unload();
 		s_LoadContext = null;
 		Time.TotalTime = 0;

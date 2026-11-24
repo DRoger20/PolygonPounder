@@ -31,6 +31,8 @@ const char* LexToString(EPropertyType Type)
 			return "Entity";
 		case EPropertyType::Asset:
 			return "Asset";
+		case EPropertyType::ScriptFields:
+			return "ScriptFields";
 	}
 	return "Unknown";
 }
@@ -49,6 +51,80 @@ const char* LexToString(EAssetType Type)
 			return "Sound";
 	}
 	return "Unknown";
+}
+
+bool LexFromString(std::string_view Text, EPropertyType& OutType)
+{
+	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::ScriptFields); ++Index)
+	{
+		const EPropertyType Type = static_cast<EPropertyType>(Index);
+		if (Text == LexToString(Type))
+		{
+			OutType = Type;
+			return true;
+		}
+	}
+	return false;
+}
+
+bool LexFromString(std::string_view Text, EAssetType& OutType)
+{
+	for (uint8 Index = 0; Index <= static_cast<uint8>(EAssetType::Sound); ++Index)
+	{
+		const EAssetType Type = static_cast<EAssetType>(Index);
+		if (Text == LexToString(Type))
+		{
+			OutType = Type;
+			return true;
+		}
+	}
+	return false;
+}
+
+EPropertyType GetDynamicValueType(const FDynamicValue& Value)
+{
+	static_assert(std::variant_size_v<FDynamicValue> == 11, "Update the property types of dynamic values");
+	static_assert(std::is_same_v<std::variant_alternative_t<10, FDynamicValue>, FAssetRef>);
+	// The alternatives follow EPropertyType up to Entity; Enum has no alternative.
+	const size_t Index = Value.index();
+	if (Index <= static_cast<size_t>(EPropertyType::String))
+	{
+		return static_cast<EPropertyType>(Index);
+	}
+	return Index == 9 ? EPropertyType::Entity : EPropertyType::Asset;
+}
+
+std::optional<FDynamicValue> MakeDynamicValue(EPropertyType Type, EAssetType AssetType)
+{
+	switch (Type)
+	{
+		case EPropertyType::Bool:
+			return FDynamicValue(false);
+		case EPropertyType::Int32:
+			return FDynamicValue(int32(0));
+		case EPropertyType::UInt32:
+			return FDynamicValue(uint32(0));
+		case EPropertyType::Float:
+			return FDynamicValue(0.0f);
+		case EPropertyType::Vec2:
+			return FDynamicValue(glm::vec2(0.0f));
+		case EPropertyType::Vec3:
+			return FDynamicValue(glm::vec3(0.0f));
+		case EPropertyType::Vec4:
+			return FDynamicValue(glm::vec4(0.0f));
+		case EPropertyType::Quat:
+			return FDynamicValue(glm::quat(1.0f, 0.0f, 0.0f, 0.0f));
+		case EPropertyType::String:
+			return FDynamicValue(std::string());
+		case EPropertyType::Entity:
+			return FDynamicValue(NullEntity);
+		case EPropertyType::Asset:
+			return FDynamicValue(FAssetRef{AssetType, InvalidAssetId});
+		case EPropertyType::Enum:
+		case EPropertyType::ScriptFields:
+			break;
+	}
+	return std::nullopt;
 }
 
 uint32 FReflectedTypeCounter::Next()

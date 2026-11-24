@@ -113,6 +113,15 @@ std::string GetPropertyName(const FComponentTypeInfo& Type, const FPropertyInfo&
 	return Property.Name;
 }
 
+/**
+ * Script field lists get no C# property: a script reads its own fields directly, and the values of other scripts'
+ * fields are the editor's business.
+ */
+bool HasScriptProperty(const FPropertyInfo& Property)
+{
+	return Property.Type != EPropertyType::ScriptFields;
+}
+
 /** The C# type of a property, plus how its getter and setter read and write it. */
 struct FPropertyCode
 {
@@ -165,6 +174,8 @@ FPropertyCode GetPropertyCode(const FPropertyInfo& Property, const std::string& 
 					"ComponentAccess.GetAsset(" + Args + ", " + AssetType + ")",
 					"ComponentAccess.SetAsset(" + Args + ", " + AssetType + ", value)"};
 		}
+		case EPropertyType::ScriptFields:
+			break;
 	}
 	return Plain("int");
 }
@@ -238,6 +249,10 @@ bool GenerateScriptBindings(const FTypeRegistry& Types, std::string& OutSource, 
 				EscapeString(Type->Name) + "\");\n";
 		for (size_t Index = 0; Index < Type->Properties.size(); ++Index)
 		{
+			if (!HasScriptProperty(Type->Properties[Index]))
+			{
+				continue;
+			}
 			Code += "\tprivate static readonly int s_Property" + std::to_string(Index) +
 					" = s_ComponentType.FindProperty(\"" + EscapeString(Type->Properties[Index].Name) + "\");\n";
 		}
@@ -255,6 +270,10 @@ bool GenerateScriptBindings(const FTypeRegistry& Types, std::string& OutSource, 
 		for (size_t Index = 0; Index < Type->Properties.size(); ++Index)
 		{
 			const FPropertyInfo& Property = Type->Properties[Index];
+			if (!HasScriptProperty(Property))
+			{
+				continue;
+			}
 			const std::string PropertyName = GetPropertyName(*Type, Property);
 			if (!IsIdentifier(PropertyName) || !MemberNames.insert(PropertyName).second)
 			{

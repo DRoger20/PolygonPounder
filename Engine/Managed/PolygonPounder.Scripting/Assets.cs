@@ -72,6 +72,24 @@ public readonly struct Asset : IEquatable<Asset>
 	public override string ToString() => IsValid ? $"{Type} '{Path ?? Id.ToString()}'" : "No asset";
 }
 
+/// <summary>
+/// Says which kind of asset an <see cref="Asset"/> script field holds, so the editor offers the right assets while
+/// the field is still empty: <c>[AssetField(AssetType.Texture)] public Asset Icon;</c>. Without it an empty field
+/// is described as a mesh.
+/// </summary>
+[AttributeUsage(AttributeTargets.Field | AttributeTargets.Property)]
+public sealed class AssetFieldAttribute : Attribute
+{
+	/// <summary>Marks an asset field as holding assets of the given type.</summary>
+	public AssetFieldAttribute(AssetType type)
+	{
+		Type = type;
+	}
+
+	/// <summary>The kind of asset the field holds.</summary>
+	public AssetType Type { get; }
+}
+
 /// <summary>Loads assets through the engine's asset manager.</summary>
 public static class Assets
 {

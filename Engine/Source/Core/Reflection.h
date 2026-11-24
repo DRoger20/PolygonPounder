@@ -11,10 +11,12 @@
 #include <cstring>
 #include <initializer_list>
 #include <memory>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <type_traits>
 #include <utility>
+#include <variant>
 #include <vector>
 
 /** Kinds of value a reflected property can hold. */
@@ -36,6 +38,8 @@ enum class EPropertyType : uint8
 	Entity,
 	/** A uint32 runtime asset id (mesh, texture, ...), written as a stable path when an asset resolver is available. */
 	Asset,
+	/** The fields of a C# script: std::vector<FScriptField>, each a name and an FDynamicValue. */
+	ScriptFields,
 };
 
 /** What an asset property refers to. */
@@ -49,6 +53,39 @@ enum class EAssetType : uint8
 
 const char* LexToString(EPropertyType Type);
 const char* LexToString(EAssetType Type);
+
+/** Parse the names LexToString returns. Return false, leaving OutType alone, for any other text. */
+bool LexFromString(std::string_view Text, EPropertyType& OutType);
+bool LexFromString(std::string_view Text, EAssetType& OutType);
+
+/** The invalid value of every asset id type (InvalidMeshId, InvalidSoundId, ...). */
+inline constexpr uint32 InvalidAssetId = 0xFFFFFFFFu;
+
+/** An asset id together with the kind of asset, for values whose type is only known at run time. */
+struct FAssetRef
+{
+	EAssetType Type = EAssetType::Mesh;
+	uint32 Id = InvalidAssetId;
+
+	bool operator==(const FAssetRef&) const = default;
+};
+
+/**
+ * A value whose type is chosen at run time, such as a field of a C# script. Each alternative is the storage type of
+ * one property type, in EPropertyType order: Bool, Int32, UInt32, Float, Vec2, Vec3, Vec4, Quat, String, Entity and
+ * Asset. Enums and script fields have no dynamic form.
+ */
+using FDynamicValue = std::
+	variant<bool, int32, uint32, float, glm::vec2, glm::vec3, glm::vec4, glm::quat, std::string, FEntity, FAssetRef>;
+
+/** The property type a dynamic value holds. */
+EPropertyType GetDynamicValueType(const FDynamicValue& Value);
+
+/**
+ * A default value of the given type (false, zero, an identity rotation, an empty string, the null entity or no
+ * asset of AssetType), or nothing for Enum and ScriptFields, which have no dynamic form.
+ */
+std::optional<FDynamicValue> MakeDynamicValue(EPropertyType Type, EAssetType AssetType = EAssetType::Mesh);
 
 enum class EPropertyFlags : uint8
 {

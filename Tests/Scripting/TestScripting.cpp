@@ -3,8 +3,11 @@
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
+#include "Core/SceneSerializer.h"
 #include "Platform/Input.h"
 #include "Scripting/ScriptHost.h"
+
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <string>
@@ -73,12 +76,11 @@ struct FScriptFixture
 
 	int32 CountLog(ELogVerbosity Verbosity, std::string_view Text) const
 	{
-		return static_cast<int32>(std::count_if(Log.begin(),
-												Log.end(),
-												[&](const FLogLine& Line) {
-													return Line.Verbosity == Verbosity &&
-														   Line.Message.find(Text) != std::string::npos;
-												}));
+		return static_cast<int32>(
+			std::count_if(Log.begin(),
+						  Log.end(),
+						  [&](const FLogLine& Line)
+						  { return Line.Verbosity == Verbosity && Line.Message.find(Text) != std::string::npos; }));
 	}
 
 	int32 CountErrors() const
@@ -381,4 +383,182 @@ TEST_CASE_FIXTURE(FScriptFixture, "The script system drives scripts from the eng
 	Loop.Tick(Scene, 0.25);
 	// Two frames; 0.5 s of fixed steps at 0.125 s is four steps.
 	CHECK(PositionOf(Entity) == glm::vec3(2.0f, 4.0f, 1.0f));
+}
+
+namespace
+{
+const std::string& NameOf(const FScene& Scene, FEntity Entity)
+{
+	return Scene.GetRegistry().GetComponent<FNameComponent>(Entity).Name;
+}
+} // namespace
+
+TEST_CASE_FIXTURE(FScriptFixture, "Saved script field values reach a new instance before OnStart")
+{
+	const FEntity Target = Scene.CreateEntity("Target");
+	const FEntity Entity = AddScripted("Holder", "TestScripts.FieldHolder");
+	const glm::quat Aim = glm::angleAxis(0.5f, glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f)));
+	Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Fields = {
+		{"Armed", FDynamicValue(true)},
+		{"Range", FDynamicValue(0.25f)},
+		{"Size", FDynamicValue(glm::vec2(3.0f, 4.0f))},
+		{"Tint", FDynamicValue(glm::vec3(0.5f, 0.25f, 2.0f))},
+		{"Rect", FDynamicValue(glm::vec4(6.0f, 7.0f, 8.0f, 9.0f))},
+		{"Aim", FDynamicValue(Aim)},
+		{"Label", FDynamicValue(std::string("Caf\xC3\xA9"))},
+		{"Target", FDynamicValue(Target)},
+		{"Model", FDynamicValue(FAssetRef{EAssetType::Mesh, CubeMeshId})},
+		{"Icon", FDynamicValue(FAssetRef{EAssetType::Texture, 5})},
+		{"Speed", FDynamicValue(10.0f)},
+	};
+	Update();
+
+	// Ammo and Mask have no saved values and keep the class's defaults.
+	CHECK(NameOf(Scene, Entity) == "True|5|7|0.25|3,4|Caf\xC3\xA9|10|False");
+	const FTransformComponent& Transform = Scene.GetRegistry().GetComponent<FTransformComponent>(Entity);
+	CHECK(Transform.Position == glm::vec3(0.5f, 0.25f, 2.0f));
+	CHECK(Transform.Rotation == Aim);
+	CHECK(Transform.Scale == glm::vec3(6.0f, 7.0f, 8.0f));
+	CHECK(NameOf(Scene, Target) == "Targeted by Caf\xC3\xA9");
+	const FMeshRendererComponent& Renderer = Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Entity);
+	CHECK(Renderer.MeshId == CubeMeshId);
+	CHECK(Renderer.TextureId == 5u);
+	CHECK(CountLog(ELogVerbosity::Warning, "script field") == 0);
+	CHECK(CountErrors() == 0);
+
+	// The values only matter when an instance is created; changing them later changes nothing.
+	Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Fields[0].Value = false;
+	Update();
+	CHECK(NameOf(Scene, Entity).starts_with("True|"));
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Saved values for missing, retyped or rejecting fields are skipped and logged")
+{
+	const FEntity Entity = AddScripted("Holder", "TestScripts.FieldHolder");
+	Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Fields = {
+		{"Missing", FDynamicValue(1.0f)},
+		{"Ammo", FDynamicValue(2.0f)},
+		{"ReadOnlyValue", FDynamicValue(int32(3))},
+		{"GetOnly", FDynamicValue(int32(3))},
+		{"PrivateSetter", FDynamicValue(int32(3))},
+		{"Unsupported", FDynamicValue(1.0f)},
+		{"Mask", FDynamicValue(uint32(11))},
+	};
+	const FEntity Picky = AddScripted("Picky", "TestScripts.PickyFields");
+	Scene.GetRegistry().GetComponent<FScriptComponent>(Picky).Fields = {{"Value", FDynamicValue(int32(-1))}};
+	const FEntity Accepted = AddScripted("Accepted", "TestScripts.PickyFields");
+	Scene.GetRegistry().GetComponent<FScriptComponent>(Accepted).Fields = {{"Value", FDynamicValue(int32(4))}};
+	Update();
+
+	for (const char* Field : {"Missing", "ReadOnlyValue", "GetOnly", "PrivateSetter", "Unsupported"})
+	{
+		CAPTURE(Field);
+		CHECK(CountLog(ELogVerbosity::Warning, std::string("has no script field '") + Field + "'") == 1);
+	}
+	CHECK(CountLog(ELogVerbosity::Warning, "Field 'Ammo' of script 'TestScripts.FieldHolder' on Entity 'Holder'") == 1);
+	CHECK(CountLog(ELogVerbosity::Warning, "is Int32 but its saved value is Float") == 1);
+	// The script still runs, with the values that did apply.
+	CHECK(NameOf(Scene, Entity) == "False|5|11|1.5|1,2|Default|3|True");
+
+	CHECK(CountLog(ELogVerbosity::Error, "Cannot set a field of script 'TestScripts.PickyFields'") == 1);
+	CHECK(CountLog(ELogVerbosity::Error, "Must be positive") == 1);
+	CHECK(CountErrors() == 1);
+	CHECK(NameOf(Scene, Picky) == "Value 0");
+	CHECK(NameOf(Scene, Accepted) == "Value 4");
+	CHECK(Host->GetNumScripts() == 3);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "DescribeScript lists script fields with their defaults, base class first")
+{
+	const std::optional<std::vector<FScriptField>> Fields = Host->DescribeScript("TestScripts.FieldHolderChild");
+	REQUIRE(Fields.has_value());
+	std::vector<std::string> Names;
+	for (const FScriptField& Field : *Fields)
+	{
+		Names.push_back(Field.Name);
+	}
+	CHECK(Names == std::vector<std::string>{"Armed",
+											"Ammo",
+											"Mask",
+											"Range",
+											"Size",
+											"Tint",
+											"Rect",
+											"Aim",
+											"Label",
+											"Target",
+											"Icon",
+											"Model",
+											"Speed",
+											"Extra"});
+	REQUIRE(Fields->size() == 14);
+	const std::vector<FScriptField>& Described = *Fields;
+	CHECK(Described[0].Value == FDynamicValue(false));
+	CHECK(Described[1].Value == FDynamicValue(int32(5)));
+	CHECK(Described[2].Value == FDynamicValue(uint32(7)));
+	CHECK(Described[3].Value == FDynamicValue(1.5f));
+	CHECK(Described[4].Value == FDynamicValue(glm::vec2(1.0f, 2.0f)));
+	CHECK(Described[5].Value == FDynamicValue(glm::vec3(1.0f)));
+	CHECK(Described[6].Value == FDynamicValue(glm::vec4(0.0f)));
+	CHECK(Described[7].Value == FDynamicValue(glm::quat(1.0f, 0.0f, 0.0f, 0.0f)));
+	CHECK(Described[8].Value == FDynamicValue(std::string("Default")));
+	CHECK(Described[9].Value == FDynamicValue(NullEntity));
+	// An empty asset field reports the asset type [AssetField] declares, or a mesh without one.
+	CHECK(Described[10].Value == FDynamicValue(FAssetRef{EAssetType::Texture, InvalidAssetId}));
+	CHECK(Described[11].Value == FDynamicValue(FAssetRef{EAssetType::Mesh, InvalidAssetId}));
+	CHECK(Described[12].Value == FDynamicValue(3.0f));
+	CHECK(Described[13].Value == FDynamicValue(int32(9)));
+	// Describing creates no instance the host runs.
+	CHECK(Host->GetNumScripts() == 0);
+	CHECK(CountErrors() == 0);
+
+	// What an editor does: change a described value, store the list, and a new instance starts with it.
+	std::vector<FScriptField> Edited = Described;
+	Edited[1].Value = int32(42);
+	const FEntity Entity = AddScripted("Edited", "TestScripts.FieldHolderChild");
+	Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Fields = Edited;
+	Update();
+	CHECK(NameOf(Scene, Entity) == "False|42|7|1.5|1,2|Default|3|True");
+	CHECK(CountLog(ELogVerbosity::Warning, "script field") == 0);
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "DescribeScript fails with a logged reason for classes it cannot create")
+{
+	CHECK_FALSE(Host->DescribeScript("TestScripts.Nope").has_value());
+	CHECK(CountLog(ELogVerbosity::Error, "Cannot describe unknown script class 'TestScripts.Nope'") == 1);
+	CHECK_FALSE(Host->DescribeScript("TestScripts.NotAScript").has_value());
+	CHECK_FALSE(Host->DescribeScript("").has_value());
+	CHECK_FALSE(Host->DescribeScript("TestScripts.ThrowingConstructor").has_value());
+	CHECK(CountLog(ELogVerbosity::Error, "Constructor went wrong") == 1);
+	CHECK_FALSE(Host->DescribeScript("TestScripts.NeedsArguments").has_value());
+	CHECK(CountErrors() == 5);
+	// A class without script fields describes as an empty list.
+	const std::optional<std::vector<FScriptField>> Counter = Host->DescribeScript("TestScripts.Counter");
+	REQUIRE(Counter.has_value());
+	CHECK(Counter->empty());
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Script fields saved in a scene reach the script after loading it")
+{
+	FScene Authored;
+	const FEntity Target = Authored.CreateEntity("Target");
+	const FEntity Holder = Authored.CreateEntity("Holder");
+	FScriptComponent& Script = Authored.GetRegistry().AddComponent<FScriptComponent>(Holder);
+	Script.ClassName = "TestScripts.FieldHolder";
+	Script.Fields = {{"Label", FDynamicValue(std::string("Loaded"))},
+					 {"Target", FDynamicValue(Target)},
+					 {"Model", FDynamicValue(FAssetRef{EAssetType::Mesh, CubeMeshId})}};
+	const FSceneSerializer Serializer(Types, &Assets);
+	const FJson Document = Serializer.SaveScene(Authored);
+	CHECK(Document["Entities"][1]["Components"]["Script"]["Fields"]["Model"]["Value"] == "builtin:Cube");
+
+	Scene.CreateEntity("Already here");
+	const FSceneLoadResult Result = Serializer.Load(Scene, Document);
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings.empty());
+	Update();
+	CHECK(NameOf(Scene, Result.Entities[0]) == "Targeted by Loaded");
+	CHECK(Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Result.Entities[1]).MeshId == CubeMeshId);
+	CHECK(CountErrors() == 0);
 }

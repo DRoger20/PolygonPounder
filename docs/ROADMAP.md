@@ -47,7 +47,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Script component and lifecycle (OnStart, OnFixedUpdate, OnUpdate, OnDestroy), `FScriptSystem`, script time
 - [x] C# API: Entity (name, hierarchy, world matrix, components, destroy), Scene (create, find, instantiate prefabs), Assets, Input, Time, Log; component classes generated from reflection by `PolygonPounderBindGen`
 - [x] Tests: 20 native tests driving C# test scripts, including `ApiCoverage`, which checks the whole API from C#
-- [ ] Script fields: public fields/properties of scripts exposed for editing and serialised with the Script component
+- [x] Script fields: public fields and get/set properties (bool, int, uint, float, Vector2/3/4, Quaternion, string, Entity, Asset) stored on the Script component as typed values (`FScriptField`, `FDynamicValue`, `EPropertyType::ScriptFields`), saved in scenes and prefabs with entity remapping and asset paths, applied before OnStart, listed with defaults by `FScriptHost::DescribeScript`, `[AssetField]` for the asset type of empty asset fields
+- [ ] Script fields, later: C# enum fields, opting private fields in with an attribute, pushing edits into running instances (live inspector)
 - [ ] Physics and audio from scripts: raycasts, collision callbacks (OnCollisionEnter/Exit), playing sounds
 - [ ] Several scripts per entity
 - [ ] Script hot reload (unload the collectible context, rebuild, reload, restore state)

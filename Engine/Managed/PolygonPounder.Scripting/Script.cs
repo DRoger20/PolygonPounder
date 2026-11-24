@@ -10,6 +10,13 @@ namespace PolygonPounder;
 /// <see cref="OnFixedUpdate"/> and every frame <see cref="OnUpdate"/>; finally <see cref="OnDestroy"/> at the
 /// start of the update after the entity or its Script component is gone. An exception thrown by an event is logged
 /// with the script and entity, and the script keeps running.
+/// <para>
+/// Script fields: public instance fields that are not readonly, and public properties with a public setter, whose
+/// type is bool, int, uint, float, Vector2, Vector3, Vector4, Quaternion, string, <see cref="PolygonPounder.Entity"/>
+/// or <see cref="Asset"/>. The editor lists them and the Script component saves values for them; the engine copies
+/// those values into each new instance after the constructor and before <see cref="OnStart"/>. Fields the component
+/// has no value for keep the value the class gives them.
+/// </para>
 /// </remarks>
 public abstract class Script
 {
