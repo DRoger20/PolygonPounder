@@ -12,7 +12,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Systems and engine loop (`FSystem`, `FEngineLoop`): fixed update + variable update
 - [x] JSON (`FJson`, nlohmann/json 3.12.0, ordered keys, shortest floats, non-throwing parse with line/column errors)
 - [x] Reflection: `FTypeRegistry` with enums, component types and typed properties (bool, ints, float, vectors, quat, string, enum, entity, asset), flags (colour, transient), type erased add/find/remove; every engine component registered by `RegisterEngineTypes`
-- [~] CI (GitHub Actions) for Windows, macOS, Linux: Windows done (`.github/workflows/windows.yml`, MSVC Debug and Debug + ASan, both test executables; graphics tests skip on the GPU-less runners); Linux done (`.github/workflows/linux.yml`, GCC and Clang Debug + ASan/UBSan, graphics and swapchain tests run on lavapipe under Xvfb and the job fails if they skip); macOS still to do (needs MoltenVK)
+- [x] CI (GitHub Actions) for Windows, macOS, Linux: Windows (`.github/workflows/windows.yml`, MSVC Debug and Debug + ASan, both test executables; graphics tests skip on the GPU-less runners); Linux (`.github/workflows/linux.yml`, GCC and Clang Debug + ASan/UBSan, graphics and swapchain tests run on lavapipe under Xvfb); macOS (`.github/workflows/macos.yml`, Apple Clang Debug + ASan/UBSan on MoltenVK, weekly and on demand because macOS minutes cost 10x on a private repo). Linux and macOS fail if the graphics tests skip
 
 ## Phase 2 - Platform and rendering core
 - [x] Window and input via GLFW (`FWindow`, `FInputState`, `FApplication`); headless Null platform option for CI/containers

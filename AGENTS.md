@@ -87,6 +87,15 @@ request; its runners have no GPU, so graphics tests skip there. `.github/workflo
 Clang (Debug + ASan/UBSan) and runs the graphics tests on lavapipe; Clang warns about things GCC does not (for
 example unused constants), so check with both before relying on one.
 
+### macOS
+
+`brew install ninja vulkan-headers vulkan-loader molten-vk glslang vulkan-validationlayers` plus the .NET 10 SDK;
+Apple Clang builds with `PP_ENABLE_SANITIZERS=ON` (ASan/UBSan). Vulkan runs on Metal through MoltenVK. Homebrew's
+validation layer manifest and GLFW load their dylibs by bare name, so run the tests with
+`DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib"`, exported in the shell (macOS strips
+`DYLD_*` variables when it starts system binaries). Without it the validated test device and the swapchain tests skip,
+and the skip message says why. CI (`.github/workflows/macos.yml`) runs weekly and on demand only.
+
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
 (`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`.
 
