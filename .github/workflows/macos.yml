@@ -51,19 +51,23 @@ jobs:
       - name: Build
         run: cmake --build build -- -k 0
 
+      # Homebrew's validation layer manifest names its library without a directory, and GLFW loads libvulkan.1.dylib
+      # by name, so dyld must also search Homebrew's lib folder. macOS strips DYLD_* variables when it starts system
+      # binaries such as bash, so the variable is exported inside each script rather than set as step env.
       - name: Test
-        run: ctest --test-dir build --output-on-failure
-
-      # The tests silence device creation; the Showcase sample logs why a device could not be created.
-      - name: Render a frame headless
-        if: always()
-        continue-on-error: true
-        run: build/Samples/Showcase --screenshot "$RUNNER_TEMP/showcase.ppm"
-
-      - name: Report skipped graphics tests
-        if: always()
         run: |
-          if [ -x build/Tests/PolygonPounderTests ]; then
-            build/Tests/PolygonPounderTests -tc="Render device initialises*,Swapchain renders*,Application renders*" -s 2>&1 \
-              | grep -E "skipped|test cases:" || true
+          export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib"
+          ctest --test-dir build --output-on-failure
+
+      # Graphics tests skip themselves when no Vulkan device or window system exists. MoltenVK works on this
+      # runner, so a skip means the setup broke and the graphics code went untested.
+      - name: Check that the graphics tests ran
+        run: |
+          export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib"
+          Output=$(build/Tests/PolygonPounderTests \
+            -tc="Render device initialises*,Swapchain renders*,Application renders*" -s 2>&1)
+          echo "$Output" | tail -n 20
+          if echo "$Output" | grep -Eq "No (Vulkan device|presentable Vulkan setup|windowing system) available - skipped"; then
+            echo "::error::Graphics tests skipped: no Vulkan device or window system was available"
+            exit 1
           fi
