@@ -40,15 +40,9 @@ jobs:
         with:
           dotnet-version: 10.0.x
 
-      - name: Cache Vulkan SDK
-        id: vulkan-cache
-        uses: actions/cache@v4
-        with:
-          path: C:\VulkanSDK\${{ env.VULKAN_SDK_VERSION }}
-          key: vulkan-sdk-windows-${{ env.VULKAN_SDK_VERSION }}
-
+      # Not cached: the installer also installs the Vulkan loader (vulkan-1.dll) into System32 and registers the
+      # validation layer, neither of which lives in the SDK folder, so a cached SDK folder alone cannot run the tests.
       - name: Install Vulkan SDK
-        if: steps.vulkan-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $Root = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
@@ -59,14 +53,13 @@ jobs:
             "--root", $Root, "--accept-licenses", "--default-answer", "--confirm-command", "install"
           if ($Process.ExitCode -ne 0) { throw "Vulkan SDK installer failed with exit code $($Process.ExitCode)" }
           if (-not (Test-Path "$Root\Bin\glslangValidator.exe")) { throw "glslangValidator is missing from $Root" }
+          if (-not (Test-Path "$env:SystemRoot\System32\vulkan-1.dll")) { throw "The Vulkan loader was not installed" }
 
       - name: Set up Vulkan SDK environment
         shell: pwsh
         run: |
           $Root = "C:\VulkanSDK\$env:VULKAN_SDK_VERSION"
           "VULKAN_SDK=$Root" >> $env:GITHUB_ENV
-          # A cached SDK has no registry entries, so point the loader at the validation layer explicitly.
-          "VK_ADD_LAYER_PATH=$Root\Bin" >> $env:GITHUB_ENV
           "$Root\Bin" >> $env:GITHUB_PATH
 
       # The MSVC developer environment (compiler, CMake and Ninja from Visual Studio, and the ASan runtime DLL) is
