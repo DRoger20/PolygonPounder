@@ -11,7 +11,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeApi
 {
-	public const uint CurrentVersion = 3;
+	public const uint CurrentVersion = 4;
 
 	public uint StructSize;
 	public uint Version;
@@ -60,6 +60,11 @@ internal unsafe struct NativeApi
 	public delegate* unmanaged[Cdecl]<uint, double*, int> GetSoundDuration;
 	public delegate* unmanaged[Cdecl]<float*, int> GetMasterVolume;
 	public delegate* unmanaged[Cdecl]<float, int> SetMasterVolume;
+
+	public delegate* unmanaged[Cdecl]<ulong, byte*, int, int> AddScript;
+	public delegate* unmanaged[Cdecl]<ulong, byte*, int, int> RemoveScript;
+	public delegate* unmanaged[Cdecl]<ulong, int> GetScriptCount;
+	public delegate* unmanaged[Cdecl]<ulong, int, byte**, int*, int> GetScriptClass;
 }
 
 /// <summary>Status codes returned by the native functions.</summary>

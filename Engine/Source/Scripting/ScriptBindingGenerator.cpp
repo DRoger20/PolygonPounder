@@ -118,12 +118,12 @@ std::string GetPropertyName(const FComponentTypeInfo& Type, const FPropertyInfo&
 }
 
 /**
- * Script field lists get no C# property: a script reads its own fields directly, and the values of other scripts'
- * fields are the editor's business.
+ * Script lists get no C# property: scripts edit them through Entity.AddScript and RemoveScript, read their own
+ * fields directly, and the saved field values are the editor's business.
  */
 bool HasScriptProperty(const FPropertyInfo& Property)
 {
-	return Property.Type != EPropertyType::ScriptFields;
+	return Property.Type != EPropertyType::Scripts;
 }
 
 /** The C# type of a property, plus how its getter and setter read and write it. */
@@ -178,7 +178,7 @@ FPropertyCode GetPropertyCode(const FPropertyInfo& Property, const std::string& 
 					"ComponentAccess.GetAsset(" + Args + ", " + AssetType + ")",
 					"ComponentAccess.SetAsset(" + Args + ", " + AssetType + ", value)"};
 		}
-		case EPropertyType::ScriptFields:
+		case EPropertyType::Scripts:
 			break;
 	}
 	return Plain("int");

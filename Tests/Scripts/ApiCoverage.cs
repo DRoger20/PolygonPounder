@@ -31,6 +31,7 @@ public sealed class ApiCoverage : Script
 		Run("physics", CheckPhysics);
 		Run("audio", CheckAudio);
 		Run("property types", CheckPropertyTypes);
+		Run("scripts", CheckScripts);
 		Run("assets", CheckAssets);
 		Run("destroyed entities", CheckDestroyedEntities);
 		Run("scene", CheckScene);
@@ -104,7 +105,7 @@ public sealed class ApiCoverage : Script
 		Throws<InvalidOperationException>(() => _ = camera.FovYDegrees, "a removed component cannot be used");
 		Throws<InvalidOperationException>(() => Entity.RemoveComponent<Transform>(), "the transform stays");
 		Check(RigidBody.ComponentType.Name == "RigidBody", "component types know their engine name");
-		Check(Entity.GetComponent<ScriptComponent>().Class == typeof(ApiCoverage).FullName, "the Script component");
+		Check(Entity.HasComponent<ScriptComponent>(), "the Script component");
 	}
 
 	private void CheckPhysics()
@@ -233,12 +234,35 @@ public sealed class ApiCoverage : Script
 		Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.0f);
 		Transform.Rotation = rotation;
 		Check(Transform.Rotation == rotation, "Quaternion properties keep X, Y, Z, W in order");
+	}
+
+	private void CheckScripts()
+	{
+		string self = typeof(ApiCoverage).FullName!;
+		string counter = typeof(Counter).FullName!;
+		string mover = typeof(Mover).FullName!;
+		Check(Entity.ScriptClasses.Count == 1 && Entity.ScriptClasses[0] == self, "ScriptClasses lists the scripts");
+		Check(Entity.GetScript<ApiCoverage>() == this, "GetScript finds a running script");
+		Check(Entity.GetScript<Script>() == this, "GetScript matches base classes");
+		Check(Entity.GetScript<Counter>() == null, "GetScript of a class the entity does not run");
 
 		Entity target = Scene.FindEntity("Target");
-		ScriptComponent text = target.AddComponent<ScriptComponent>();
-		text.Class = "Not a class é";
-		Check(text.Class == "Not a class é", "string properties round trip UTF-8");
-		Throws<ArgumentNullException>(() => text.Class = null!, "string properties reject null");
+		Check(target.ScriptClasses.Count == 0, "an entity without a Script component has no scripts");
+		target.AddScript<Counter>();
+		target.AddScript(mover);
+		target.AddScript<Counter>();
+		Check(target.HasComponent<ScriptComponent>(), "AddScript adds the Script component");
+		Check(string.Join(",", target.ScriptClasses) == $"{counter},{mover},{counter}", "scripts keep their order");
+		Check(target.GetScript<Counter>() == null, "a script added this frame runs from the next update");
+		Check(target.RemoveScript<Counter>(), "RemoveScript removes a script");
+		Check(string.Join(",", target.ScriptClasses) == $"{mover},{counter}", "RemoveScript removes the first one");
+		Check(!target.RemoveScript("TestScripts.Nope"), "RemoveScript of a class the entity does not have");
+		Throws<ArgumentException>(() => target.AddScript(""), "AddScript rejects an empty name");
+		Throws<ArgumentNullException>(() => target.AddScript(null!), "AddScript rejects null");
+		Throws<ArgumentNullException>(() => target.RemoveScript(null!), "RemoveScript rejects null");
+		Throws<InvalidOperationException>(() => Entity.Null.AddScript<Counter>(), "the null entity takes no scripts");
+		Throws<InvalidOperationException>(() => _ = Entity.Null.ScriptClasses, "the null entity has no scripts");
+		Throws<InvalidOperationException>(() => Entity.Null.GetScript<Counter>(), "nor running ones");
 		target.RemoveComponent<ScriptComponent>();
 	}
 

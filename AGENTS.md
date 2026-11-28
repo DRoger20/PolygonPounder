@@ -157,7 +157,8 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   property, and the value keeps its default. Keep it that way: an agent fixes its documents from those warnings.
 - Asset ids are runtime handles. Through an `IAssetResolver` they are saved as stable references (paths); without
   one they are saved as raw ids, which is only valid within one run (copy/paste, runtime prefabs).
-- Bump `FSceneSerializer::FormatVersion` and add a migration for any change that old documents would misread.
+- Bump `FSceneSerializer::FormatVersion` and add a migration for any change that old documents would misread. Version 2
+  made the Script component a list of scripts; `MigrateScriptsFromVersion1` converts version 1 documents on load.
 - `FAssetManager` (Core) is the resolver to use: references are project relative paths with forward slashes, or
   code registered names with a `builtin:` prefix. It refuses anything that could leave the project (absolute paths,
   drive letters, colons, escaping `..`). Each module installs its own loaders (`RegisterRendererAssets`,
@@ -179,16 +180,21 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   reflecting a component is all it takes to script it. They are sealed classes, not structs, because C# rejects
   `entity.Transform.Position = x` through a struct returned by value (CS1612). `Entity` stays a readonly struct;
   `Script.Entity` returns it by `ref readonly` so `Entity.Name = "x"` works inside scripts.
-- Lifecycle per entity with a Script component: OnStart (in the first update or fixed update after the instance is
-  created), OnFixedUpdate, OnUpdate, and OnDestroy at the start of the update after the entity, the component or the
-  class name goes away. Unknown or unusable classes are reported once and retried after `LoadAssembly`.
+- An entity runs several scripts: `FScriptComponent::Scripts` lists `FScriptEntry`s (class name plus saved fields), one
+  instance each, and they receive every event in list order. Lifecycle per instance: OnStart (in the first update or
+  fixed update after it is created; all of an entity's new instances exist before any starts), OnFixedUpdate, OnUpdate,
+  and OnDestroy at the start of the update after the entity, the component or its entry goes away. When the list
+  changes, each entry keeps the first unclaimed instance of its class, so removing or reordering scripts does not
+  restart the others. Unknown or unusable classes are reported once and retried after `LoadAssembly`. C# edits the list
+  with `Entity.AddScript`/`RemoveScript`, reads it with `ScriptClasses`, and finds running scripts with `GetScript<T>`
+  (the bridge tracks each entity's live scripts).
 - Script fields: public non-readonly fields and public get/set properties of a script class whose type is bool, int,
   uint, float, Vector2/3/4, Quaternion, string, Entity or Asset (`Internal/ScriptFields.cs` finds them). Their saved
-  values live in `FScriptComponent::Fields` (`FScriptField`: a name plus an `FDynamicValue`, a variant whose
+  values live in `FScriptEntry::Fields` (`FScriptField`: a name plus an `FDynamicValue`, a variant whose
   alternative is its type) and are copied into each new instance before OnStart; a value whose field is missing or
   retyped is skipped with a warning. `FScriptHost::DescribeScript` lists a class's fields with defaults (for an
   editor). Scene files store them with explicit types (see `SceneSerializer.h`), so entity fields are remapped and
-  asset fields saved as paths like any property. The C# binding generator skips `ScriptFields` properties.
+  asset fields saved as paths like any property. The C# binding generator skips `Scripts` properties (the script list).
 - Physics from scripts: the C# `Physics` class (Raycast, OverlapSphere, AddForce/AddImpulse/AddTorque/
   AddAngularImpulse, Gravity) works through the host's `IPhysicsWorld` (`FScriptHostDesc::Physics`, `SetPhysics`).
   `FScriptHost::FixedUpdate` delivers each new physics step's collision events once, after starting new scripts and

@@ -50,6 +50,8 @@ internal static unsafe class Bridge
 
 	private static readonly Dictionary<string, Type> s_ScriptTypes = new(StringComparer.Ordinal);
 	private static readonly HashSet<nint> s_LiveScripts = new();
+	// The live scripts of each entity (by handle), in the order they were created.
+	private static readonly Dictionary<ulong, List<Script>> s_ScriptsByEntity = new();
 	private static ScriptLoadContext? s_LoadContext;
 
 	/// <summary>Called once per host start with the engine's functions; fills in the managed ones.</summary>
@@ -136,6 +138,12 @@ internal static unsafe class Bridge
 			script.Attach(new Entity(entity));
 			nint handle = GCHandle.ToIntPtr(GCHandle.Alloc(script));
 			s_LiveScripts.Add(handle);
+			if (!s_ScriptsByEntity.TryGetValue(entity, out List<Script>? scripts))
+			{
+				scripts = new List<Script>();
+				s_ScriptsByEntity.Add(entity, scripts);
+			}
+			scripts.Add(script);
 			return handle;
 		}
 		catch (Exception exception)
@@ -304,6 +312,7 @@ internal static unsafe class Bridge
 			GCHandle.FromIntPtr(handle).Free();
 		}
 		s_LiveScripts.Clear();
+		s_ScriptsByEntity.Clear();
 		s_ScriptTypes.Clear();
 		// The field cache holds script types; it must let go of them for the load context to unload.
 		ScriptFields.Clear();
@@ -317,10 +326,35 @@ internal static unsafe class Bridge
 
 	private static void Free(nint handle)
 	{
-		if (s_LiveScripts.Remove(handle))
+		if (!s_LiveScripts.Remove(handle))
 		{
-			GCHandle.FromIntPtr(handle).Free();
+			return;
 		}
+		GCHandle gcHandle = GCHandle.FromIntPtr(handle);
+		var script = (Script)gcHandle.Target!;
+		ulong entity = script.Entity.Handle;
+		if (s_ScriptsByEntity.TryGetValue(entity, out List<Script>? scripts) && scripts.Remove(script) &&
+			scripts.Count == 0)
+		{
+			s_ScriptsByEntity.Remove(entity);
+		}
+		gcHandle.Free();
+	}
+
+	/// <summary>The first live script of the entity that is a <typeparamref name="T"/>, in creation order.</summary>
+	internal static T? FindScript<T>(Entity entity) where T : Script
+	{
+		if (s_ScriptsByEntity.TryGetValue(entity.Handle, out List<Script>? scripts))
+		{
+			foreach (Script script in scripts)
+			{
+				if (script is T match)
+				{
+					return match;
+				}
+			}
+		}
+		return null;
 	}
 
 	private static string EventName(int scriptEvent) => scriptEvent switch

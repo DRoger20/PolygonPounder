@@ -291,8 +291,9 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	CHECK(Mesh.FindProperty("BaseColor")->HasFlag(EPropertyFlags::Color));
 	CHECK(Types.FindComponentType("AudioSource")->FindProperty("Sound")->AssetType == EAssetType::Sound);
 	CHECK(Types.FindComponentType("Environment")->FindProperty("Map")->AssetType == EAssetType::Environment);
-	CHECK(Types.FindComponentType("Script")->FindProperty("Class")->Type == EPropertyType::String);
-	CHECK(Types.FindComponentType("Script")->FindProperty("Fields")->Type == EPropertyType::ScriptFields);
+	const FComponentTypeInfo& Script = *Types.FindComponentType("Script");
+	REQUIRE(Script.Properties.size() == 1);
+	CHECK(Script.FindProperty("Scripts")->Type == EPropertyType::Scripts);
 	CHECK(Types.FindComponentType("Collider")->FindProperty("Shape")->Enum->Entries.size() == 3);
 
 	FRigidBodyComponent Body;
@@ -306,12 +307,12 @@ TEST_CASE("Property and asset types have display names")
 	CHECK(std::string(LexToString(EPropertyType::Asset)) == "Asset");
 	CHECK(std::string(LexToString(EAssetType::Sound)) == "Sound");
 	CHECK(std::string(LexToString(EAssetType::Environment)) == "Environment");
-	CHECK(std::string(LexToString(EPropertyType::ScriptFields)) == "ScriptFields");
+	CHECK(std::string(LexToString(EPropertyType::Scripts)) == "Scripts");
 }
 
 TEST_CASE("Property and asset type names parse back, and nothing else does")
 {
-	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::ScriptFields); ++Index)
+	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::Scripts); ++Index)
 	{
 		const EPropertyType Type = static_cast<EPropertyType>(Index);
 		EPropertyType Parsed = EPropertyType::Bool;
@@ -352,12 +353,12 @@ TEST_CASE("Dynamic values report the property type they hold and default to empt
 	CHECK(GetDynamicValueType(FDynamicValue(FEntity{4, 2})) == EPropertyType::Entity);
 	CHECK(GetDynamicValueType(FDynamicValue(FAssetRef{EAssetType::Sound, 9})) == EPropertyType::Asset);
 
-	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::ScriptFields); ++Index)
+	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::Scripts); ++Index)
 	{
 		const EPropertyType Type = static_cast<EPropertyType>(Index);
 		CAPTURE(LexToString(Type));
 		const std::optional<FDynamicValue> Value = MakeDynamicValue(Type, EAssetType::Texture);
-		if (Type == EPropertyType::Enum || Type == EPropertyType::ScriptFields)
+		if (Type == EPropertyType::Enum || Type == EPropertyType::Scripts)
 		{
 			CHECK_FALSE(Value.has_value());
 			continue;

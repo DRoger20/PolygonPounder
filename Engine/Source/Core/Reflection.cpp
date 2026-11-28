@@ -31,8 +31,8 @@ const char* LexToString(EPropertyType Type)
 			return "Entity";
 		case EPropertyType::Asset:
 			return "Asset";
-		case EPropertyType::ScriptFields:
-			return "ScriptFields";
+		case EPropertyType::Scripts:
+			return "Scripts";
 	}
 	return "Unknown";
 }
@@ -55,7 +55,7 @@ const char* LexToString(EAssetType Type)
 
 bool LexFromString(std::string_view Text, EPropertyType& OutType)
 {
-	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::ScriptFields); ++Index)
+	for (uint8 Index = 0; Index <= static_cast<uint8>(EPropertyType::Scripts); ++Index)
 	{
 		const EPropertyType Type = static_cast<EPropertyType>(Index);
 		if (Text == LexToString(Type))
@@ -121,7 +121,7 @@ std::optional<FDynamicValue> MakeDynamicValue(EPropertyType Type, EAssetType Ass
 		case EPropertyType::Asset:
 			return FDynamicValue(FAssetRef{AssetType, InvalidAssetId});
 		case EPropertyType::Enum:
-		case EPropertyType::ScriptFields:
+		case EPropertyType::Scripts:
 			break;
 	}
 	return std::nullopt;

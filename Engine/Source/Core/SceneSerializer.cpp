@@ -36,7 +36,7 @@ struct FWriteContext
 	IAssetResolver* Assets = nullptr;
 };
 
-/** Writes the value of any type except Enum and ScriptFields stored at Address (asset ids for Asset). */
+/** Writes the value of any type except Enum and Scripts stored at Address (asset ids for Asset). */
 FJson WriteValue(EPropertyType Type, EAssetType AssetType, const void* Address, const FWriteContext& Context)
 {
 	switch (Type)
@@ -83,7 +83,7 @@ FJson WriteValue(EPropertyType Type, EAssetType AssetType, const void* Address, 
 			return Path.empty() ? FJson(nullptr) : FJson(Path);
 		}
 		case EPropertyType::Enum:
-		case EPropertyType::ScriptFields:
+		case EPropertyType::Scripts:
 			break;
 	}
 	return nullptr;
@@ -127,6 +127,20 @@ FJson WriteScriptFields(const std::vector<FScriptField>& Fields, const FWriteCon
 		}
 		FieldJson["Value"] = WriteValue(Type, AssetType, Address, Context);
 		Json[Field.Name] = std::move(FieldJson);
+	}
+	return Json;
+}
+
+/** Scripts as [ { "Class": "Game.Player", "Fields": { ... } }, ... ], in order. */
+FJson WriteScripts(const std::vector<FScriptEntry>& Scripts, const FWriteContext& Context)
+{
+	FJson Json = FJson::array();
+	for (const FScriptEntry& Script : Scripts)
+	{
+		FJson ScriptJson = FJson::object();
+		ScriptJson["Class"] = Script.ClassName;
+		ScriptJson["Fields"] = WriteScriptFields(Script.Fields, Context);
+		Json.push_back(std::move(ScriptJson));
 	}
 	return Json;
 }
@@ -233,8 +247,8 @@ const char* DescribeExpected(EPropertyType Type)
 			return "the Id of an entity in the document, or null";
 		case EPropertyType::Asset:
 			return "an asset reference, an asset id, or null";
-		case EPropertyType::ScriptFields:
-			return "an object mapping field names to {\"Type\": ..., \"Value\": ...}";
+		case EPropertyType::Scripts:
+			return "an array of scripts, each {\"Class\": ..., \"Fields\": {...}}";
 	}
 	return "a valid value";
 }
@@ -249,7 +263,7 @@ struct FReadContext
 };
 
 /**
- * Reads a value of any type except Enum and ScriptFields into Address (an asset id for Asset). Returns false, leaving
+ * Reads a value of any type except Enum and Scripts into Address (an asset id for Asset). Returns false, leaving
  * the value alone, if Json does not hold such a value. A well formed asset reference that cannot be resolved still
  * counts as read: it becomes InvalidAssetId with a warning that starts with Where.
  */
@@ -370,7 +384,7 @@ bool ReadValue(EPropertyType Type,
 			*static_cast<uint32*>(Address) = static_cast<uint32>(Integer);
 			return true;
 		case EPropertyType::Enum:
-		case EPropertyType::ScriptFields:
+		case EPropertyType::Scripts:
 			break;
 	}
 	return false;
@@ -438,6 +452,84 @@ bool ReadScriptFields(const FJson& Json,
 	}
 	OutFields = std::move(Fields);
 	return true;
+}
+
+/**
+ * Reads scripts written by WriteScripts. Returns false if Json is not an array. A script without a "Class" string is
+ * skipped with a warning naming it (Where + "[index]"); malformed fields are reported by ReadScriptFields.
+ */
+bool ReadScripts(const FJson& Json,
+				 std::vector<FScriptEntry>& OutScripts,
+				 FReadContext& Context,
+				 const std::string& Where)
+{
+	if (!Json.is_array())
+	{
+		return false;
+	}
+	std::vector<FScriptEntry> Scripts;
+	for (size_t Index = 0; Index < Json.size(); ++Index)
+	{
+		const FJson& ScriptJson = Json[Index];
+		const std::string ScriptWhere = Where + "[" + std::to_string(Index) + "]";
+		const auto Class = ScriptJson.is_object() ? ScriptJson.find("Class") : ScriptJson.end();
+		if (!ScriptJson.is_object() || Class == ScriptJson.end() || !Class->is_string())
+		{
+			Context.Warnings.push_back(ScriptWhere +
+									   " must be an object with a \"Class\" string; the script was skipped");
+			continue;
+		}
+		FScriptEntry& Script = Scripts.emplace_back();
+		Script.ClassName = Class->get<std::string>();
+		const auto Fields = ScriptJson.find("Fields");
+		if (Fields != ScriptJson.end() && !ReadScriptFields(*Fields, Script.Fields, Context, ScriptWhere + ".Fields"))
+		{
+			Context.Warnings.push_back(
+				ScriptWhere + ".Fields must be an object mapping field names to {\"Type\": ..., \"Value\": ...}"
+							  "; the script has no saved field values");
+		}
+	}
+	OutScripts = std::move(Scripts);
+	return true;
+}
+
+/**
+ * Format version 1 stored one script per entity, "Script": { "Class": ..., "Fields": ... }. Version 2 stores a list,
+ * "Script": { "Scripts": [ { "Class": ..., "Fields": ... } ] }. Returns the entities with their Script components
+ * converted; anything else, including keys a version 1 Script did not have, is left for the loader to report.
+ */
+FJson MigrateScriptsFromVersion1(const FJson& EntitiesJson)
+{
+	FJson Migrated = EntitiesJson;
+	for (FJson& EntityJson : Migrated)
+	{
+		const auto Components = EntityJson.is_object() ? EntityJson.find("Components") : EntityJson.end();
+		if (Components == EntityJson.end() || !Components->is_object())
+		{
+			continue;
+		}
+		const auto Script = Components->find("Script");
+		if (Script == Components->end() || !Script->is_object())
+		{
+			continue;
+		}
+		FJson Converted = FJson::object();
+		FJson Entry = FJson::object();
+		for (const auto& [Key, Value] : Script->items())
+		{
+			if (Key == "Class" || Key == "Fields")
+			{
+				Entry[Key] = Value;
+			}
+			else
+			{
+				Converted[Key] = Value;
+			}
+		}
+		Converted["Scripts"] = Entry.empty() ? FJson::array() : FJson::array({std::move(Entry)});
+		*Script = std::move(Converted);
+	}
+	return Migrated;
 }
 
 std::string DescribeEntity(const FJson& EntityJson, size_t Index)
@@ -566,9 +658,9 @@ FJson FSceneSerializer::SaveEntities(const FScene& Scene, std::span<const FEntit
 					const FEnumEntry* Entry = Property.Enum->FindByValue(Raw);
 					Value = Entry != nullptr ? FJson(Entry->Name) : FJson(Raw);
 				}
-				else if (Property.Type == EPropertyType::ScriptFields)
+				else if (Property.Type == EPropertyType::Scripts)
 				{
-					Value = WriteScriptFields(Property.GetRef<std::vector<FScriptField>>(Component), Context);
+					Value = WriteScripts(Property.GetRef<std::vector<FScriptEntry>>(Component), Context);
 				}
 				else
 				{
@@ -625,7 +717,13 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 	{
 		return Fail("\"Entities\" must be an array");
 	}
-	const FJson& EntitiesJson = *EntitiesIt;
+	// Older documents are brought up to the current format first, so everything below reads only that.
+	FJson MigratedEntities;
+	if (VersionNumber < 2)
+	{
+		MigratedEntities = MigrateScriptsFromVersion1(*EntitiesIt);
+	}
+	const FJson& EntitiesJson = VersionNumber < 2 ? MigratedEntities : *EntitiesIt;
 
 	std::unordered_map<int64, size_t> IndexById;
 	for (size_t Index = 0; Index < EntitiesJson.size(); ++Index)
@@ -785,10 +883,10 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 						bValid = true;
 					}
 				}
-				else if (Property->Type == EPropertyType::ScriptFields)
+				else if (Property->Type == EPropertyType::Scripts)
 				{
-					bValid = ReadScriptFields(
-						Value, Property->GetRef<std::vector<FScriptField>>(Component), Context, PropertyWhere);
+					bValid = ReadScripts(
+						Value, Property->GetRef<std::vector<FScriptEntry>>(Component), Context, PropertyWhere);
 				}
 				else
 				{

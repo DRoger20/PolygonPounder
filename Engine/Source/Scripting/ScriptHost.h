@@ -35,9 +35,11 @@ struct FScriptHostDesc
 
 /**
  * Runs C# scripts. It starts the .NET runtime (through hostfxr), loads the engine's managed assembly and game script
- * assemblies, and drives one script instance per entity with an FScriptComponent through its lifecycle:
- * OnStart before the first update, OnFixedUpdate per fixed step, OnUpdate per frame, and OnDestroy at the start of
- * the update after the entity or its Script component disappears (or the class name changes).
+ * assemblies, and drives one instance per entry of each entity's FScriptComponent through its lifecycle: OnStart
+ * before the first update, OnFixedUpdate per fixed step, OnUpdate per frame, and OnDestroy at the start of the update
+ * after the entity, its Script component or the instance's entry disappears. An entity's scripts receive each event
+ * in the order of their entries. When the entries change, each entry keeps the first instance of its class that no
+ * earlier entry claimed, so the other scripts keep running and keep their state.
  *
  * The .NET runtime starts once per process and is never unloaded; script assemblies are unloaded with the host.
  * Only one host may exist at a time. All calls must come from one thread (the game thread). Script exceptions are
@@ -91,8 +93,11 @@ public:
 	/** Script instances currently alive, as counted by the managed side. */
 	uint32 GetNumScripts() const;
 
-	/** True if the entity has a live script instance. */
+	/** True if the entity has at least one live script instance. */
 	bool HasScript(FEntity Entity) const;
+
+	/** Live script instances on the entity (entries whose class could not be created have none). */
+	uint32 GetNumScripts(FEntity Entity) const;
 
 	/**
 	 * The script fields of a class with the values a new instance starts with, fields before properties, each in

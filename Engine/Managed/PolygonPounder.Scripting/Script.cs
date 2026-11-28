@@ -1,15 +1,16 @@
 namespace PolygonPounder;
 
 /// <summary>
-/// Base class of every script. Attach a script to an entity with a Script component naming the class (its full
-/// name, e.g. "MyGame.Player"); the engine creates one instance per entity. The class needs a public
-/// parameterless constructor.
+/// Base class of every script. Attach scripts to an entity with its Script component, which lists classes by their
+/// full names (e.g. "MyGame.Player"), or with <see cref="Entity.AddScript{T}"/>; the engine creates one instance per
+/// entry, so an entity can run several scripts. The class needs a public parameterless constructor.
 /// </summary>
 /// <remarks>
 /// Order of events: <see cref="OnStart"/> once, before the first update; then every fixed physics step
 /// <see cref="OnFixedUpdate"/> and every frame <see cref="OnUpdate"/>; finally <see cref="OnDestroy"/> at the
-/// start of the update after the entity or its Script component is gone. An exception thrown by an event is logged
-/// with the script and entity, and the script keeps running.
+/// start of the update after the entity, its Script component or the script's entry is gone. An entity's scripts
+/// receive each event in the order of their entries; <see cref="Entity.GetScript{T}"/> finds another one. An exception
+/// thrown by an event is logged with the script and entity, and the script keeps running.
 /// <para>
 /// Script fields: public instance fields that are not readonly, and public properties with a public setter, whose
 /// type is bool, int, uint, float, Vector2, Vector3, Vector4, Quaternion, string, <see cref="PolygonPounder.Entity"/>

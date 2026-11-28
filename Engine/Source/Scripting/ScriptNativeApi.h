@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 3;
+	static constexpr uint32 CurrentVersion = 4;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -115,6 +115,20 @@ struct FScriptNativeApi
 	int32 (*GetMasterVolume)(float* OutVolume);
 	/** InvalidArgument also for a negative or non-finite volume. */
 	int32 (*SetMasterVolume)(float Volume);
+
+	/*
+	 * The entity's script list (FScriptComponent::Scripts). Changes take effect in the next update, which creates or
+	 * destroys the instances.
+	 */
+
+	/** Appends a script of the class, adding the Script component if needed. InvalidArgument for an empty name. */
+	int32 (*AddScript)(uint64 Entity, const uint8* ClassName, int32 Length);
+	/** Removes the first script of the class: returns 1 if there was one, 0 if not, or InvalidEntity. */
+	int32 (*RemoveScript)(uint64 Entity, const uint8* ClassName, int32 Length);
+	/** Number of scripts in the list (0 without a Script component), or InvalidEntity. */
+	int32 (*GetScriptCount)(uint64 Entity);
+	/** The class of script Index; InvalidArgument for an index out of range. Valid until the next call. */
+	int32 (*GetScriptClass)(uint64 Entity, int32 Index, const uint8** OutData, int32* OutLength);
 };
 
 /** Script lifecycle events passed to FScriptManagedApi::CallScript. */
@@ -133,7 +147,7 @@ enum class EScriptEvent : int32
 };
 
 /**
- * Receives one field from FScriptManagedApi::DescribeScript. Type is an EPropertyType (never Enum or ScriptFields) and
+ * Receives one field from FScriptManagedApi::DescribeScript. Type is an EPropertyType (never Enum or Scripts) and
  * Value is laid out as for FScriptManagedApi::SetScriptField.
  */
 using FScriptAddField = void (*)(
@@ -158,7 +172,7 @@ struct FScriptManagedApi
 	void (*Shutdown)() = nullptr;
 	/**
 	 * Copies a saved value into a public field (or settable property) of a script instance. Type is an EPropertyType
-	 * other than Enum and ScriptFields; Value holds one byte for Bool, the int32, uint32, float or floats of numbers,
+	 * other than Enum and Scripts; Value holds one byte for Bool, the int32, uint32, float or floats of numbers,
 	 * vectors and quaternions, a uint64 handle for Entity, a uint32 asset id of AssetType (an EAssetType) for Asset,
 	 * and UTF-8 text for String; Size is its length in bytes. Returns 0 if the field was set, 1 if the value was
 	 * skipped (logged: no such field, a field of another type, or a setter that threw), and negative for an unknown

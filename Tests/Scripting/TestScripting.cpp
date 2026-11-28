@@ -74,8 +74,19 @@ struct FScriptFixture
 	FEntity AddScripted(const char* Name, const char* ClassName)
 	{
 		const FEntity Entity = Scene.CreateEntity(Name);
-		Scene.GetRegistry().AddComponent<FScriptComponent>(Entity).ClassName = ClassName;
+		Scene.GetRegistry().AddComponent<FScriptComponent>(Entity).Scripts.push_back(FScriptEntry{ClassName, {}});
 		return Entity;
+	}
+
+	FScriptComponent& ScriptOfComponent(FEntity Entity)
+	{
+		return Scene.GetRegistry().GetComponent<FScriptComponent>(Entity);
+	}
+
+	/** The entity's script entry at Index; the entity must have a Script component with that many entries. */
+	FScriptEntry& ScriptOf(FEntity Entity, size_t Index = 0)
+	{
+		return Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Scripts.at(Index);
 	}
 
 	glm::vec3 PositionOf(FEntity Entity)
@@ -151,7 +162,7 @@ TEST_CASE_FIXTURE(FScriptFixture, "OnDestroy runs once the entity, its component
 
 	Scene.GetRegistry().RemoveComponent<FScriptComponent>(Removed);
 	Scene.DestroyEntity(Destroyed);
-	Scene.GetRegistry().GetComponent<FScriptComponent>(Changed).ClassName = "TestScripts.Mover";
+	ScriptOf(Changed).ClassName = "TestScripts.Mover";
 	Update();
 	CHECK_FALSE(Scene.FindEntityByName("Destroyed Removed").IsNull());
 	CHECK_FALSE(Scene.FindEntityByName("Destroyed Destroyed").IsNull());
@@ -251,7 +262,8 @@ TEST_CASE_FIXTURE(FScriptFixture, "Scripts attached at runtime start on the next
 	Update();
 	const FEntity Attached = Scene.FindEntityByName("Attached");
 	REQUIRE_FALSE(Attached.IsNull());
-	CHECK(Scene.GetRegistry().GetComponent<FScriptComponent>(Attached).ClassName == "TestScripts.Counter");
+	CHECK(Scene.GetRegistry().GetComponent<FScriptComponent>(Attached).Scripts ==
+		  std::vector<FScriptEntry>{{"TestScripts.Counter", {}}});
 	CHECK_FALSE(Host->HasScript(Attached));
 	Update();
 	CHECK(Host->HasScript(Attached));
@@ -390,7 +402,7 @@ TEST_CASE("Only one script host may exist at a time, but hosts can be created ag
 	REQUIRE(Second->LoadAssembly(PP_TEST_SCRIPTS_ASSEMBLY));
 	FScene Scene;
 	const FEntity Entity = Scene.CreateEntity("Again");
-	Scene.GetRegistry().AddComponent<FScriptComponent>(Entity).ClassName = "TestScripts.Counter";
+	Scene.GetRegistry().AddComponent<FScriptComponent>(Entity).Scripts.push_back({"TestScripts.Counter", {}});
 	Second->Update(Scene, 0.1);
 	CHECK(Second->HasScript(Entity));
 }
@@ -445,7 +457,7 @@ TEST_CASE_FIXTURE(FScriptFixture, "Saved script field values reach a new instanc
 	const FEntity Target = Scene.CreateEntity("Target");
 	const FEntity Entity = AddScripted("Holder", "TestScripts.FieldHolder");
 	const glm::quat Aim = glm::angleAxis(0.5f, glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f)));
-	Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Fields = {
+	ScriptOf(Entity).Fields = {
 		{"Armed", FDynamicValue(true)},
 		{"Range", FDynamicValue(0.25f)},
 		{"Size", FDynamicValue(glm::vec2(3.0f, 4.0f))},
@@ -474,7 +486,7 @@ TEST_CASE_FIXTURE(FScriptFixture, "Saved script field values reach a new instanc
 	CHECK(CountErrors() == 0);
 
 	// The values only matter when an instance is created; changing them later changes nothing.
-	Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Fields[0].Value = false;
+	ScriptOf(Entity).Fields[0].Value = false;
 	Update();
 	CHECK(NameOf(Scene, Entity).starts_with("True|"));
 }
@@ -482,7 +494,7 @@ TEST_CASE_FIXTURE(FScriptFixture, "Saved script field values reach a new instanc
 TEST_CASE_FIXTURE(FScriptFixture, "Saved values for missing, retyped or rejecting fields are skipped and logged")
 {
 	const FEntity Entity = AddScripted("Holder", "TestScripts.FieldHolder");
-	Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Fields = {
+	ScriptOf(Entity).Fields = {
 		{"Missing", FDynamicValue(1.0f)},
 		{"Ammo", FDynamicValue(2.0f)},
 		{"ReadOnlyValue", FDynamicValue(int32(3))},
@@ -492,9 +504,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "Saved values for missing, retyped or rejectin
 		{"Mask", FDynamicValue(uint32(11))},
 	};
 	const FEntity Picky = AddScripted("Picky", "TestScripts.PickyFields");
-	Scene.GetRegistry().GetComponent<FScriptComponent>(Picky).Fields = {{"Value", FDynamicValue(int32(-1))}};
+	ScriptOf(Picky).Fields = {{"Value", FDynamicValue(int32(-1))}};
 	const FEntity Accepted = AddScripted("Accepted", "TestScripts.PickyFields");
-	Scene.GetRegistry().GetComponent<FScriptComponent>(Accepted).Fields = {{"Value", FDynamicValue(int32(4))}};
+	ScriptOf(Accepted).Fields = {{"Value", FDynamicValue(int32(4))}};
 	Update();
 
 	for (const char* Field : {"Missing", "ReadOnlyValue", "GetOnly", "PrivateSetter", "Unsupported"})
@@ -563,7 +575,7 @@ TEST_CASE_FIXTURE(FScriptFixture, "DescribeScript lists script fields with their
 	std::vector<FScriptField> Edited = Described;
 	Edited[1].Value = int32(42);
 	const FEntity Entity = AddScripted("Edited", "TestScripts.FieldHolderChild");
-	Scene.GetRegistry().GetComponent<FScriptComponent>(Entity).Fields = Edited;
+	ScriptOf(Entity).Fields = Edited;
 	Update();
 	CHECK(NameOf(Scene, Entity) == "False|42|7|1.5|1,2|Default|3|True");
 	CHECK(CountLog(ELogVerbosity::Warning, "script field") == 0);
@@ -591,14 +603,14 @@ TEST_CASE_FIXTURE(FScriptFixture, "Script fields saved in a scene reach the scri
 	FScene Authored;
 	const FEntity Target = Authored.CreateEntity("Target");
 	const FEntity Holder = Authored.CreateEntity("Holder");
-	FScriptComponent& Script = Authored.GetRegistry().AddComponent<FScriptComponent>(Holder);
+	FScriptEntry& Script = Authored.GetRegistry().AddComponent<FScriptComponent>(Holder).Scripts.emplace_back();
 	Script.ClassName = "TestScripts.FieldHolder";
 	Script.Fields = {{"Label", FDynamicValue(std::string("Loaded"))},
 					 {"Target", FDynamicValue(Target)},
 					 {"Model", FDynamicValue(FAssetRef{EAssetType::Mesh, CubeMeshId})}};
 	const FSceneSerializer Serializer(Types, &Assets);
 	const FJson Document = Serializer.SaveScene(Authored);
-	CHECK(Document["Entities"][1]["Components"]["Script"]["Fields"]["Model"]["Value"] == "builtin:Cube");
+	CHECK(Document["Entities"][1]["Components"]["Script"]["Scripts"][0]["Fields"]["Model"]["Value"] == "builtin:Cube");
 
 	Scene.CreateEntity("Already here");
 	const FSceneLoadResult Result = Serializer.Load(Scene, Document);
@@ -890,5 +902,144 @@ TEST_CASE_FIXTURE(FAudioScriptFixture, "Audio calls on entities without an audio
 	CHECK(NameOf(Scene, Speaker) == "Started True");
 	CHECK(Audio->IsPlaying(Speaker));
 	CHECK(Host->HasScript(Silent));
+}
+#endif
+namespace
+{
+/** Index of the first log line containing Text, or -1. */
+int32 FindLog(const std::vector<FLogLine>& Log, std::string_view Text)
+{
+	for (size_t Index = 0; Index < Log.size(); ++Index)
+	{
+		if (Log[Index].Message.find(Text) != std::string::npos)
+		{
+			return static_cast<int32>(Index);
+		}
+	}
+	return -1;
+}
+} // namespace
+
+TEST_CASE_FIXTURE(FScriptFixture, "An entity runs several scripts, which receive each event in list order")
+{
+	const FEntity Entity = AddScripted("Both", "TestScripts.FirstRecorder");
+	ScriptOfComponent(Entity).Scripts.push_back({"TestScripts.SecondRecorder", {}});
+	Update();
+
+	CHECK(Host->GetNumScripts(Entity) == 2);
+	const int32 FirstStart = FindLog(Log, "Both FirstRecorder OnStart");
+	const int32 SecondStart = FindLog(Log, "Both SecondRecorder OnStart");
+	const int32 FirstUpdate = FindLog(Log, "Both FirstRecorder OnUpdate");
+	const int32 SecondUpdate = FindLog(Log, "Both SecondRecorder OnUpdate");
+	REQUIRE(FirstStart >= 0);
+	CHECK(FirstStart < SecondStart);
+	// Every script starts before any receives its first update.
+	CHECK(SecondStart < FirstUpdate);
+	CHECK(FirstUpdate < SecondUpdate);
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Repeated classes on one entity each get their own instance")
+{
+	const FEntity Entity = AddScripted("Twice", "TestScripts.Counter");
+	ScriptOfComponent(Entity).Scripts.push_back({"TestScripts.Counter", {}});
+	Update();
+	Update();
+	// Each Counter adds one per update to x and one on start to z.
+	CHECK(PositionOf(Entity) == glm::vec3(4.0f, 0.0f, 2.0f));
+	CHECK(Host->GetNumScripts(Entity) == 2);
+	CHECK(Host->GetNumScripts() == 2);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Removing, adding or reordering scripts keeps the other instances running")
+{
+	const FEntity Entity = AddScripted("Mixed", "TestScripts.FirstRecorder");
+	std::vector<FScriptEntry>& Scripts = ScriptOfComponent(Entity).Scripts;
+	Scripts.push_back({"TestScripts.SecondRecorder", {}});
+	Update();
+	CHECK(CountLog(ELogVerbosity::Log, "OnStart") == 2);
+
+	// Removing the first script destroys only its instance.
+	ScriptOfComponent(Entity).Scripts.erase(ScriptOfComponent(Entity).Scripts.begin());
+	Update();
+	CHECK(CountLog(ELogVerbosity::Log, "Mixed FirstRecorder OnDestroy") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "OnDestroy") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "OnStart") == 2);
+
+	// Adding one back starts a new instance; the other keeps running.
+	ScriptOfComponent(Entity).Scripts.push_back({"TestScripts.FirstRecorder", {}});
+	Update();
+	CHECK(CountLog(ELogVerbosity::Log, "Mixed FirstRecorder OnStart") == 2);
+	CHECK(CountLog(ELogVerbosity::Log, "Mixed SecondRecorder OnStart") == 1);
+
+	// Reordering restarts nothing but changes the order of events.
+	std::vector<FScriptEntry>& Current = ScriptOfComponent(Entity).Scripts;
+	std::swap(Current[0], Current[1]);
+	Log.clear();
+	Update();
+	CHECK(CountLog(ELogVerbosity::Log, "OnStart") == 0);
+	CHECK(CountLog(ELogVerbosity::Log, "OnDestroy") == 0);
+	CHECK(FindLog(Log, "Mixed FirstRecorder OnUpdate") < FindLog(Log, "Mixed SecondRecorder OnUpdate"));
+	CHECK(Host->GetNumScripts(Entity) == 2);
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Scripts on one entity find each other with GetScript")
+{
+	const FEntity Entity = AddScripted("Fighter", "TestScripts.Damager");
+	ScriptOfComponent(Entity).Scripts.push_back({"TestScripts.Health", {}});
+	const FEntity Alone = AddScripted("Alone", "TestScripts.Damager");
+	Update();
+	CHECK(NameOf(Scene, Entity) == "Health 7");
+	CHECK(NameOf(Scene, Alone) == "No health");
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Scripts added and removed from C# take effect in the next update")
+{
+	const FEntity Entity = AddScripted("Replaced", "TestScripts.SelfReplacer");
+	Update();
+	CHECK(ScriptOfComponent(Entity).Scripts == std::vector<FScriptEntry>{{"TestScripts.Counter", {}}});
+	CHECK(CountLog(ELogVerbosity::Log, "SelfReplacer OnDestroy") == 0);
+	Update();
+	CHECK(CountLog(ELogVerbosity::Log, "SelfReplacer OnDestroy") == 1);
+	// The Counter started and updated once.
+	CHECK(PositionOf(Entity) == glm::vec3(1.0f, 0.0f, 1.0f));
+	CHECK(Host->GetNumScripts(Entity) == 1);
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "An unknown class among several scripts is reported once and the others run")
+{
+	const FEntity Entity = AddScripted("Partly", "TestScripts.Counter");
+	ScriptOfComponent(Entity).Scripts.push_back({"TestScripts.Nope", {}});
+	ScriptOfComponent(Entity).Scripts.push_back({"", {}});
+	ScriptOfComponent(Entity).Scripts.push_back({"TestScripts.Counter", {}});
+	Update();
+	Update();
+	CHECK(CountLog(ELogVerbosity::Error, "Unknown script class 'TestScripts.Nope'") == 1);
+	CHECK(CountErrors() == 1);
+	CHECK(Host->GetNumScripts(Entity) == 2);
+	CHECK(PositionOf(Entity) == glm::vec3(4.0f, 0.0f, 2.0f));
+
+	// Loading an assembly retries the class; the running scripts are left alone.
+	REQUIRE(Host->LoadAssembly(PP_TEST_SCRIPTS_ASSEMBLY));
+	Update();
+	CHECK(CountLog(ELogVerbosity::Error, "Unknown script class 'TestScripts.Nope'") == 2);
+	CHECK(PositionOf(Entity) == glm::vec3(6.0f, 0.0f, 2.0f));
+}
+
+#if defined(PP_TEST_WITH_PHYSICS)
+TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collision callbacks reach every script on the entity")
+{
+	AddGround();
+	const FEntity Ball = AddBody(
+		"Ball", "TestScripts.CollisionLogger", EBodyType::Dynamic, glm::vec3(0.0f, 0.6f, 0.0f), glm::vec3(0.5f));
+	ScriptOfComponent(Ball).Scripts.push_back({"TestScripts.CollisionLogger", {}});
+	for (int32 Index = 0; Index < 60 && CountLog(ELogVerbosity::Log, "Ball OnCollisionEnter Ground") == 0; ++Index)
+	{
+		FixedStep();
+	}
+	CHECK(CountLog(ELogVerbosity::Log, "Ball OnCollisionEnter Ground") == 2);
 }
 #endif

@@ -93,8 +93,10 @@ TEST_CASE("Script bindings wrap every engine component and enum")
 	// "Script" is the scripts' base class, so the component gets a suffix.
 	CHECK(GetScriptComponentName(*Types.FindComponentType("Script")) == "ScriptComponent");
 	CHECK(GetScriptComponentName(*Types.FindComponentType("RigidBody")) == "RigidBody");
-	CHECK(Contains(Source, "public string Class"));
-	// Script field lists are for the editor and scene files; they have no C# property (nor an unused index field).
+	// Script lists are edited with Entity.AddScript and RemoveScript; they have no C# property (nor an unused index
+	// field), so the Script component's class has no members of its own.
+	CHECK(Contains(Source, "public sealed class ScriptComponent : IComponent<ScriptComponent>"));
+	CHECK_FALSE(Contains(Source, "FindProperty(\"Scripts\")"));
 	CHECK_FALSE(Contains(Source, "Fields"));
 }
 

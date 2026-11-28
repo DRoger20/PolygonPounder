@@ -227,7 +227,7 @@ int32 GetPropertySize(EPropertyType Type)
 		case EPropertyType::Quat:
 			return 16;
 		case EPropertyType::String:
-		case EPropertyType::ScriptFields:
+		case EPropertyType::Scripts:
 			// Strings have their own calls; script field lists are not reachable from C# property calls.
 			return 0;
 	}
@@ -589,6 +589,83 @@ int32 NativeSetStringProperty(uint64 Handle, uint32 TypeId, int32 PropertyIndex,
 		return ToStatus(EScriptStatus::InvalidArgument);
 	}
 	Property->GetRef<std::string>(Component) = std::string(ToView(Data, Length));
+	return ToStatus(EScriptStatus::Ok);
+}
+
+// ---- Script lists ----
+
+int32 NativeAddScript(uint64 Handle, const uint8* ClassName, int32 Length)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	const std::string_view Name = ToView(ClassName, Length);
+	if (Name.empty())
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	FRegistry& Registry = GContext->Scene->GetRegistry();
+	FScriptComponent* Script = Registry.FindComponent<FScriptComponent>(Entity);
+	if (Script == nullptr)
+	{
+		Script = &Registry.AddComponent<FScriptComponent>(Entity);
+	}
+	Script->Scripts.push_back(FScriptEntry{std::string(Name), {}});
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeRemoveScript(uint64 Handle, const uint8* ClassName, int32 Length)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	FScriptComponent* Script = GContext->Scene->GetRegistry().FindComponent<FScriptComponent>(Entity);
+	if (Script == nullptr)
+	{
+		return 0;
+	}
+	const std::string_view Name = ToView(ClassName, Length);
+	const auto Found = std::find_if(Script->Scripts.begin(),
+									Script->Scripts.end(),
+									[Name](const FScriptEntry& Entry) { return Entry.ClassName == Name; });
+	if (Found == Script->Scripts.end())
+	{
+		return 0;
+	}
+	Script->Scripts.erase(Found);
+	return 1;
+}
+
+int32 NativeGetScriptCount(uint64 Handle)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	const FScriptComponent* Script = GContext->Scene->GetRegistry().FindComponent<FScriptComponent>(Entity);
+	return Script != nullptr ? static_cast<int32>(Script->Scripts.size()) : 0;
+}
+
+int32 NativeGetScriptClass(uint64 Handle, int32 Index, const uint8** OutData, int32* OutLength)
+{
+	FEntity Entity;
+	if (!ResolveEntity(Handle, Entity))
+	{
+		return ToStatus(EScriptStatus::InvalidEntity);
+	}
+	const FScriptComponent* Script = GContext->Scene->GetRegistry().FindComponent<FScriptComponent>(Entity);
+	if (Script == nullptr || Index < 0 || static_cast<size_t>(Index) >= Script->Scripts.size())
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	GContext->Scratch = Script->Scripts[static_cast<size_t>(Index)].ClassName;
+	*OutData = reinterpret_cast<const uint8*>(GContext->Scratch.data());
+	*OutLength = static_cast<int32>(GContext->Scratch.size());
 	return ToStatus(EScriptStatus::Ok);
 }
 
@@ -1007,6 +1084,10 @@ FScriptNativeApi MakeNativeApi()
 	Api.GetSoundDuration = &NativeGetSoundDuration;
 	Api.GetMasterVolume = &NativeGetMasterVolume;
 	Api.SetMasterVolume = &NativeSetMasterVolume;
+	Api.AddScript = &NativeAddScript;
+	Api.RemoveScript = &NativeRemoveScript;
+	Api.GetScriptCount = &NativeGetScriptCount;
+	Api.GetScriptClass = &NativeGetScriptClass;
 	return Api;
 }
 
@@ -1067,7 +1148,7 @@ void MarshalValue(const FDynamicValue& Value, FMarshalledValue& Out)
 /** The dynamic value C# described, or nothing if the type, asset type or size is not one SetScriptField accepts. */
 std::optional<FDynamicValue> UnmarshalValue(int32 Type, int32 AssetType, const void* Data, int32 Size)
 {
-	if (Type < 0 || Type > static_cast<int32>(EPropertyType::ScriptFields) || !IsAssetType(AssetType) || Size < 0 ||
+	if (Type < 0 || Type > static_cast<int32>(EPropertyType::Scripts) || !IsAssetType(AssetType) || Size < 0 ||
 		(Data == nullptr && Size > 0))
 	{
 		return std::nullopt;
@@ -1163,8 +1244,9 @@ struct FScriptHost::FImpl
 	FScriptNativeApi NativeApi = MakeNativeApi();
 	FScriptManagedApi ManagedApi;
 
-	std::unordered_map<FEntity, FScriptInstance> Instances;
-	/** Entities with an instance, in creation order, so scripts run in a stable order. */
+	/** The instances of each entity's scripts, in the order of its FScriptComponent::Scripts. */
+	std::unordered_map<FEntity, std::vector<FScriptInstance>> Instances;
+	/** Entities with instances, in the order they got them, so scripts run in a stable order. */
 	std::vector<FEntity> Order;
 
 	double TotalSeconds = 0.0;
@@ -1195,32 +1277,34 @@ struct FScriptHost::FImpl
 		FSceneScope& operator=(const FSceneScope&) = delete;
 	};
 
-	void DestroyInstance(FEntity Entity)
+	void DestroyHandle(intptr_t Handle)
 	{
-		const auto Found = Instances.find(Entity);
-		if (Found == Instances.end())
-		{
-			return;
-		}
-		const intptr_t Handle = Found->second.Handle;
-		Instances.erase(Found);
-		std::erase(Order, Entity);
 		if (Handle != 0)
 		{
 			ManagedApi.CallScript(Handle, static_cast<int32>(EScriptEvent::Destroy), 0.0f);
 		}
 	}
 
-	/** Copies the saved field values of the entity's Script component into a new instance. */
-	void ApplyFields(FRegistry& Registry, FEntity Entity, intptr_t Handle)
+	/** Runs OnDestroy for every instance of the entity's scripts, in order, and forgets them. */
+	void DestroyInstances(FEntity Entity)
 	{
-		const FScriptComponent* Script = Registry.FindComponent<FScriptComponent>(Entity);
-		if (Script == nullptr)
+		const auto Found = Instances.find(Entity);
+		if (Found == Instances.end())
 		{
 			return;
 		}
-		// Setters run script code that may add components and move this one, so work on a copy.
-		const std::vector<FScriptField> Fields = Script->Fields;
+		const std::vector<FScriptInstance> Doomed = std::move(Found->second);
+		Instances.erase(Found);
+		std::erase(Order, Entity);
+		for (const FScriptInstance& Instance : Doomed)
+		{
+			DestroyHandle(Instance.Handle);
+		}
+	}
+
+	/** Copies saved field values (the caller's own copy: setters run script code) into a new instance. */
+	void ApplyFields(intptr_t Handle, const std::vector<FScriptField>& Fields)
+	{
 		for (const FScriptField& Field : Fields)
 		{
 			FMarshalledValue Value;
@@ -1236,7 +1320,73 @@ struct FScriptHost::FImpl
 		}
 	}
 
-	/** Destroys instances whose entity or component went away, creates new ones, and starts them. */
+	/** True if the instances already run exactly the entries' classes, in order (the case of almost every update). */
+	static bool MatchesEntries(const std::vector<FScriptInstance>& Current, const std::vector<FScriptEntry>& Entries)
+	{
+		return Current.size() == Entries.size() &&
+			   std::equal(Current.begin(),
+						  Current.end(),
+						  Entries.begin(),
+						  [](const FScriptInstance& Instance, const FScriptEntry& Entry)
+						  { return Instance.ClassName == Entry.ClassName; });
+	}
+
+	/**
+	 * Makes the entity's instances follow its script entries (a copy, since script code runs in between): each entry
+	 * keeps the first unclaimed instance of its class, in order, so removing or reordering scripts leaves the others
+	 * running. Instances no entry claims are destroyed first; then entries without one get a new instance.
+	 */
+	void Reconcile(FEntity Entity, const std::vector<FScriptEntry>& Entries)
+	{
+		std::vector<FScriptInstance> Old = std::move(Instances[Entity]);
+		std::vector<FScriptInstance> Kept(Entries.size());
+		std::vector<bool> bClaimed(Old.size(), false);
+		std::vector<size_t> Missing;
+		for (size_t Index = 0; Index < Entries.size(); ++Index)
+		{
+			size_t Match = 0;
+			while (Match < Old.size() && (bClaimed[Match] || Old[Match].ClassName != Entries[Index].ClassName))
+			{
+				++Match;
+			}
+			if (Match < Old.size())
+			{
+				bClaimed[Match] = true;
+				Kept[Index] = std::move(Old[Match]);
+			}
+			else
+			{
+				Kept[Index].ClassName = Entries[Index].ClassName;
+				Missing.push_back(Index);
+			}
+		}
+		Instances[Entity] = std::move(Kept);
+		for (size_t Index = 0; Index < Old.size(); ++Index)
+		{
+			if (!bClaimed[Index])
+			{
+				DestroyHandle(Old[Index].Handle);
+			}
+		}
+		for (size_t Index : Missing)
+		{
+			const std::string& ClassName = Entries[Index].ClassName;
+			if (ClassName.empty())
+			{
+				continue;
+			}
+			const intptr_t Handle = ManagedApi.CreateScript(ToHandle(Entity),
+															reinterpret_cast<const uint8*>(ClassName.data()),
+															static_cast<int32>(ClassName.size()));
+			if (Handle != 0)
+			{
+				ApplyFields(Handle, Entries[Index].Fields);
+			}
+			Instances[Entity][Index].Handle = Handle;
+		}
+	}
+
+	/** Destroys instances whose entity, component or entry went away, creates new ones, and starts them. */
 	void Sync(FScene& Scene)
 	{
 		FRegistry& Registry = Scene.GetRegistry();
@@ -1245,52 +1395,67 @@ struct FScriptHost::FImpl
 		for (FEntity Entity : Existing)
 		{
 			const FScriptComponent* Script = Registry.FindComponent<FScriptComponent>(Entity);
-			const auto Found = Instances.find(Entity);
-			if (Found != Instances.end() && (Script == nullptr || Script->ClassName != Found->second.ClassName))
+			if (Script == nullptr)
 			{
-				DestroyInstance(Entity);
+				DestroyInstances(Entity);
+			}
+			else if (!MatchesEntries(Instances[Entity], Script->Scripts))
+			{
+				Reconcile(Entity, std::vector<FScriptEntry>(Script->Scripts));
 			}
 		}
 
-		std::vector<std::pair<FEntity, std::string>> Created;
+		std::vector<std::pair<FEntity, std::vector<FScriptEntry>>> Created;
 		Registry.ForEach<FScriptComponent>(
 			[this, &Created](FEntity Entity, const FScriptComponent& Script)
 			{
 				if (!Instances.contains(Entity))
 				{
-					Created.emplace_back(Entity, Script.ClassName);
+					Created.emplace_back(Entity, Script.Scripts);
 				}
 			});
-		for (auto& [Entity, ClassName] : Created)
+		for (const auto& [Entity, Entries] : Created)
 		{
-			FScriptInstance Instance;
-			if (!ClassName.empty())
-			{
-				Instance.Handle = ManagedApi.CreateScript(ToHandle(Entity),
-														  reinterpret_cast<const uint8*>(ClassName.data()),
-														  static_cast<int32>(ClassName.size()));
-			}
-			if (Instance.Handle != 0)
-			{
-				ApplyFields(Registry, Entity, Instance.Handle);
-			}
-			Instance.ClassName = std::move(ClassName);
-			Instances.emplace(Entity, std::move(Instance));
 			Order.push_back(Entity);
+			Reconcile(Entity, Entries);
 		}
 
 		const std::vector<FEntity> Snapshot = Order;
 		for (FEntity Entity : Snapshot)
 		{
-			const auto Found = Instances.find(Entity);
-			if (Found == Instances.end() || Found->second.Handle == 0 || Found->second.bStarted ||
-				!Registry.IsValid(Entity))
+			// Indices, not references: an OnStart may change what the map holds for other entities.
+			for (size_t Index = 0;; ++Index)
 			{
-				continue;
+				const auto Found = Instances.find(Entity);
+				if (Found == Instances.end() || Index >= Found->second.size() || !Registry.IsValid(Entity))
+				{
+					break;
+				}
+				FScriptInstance& Instance = Found->second[Index];
+				if (Instance.Handle != 0 && !Instance.bStarted)
+				{
+					Instance.bStarted = true;
+					ManagedApi.CallScript(Instance.Handle, static_cast<int32>(EScriptEvent::Start), 0.0f);
+				}
 			}
-			Found->second.bStarted = true;
-			ManagedApi.CallScript(Found->second.Handle, static_cast<int32>(EScriptEvent::Start), 0.0f);
 		}
+	}
+
+	/** The started instances of an entity's scripts, in order, as handles (stable while script code runs). */
+	std::vector<intptr_t> GetStartedHandles(FEntity Entity) const
+	{
+		std::vector<intptr_t> Handles;
+		if (const auto Found = Instances.find(Entity); Found != Instances.end())
+		{
+			for (const FScriptInstance& Instance : Found->second)
+			{
+				if (Instance.Handle != 0 && Instance.bStarted)
+				{
+					Handles.push_back(Instance.Handle);
+				}
+			}
+		}
+		return Handles;
 	}
 
 	/** Runs an event on every started script whose entity is still alive and still runs the same instance. */
@@ -1301,10 +1466,9 @@ struct FScriptHost::FImpl
 		Targets.reserve(Order.size());
 		for (FEntity Entity : Order)
 		{
-			const FScriptInstance& Instance = Instances.at(Entity);
-			if (Instance.Handle != 0 && Instance.bStarted)
+			for (intptr_t Handle : GetStartedHandles(Entity))
 			{
-				Targets.emplace_back(Entity, Instance.Handle);
+				Targets.emplace_back(Entity, Handle);
 			}
 		}
 		for (const auto& [Entity, Handle] : Targets)
@@ -1341,16 +1505,14 @@ struct FScriptHost::FImpl
 
 	void DeliverCollision(FScene& Scene, FEntity Entity, EScriptEvent Event, FEntity Other)
 	{
-		const auto Found = Instances.find(Entity);
-		if (Found == Instances.end() || Found->second.Handle == 0 || !Found->second.bStarted)
-		{
-			return;
-		}
-		// An earlier handler may have destroyed the entity or removed its script; it is cleaned up next Sync.
 		const FRegistry& Registry = Scene.GetRegistry();
-		if (Registry.IsValid(Entity) && Registry.HasComponent<FScriptComponent>(Entity))
+		for (intptr_t Handle : GetStartedHandles(Entity))
 		{
-			ManagedApi.CallScriptCollision(Found->second.Handle, static_cast<int32>(Event), ToHandle(Other));
+			// An earlier handler may have destroyed the entity or removed its scripts; they are cleaned up next Sync.
+			if (Registry.IsValid(Entity) && Registry.HasComponent<FScriptComponent>(Entity))
+			{
+				ManagedApi.CallScriptCollision(Handle, static_cast<int32>(Event), ToHandle(Other));
+			}
 		}
 	}
 
@@ -1462,19 +1624,13 @@ bool FScriptHost::LoadAssembly(const std::filesystem::path& Path)
 															 static_cast<int32>(Utf8.size())) == 0;
 	if (bLoaded)
 	{
-		// Classes that were missing may exist now: forget failed instances so the next update tries again.
-		std::vector<FEntity> Failed;
-		for (const auto& [Entity, Instance] : Impl->Instances)
+		// Classes that were missing may exist now: forget failed instances so the next update tries again. The
+		// entity's other instances stay, and the next Sync creates instances for the entries that lost theirs.
+		for (auto& [Entity, EntityInstances] : Impl->Instances)
 		{
-			if (Instance.Handle == 0)
-			{
-				Failed.push_back(Entity);
-			}
-		}
-		for (FEntity Entity : Failed)
-		{
-			Impl->Instances.erase(Entity);
-			std::erase(Impl->Order, Entity);
+			std::erase_if(EntityInstances,
+						  [](const FScriptInstance& Instance)
+						  { return Instance.Handle == 0 && !Instance.ClassName.empty(); });
 		}
 	}
 	return bLoaded;
@@ -1506,7 +1662,7 @@ void FScriptHost::DestroyAllScripts(FScene& Scene)
 	const std::vector<FEntity> Entities = Impl->Order;
 	for (FEntity Entity : Entities)
 	{
-		Impl->DestroyInstance(Entity);
+		Impl->DestroyInstances(Entity);
 	}
 }
 
@@ -1532,8 +1688,19 @@ uint32 FScriptHost::GetNumScripts() const
 
 bool FScriptHost::HasScript(FEntity Entity) const
 {
+	return GetNumScripts(Entity) > 0;
+}
+
+uint32 FScriptHost::GetNumScripts(FEntity Entity) const
+{
 	const auto Found = Impl->Instances.find(Entity);
-	return Found != Impl->Instances.end() && Found->second.Handle != 0;
+	if (Found == Impl->Instances.end())
+	{
+		return 0;
+	}
+	return static_cast<uint32>(std::count_if(Found->second.begin(),
+											 Found->second.end(),
+											 [](const FScriptInstance& Instance) { return Instance.Handle != 0; }));
 }
 
 std::optional<std::vector<FScriptField>> FScriptHost::DescribeScript(std::string_view ClassName)

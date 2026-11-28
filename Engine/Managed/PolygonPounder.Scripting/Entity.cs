@@ -171,6 +171,74 @@ public readonly unsafe struct Entity : IEquatable<Entity>
 		ThrowIfFailed(status);
 	}
 
+	/// <summary>
+	/// The full class names of the entity's scripts, in the order they receive events (a snapshot). Empty for an entity
+	/// without scripts.
+	/// </summary>
+	public IReadOnlyList<string> ScriptClasses
+	{
+		get
+		{
+			int count = Native.Api.GetScriptCount(Handle);
+			ThrowIfFailed(count < 0 ? count : NativeStatus.Ok);
+			var classes = new string[count];
+			for (int index = 0; index < count; ++index)
+			{
+				byte* data = null;
+				int length = 0;
+				ThrowIfFailed(Native.Api.GetScriptClass(Handle, index, &data, &length));
+				classes[index] = Utf8.Decode(data, length);
+			}
+			return classes;
+		}
+	}
+
+	/// <summary>
+	/// Adds a <typeparamref name="T"/> script after the entity's other scripts (an entity may run several, even of
+	/// one class). The instance is created, and starts, in the next update.
+	/// </summary>
+	public void AddScript<T>() where T : Script => AddScript(typeof(T).FullName!);
+
+	/// <summary>Adds a script by the full name of its class; see <see cref="AddScript{T}"/>.</summary>
+	public void AddScript(string className)
+	{
+		ArgumentException.ThrowIfNullOrEmpty(className);
+		byte[] bytes = Utf8.Encode(className);
+		fixed (byte* data = bytes)
+		{
+			ThrowIfFailed(Native.Api.AddScript(Handle, data, bytes.Length));
+		}
+	}
+
+	/// <summary>
+	/// Removes the entity's first <typeparamref name="T"/> script. Its OnDestroy runs at the start of the next update.
+	/// Returns false if the entity has no such script.
+	/// </summary>
+	public bool RemoveScript<T>() where T : Script => RemoveScript(typeof(T).FullName!);
+
+	/// <summary>Removes the first script with this full class name; see <see cref="RemoveScript{T}"/>.</summary>
+	public bool RemoveScript(string className)
+	{
+		ArgumentNullException.ThrowIfNull(className);
+		byte[] bytes = Utf8.Encode(className);
+		fixed (byte* data = bytes)
+		{
+			int result = Native.Api.RemoveScript(Handle, data, bytes.Length);
+			ThrowIfFailed(result < 0 ? result : NativeStatus.Ok);
+			return result == 1;
+		}
+	}
+
+	/// <summary>
+	/// The entity's first running script that is a <typeparamref name="T"/> (or derives from it), so scripts on one
+	/// entity can work together; null if it has none yet (a script added this frame runs from the next update).
+	/// </summary>
+	public T? GetScript<T>() where T : Script
+	{
+		ThrowIfInvalid();
+		return Bridge.FindScript<T>(this);
+	}
+
 	/// <summary>Destroys the entity and all of its descendants. Does nothing if it is not valid.</summary>
 	public void Destroy()
 	{

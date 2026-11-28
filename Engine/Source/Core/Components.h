@@ -221,19 +221,10 @@ struct FScriptField
 	bool operator==(const FScriptField&) const = default;
 };
 
-template <>
-struct TPropertyTypeOf<std::vector<FScriptField>>
+/** One C# script on an entity: the class to run and saved values for its fields. */
+struct FScriptEntry
 {
-	static constexpr EPropertyType Value = EPropertyType::ScriptFields;
-};
-
-/**
- * Attaches a C# script to the entity: an instance of the named class (which derives from PolygonPounder.Script) is
- * created by the script host and receives the entity's lifecycle events. Changing the class replaces the instance.
- */
-struct FScriptComponent
-{
-	/** Full name of the script class, e.g. "MyGame.PlayerController". */
+	/** Full name of the script class, e.g. "MyGame.PlayerController". An empty name runs nothing. */
 	std::string ClassName;
 	/**
 	 * Values for the script's public fields, copied into each new instance before OnStart. Fields not listed keep
@@ -241,6 +232,26 @@ struct FScriptComponent
 	 * Changing them does not affect an instance that already exists. FScriptHost::DescribeScript lists the fields.
 	 */
 	std::vector<FScriptField> Fields;
+
+	bool operator==(const FScriptEntry&) const = default;
+};
+
+template <>
+struct TPropertyTypeOf<std::vector<FScriptEntry>>
+{
+	static constexpr EPropertyType Value = EPropertyType::Scripts;
+};
+
+/**
+ * Attaches C# scripts to the entity: for each entry the script host creates an instance of the named class (which
+ * derives from PolygonPounder.Script) that receives the entity's lifecycle events. Instances follow the list: an
+ * entry added gets a new instance, a removed one loses its instance, and the others keep theirs (instances are
+ * matched to entries by class, in order).
+ */
+struct FScriptComponent
+{
+	/** The entity's scripts, in the order they receive events. A class may appear more than once. */
+	std::vector<FScriptEntry> Scripts;
 };
 
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */

@@ -109,7 +109,9 @@ struct FSerializerFixture
 	/** A document holding one entity with the given components, for hand-written load tests. */
 	static FJson OneEntity(const FJson& Components, const char* Name = "Box")
 	{
-		FJson Document = {{"Format", FSceneSerializer::FormatName}, {"Version", 1}, {"Entities", FJson::array()}};
+		FJson Document = {{"Format", FSceneSerializer::FormatName},
+						  {"Version", FSceneSerializer::FormatVersion},
+						  {"Entities", FJson::array()}};
 		Document["Entities"].push_back({{"Name", Name}, {"Components", Components}});
 		return Document;
 	}
@@ -168,7 +170,7 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Scenes round trip every engine component 
 
 	const FJson Saved = Serializer().SaveScene(Scene);
 	CHECK(Saved["Format"] == "PolygonPounderScene");
-	CHECK(Saved["Version"] == 1);
+	CHECK(Saved["Version"] == FSceneSerializer::FormatVersion);
 	REQUIRE(Saved["Entities"].size() == 3);
 	const FJson& PlayerJson = Saved["Entities"][0];
 	CHECK(PlayerJson["Name"] == "Player");
@@ -431,8 +433,10 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Hand written documents may leave out ids,
 	CHECK(Get<FTransformComponent>(Loaded, Result.Entities[0]).Scale == glm::vec3(1.0f));
 
 	FScene Empty;
-	const FSceneLoadResult Nothing = Serializer().Load(
-		Empty, FJson{{"Format", FSceneSerializer::FormatName}, {"Version", 1}, {"Entities", FJson::array()}});
+	const FSceneLoadResult Nothing = Serializer().Load(Empty,
+													   FJson{{"Format", FSceneSerializer::FormatName},
+															 {"Version", FSceneSerializer::FormatVersion},
+															 {"Entities", FJson::array()}});
 	CHECK(Nothing.bSuccess);
 	CHECK(Nothing.Entities.empty());
 }
@@ -531,8 +535,9 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Non-finite floats are saved as null and k
 
 TEST_CASE_FIXTURE(FSerializerFixture, "Structurally invalid documents fail without creating any entity")
 {
-	const FJson Valid = {
-		{"Format", FSceneSerializer::FormatName}, {"Version", 1}, {"Entities", FJson::array({FJson::object()})}};
+	const FJson Valid = {{"Format", FSceneSerializer::FormatName},
+						 {"Version", FSceneSerializer::FormatVersion},
+						 {"Entities", FJson::array({FJson::object()})}};
 
 	const auto Expect = [this](const FJson& Document, std::string_view ErrorText)
 	{
@@ -553,8 +558,8 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Structurally invalid documents fail witho
 	Document["Format"] = "SomethingElse";
 	Expect(Document, "\"Format\"");
 	Document = Valid;
-	Document["Version"] = 2;
-	Expect(Document, "version 2");
+	Document["Version"] = FSceneSerializer::FormatVersion + 1;
+	Expect(Document, "version " + std::to_string(FSceneSerializer::FormatVersion + 1));
 	Document["Version"] = 0;
 	Expect(Document, "\"Version\"");
 	Document["Version"] = "1";
@@ -631,7 +636,7 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Script fields of every type round trip wi
 {
 	const FEntity Target = Scene.CreateEntity("Target");
 	const FEntity Scripted = Scene.CreateEntity("Scripted");
-	FScriptComponent& Script = Add<FScriptComponent>(Scripted);
+	FScriptEntry& Script = Add<FScriptComponent>(Scripted).Scripts.emplace_back();
 	Script.ClassName = "Game.Turret";
 	Script.Fields = {
 		{"Armed", FDynamicValue(true)},
@@ -650,7 +655,9 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Script fields of every type round trip wi
 	};
 
 	const FJson Saved = Serializer().SaveScene(Scene);
-	const FJson& Fields = Saved["Entities"][1]["Components"]["Script"]["Fields"];
+	const FJson& ScriptJson = Saved["Entities"][1]["Components"]["Script"]["Scripts"][0];
+	CHECK(ScriptJson["Class"] == "Game.Turret");
+	const FJson& Fields = ScriptJson["Fields"];
 	CHECK(Fields["Range"] == FJson({{"Type", "Float"}, {"Value", 42.5f}}));
 	CHECK(Fields["Target"] == FJson({{"Type", "Entity"}, {"Value", 0}}));
 	CHECK(Fields["Nobody"]["Value"].is_null());
@@ -666,7 +673,9 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Script fields of every type round trip wi
 	const FSceneLoadResult Result = Serializer().Load(Loaded, *Reparsed);
 	REQUIRE(Result.bSuccess);
 	CHECK(Result.Warnings.empty());
-	const FScriptComponent& LoadedScript = Get<FScriptComponent>(Loaded, Result.Entities[1]);
+	const std::vector<FScriptEntry>& LoadedScripts = Get<FScriptComponent>(Loaded, Result.Entities[1]).Scripts;
+	REQUIRE(LoadedScripts.size() == 1);
+	const FScriptEntry& LoadedScript = LoadedScripts[0];
 	CHECK(LoadedScript.ClassName == "Game.Turret");
 	REQUIRE(LoadedScript.Fields.size() == Script.Fields.size());
 	for (size_t Index = 0; Index < Script.Fields.size(); ++Index)
@@ -686,13 +695,42 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Script fields of every type round trip wi
 	}
 }
 
+TEST_CASE_FIXTURE(FSerializerFixture, "An entity's scripts round trip in order, repeated classes included")
+{
+	const FEntity Entity = Scene.CreateEntity("Busy");
+	Add<FScriptComponent>(Entity).Scripts = {
+		{"Game.Health", {{"Max", FDynamicValue(int32(100))}}},
+		{"Game.Mover", {}},
+		{"Game.Health", {{"Max", FDynamicValue(int32(50))}}},
+		{"", {}},
+	};
+	const FJson Saved = Serializer().SaveScene(Scene);
+	const FJson& Scripts = Saved["Entities"][0]["Components"]["Script"]["Scripts"];
+	REQUIRE(Scripts.size() == 4);
+	CHECK(Scripts[1] == FJson({{"Class", "Game.Mover"}, {"Fields", FJson::object()}}));
+
+	FScene Loaded;
+	const FSceneLoadResult Result = Serializer().Load(Loaded, Saved);
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings.empty());
+	CHECK(Get<FScriptComponent>(Loaded, Result.Entities[0]).Scripts == Get<FScriptComponent>(Scene, Entity).Scripts);
+	CHECK(Serializer().SaveScene(Loaded) == Saved);
+
+	// An empty Script component saves and loads as an empty list.
+	FScene Empty;
+	Empty.GetRegistry().AddComponent<FScriptComponent>(Empty.CreateEntity("Idle"));
+	const FJson EmptySaved = Serializer().SaveScene(Empty);
+	CHECK(EmptySaved["Entities"][0]["Components"]["Script"] == FJson({{"Scripts", FJson::array()}}));
+}
+
 TEST_CASE_FIXTURE(FSerializerFixture, "Script fields referring to entities stay inside each prefab copy")
 {
 	const FEntity Root = Scene.CreateEntity("Root");
 	const FEntity Child = Scene.CreateEntity("Child");
 	REQUIRE(Scene.SetParent(Child, Root));
 	const FEntity Outside = Scene.CreateEntity("Outside");
-	Add<FScriptComponent>(Child).Fields = {{"Owner", FDynamicValue(Root)}, {"Stranger", FDynamicValue(Outside)}};
+	Add<FScriptComponent>(Child).Scripts.push_back(
+		{"Game.Pet", {{"Owner", FDynamicValue(Root)}, {"Stranger", FDynamicValue(Outside)}}});
 
 	const FEntity Roots[] = {Root};
 	const FJson Prefab = Serializer().SaveEntities(Scene, Roots);
@@ -701,8 +739,9 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Script fields referring to entities stay 
 	const FSceneLoadResult Second = Serializer().Load(World, Prefab);
 	REQUIRE(First.bSuccess);
 	REQUIRE(Second.bSuccess);
-	const std::vector<FScriptField>& FirstFields = Get<FScriptComponent>(World, First.Entities[1]).Fields;
-	const std::vector<FScriptField>& SecondFields = Get<FScriptComponent>(World, Second.Entities[1]).Fields;
+	const std::vector<FScriptField>& FirstFields = Get<FScriptComponent>(World, First.Entities[1]).Scripts.at(0).Fields;
+	const std::vector<FScriptField>& SecondFields =
+		Get<FScriptComponent>(World, Second.Entities[1]).Scripts.at(0).Fields;
 	CHECK(FirstFields[0].Value == FDynamicValue(First.Roots[0]));
 	CHECK(SecondFields[0].Value == FDynamicValue(Second.Roots[0]));
 	// A reference that leaves the prefab is cut, like an entity property's.
@@ -717,7 +756,7 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Malformed script fields are skipped with 
 		{"NoType", {{"Value", 1}}},
 		{"UnknownType", {{"Type", "Double"}, {"Value", 1}}},
 		{"EnumType", {{"Type", "Enum"}, {"Value", "Box"}}},
-		{"NestedFields", {{"Type", "ScriptFields"}, {"Value", FJson::object()}}},
+		{"NestedScripts", {{"Type", "Scripts"}, {"Value", FJson::array()}}},
 		{"NoAssetType", {{"Type", "Asset"}, {"Value", "Meshes/Crate.mesh"}}},
 		{"BadAssetType", {{"Type", "Asset"}, {"AssetType", "Model"}, {"Value", "Meshes/Crate.mesh"}}},
 		{"NoValue", {{"Type", "Float"}}},
@@ -727,16 +766,16 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Malformed script fields are skipped with 
 		{"MissingAsset", {{"Type", "Asset"}, {"AssetType", "Sound"}, {"Value", "Sounds/Nope.wav"}}},
 		{"Last", {{"Type", "String"}, {"Value", "kept"}}},
 	};
+	const FJson Scripts = FJson::array({{{"Class", "Game.X"}, {"Fields", Fields}}});
 	FScene Loaded;
-	const FSceneLoadResult Result =
-		Serializer().Load(Loaded, OneEntity({{"Script", {{"Class", "Game.X"}, {"Fields", Fields}}}}));
+	const FSceneLoadResult Result = Serializer().Load(Loaded, OneEntity({{"Script", {{"Scripts", Scripts}}}}));
 	REQUIRE(Result.bSuccess);
 
 	for (const char* Name : {"NotAnObject",
 							 "NoType",
 							 "UnknownType",
 							 "EnumType",
-							 "NestedFields",
+							 "NestedScripts",
 							 "NoAssetType",
 							 "BadAssetType",
 							 "NoValue",
@@ -745,14 +784,15 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Malformed script fields are skipped with 
 							 "UnknownEntity"})
 	{
 		CAPTURE(Name);
-		CHECK(HasWarningContaining(Result, std::string("Script.Fields.") + Name + " "));
+		CHECK(HasWarningContaining(Result, std::string("Script.Scripts[0].Fields.") + Name + " "));
 	}
-	CHECK(HasWarningContaining(Result, "Script.Fields.NoType needs a \"Type\""));
-	CHECK(HasWarningContaining(Result, "Script.Fields.WrongValue needs a \"Value\" that is an array of 3 numbers"));
+	CHECK(HasWarningContaining(Result, "Script.Scripts[0].Fields.NoType needs a \"Type\""));
+	CHECK(HasWarningContaining(Result,
+							   "Script.Scripts[0].Fields.WrongValue needs a \"Value\" that is an array of 3 numbers"));
 	// A well formed asset reference that cannot be found keeps its field, empty, with a warning.
-	CHECK(HasWarningContaining(Result, "Script.Fields.MissingAsset: cannot find Sound \"Sounds/Nope.wav\""));
+	CHECK(HasWarningContaining(Result, "Script.Scripts[0].Fields.MissingAsset: cannot find Sound \"Sounds/Nope.wav\""));
 
-	const FScriptComponent& Script = Get<FScriptComponent>(Loaded, Result.Entities[0]);
+	const FScriptEntry& Script = Get<FScriptComponent>(Loaded, Result.Entities[0]).Scripts.at(0);
 	CHECK(Script.ClassName == "Game.X");
 	REQUIRE(Script.Fields.size() == 3);
 	CHECK(Script.Fields[0] == FScriptField{"Good", FDynamicValue(int32(7))});
@@ -760,9 +800,72 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Malformed script fields are skipped with 
 		  FScriptField{"MissingAsset", FDynamicValue(FAssetRef{EAssetType::Sound, InvalidAssetId})});
 	CHECK(Script.Fields[2] == FScriptField{"Last", FDynamicValue(std::string("kept"))});
 
-	// Fields that are not an object at all leave the component's fields alone.
-	const FSceneLoadResult NotObject =
-		Serializer().Load(Loaded, OneEntity({{"Script", {{"Class", "Game.X"}, {"Fields", {1, 2}}}}}));
-	CHECK(HasWarningContaining(NotObject, "Script.Fields must be an object mapping field names"));
-	CHECK(Get<FScriptComponent>(Loaded, NotObject.Entities[0]).Fields.empty());
+	// Fields that are not an object at all keep the script, without saved values.
+	const FSceneLoadResult NotObject = Serializer().Load(
+		Loaded, OneEntity({{"Script", {{"Scripts", FJson::array({{{"Class", "Game.X"}, {"Fields", {1, 2}}}})}}}}));
+	CHECK(HasWarningContaining(NotObject, "Script.Scripts[0].Fields must be an object mapping field names"));
+	const std::vector<FScriptEntry>& Kept = Get<FScriptComponent>(Loaded, NotObject.Entities[0]).Scripts;
+	REQUIRE(Kept.size() == 1);
+	CHECK(Kept[0].ClassName == "Game.X");
+	CHECK(Kept[0].Fields.empty());
+}
+
+TEST_CASE_FIXTURE(FSerializerFixture, "Malformed script lists and scripts are skipped with warnings")
+{
+	FScene Loaded;
+	const FJson Scripts =
+		FJson::array({5, {{"Fields", FJson::object()}}, {{"Class", 3}}, {{"Class", "Game.Kept"}}, FJson::array()});
+	const FSceneLoadResult Result = Serializer().Load(Loaded, OneEntity({{"Script", {{"Scripts", Scripts}}}}));
+	REQUIRE(Result.bSuccess);
+	for (const char* Index : {"[0]", "[1]", "[2]", "[4]"})
+	{
+		CAPTURE(Index);
+		CHECK(HasWarningContaining(Result,
+								   std::string("Script.Scripts") + Index +
+									   " must be an object with a \"Class\" string; the script was skipped"));
+	}
+	CHECK(Get<FScriptComponent>(Loaded, Result.Entities[0]).Scripts == std::vector<FScriptEntry>{{"Game.Kept", {}}});
+
+	const FSceneLoadResult NotArray = Serializer().Load(Loaded, OneEntity({{"Script", {{"Scripts", "Game.X"}}}}));
+	CHECK(HasWarningContaining(NotArray, "Script.Scripts must be an array of scripts"));
+	CHECK(Get<FScriptComponent>(Loaded, NotArray.Entities[0]).Scripts.empty());
+
+	// The version 1 shape in a current document is not migrated: it is reported like any unknown property.
+	const FSceneLoadResult OldShape = Serializer().Load(Loaded, OneEntity({{"Script", {{"Class", "Game.X"}}}}));
+	CHECK(HasWarningContaining(OldShape, "Script.Class is not a property"));
+}
+
+TEST_CASE_FIXTURE(FSerializerFixture, "Version 1 documents load their single script as a list of one")
+{
+	const char* const Text = R"({
+		"Format": "PolygonPounderScene", "Version": 1,
+		"Entities": [
+			{ "Id": 0, "Name": "Target" },
+			{ "Id": 1, "Name": "Turret", "Components": {
+				"Script": { "Class": "Game.Turret", "Fields": { "Target": { "Type": "Entity", "Value": 0 } } } } },
+			{ "Id": 2, "Name": "Bare", "Components": { "Script": {} } },
+			{ "Id": 3, "Name": "Odd", "Components": { "Script": { "Class": "Game.Odd", "Speed": 3 } } }
+		]
+	})";
+	std::string Error;
+	const std::optional<FJson> Document = ParseJson(Text, &Error);
+	REQUIRE_MESSAGE(Document, Error);
+
+	FScene Loaded;
+	const FSceneLoadResult Result = Serializer().Load(Loaded, *Document);
+	REQUIRE(Result.bSuccess);
+	const std::vector<FScriptEntry>& Turret = Get<FScriptComponent>(Loaded, Result.Entities[1]).Scripts;
+	REQUIRE(Turret.size() == 1);
+	CHECK(Turret[0].ClassName == "Game.Turret");
+	CHECK(Turret[0].Fields == std::vector<FScriptField>{{"Target", FDynamicValue(Result.Entities[0])}});
+	CHECK(Get<FScriptComponent>(Loaded, Result.Entities[2]).Scripts.empty());
+	CHECK(Get<FScriptComponent>(Loaded, Result.Entities[3]).Scripts == std::vector<FScriptEntry>{{"Game.Odd", {}}});
+	// Keys a version 1 Script never had are still reported.
+	REQUIRE(Result.Warnings.size() == 1);
+	CHECK(HasWarningContaining(Result, "'Odd': Script.Speed is not a property"));
+
+	// Saving writes the current version.
+	const FJson Saved = Serializer().SaveScene(Loaded);
+	CHECK(Saved["Version"] == FSceneSerializer::FormatVersion);
+	CHECK(Saved["Entities"][1]["Components"]["Script"]["Scripts"][0]["Class"] == "Game.Turret");
 }

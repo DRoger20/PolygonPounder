@@ -52,7 +52,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Physics from scripts: C# `Physics` class (Raycast, OverlapSphere, forces, impulses, torques, Gravity) through `IPhysicsWorld`, and OnCollisionEnter/Exit and OnTriggerEnter/Exit callbacks delivered once per physics step
 - [x] Audio from scripts: C# `Audio` class (play, stop, pause and resume an entity's AudioSource, its state and position, one-shots, sound durations, master volume) through `IAudioEngine`
 - [ ] Collision callbacks with contact points and impulses
-- [ ] Several scripts per entity
+- [x] Several scripts per entity: the Script component lists `FScriptEntry`s (scene format version 2, with a migration from version 1), one instance each in list order, instances kept across list edits by class; C# `Entity.AddScript`/`RemoveScript`/`ScriptClasses`/`GetScript<T>`
+- [ ] C# bindings for components games register (BindGen run over the game's types into the game's script project). This also restores end-to-end coverage of string properties from C#: the engine has none since `Script.Class` became the script list
 - [ ] Script hot reload (unload the collectible context, rebuild, reload, restore state)
 
 ## Phase 6 - Editor and export

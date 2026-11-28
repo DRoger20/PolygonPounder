@@ -81,7 +81,7 @@ public sealed class ScriptAttacher : Script
 	protected override void OnStart()
 	{
 		Entity entity = Scene.CreateEntity("Attached");
-		entity.AddComponent<ScriptComponent>().Class = typeof(Counter).FullName!;
+		entity.AddScript<Counter>();
 	}
 }
 

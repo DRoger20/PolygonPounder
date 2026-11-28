@@ -42,9 +42,9 @@ struct FSceneLoadResult
 /**
  * Saves scenes, or parts of them, as JSON documents and loads them back using the reflected component types.
  *
- * Document layout (format "PolygonPounderScene", version 1):
+ * Document layout (format "PolygonPounderScene", version 2):
  *
- *     { "Format": "PolygonPounderScene", "Version": 1, "Entities": [
+ *     { "Format": "PolygonPounderScene", "Version": 2, "Entities": [
  *         { "Id": 0, "Name": "Player", "Components": { "Transform": { "Position": [0, 1, 0] }, ... } },
  *         { "Id": 1, "Name": "Hat", "Parent": 0, "Components": { ... } } ] }
  *
@@ -57,13 +57,20 @@ struct FSceneLoadResult
  * entry names for enums, document ids (or null) for entities, and for assets either the resolver's reference
  * (or null) or, without a resolver, the raw runtime id, which is only meaningful within one run of the program.
  *
- * Script fields (the Script component's "Fields") carry their own types, because the C# class that defines them is
- * not known here. Each value is written as a property of that type would be:
+ * The Script component holds a list of scripts, each a class and the values of its fields:
+ *
+ *     "Script": { "Scripts": [ { "Class": "Game.Turret", "Fields": { ... } }, { "Class": "Game.Health" } ] }
+ *
+ * Script fields carry their own types, because the C# class that defines them is not known here. Each value is
+ * written as a property of that type would be:
  *
  *     "Fields": { "Speed": { "Type": "Float", "Value": 2.5 }, "Target": { "Type": "Entity", "Value": 0 },
  *                 "Model": { "Type": "Asset", "AssetType": "Mesh", "Value": "builtin:Cube" } }
  *
- * Types are the EPropertyType names except Enum and ScriptFields. A malformed field is skipped with a warning.
+ * Types are the EPropertyType names except Enum and Scripts. A malformed script or field is skipped with a warning.
+ *
+ * Version 1 documents, whose Script component held one script ("Script": { "Class": ..., "Fields": ... }), load as
+ * a list of that one script.
  *
  * Loading is forgiving, because documents are also written by hand and by AI agents: properties and components a
  * document leaves out keep their defaults, and unknown names or bad values are skipped with a warning rather than
@@ -74,7 +81,7 @@ class FSceneSerializer
 {
 public:
 	static constexpr const char* FormatName = "PolygonPounderScene";
-	static constexpr int32 FormatVersion = 1;
+	static constexpr int32 FormatVersion = 2;
 
 	/** Assets may be null: asset ids are then saved and loaded as raw numbers. */
 	explicit FSceneSerializer(const FTypeRegistry& InTypes, IAssetResolver* InAssets = nullptr);

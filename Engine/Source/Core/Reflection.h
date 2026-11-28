@@ -38,8 +38,8 @@ enum class EPropertyType : uint8
 	Entity,
 	/** A uint32 runtime asset id (mesh, texture, ...), written as a stable path when an asset resolver is available. */
 	Asset,
-	/** The fields of a C# script: std::vector<FScriptField>, each a name and an FDynamicValue. */
-	ScriptFields,
+	/** The scripts of an entity: std::vector<FScriptEntry>, each a class name and its fields (FScriptField). */
+	Scripts,
 };
 
 /** What an asset property refers to. */
@@ -83,7 +83,7 @@ EPropertyType GetDynamicValueType(const FDynamicValue& Value);
 
 /**
  * A default value of the given type (false, zero, an identity rotation, an empty string, the null entity or no
- * asset of AssetType), or nothing for Enum and ScriptFields, which have no dynamic form.
+ * asset of AssetType), or nothing for Enum and Scripts, which have no dynamic form.
  */
 std::optional<FDynamicValue> MakeDynamicValue(EPropertyType Type, EAssetType AssetType = EAssetType::Mesh);
 

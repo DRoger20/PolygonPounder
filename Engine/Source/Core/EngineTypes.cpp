@@ -94,7 +94,7 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 
 	Types.RegisterComponent<FAudioListenerComponent>("AudioListener", "The ears that hear spatial sounds");
 
-	Types.RegisterComponent<FScriptComponent>("Script", "Runs a C# script class on the entity")
-		.Property<&FScriptComponent::ClassName>("Class", "Full name of a class deriving from PolygonPounder.Script")
-		.Property<&FScriptComponent::Fields>("Fields", "Values for the script's public fields, set before OnStart");
+	Types.RegisterComponent<FScriptComponent>("Script", "Runs C# script classes on the entity")
+		.Property<&FScriptComponent::Scripts>(
+			"Scripts", "The scripts to run, each a class deriving from PolygonPounder.Script and its field values");
 }

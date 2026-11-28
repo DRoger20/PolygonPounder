@@ -8,7 +8,7 @@ namespace PolygonPounder.Internal;
 
 /// <summary>
 /// Types a script field can have. The values match the engine's EPropertyType (which also has Enum = 9 and
-/// ScriptFields = 12, neither of which a field can be) and their names are the "Type" names of scene files.
+/// Scripts = 12, neither of which a field can be) and their names are the "Type" names of scene files.
 /// </summary>
 internal enum FieldType
 {
