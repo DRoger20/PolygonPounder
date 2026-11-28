@@ -1,0 +1,111 @@
+#pragma once
+
+#include "Core/AssetManager.h"
+#include "Editor/EditorCamera.h"
+#include "Editor/EditorLog.h"
+#include "Editor/EditorSession.h"
+#include "Graphics/RenderDevice.h"
+#include "Graphics/Renderer.h"
+
+#include <imgui.h>
+#include <nvrhi/nvrhi.h>
+
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+/*
+ * The editor's panels. Each draws one ImGui window into the current frame and changes the scene only through the
+ * session. Drag and drop payloads between them: EditorDragEntity (an FEntity) and EditorDragAsset (a project relative
+ * path, without a terminating NUL).
+ */
+
+inline constexpr const char* EditorDragEntity = "PP_ENTITY";
+inline constexpr const char* EditorDragAsset = "PP_ASSET";
+
+inline constexpr const char* HierarchyPanelName = "Hierarchy";
+inline constexpr const char* InspectorPanelName = "Inspector";
+inline constexpr const char* ViewportPanelName = "Viewport";
+inline constexpr const char* ContentPanelName = "Content";
+inline constexpr const char* LogPanelName = "Log";
+
+/** ImGui::InputText over a std::string, which grows as needed. */
+bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None);
+
+/**
+ * The entity tree. Click to select, drag an entity onto another to parent it (or onto the empty space below to make it
+ * a root), drop a prefab file from the content browser to instantiate it, and use the context menus to create,
+ * duplicate and delete. Problems (a prefab that fails to load) are logged. Dropped paths are relative to the root of
+ * Assets (or to the working directory without one).
+ */
+void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets);
+
+/**
+ * The selected entity's name and components, every reflected property editable with a widget for its type: numbers,
+ * vectors (colour pickers for colours), rotations as Euler angles in degrees, text, enum menus, entity references
+ * (drop an entity from the hierarchy), asset references (type a project path or drop a file; Assets resolves them)
+ * and script lists with their fields. Components can be added and removed (except the Transform).
+ */
+void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets);
+
+/** The log, coloured by verbosity, with a filter and a button to clear it. */
+void DrawLogPanel(FEditorLog& Log);
+
+/**
+ * The project's files. Folders are browsed with a click, files can be dragged (EditorDragAsset), and double clicking a
+ * scene file (*.scene.json) asks to open it.
+ */
+class FContentBrowser
+{
+public:
+	explicit FContentBrowser(std::filesystem::path InRoot);
+
+	/** Draws the panel. Returns a project file the user asked to open as a scene. */
+	std::optional<std::filesystem::path> Draw();
+
+	/** The folder shown, relative to the project root ("" for the root). */
+	const std::string& GetFolder() const { return Folder; }
+
+	/** Shows a folder (relative to the project root); false, changing nothing, if it is not a folder in the project. */
+	bool OpenFolder(const std::string& RelativeFolder);
+
+	/** The folder's entries as shown: folders first, then files, each sorted by name. Refreshed when it changes. */
+	struct FEntry
+	{
+		std::string Name;
+		bool bFolder = false;
+	};
+	const std::vector<FEntry>& GetEntries() const { return Entries; }
+
+	/** Reads the folder again (the panel does when asked and when the folder changes). */
+	void Refresh();
+
+private:
+	std::filesystem::path Root;
+	std::string Folder;
+	std::vector<FEntry> Entries;
+};
+
+/**
+ * The scene as the editor camera sees it, rendered into a texture the size of the panel. Drag with the right mouse
+ * button (or Alt and the left) to orbit, with the middle button to pan, and scroll to zoom; F frames the selection.
+ */
+class FViewportPanel
+{
+public:
+	/** TargetFormat is the format of the frame the UI is drawn into, so the scene's colours come out right on it. */
+	explicit FViewportPanel(nvrhi::Format InTargetFormat) : TargetFormat(InTargetFormat) {}
+
+	void Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device);
+
+	FEditorCamera& GetCamera() { return Camera; }
+
+	/** The texture the scene was last rendered into (null before the first frame). */
+	nvrhi::ITexture* GetSceneTexture() const { return SceneTexture; }
+
+private:
+	nvrhi::Format TargetFormat;
+	nvrhi::TextureHandle SceneTexture;
+	FEditorCamera Camera;
+};

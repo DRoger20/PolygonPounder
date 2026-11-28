@@ -67,6 +67,18 @@ if (PP_WITH_EDITOR)
 	PP_CompileShaders(PolygonPounderUi
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
 		SOURCES Shaders/ImGui.vert Shaders/ImGui.frag)
+
+	# The scene editor: a library (session, camera, panels, FEditor) that tests drive headless, and the app around it.
+	file(GLOB_RECURSE PP_EDITOR_SOURCES CONFIGURE_DEPENDS Source/Editor/*.cpp)
+	file(GLOB_RECURSE PP_EDITOR_HEADERS CONFIGURE_DEPENDS Source/Editor/*.h)
+	add_library(PolygonPounderEditor STATIC ${PP_EDITOR_SOURCES} ${PP_EDITOR_HEADERS})
+	add_library(PolygonPounder::Editor ALIAS PolygonPounderEditor)
+	target_link_libraries(PolygonPounderEditor PUBLIC PolygonPounder::Ui)
+	PP_ApplyCompileOptions(PolygonPounderEditor)
+
+	add_executable(Editor Tools/Editor/Main.cpp)
+	target_link_libraries(Editor PRIVATE PolygonPounder::Editor)
+	PP_ApplyCompileOptions(Editor)
 endif()
 
 if (PP_WITH_PHYSICS)

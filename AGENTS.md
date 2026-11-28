@@ -26,6 +26,8 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
+| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels |
+| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR] [--scene FILE]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
@@ -260,6 +262,27 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 - Spatial sounds are gain smoothed over 8 ms by miniaudio: tests render a warm-up block before measuring levels.
 - Other modules use audio only through `IAudioEngine` (`Core/AudioTypes.h`), which `FAudioEngine` implements, so
   nothing but the game depends on the optional audio module.
+
+## Editor
+
+- `FEditorSession` is the document: one scene, its file, the selection and the modified flag. Every scene change the
+  editor makes goes through a session function (create, destroy, duplicate, instantiate a prefab, reparent, rename,
+  add/remove components, new/open/save), so undo and the agent control API can hook in there later. The inspector
+  edits property values in place and calls `MarkModified`. Duplicating saves the subtree as a prefab and loads it
+  again, so references inside the copy point into the copy.
+- Panels (`Editor/EditorPanels.h`) draw one ImGui window each and change the scene only through the session; tree
+  edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`) and
+  `PP_ASSET` (a project relative path). The inspector is driven entirely by reflection, so a registered component
+  needs no editor code; transient properties are shown read-only.
+- The viewport renders the scene with `FEditorCamera` (an orbit camera that is not in the scene) through
+  `FRenderView` into a texture of the panel's size, sRGB when the frame is sRGB.
+- `FEditor` owns the type registry, the project's `FAssetManager`, a renderer, the UI context and the session, and routes
+  `FLog` into its log panel while it exists (warnings and errors also go to stderr). The default dock layout is
+  built with ImGui's DockBuilder when the ini file has none. New, Open and Quit confirm before unsaved changes are lost;
+  closing the window is a quit request (`FWindow::CancelClose`).
+- Tests: session, camera, log and content browser tests need no GPU; panels are driven headless through an ImGui
+  context without a renderer (`Tests/Editor/TestEditorPanels.cpp`); `TestEditor.cpp` renders real editor frames and
+  checks layout, pixels and validation.
 
 ## Skills
 

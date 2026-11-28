@@ -50,6 +50,8 @@ TEST_CASE("Window opens, reports its size and closes on request")
 
 	Window->RequestClose();
 	CHECK(Window->ShouldClose());
+	Window->CancelClose();
+	CHECK_FALSE(Window->ShouldClose());
 }
 
 TEST_CASE("Windows can be created again after all were destroyed")

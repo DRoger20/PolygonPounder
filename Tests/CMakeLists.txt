@@ -21,9 +21,9 @@ if (PP_WITH_GRAPHICS)
 endif()
 
 if (PP_WITH_EDITOR)
-	file(GLOB PP_UI_TEST_SOURCES CONFIGURE_DEPENDS Ui/*.cpp)
+	file(GLOB PP_UI_TEST_SOURCES CONFIGURE_DEPENDS Ui/*.cpp Editor/*.cpp)
 	target_sources(PolygonPounderTests PRIVATE ${PP_UI_TEST_SOURCES})
-	target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Ui)
+	target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Editor)
 endif()
 
 if (PP_WITH_PHYSICS)

@@ -1,0 +1,493 @@
+#include "Core/Components.h"
+#include "Core/EngineTypes.h"
+#include "Core/Log.h"
+#include "Editor/EditorCamera.h"
+#include "Editor/EditorLog.h"
+#include "Editor/EditorPanels.h"
+#include "Editor/EditorSession.h"
+
+#include <doctest/doctest.h>
+
+#include <glm/gtc/quaternion.hpp>
+
+#include <fstream>
+
+namespace
+{
+FTypeRegistry MakeTypes()
+{
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	return Types;
+}
+
+std::string GetName(const FScene& Scene, FEntity Entity)
+{
+	const FNameComponent* Name = Scene.GetRegistry().FindComponent<FNameComponent>(Entity);
+	return Name != nullptr ? Name->Name : std::string();
+}
+
+/** A fresh, empty directory under the system temp directory, removed again when the test ends. */
+struct FScopedTempDir
+{
+	explicit FScopedTempDir(const char* Name) : Path(std::filesystem::temp_directory_path() / Name)
+	{
+		std::filesystem::remove_all(Path);
+		std::filesystem::create_directories(Path);
+	}
+
+	~FScopedTempDir()
+	{
+		std::error_code Error;
+		std::filesystem::remove_all(Path, Error);
+	}
+
+	FScopedTempDir(const FScopedTempDir&) = delete;
+	FScopedTempDir& operator=(const FScopedTempDir&) = delete;
+
+	std::filesystem::path Path;
+};
+
+void WriteFile(const std::filesystem::path& Path, const char* Text)
+{
+	std::ofstream File(Path, std::ios::binary | std::ios::trunc);
+	File << Text;
+}
+
+bool Near(const glm::vec3& A, const glm::vec3& B, float Tolerance = 1e-4f)
+{
+	return glm::all(glm::lessThanEqual(glm::abs(A - B), glm::vec3(Tolerance)));
+}
+} // namespace
+
+// ---- Session ----
+
+TEST_CASE("A new session has an empty, unmodified scene without a file or selection")
+{
+	const FTypeRegistry Types = MakeTypes();
+	const FEditorSession Session(Types);
+	CHECK(Session.GetScene().GetRegistry().Num() == 0);
+	CHECK(Session.GetSelection().IsNull());
+	CHECK_FALSE(Session.IsModified());
+	CHECK(Session.GetScenePath().empty());
+}
+
+TEST_CASE("Creating entities selects them, under a parent when one is given")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Parent = Session.CreateEntity("Parent");
+	CHECK(Session.GetSelection() == Parent);
+	CHECK(Session.IsModified());
+
+	const FEntity Child = Session.CreateEntity("Child", Parent);
+	CHECK(Session.GetSelection() == Child);
+	CHECK(Session.GetScene().GetParent(Child) == Parent);
+	CHECK(GetName(Session.GetScene(), Child) == "Child");
+
+	// An invalid parent creates a root.
+	const FEntity Root = Session.CreateEntity("Root", FEntity{1234, 0});
+	CHECK(Session.GetScene().GetParent(Root).IsNull());
+}
+
+TEST_CASE("The selection is always a valid entity")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Entity = Session.CreateEntity();
+	Session.Select(FEntity{999, 3});
+	CHECK(Session.GetSelection().IsNull());
+
+	Session.Select(Entity);
+	// Destroyed behind the session's back: the selection reads as empty.
+	Session.GetScene().DestroyEntity(Entity);
+	CHECK(Session.GetSelection().IsNull());
+}
+
+TEST_CASE("Destroying an entity clears the selection when it was the entity or a descendant")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Parent = Session.CreateEntity("Parent");
+	const FEntity Child = Session.CreateEntity("Child", Parent);
+	const FEntity Other = Session.CreateEntity("Other");
+
+	Session.Select(Other);
+	Session.DestroyEntity(Child);
+	CHECK(Session.GetSelection() == Other);
+
+	const FEntity Grandchild = Session.CreateEntity("Grandchild", Session.CreateEntity("Child", Parent));
+	CHECK(Session.GetSelection() == Grandchild);
+	Session.DestroyEntity(Parent);
+	CHECK(Session.GetSelection().IsNull());
+	CHECK_FALSE(Session.GetScene().GetRegistry().IsValid(Grandchild));
+	CHECK(Session.GetScene().GetRegistry().IsValid(Other));
+
+	// Destroying an invalid entity changes nothing.
+	const FEditorSession& ConstSession = Session;
+	Session.DestroyEntity(Parent);
+	CHECK(ConstSession.GetScene().GetRegistry().Num() == 1);
+}
+
+TEST_CASE("Duplicating copies a subtree next to the original, with references pointing into the copy")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	FScene& Scene = Session.GetScene();
+	const FEntity Root = Session.CreateEntity("Root");
+	const FEntity Original = Session.CreateEntity("Crate", Root);
+	const FEntity Lid = Session.CreateEntity("Lid", Original);
+	Scene.GetRegistry().GetComponent<FTransformComponent>(Original).Position = glm::vec3(1.0f, 2.0f, 3.0f);
+	// A script field referencing the lid: in the copy it must reference the copied lid.
+	FScriptEntry Entry;
+	Entry.ClassName = "Game.Lid";
+	Entry.Fields.push_back({"Target", FDynamicValue(Lid)});
+	Scene.GetRegistry().AddComponent<FScriptComponent>(Original).Scripts.push_back(Entry);
+
+	const FEntity Copy = Session.DuplicateEntity(Original);
+	REQUIRE_FALSE(Copy.IsNull());
+	CHECK(Copy != Original);
+	CHECK(Session.GetSelection() == Copy);
+	CHECK(Scene.GetParent(Copy) == Root);
+	CHECK(GetName(Scene, Copy) == "Crate");
+	CHECK(Scene.GetRegistry().GetComponent<FTransformComponent>(Copy).Position == glm::vec3(1.0f, 2.0f, 3.0f));
+	REQUIRE(Scene.GetChildren(Copy).size() == 1);
+	const FEntity CopiedLid = Scene.GetChildren(Copy).front();
+	CHECK(CopiedLid != Lid);
+	const FScriptComponent& Scripts = Scene.GetRegistry().GetComponent<FScriptComponent>(Copy);
+	REQUIRE(Scripts.Scripts.size() == 1);
+	REQUIRE(Scripts.Scripts[0].Fields.size() == 1);
+	CHECK(std::get<FEntity>(Scripts.Scripts[0].Fields[0].Value) == CopiedLid);
+
+	CHECK(Session.DuplicateEntity(FEntity{777, 0}).IsNull());
+}
+
+TEST_CASE("Reparenting refuses cycles and keeps the scene unchanged then")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity A = Session.CreateEntity("A");
+	const FEntity B = Session.CreateEntity("B", A);
+	Session.SaveSceneAs(std::filesystem::temp_directory_path() / "pp_editor_reparent.scene.json");
+	CHECK_FALSE(Session.IsModified());
+
+	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
+	CHECK_FALSE(Session.SetParent(A, B));
+	FLog::SetSink(nullptr);
+	CHECK_FALSE(Session.IsModified());
+	CHECK(Session.GetScene().GetParent(B) == A);
+
+	CHECK(Session.SetParent(B, NullEntity));
+	CHECK(Session.GetScene().GetParent(B).IsNull());
+	CHECK(Session.IsModified());
+	std::filesystem::remove(std::filesystem::temp_directory_path() / "pp_editor_reparent.scene.json");
+}
+
+TEST_CASE("Renaming sets the name, adding a name component if needed")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Entity = Session.CreateEntity("Old");
+	CHECK(Session.RenameEntity(Entity, "New"));
+	CHECK(GetName(Session.GetScene(), Entity) == "New");
+
+	Session.GetScene().GetRegistry().RemoveComponent<FNameComponent>(Entity);
+	CHECK(Session.RenameEntity(Entity, "Again"));
+	CHECK(GetName(Session.GetScene(), Entity) == "Again");
+	CHECK_FALSE(Session.RenameEntity(FEntity{55, 0}, "Nobody"));
+}
+
+TEST_CASE("Components are added and removed through reflection, but the transform stays")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Entity = Session.CreateEntity();
+	const FComponentTypeInfo* Light = Types.FindComponentType("DirectionalLight");
+	const FComponentTypeInfo* Transform = Types.FindComponentType("Transform");
+	REQUIRE(Light != nullptr);
+	REQUIRE(Transform != nullptr);
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+
+	CHECK(Session.AddComponent(Entity, *Light));
+	CHECK(Registry.HasComponent<FDirectionalLightComponent>(Entity));
+	// Adding again keeps the existing component and its values.
+	Registry.GetComponent<FDirectionalLightComponent>(Entity).Intensity = 7.0f;
+	CHECK(Session.AddComponent(Entity, *Light));
+	CHECK(Registry.GetComponent<FDirectionalLightComponent>(Entity).Intensity == 7.0f);
+
+	CHECK(Session.RemoveComponent(Entity, *Light));
+	CHECK_FALSE(Registry.HasComponent<FDirectionalLightComponent>(Entity));
+	CHECK(Session.RemoveComponent(Entity, *Light));
+
+	CHECK_FALSE(Session.RemoveComponent(Entity, *Transform));
+	CHECK(Registry.HasComponent<FTransformComponent>(Entity));
+
+	CHECK_FALSE(Session.AddComponent(FEntity{42, 0}, *Light));
+	CHECK_FALSE(Session.RemoveComponent(FEntity{42, 0}, *Light));
+}
+
+TEST_CASE("Scenes are saved, reopened and replaced by new ones")
+{
+	const FTypeRegistry Types = MakeTypes();
+	const FScopedTempDir Dir("pp_editor_session_files");
+	const std::filesystem::path File = Dir.Path / "Level.scene.json";
+
+	FEditorSession Session(Types);
+	CHECK_FALSE(Session.SaveScene());
+	const FEntity Parent = Session.CreateEntity("Parent");
+	Session.CreateEntity("Child", Parent);
+	REQUIRE(Session.SaveSceneAs(File));
+	CHECK(Session.GetScenePath() == File);
+	CHECK_FALSE(Session.IsModified());
+
+	Session.RenameEntity(Parent, "Renamed");
+	CHECK(Session.IsModified());
+	REQUIRE(Session.SaveScene());
+	CHECK_FALSE(Session.IsModified());
+
+	Session.NewScene();
+	CHECK(Session.GetScene().GetRegistry().Num() == 0);
+	CHECK(Session.GetScenePath().empty());
+
+	std::string Error;
+	std::vector<std::string> Warnings;
+	REQUIRE(Session.OpenScene(File, Error, Warnings));
+	CHECK(Warnings.empty());
+	CHECK(Session.GetScenePath() == File);
+	CHECK_FALSE(Session.IsModified());
+	const FScene& Scene = Session.GetScene();
+	CHECK(Scene.GetRegistry().Num() == 2);
+	bool bFoundRenamed = false;
+	Scene.GetRegistry().ForEach<FNameComponent>(
+		[&](FEntity Entity, const FNameComponent& Name)
+		{
+			if (Name.Name == "Renamed")
+			{
+				bFoundRenamed = true;
+				CHECK(Scene.GetChildren(Entity).size() == 1);
+			}
+		});
+	CHECK(bFoundRenamed);
+
+	CHECK_FALSE(Session.SaveSceneAs(Dir.Path / "Missing" / "Folder.scene.json"));
+	CHECK(Session.GetScenePath() == File);
+}
+
+TEST_CASE("A scene that fails to open leaves the current one, and warnings are reported")
+{
+	const FTypeRegistry Types = MakeTypes();
+	const FScopedTempDir Dir("pp_editor_session_open");
+	FEditorSession Session(Types);
+	const FEntity Entity = Session.CreateEntity("Keep");
+
+	std::string Error;
+	std::vector<std::string> Warnings;
+	WriteFile(Dir.Path / "Broken.scene.json", "{ \"Format\": \"Something else\" }");
+	CHECK_FALSE(Session.OpenScene(Dir.Path / "Broken.scene.json", Error, Warnings));
+	CHECK_FALSE(Error.empty());
+	CHECK_FALSE(Session.OpenScene(Dir.Path / "Missing.scene.json", Error, Warnings));
+	CHECK(Session.GetScene().GetRegistry().IsValid(Entity));
+	CHECK(Session.IsModified());
+
+	WriteFile(Dir.Path / "Odd.scene.json",
+			  "{ \"Format\": \"PolygonPounderScene\", \"Version\": 2, \"Entities\": ["
+			  "{ \"Id\": 0, \"Name\": \"A\", \"Components\": { \"NoSuchComponent\": {} } } ] }");
+	REQUIRE(Session.OpenScene(Dir.Path / "Odd.scene.json", Error, Warnings));
+	CHECK(Warnings.size() == 1);
+	// Entity ids start over in the new scene, so compare by name.
+	std::vector<std::string> Names;
+	Session.GetScene().GetRegistry().ForEach<FNameComponent>([&Names](FEntity, const FNameComponent& Name)
+															 { Names.push_back(Name.Name); });
+	CHECK(Names == std::vector<std::string>{"A"});
+}
+
+TEST_CASE("Prefabs are instantiated under a parent and their first root is selected")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Parent = Session.CreateEntity("Shelf");
+	Session.MarkModified();
+
+	std::string Error;
+	std::vector<std::string> Warnings;
+	const std::filesystem::path Crate = std::filesystem::path(PP_TEST_DATA_DIR) / "Prefabs" / "Crate.prefab.json";
+	const FEntity Instance = Session.InstantiatePrefab(Crate, Parent, Error, Warnings);
+	REQUIRE_FALSE(Instance.IsNull());
+	CHECK(Session.GetSelection() == Instance);
+	CHECK(Session.GetScene().GetParent(Instance) == Parent);
+	CHECK(GetName(Session.GetScene(), Instance) == "Crate");
+	CHECK(Session.GetScene().GetChildren(Instance).size() == 1);
+
+	const FEntity AtRoot = Session.InstantiatePrefab(Crate, NullEntity, Error, Warnings);
+	CHECK(Session.GetScene().GetParent(AtRoot).IsNull());
+
+	CHECK(Session.InstantiatePrefab("does/not/exist.prefab.json", NullEntity, Error, Warnings).IsNull());
+	CHECK_FALSE(Error.empty());
+	CHECK(Session.GetSelection() == AtRoot);
+}
+
+// ---- Camera ----
+
+TEST_CASE("The editor camera looks at its target from its distance")
+{
+	FEditorCamera Camera;
+	Camera.Frame(glm::vec3(1.0f, 2.0f, 3.0f), 1.0f);
+	CHECK(Camera.GetTarget() == glm::vec3(1.0f, 2.0f, 3.0f));
+	CHECK(glm::length(Camera.GetPosition() - Camera.GetTarget()) == doctest::Approx(Camera.GetDistance()));
+
+	// Its -Z axis points at the target.
+	const glm::mat4 CameraToWorld = Camera.GetCameraToWorld();
+	const glm::vec3 Forward = -glm::vec3(CameraToWorld[2]);
+	CHECK(Near(Forward, glm::normalize(Camera.GetTarget() - Camera.GetPosition())));
+
+	// A sphere of the framed radius fits the vertical field of view.
+	const float HalfFov = glm::radians(Camera.Lens.FovYDegrees) * 0.5f;
+	CHECK(std::asin(1.0f / Camera.GetDistance()) < HalfFov);
+
+	const FRenderView View = Camera.GetView();
+	CHECK(View.CameraToWorld == CameraToWorld);
+	CHECK(View.Camera.FovYDegrees == Camera.Lens.FovYDegrees);
+}
+
+TEST_CASE("At zero yaw and pitch the editor camera looks down -Z like an unrotated camera")
+{
+	FEditorCamera Camera;
+	Camera.Orbit(-Camera.GetYaw(), -Camera.GetPitch());
+	CHECK(Camera.GetYaw() == doctest::Approx(0.0f));
+	CHECK(Camera.GetPitch() == doctest::Approx(0.0f));
+	CHECK(Near(Camera.GetPosition(), glm::vec3(0.0f, 0.0f, Camera.GetDistance())));
+	CHECK(Near(glm::vec3(Camera.GetCameraToWorld()[1]), glm::vec3(0.0f, 1.0f, 0.0f)));
+}
+
+TEST_CASE("Orbiting clamps the pitch and wraps the yaw")
+{
+	FEditorCamera Camera;
+	Camera.Orbit(0.0f, 10.0f);
+	CHECK(Camera.GetPitch() == doctest::Approx(FEditorCamera::PitchLimit));
+	Camera.Orbit(0.0f, -20.0f);
+	CHECK(Camera.GetPitch() == doctest::Approx(-FEditorCamera::PitchLimit));
+
+	for (int32 Turn = 0; Turn < 100; ++Turn)
+	{
+		Camera.Orbit(1.0f, 0.0f);
+	}
+	CHECK(std::abs(Camera.GetYaw()) <= glm::pi<float>() + 1e-4f);
+}
+
+TEST_CASE("Zooming scales the distance within limits")
+{
+	FEditorCamera Camera;
+	const float Start = Camera.GetDistance();
+	Camera.Zoom(1.0f);
+	CHECK(Camera.GetDistance() == doctest::Approx(Start * 0.85f));
+	Camera.Zoom(-1.0f);
+	CHECK(Camera.GetDistance() == doctest::Approx(Start));
+	Camera.Zoom(1000.0f);
+	CHECK(Camera.GetDistance() == doctest::Approx(FEditorCamera::MinDistance));
+	Camera.Zoom(-1000.0f);
+	CHECK(Camera.GetDistance() == doctest::Approx(FEditorCamera::MaxDistance));
+}
+
+TEST_CASE("Panning moves camera and target together so the scene follows the cursor")
+{
+	FEditorCamera Camera;
+	Camera.Orbit(-Camera.GetYaw(), -Camera.GetPitch());
+	const glm::vec3 Offset = Camera.GetPosition() - Camera.GetTarget();
+
+	// Dragging right by half the viewport moves the target left by half the visible height... times the aspect 1.
+	const float Height = 600.0f;
+	const float VisibleHeight = 2.0f * Camera.GetDistance() * std::tan(glm::radians(Camera.Lens.FovYDegrees) * 0.5f);
+	Camera.Pan(glm::vec2(300.0f, 0.0f), Height);
+	CHECK(Near(Camera.GetTarget(), glm::vec3(-VisibleHeight * 0.5f, 0.0f, 0.0f)));
+	CHECK(Near(Camera.GetPosition() - Camera.GetTarget(), Offset));
+
+	// Dragging down moves the camera up.
+	Camera.Pan(glm::vec2(0.0f, 300.0f), Height);
+	CHECK(Camera.GetTarget().y == doctest::Approx(VisibleHeight * 0.5f));
+
+	const glm::vec3 Before = Camera.GetTarget();
+	Camera.Pan(glm::vec2(10.0f, 10.0f), 0.0f);
+	CHECK(Camera.GetTarget() == Before);
+}
+
+// ---- Log ----
+
+TEST_CASE("The editor log keeps the most recent lines")
+{
+	FEditorLog Log(3);
+	for (int32 Index = 0; Index < 5; ++Index)
+	{
+		Log.Add(ELogVerbosity::Warning, "Test", std::to_string(Index));
+	}
+	CHECK(Log.GetNumLines() == 3);
+	CHECK(Log.GetNumDropped() == 2);
+	std::vector<std::string> Messages;
+	Log.ForEach(
+		[&Messages](const FEditorLogLine& Line)
+		{
+			CHECK(Line.Verbosity == ELogVerbosity::Warning);
+			CHECK(Line.Category == "Test");
+			Messages.push_back(Line.Message);
+		});
+	CHECK(Messages == std::vector<std::string>{"2", "3", "4"});
+
+	Log.Clear();
+	CHECK(Log.GetNumLines() == 0);
+	CHECK(Log.GetNumDropped() == 0);
+
+	FEditorLog Empty(0);
+	Empty.Add(ELogVerbosity::Log, "Test", "Dropped");
+	CHECK(Empty.GetNumLines() == 0);
+	CHECK(Empty.GetNumDropped() == 1);
+}
+
+// ---- Content browser ----
+
+TEST_CASE("The content browser lists folders first, browses folders and stays inside the project")
+{
+	const FScopedTempDir Dir("pp_editor_content");
+	std::filesystem::create_directories(Dir.Path / "Scenes" / "Nested");
+	std::filesystem::create_directories(Dir.Path / "Audio");
+	WriteFile(Dir.Path / "b.txt", "b");
+	WriteFile(Dir.Path / "a.txt", "a");
+	WriteFile(Dir.Path / "Scenes" / "Level.scene.json", "{}");
+
+	FContentBrowser Browser(Dir.Path);
+	CHECK(Browser.GetFolder().empty());
+	const std::vector<FContentBrowser::FEntry>& Root = Browser.GetEntries();
+	REQUIRE(Root.size() == 4);
+	CHECK((Root[0].Name == "Audio" && Root[0].bFolder));
+	CHECK((Root[1].Name == "Scenes" && Root[1].bFolder));
+	CHECK((Root[2].Name == "a.txt" && !Root[2].bFolder));
+	CHECK(Root[3].Name == "b.txt");
+
+	CHECK(Browser.OpenFolder("Scenes"));
+	CHECK(Browser.GetFolder() == "Scenes");
+	REQUIRE(Browser.GetEntries().size() == 2);
+	CHECK(Browser.GetEntries()[0].Name == "Nested");
+	CHECK(Browser.GetEntries()[1].Name == "Level.scene.json");
+
+	CHECK(Browser.OpenFolder("Scenes\\Nested"));
+	CHECK(Browser.GetFolder() == "Scenes/Nested");
+	CHECK(Browser.GetEntries().empty());
+
+	CHECK_FALSE(Browser.OpenFolder(".."));
+	CHECK_FALSE(Browser.OpenFolder("Scenes/../.."));
+	CHECK_FALSE(Browser.OpenFolder("a.txt"));
+	CHECK_FALSE(Browser.OpenFolder("Missing"));
+	CHECK(Browser.GetFolder() == "Scenes/Nested");
+
+	CHECK(Browser.OpenFolder(""));
+	CHECK(Browser.GetEntries().size() == 4);
+	WriteFile(Dir.Path / "c.txt", "c");
+	CHECK(Browser.GetEntries().size() == 4);
+	Browser.Refresh();
+	CHECK(Browser.GetEntries().size() == 5);
+}
+
+TEST_CASE("A content browser on a missing folder is empty")
+{
+	FContentBrowser Browser(std::filesystem::temp_directory_path() / "pp_editor_no_such_project");
+	CHECK(Browser.GetEntries().empty());
+	CHECK_FALSE(Browser.OpenFolder("Anything"));
+}

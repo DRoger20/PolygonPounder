@@ -108,6 +108,11 @@ void FWindow::RequestClose()
 	glfwSetWindowShouldClose(Handle, GLFW_TRUE);
 }
 
+void FWindow::CancelClose()
+{
+	glfwSetWindowShouldClose(Handle, GLFW_FALSE);
+}
+
 glm::ivec2 FWindow::GetSize() const
 {
 	int Width = 0;

@@ -1,0 +1,330 @@
+#include "Editor/Editor.h"
+
+#include "Core/EngineTypes.h"
+#include "Core/Log.h"
+#include "Graphics/RendererAssets.h"
+
+#include <imgui.h>
+#include <imgui_internal.h>
+
+#include <cstdio>
+
+namespace
+{
+constexpr const char* ConfirmPopupName = "Unsaved Changes";
+constexpr const char* PathPopupName = "Scene File";
+
+std::string ToUtf8(const std::filesystem::path& Path)
+{
+	const std::u8string Text = Path.generic_u8string();
+	return std::string(Text.begin(), Text.end());
+}
+} // namespace
+
+FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
+	: Device(InDevice), Assets(Desc.ProjectRoot), Viewport(Desc.TargetFormat), ContentBrowser(Desc.ProjectRoot)
+{
+}
+
+std::unique_ptr<FEditor> FEditor::Create(FRenderDevice& Device, FWindow* Window, const FEditorDesc& Desc)
+{
+	std::unique_ptr<FEditor> Editor(new FEditor(Device, Desc));
+	FEditorLog& Log = Editor->Log;
+	FLog::SetSink(
+		[&Log](ELogVerbosity Verbosity, const char* Category, const std::string& Message)
+		{
+			Log.Add(Verbosity, Category, Message);
+			// Problems also go to the terminal, where they are still readable if the editor goes down.
+			if (Verbosity <= ELogVerbosity::Warning)
+			{
+				std::fprintf(stderr, "[%s] %s: %s\n", LexToString(Verbosity), Category, Message.c_str());
+			}
+		});
+
+	RegisterEngineTypes(Editor->Types);
+	Editor->Renderer = FRenderer::Create(Device);
+	if (!Editor->Renderer)
+	{
+		return nullptr;
+	}
+	RegisterRendererAssets(Editor->Assets, *Editor->Renderer);
+
+	FUiContextDesc UiDesc;
+	UiDesc.bDocking = true;
+	UiDesc.IniPath = Desc.IniPath;
+	Editor->Ui = FUiContext::Create(Device, Window, UiDesc);
+	if (!Editor->Ui)
+	{
+		return nullptr;
+	}
+	Editor->Session = std::make_unique<FEditorSession>(Editor->Types, &Editor->Assets);
+	return Editor;
+}
+
+FEditor::~FEditor()
+{
+	FLog::SetSink(nullptr);
+}
+
+void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
+{
+	const nvrhi::TextureDesc& TargetDesc = Target->getDesc();
+	Ui->BeginFrame(DeltaSeconds,
+				   glm::ivec2(static_cast<int32>(TargetDesc.width), static_cast<int32>(TargetDesc.height)));
+
+	DrawMenuBar();
+	DrawDockSpace();
+	DrawHierarchyPanel(*Session, &Assets);
+	DrawInspectorPanel(*Session, &Assets);
+	Viewport.Draw(*Session, *Renderer, Device);
+	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw())
+	{
+		SceneToOpen = std::move(*Path);
+		RunOrConfirm(EPendingAction::Open);
+	}
+	DrawLogPanel(Log);
+
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal))
+	{
+		RunOrConfirm(EPendingAction::New);
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal))
+	{
+		bOpenPathPrompt = true;
+		bPromptSaves = false;
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal))
+	{
+		Save();
+	}
+	DrawPopups();
+
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	nvrhi::CommandListHandle CommandList = NvDevice->createCommandList();
+	CommandList->open();
+	CommandList->clearTextureFloat(Target, nvrhi::AllSubresources, nvrhi::Color(0.08f, 0.08f, 0.09f, 1.0f));
+	CommandList->close();
+	NvDevice->executeCommandList(CommandList);
+	Ui->Render(Target);
+}
+
+void FEditor::RequestQuit()
+{
+	RunOrConfirm(EPendingAction::Quit);
+}
+
+bool FEditor::OpenScene(const std::filesystem::path& Path)
+{
+	const std::filesystem::path File = Path.is_absolute() ? Path : Assets.GetProjectRoot() / Path;
+	std::string Error;
+	std::vector<std::string> Warnings;
+	const bool bOpened = Session->OpenScene(File, Error, Warnings);
+	for (const std::string& Warning : Warnings)
+	{
+		PP_LOG(Editor, Warning, "%s: %s", ToUtf8(File).c_str(), Warning.c_str());
+	}
+	if (!bOpened)
+	{
+		PP_LOG(Editor, Error, "Cannot open %s: %s", ToUtf8(File).c_str(), Error.c_str());
+		return false;
+	}
+	PP_LOG(Editor, Log, "Opened %s", ToUtf8(File).c_str());
+	return true;
+}
+
+void FEditor::DrawMenuBar()
+{
+	if (!ImGui::BeginMainMenuBar())
+	{
+		return;
+	}
+	if (ImGui::BeginMenu("File"))
+	{
+		if (ImGui::MenuItem("New Scene", "Ctrl+N"))
+		{
+			RunOrConfirm(EPendingAction::New);
+		}
+		if (ImGui::MenuItem("Open Scene...", "Ctrl+O"))
+		{
+			bOpenPathPrompt = true;
+			bPromptSaves = false;
+		}
+		if (ImGui::MenuItem("Save Scene", "Ctrl+S"))
+		{
+			Save();
+		}
+		if (ImGui::MenuItem("Save Scene As..."))
+		{
+			bOpenPathPrompt = true;
+			bPromptSaves = true;
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Quit"))
+		{
+			RequestQuit();
+		}
+		ImGui::EndMenu();
+	}
+	// The scene's file and whether it has unsaved changes, at the right end of the bar.
+	const std::filesystem::path& ScenePath = Session->GetScenePath();
+	std::string Title = ScenePath.empty() ? std::string("Untitled") : ToUtf8(ScenePath.filename());
+	if (Session->IsModified())
+	{
+		Title += " *";
+	}
+	const float Width = ImGui::CalcTextSize(Title.c_str()).x + ImGui::GetStyle().ItemSpacing.x * 2.0f;
+	ImGui::SameLine(ImGui::GetWindowWidth() - Width);
+	ImGui::TextUnformatted(Title.c_str());
+	ImGui::EndMainMenuBar();
+}
+
+void FEditor::DrawDockSpace()
+{
+	const ImGuiViewport* MainViewport = ImGui::GetMainViewport();
+	const ImGuiID DockSpaceId = ImHashStr("EditorDockSpace");
+	// The default layout, unless the ini file brought one: tree left, inspector right, files and log below.
+	if (ImGui::DockBuilderGetNode(DockSpaceId) == nullptr)
+	{
+		ImGui::DockBuilderAddNode(DockSpaceId, ImGuiDockNodeFlags_DockSpace);
+		ImGui::DockBuilderSetNodeSize(DockSpaceId, MainViewport->WorkSize);
+		ImGuiID Center = DockSpaceId;
+		const ImGuiID Left = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Left, 0.2f, nullptr, &Center);
+		const ImGuiID Right = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Right, 0.28f, nullptr, &Center);
+		const ImGuiID Bottom = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Down, 0.28f, nullptr, &Center);
+		ImGui::DockBuilderDockWindow(HierarchyPanelName, Left);
+		ImGui::DockBuilderDockWindow(InspectorPanelName, Right);
+		ImGui::DockBuilderDockWindow(ContentPanelName, Bottom);
+		ImGui::DockBuilderDockWindow(LogPanelName, Bottom);
+		ImGui::DockBuilderDockWindow(ViewportPanelName, Center);
+		ImGui::DockBuilderFinish(DockSpaceId);
+	}
+	ImGui::DockSpaceOverViewport(DockSpaceId, MainViewport);
+}
+
+void FEditor::DrawPopups()
+{
+	if (bOpenConfirm)
+	{
+		ImGui::OpenPopup(ConfirmPopupName);
+		bOpenConfirm = false;
+	}
+	if (bOpenPathPrompt)
+	{
+		const std::filesystem::path& ScenePath = Session->GetScenePath();
+		PromptPath = ScenePath.empty() ? std::string() : ToUtf8(ScenePath.lexically_relative(Assets.GetProjectRoot()));
+		ImGui::OpenPopup(PathPopupName);
+		bOpenPathPrompt = false;
+	}
+
+	if (ImGui::BeginPopupModal(ConfirmPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		ImGui::TextUnformatted("The scene has unsaved changes. Discard them?");
+		if (ImGui::Button("Discard"))
+		{
+			ImGui::CloseCurrentPopup();
+			RunAction(PendingAction);
+			PendingAction = EPendingAction::None;
+		}
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel"))
+		{
+			ImGui::CloseCurrentPopup();
+			PendingAction = EPendingAction::None;
+		}
+		ImGui::EndPopup();
+	}
+
+	if (ImGui::BeginPopupModal(PathPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		ImGui::TextUnformatted(bPromptSaves ? "Save the scene as (relative to the project):"
+											: "Scene to open (relative to the project):");
+		if (ImGui::IsWindowAppearing())
+		{
+			ImGui::SetKeyboardFocusHere();
+		}
+		ImGui::SetNextItemWidth(420.0f);
+		bool bAccept = EditorInputText("##Path", PromptPath, ImGuiInputTextFlags_EnterReturnsTrue);
+		bAccept |= ImGui::Button(bPromptSaves ? "Save" : "Open");
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel"))
+		{
+			ImGui::CloseCurrentPopup();
+		}
+		else if (bAccept && !PromptPath.empty())
+		{
+			ImGui::CloseCurrentPopup();
+			const std::filesystem::path File = ResolveProjectPath(PromptPath);
+			if (bPromptSaves)
+			{
+				if (Session->SaveSceneAs(File))
+				{
+					PP_LOG(Editor, Log, "Saved %s", ToUtf8(File).c_str());
+					ContentBrowser.Refresh();
+				}
+				else
+				{
+					PP_LOG(Editor, Error, "Cannot save %s", ToUtf8(File).c_str());
+				}
+			}
+			else
+			{
+				SceneToOpen = File;
+				RunOrConfirm(EPendingAction::Open);
+			}
+		}
+		ImGui::EndPopup();
+	}
+}
+
+void FEditor::RunOrConfirm(EPendingAction Action)
+{
+	if (Session->IsModified())
+	{
+		PendingAction = Action;
+		bOpenConfirm = true;
+		return;
+	}
+	RunAction(Action);
+}
+
+void FEditor::RunAction(EPendingAction Action)
+{
+	switch (Action)
+	{
+		case EPendingAction::None:
+			break;
+		case EPendingAction::New:
+			Session->NewScene();
+			break;
+		case EPendingAction::Open:
+			OpenScene(SceneToOpen);
+			break;
+		case EPendingAction::Quit:
+			bWantsToQuit = true;
+			break;
+	}
+}
+
+void FEditor::Save()
+{
+	if (Session->GetScenePath().empty())
+	{
+		bOpenPathPrompt = true;
+		bPromptSaves = true;
+		return;
+	}
+	if (Session->SaveScene())
+	{
+		PP_LOG(Editor, Log, "Saved %s", ToUtf8(Session->GetScenePath()).c_str());
+	}
+	else
+	{
+		PP_LOG(Editor, Error, "Cannot save %s", ToUtf8(Session->GetScenePath()).c_str());
+	}
+}
+
+std::filesystem::path FEditor::ResolveProjectPath(const std::string& Path) const
+{
+	const std::filesystem::path File(std::u8string(Path.begin(), Path.end()));
+	return File.is_absolute() ? File : Assets.GetProjectRoot() / File;
+}

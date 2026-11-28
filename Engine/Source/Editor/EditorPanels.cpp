@@ -1,0 +1,822 @@
+#include "Editor/EditorPanels.h"
+
+#include "Core/Components.h"
+#include "Core/Log.h"
+#include "Ui/ImGuiRenderer.h"
+
+#include <imgui.h>
+
+#include <glm/gtc/quaternion.hpp>
+#include <glm/gtc/type_ptr.hpp>
+
+#include <algorithm>
+#include <cfloat>
+#include <cstring>
+#include <string_view>
+#include <system_error>
+#include <variant>
+
+namespace
+{
+// ---- Hierarchy ----
+
+std::string GetEntityLabel(const FScene& Scene, FEntity Entity)
+{
+	const FNameComponent* Name = Scene.GetRegistry().FindComponent<FNameComponent>(Entity);
+	return Name != nullptr && !Name->Name.empty() ? Name->Name : std::string("(unnamed)");
+}
+
+/** A change the hierarchy panel applies after drawing the tree, because changing the tree while walking it is unsafe.
+ */
+struct FHierarchyAction
+{
+	enum class EKind : uint8
+	{
+		Reparent,
+		Create,
+		Duplicate,
+		Destroy,
+		Instantiate,
+	};
+	EKind Kind = EKind::Create;
+	FEntity Entity = NullEntity;
+	FEntity Target = NullEntity;
+	std::string Path;
+};
+
+std::string ReadAssetPayload(const ImGuiPayload& Payload)
+{
+	return std::string(static_cast<const char*>(Payload.Data), static_cast<size_t>(Payload.DataSize));
+}
+
+void AcceptHierarchyDrops(FEntity Target, std::vector<FHierarchyAction>& Actions)
+{
+	if (!ImGui::BeginDragDropTarget())
+	{
+		return;
+	}
+	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragEntity))
+	{
+		FEntity Dragged;
+		std::memcpy(&Dragged, Payload->Data, sizeof(Dragged));
+		Actions.push_back({FHierarchyAction::EKind::Reparent, Dragged, Target, {}});
+	}
+	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
+	{
+		Actions.push_back({FHierarchyAction::EKind::Instantiate, NullEntity, Target, ReadAssetPayload(*Payload)});
+	}
+	ImGui::EndDragDropTarget();
+}
+
+void DrawEntityNode(FEditorSession& Session, FEntity Entity, std::vector<FHierarchyAction>& Actions)
+{
+	const FScene& Scene = Session.GetScene();
+	const std::vector<FEntity>& Children = Scene.GetChildren(Entity);
+	const std::string Label = GetEntityLabel(Scene, Entity);
+
+	ImGuiTreeNodeFlags Flags =
+		ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_OpenOnDoubleClick | ImGuiTreeNodeFlags_SpanAvailWidth;
+	if (Children.empty())
+	{
+		Flags |= ImGuiTreeNodeFlags_Leaf;
+	}
+	if (Session.GetSelection() == Entity)
+	{
+		Flags |= ImGuiTreeNodeFlags_Selected;
+	}
+	ImGui::PushID(static_cast<int>(Entity.Index));
+	ImGui::PushID(static_cast<int>(Entity.Generation));
+	const bool bOpen = ImGui::TreeNodeEx("##Entity", Flags, "%s", Label.c_str());
+	if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+	{
+		Session.Select(Entity);
+	}
+	if (ImGui::BeginDragDropSource())
+	{
+		ImGui::SetDragDropPayload(EditorDragEntity, &Entity, sizeof(Entity));
+		ImGui::TextUnformatted(Label.c_str());
+		ImGui::EndDragDropSource();
+	}
+	AcceptHierarchyDrops(Entity, Actions);
+	if (ImGui::BeginPopupContextItem())
+	{
+		Session.Select(Entity);
+		if (ImGui::MenuItem("Create Child"))
+		{
+			Actions.push_back({FHierarchyAction::EKind::Create, NullEntity, Entity, {}});
+		}
+		if (ImGui::MenuItem("Duplicate"))
+		{
+			Actions.push_back({FHierarchyAction::EKind::Duplicate, Entity, NullEntity, {}});
+		}
+		if (ImGui::MenuItem("Delete"))
+		{
+			Actions.push_back({FHierarchyAction::EKind::Destroy, Entity, NullEntity, {}});
+		}
+		ImGui::EndPopup();
+	}
+	if (bOpen)
+	{
+		// A copy: an action recorded for later may not change the list, but drawing must not depend on that.
+		const std::vector<FEntity> Copy = Children;
+		for (FEntity Child : Copy)
+		{
+			DrawEntityNode(Session, Child, Actions);
+		}
+		ImGui::TreePop();
+	}
+	ImGui::PopID();
+	ImGui::PopID();
+}
+
+std::filesystem::path MakeProjectPath(const FAssetManager* Assets, const std::string& Reference)
+{
+	const std::filesystem::path Relative(std::u8string(Reference.begin(), Reference.end()));
+	return Assets != nullptr ? Assets->GetProjectRoot() / Relative : Relative;
+}
+
+void ApplyHierarchyActions(FEditorSession& Session,
+						   const FAssetManager* Assets,
+						   const std::vector<FHierarchyAction>& Actions)
+{
+	for (const FHierarchyAction& Action : Actions)
+	{
+		switch (Action.Kind)
+		{
+			case FHierarchyAction::EKind::Reparent:
+				if (Action.Entity != Action.Target && !Session.SetParent(Action.Entity, Action.Target))
+				{
+					PP_LOG(Editor, Warning, "Cannot move an entity under its own descendant");
+				}
+				break;
+			case FHierarchyAction::EKind::Create:
+				Session.CreateEntity("Entity", Action.Target);
+				break;
+			case FHierarchyAction::EKind::Duplicate:
+				Session.DuplicateEntity(Action.Entity);
+				break;
+			case FHierarchyAction::EKind::Destroy:
+				Session.DestroyEntity(Action.Entity);
+				break;
+			case FHierarchyAction::EKind::Instantiate:
+			{
+				std::string Error;
+				std::vector<std::string> Warnings;
+				const std::filesystem::path File = MakeProjectPath(Assets, Action.Path);
+				if (Session.InstantiatePrefab(File, Action.Target, Error, Warnings).IsNull() && !Error.empty())
+				{
+					PP_LOG(Editor, Error, "Cannot instantiate '%s': %s", Action.Path.c_str(), Error.c_str());
+				}
+				for (const std::string& Warning : Warnings)
+				{
+					PP_LOG(Editor, Warning, "'%s': %s", Action.Path.c_str(), Warning.c_str());
+				}
+				break;
+			}
+		}
+	}
+}
+
+// ---- Log ----
+
+ImVec4 GetLogColor(ELogVerbosity Verbosity)
+{
+	switch (Verbosity)
+	{
+		case ELogVerbosity::Fatal:
+		case ELogVerbosity::Error:
+			return ImVec4(1.0f, 0.4f, 0.4f, 1.0f);
+		case ELogVerbosity::Warning:
+			return ImVec4(1.0f, 0.8f, 0.3f, 1.0f);
+		case ELogVerbosity::Verbose:
+			return ImVec4(0.6f, 0.6f, 0.6f, 1.0f);
+		case ELogVerbosity::Log:
+			break;
+	}
+	return ImVec4(0.9f, 0.9f, 0.9f, 1.0f);
+}
+
+bool HasSuffix(std::string_view Text, std::string_view Suffix)
+{
+	return Text.size() >= Suffix.size() && Text.substr(Text.size() - Suffix.size()) == Suffix;
+}
+
+// ---- Inspector ----
+
+int ResizeStringCallback(ImGuiInputTextCallbackData* Data)
+{
+	if (Data->EventFlag == ImGuiInputTextFlags_CallbackResize)
+	{
+		std::string* Text = static_cast<std::string*>(Data->UserData);
+		Text->resize(static_cast<size_t>(Data->BufTextLen));
+		Data->Buf = Text->data();
+	}
+	return 0;
+}
+
+/** InputText over a std::string, growing it as needed. */
+bool InputString(const char* Label, std::string& Text, ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None)
+{
+	return ImGui::InputText(Label,
+							Text.data(),
+							Text.capacity() + 1,
+							Flags | ImGuiInputTextFlags_CallbackResize,
+							&ResizeStringCallback,
+							&Text);
+}
+
+/** Starts a property row: the name in the first column, the widget (full width) in the second. */
+void BeginPropertyRow(const char* Name, const std::string& Description)
+{
+	ImGui::TableNextRow();
+	ImGui::TableSetColumnIndex(0);
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted(Name);
+	if (!Description.empty() && ImGui::IsItemHovered())
+	{
+		ImGui::SetTooltip("%s", Description.c_str());
+	}
+	ImGui::TableSetColumnIndex(1);
+	ImGui::SetNextItemWidth(-FLT_MIN);
+}
+
+bool EditVector(float* Values, int Count, bool bColor)
+{
+	if (bColor)
+	{
+		return Count == 3 ? ImGui::ColorEdit3("##Value", Values, ImGuiColorEditFlags_Float)
+						  : ImGui::ColorEdit4("##Value", Values, ImGuiColorEditFlags_Float);
+	}
+	return ImGui::DragScalarN("##Value", ImGuiDataType_Float, Values, Count, 0.05f);
+}
+
+/** A rotation as Euler angles in degrees (pitch, yaw, roll about X, Y and Z). */
+bool EditRotation(glm::quat& Rotation)
+{
+	glm::vec3 Degrees = glm::degrees(glm::eulerAngles(Rotation));
+	if (!ImGui::DragFloat3("##Value", glm::value_ptr(Degrees), 0.5f, 0.0f, 0.0f, "%.1f"))
+	{
+		return false;
+	}
+	Rotation = glm::normalize(glm::quat(glm::radians(Degrees)));
+	return true;
+}
+
+/** An entity reference: shows the entity's name, accepts an entity dropped from the hierarchy, clears from its menu. */
+bool EditEntity(const FEditorSession& Session, FEntity& Entity)
+{
+	bool bChanged = false;
+	const FScene& Scene = Session.GetScene();
+	std::string Label = "None";
+	if (!Entity.IsNull())
+	{
+		Label = Scene.GetRegistry().IsValid(Entity) ? GetEntityLabel(Scene, Entity) : std::string("(missing)");
+	}
+	ImGui::Button((Label + "##Value").c_str(), ImVec2(-FLT_MIN, 0.0f));
+	if (ImGui::BeginDragDropTarget())
+	{
+		if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragEntity))
+		{
+			std::memcpy(&Entity, Payload->Data, sizeof(Entity));
+			bChanged = true;
+		}
+		ImGui::EndDragDropTarget();
+	}
+	if (ImGui::BeginPopupContextItem("##EntityMenu"))
+	{
+		if (ImGui::MenuItem("Clear"))
+		{
+			Entity = NullEntity;
+			bChanged = true;
+		}
+		ImGui::EndPopup();
+	}
+	return bChanged;
+}
+
+/**
+ * An asset reference: its path, which can be typed (Enter loads it) or dropped from the content browser, and cleared
+ * from its menu. Without an asset manager only the raw id is shown.
+ */
+bool EditAsset(FAssetManager* Assets, EAssetType Type, uint32& Id)
+{
+	if (Assets == nullptr)
+	{
+		ImGui::Text("%s id %u", LexToString(Type), Id);
+		return false;
+	}
+	bool bChanged = false;
+	std::string Path = Id == InvalidAssetId ? std::string() : Assets->GetAssetPath(Type, Id);
+	if (InputString("##Value", Path, ImGuiInputTextFlags_EnterReturnsTrue))
+	{
+		const uint32 Loaded = Path.empty() ? InvalidAssetId : Assets->Load(Type, Path);
+		if (Path.empty() || Loaded != InvalidAssetId)
+		{
+			Id = Loaded;
+			bChanged = true;
+		}
+	}
+	if (ImGui::BeginDragDropTarget())
+	{
+		if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
+		{
+			const uint32 Loaded = Assets->Load(Type, ReadAssetPayload(*Payload));
+			if (Loaded != InvalidAssetId)
+			{
+				Id = Loaded;
+				bChanged = true;
+			}
+		}
+		ImGui::EndDragDropTarget();
+	}
+	if (ImGui::BeginPopupContextItem("##AssetMenu"))
+	{
+		if (ImGui::MenuItem("Clear"))
+		{
+			Id = InvalidAssetId;
+			bChanged = true;
+		}
+		ImGui::EndPopup();
+	}
+	return bChanged;
+}
+
+template <typename... TFuncs>
+struct TOverloaded : TFuncs...
+{
+	using TFuncs::operator()...;
+};
+
+/** A script field's saved value, with the widget for the type it holds. */
+bool EditDynamicValue(const FEditorSession& Session, FAssetManager* Assets, FDynamicValue& Value)
+{
+	return std::visit(
+		TOverloaded{
+			[](bool& Bool) { return ImGui::Checkbox("##Value", &Bool); },
+			[](int32& Int) { return ImGui::DragScalar("##Value", ImGuiDataType_S32, &Int); },
+			[](uint32& UInt) { return ImGui::DragScalar("##Value", ImGuiDataType_U32, &UInt); },
+			[](float& Float) { return ImGui::DragFloat("##Value", &Float, 0.05f); },
+			[](glm::vec2& Vector) { return EditVector(glm::value_ptr(Vector), 2, false); },
+			[](glm::vec3& Vector) { return EditVector(glm::value_ptr(Vector), 3, false); },
+			[](glm::vec4& Vector) { return EditVector(glm::value_ptr(Vector), 4, false); },
+			[](glm::quat& Rotation) { return EditRotation(Rotation); },
+			[](std::string& Text) { return InputString("##Value", Text); },
+			[&Session](FEntity& Entity) { return EditEntity(Session, Entity); },
+			[Assets](FAssetRef& Asset) { return EditAsset(Assets, Asset.Type, Asset.Id); },
+		},
+		Value);
+}
+
+/** The scripts of an entity: each class name with its saved field values, plus buttons to add and remove scripts. */
+bool EditScripts(const FEditorSession& Session, FAssetManager* Assets, std::vector<FScriptEntry>& Scripts)
+{
+	bool bChanged = false;
+	std::optional<size_t> Removed;
+	for (size_t Index = 0; Index < Scripts.size(); ++Index)
+	{
+		FScriptEntry& Entry = Scripts[Index];
+		ImGui::PushID(static_cast<int>(Index));
+		ImGui::SetNextItemWidth(-ImGui::GetFrameHeightWithSpacing());
+		bChanged |= InputString("##Class", Entry.ClassName);
+		ImGui::SameLine();
+		if (ImGui::Button("X"))
+		{
+			Removed = Index;
+		}
+		if (!Entry.Fields.empty() && ImGui::BeginTable("##Fields", 2, ImGuiTableFlags_SizingStretchProp))
+		{
+			for (FScriptField& Field : Entry.Fields)
+			{
+				ImGui::PushID(Field.Name.c_str());
+				BeginPropertyRow(Field.Name.c_str(), {});
+				bChanged |= EditDynamicValue(Session, Assets, Field.Value);
+				ImGui::PopID();
+			}
+			ImGui::EndTable();
+		}
+		ImGui::PopID();
+	}
+	if (Removed)
+	{
+		Scripts.erase(Scripts.begin() + static_cast<std::ptrdiff_t>(*Removed));
+		bChanged = true;
+	}
+	if (ImGui::Button("Add Script"))
+	{
+		Scripts.emplace_back();
+		bChanged = true;
+	}
+	return bChanged;
+}
+
+bool EditEnum(const FPropertyInfo& Property, void* Component)
+{
+	const int64 Current = Property.GetEnumValue(Component);
+	const FEnumEntry* CurrentEntry = Property.Enum->FindByValue(Current);
+	bool bChanged = false;
+	if (ImGui::BeginCombo("##Value", CurrentEntry != nullptr ? CurrentEntry->Name.c_str() : "?"))
+	{
+		for (const FEnumEntry& Entry : Property.Enum->Entries)
+		{
+			if (ImGui::Selectable(Entry.Name.c_str(), Entry.Value == Current) && Entry.Value != Current)
+			{
+				Property.SetEnumValue(Component, Entry.Value);
+				bChanged = true;
+			}
+		}
+		ImGui::EndCombo();
+	}
+	return bChanged;
+}
+
+bool EditProperty(const FEditorSession& Session, FAssetManager* Assets, const FPropertyInfo& Property, void* Component)
+{
+	const bool bColor = Property.HasFlag(EPropertyFlags::Color);
+	switch (Property.Type)
+	{
+		case EPropertyType::Bool:
+			return ImGui::Checkbox("##Value", &Property.GetRef<bool>(Component));
+		case EPropertyType::Int32:
+			return ImGui::DragScalar("##Value", ImGuiDataType_S32, &Property.GetRef<int32>(Component));
+		case EPropertyType::UInt32:
+			return ImGui::DragScalar("##Value", ImGuiDataType_U32, &Property.GetRef<uint32>(Component));
+		case EPropertyType::Float:
+			return ImGui::DragFloat("##Value", &Property.GetRef<float>(Component), 0.05f);
+		case EPropertyType::Vec2:
+			return EditVector(glm::value_ptr(Property.GetRef<glm::vec2>(Component)), 2, false);
+		case EPropertyType::Vec3:
+			return EditVector(glm::value_ptr(Property.GetRef<glm::vec3>(Component)), 3, bColor);
+		case EPropertyType::Vec4:
+			return EditVector(glm::value_ptr(Property.GetRef<glm::vec4>(Component)), 4, bColor);
+		case EPropertyType::Quat:
+			return EditRotation(Property.GetRef<glm::quat>(Component));
+		case EPropertyType::String:
+			return InputString("##Value", Property.GetRef<std::string>(Component));
+		case EPropertyType::Enum:
+			return EditEnum(Property, Component);
+		case EPropertyType::Entity:
+			return EditEntity(Session, Property.GetRef<FEntity>(Component));
+		case EPropertyType::Asset:
+			return EditAsset(Assets, Property.AssetType, Property.GetRef<uint32>(Component));
+		case EPropertyType::Scripts:
+			return EditScripts(Session, Assets, *static_cast<std::vector<FScriptEntry>*>(Property.Access(Component)));
+	}
+	return false;
+}
+} // namespace
+
+bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags)
+{
+	return InputString(Label, Text, Flags);
+}
+
+void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets)
+{
+	if (!ImGui::Begin(HierarchyPanelName))
+	{
+		ImGui::End();
+		return;
+	}
+	std::vector<FHierarchyAction> Actions;
+	if (ImGui::Button("+ Entity"))
+	{
+		Actions.push_back({FHierarchyAction::EKind::Create, NullEntity, NullEntity, {}});
+	}
+	ImGui::Separator();
+
+	// Roots in creation order, the order scene files use.
+	std::vector<FEntity> Roots;
+	Session.GetScene().GetRegistry().ForEach<FHierarchyComponent>(
+		[&Roots](FEntity Entity, const FHierarchyComponent& Hierarchy)
+		{
+			if (Hierarchy.Parent.IsNull())
+			{
+				Roots.push_back(Entity);
+			}
+		});
+	std::sort(Roots.begin(), Roots.end(), [](FEntity A, FEntity B) { return A.Index < B.Index; });
+	for (FEntity Root : Roots)
+	{
+		DrawEntityNode(Session, Root, Actions);
+	}
+
+	// The space below the tree: drop here to make an entity a root, right click to create one.
+	const ImVec2 Free = ImGui::GetContentRegionAvail();
+	ImGui::InvisibleButton("##HierarchyBackground", ImVec2(std::max(Free.x, 1.0f), std::max(Free.y, 32.0f)));
+	if (ImGui::IsItemClicked())
+	{
+		Session.Select(NullEntity);
+	}
+	AcceptHierarchyDrops(NullEntity, Actions);
+	if (ImGui::BeginPopupContextItem("##HierarchyBackgroundMenu"))
+	{
+		if (ImGui::MenuItem("Create Entity"))
+		{
+			Actions.push_back({FHierarchyAction::EKind::Create, NullEntity, NullEntity, {}});
+		}
+		ImGui::EndPopup();
+	}
+	if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Delete) &&
+		!Session.GetSelection().IsNull())
+	{
+		Actions.push_back({FHierarchyAction::EKind::Destroy, Session.GetSelection(), NullEntity, {}});
+	}
+	ImGui::End();
+	ApplyHierarchyActions(Session, Assets, Actions);
+}
+
+void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets)
+{
+	if (!ImGui::Begin(InspectorPanelName))
+	{
+		ImGui::End();
+		return;
+	}
+	const FEntity Entity = Session.GetSelection();
+	if (Entity.IsNull())
+	{
+		ImGui::TextDisabled("Nothing selected");
+		ImGui::End();
+		return;
+	}
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	const FNameComponent* NameComponent = Registry.FindComponent<FNameComponent>(Entity);
+	std::string Name = NameComponent != nullptr ? NameComponent->Name : std::string();
+	ImGui::SetNextItemWidth(-FLT_MIN);
+	if (InputString("##Name", Name))
+	{
+		Session.RenameEntity(Entity, std::move(Name));
+	}
+
+	const FComponentTypeInfo* ToRemove = nullptr;
+	for (const std::unique_ptr<FComponentTypeInfo>& Type : Session.GetTypes().GetComponentTypes())
+	{
+		void* Component = Type->Find(Registry, Entity);
+		if (Component == nullptr)
+		{
+			continue;
+		}
+		ImGui::PushID(Type->Name.c_str());
+		const bool bOpen = ImGui::CollapsingHeader(Type->Name.c_str(), ImGuiTreeNodeFlags_DefaultOpen);
+		if (!Type->Description.empty() && ImGui::IsItemHovered())
+		{
+			ImGui::SetTooltip("%s", Type->Description.c_str());
+		}
+		if (Type->ComponentTypeId != GetComponentTypeId<FTransformComponent>() && ImGui::BeginPopupContextItem())
+		{
+			if (ImGui::MenuItem("Remove Component"))
+			{
+				ToRemove = Type.get();
+			}
+			ImGui::EndPopup();
+		}
+		if (bOpen && ImGui::BeginTable("##Properties", 2, ImGuiTableFlags_SizingStretchProp))
+		{
+			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 110.0f);
+			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
+			for (const FPropertyInfo& Property : Type->Properties)
+			{
+				ImGui::PushID(Property.Name.c_str());
+				BeginPropertyRow(Property.Name.c_str(), Property.Description);
+				// Runtime state is shown for reference; the system that owns it would overwrite an edit.
+				const bool bReadOnly = Property.HasFlag(EPropertyFlags::Transient);
+				ImGui::BeginDisabled(bReadOnly);
+				if (EditProperty(Session, Assets, Property, Component) && !bReadOnly)
+				{
+					Session.MarkModified();
+				}
+				ImGui::EndDisabled();
+				ImGui::PopID();
+			}
+			ImGui::EndTable();
+		}
+		ImGui::PopID();
+	}
+	if (ToRemove != nullptr)
+	{
+		Session.RemoveComponent(Entity, *ToRemove);
+	}
+
+	ImGui::Separator();
+	if (ImGui::Button("Add Component", ImVec2(-FLT_MIN, 0.0f)))
+	{
+		ImGui::OpenPopup("##AddComponent");
+	}
+	if (ImGui::BeginPopup("##AddComponent"))
+	{
+		for (const std::unique_ptr<FComponentTypeInfo>& Type : Session.GetTypes().GetComponentTypes())
+		{
+			if (!Type->Has(Registry, Entity) && ImGui::MenuItem(Type->Name.c_str()))
+			{
+				Session.AddComponent(Entity, *Type);
+			}
+		}
+		ImGui::EndPopup();
+	}
+	ImGui::End();
+}
+
+void DrawLogPanel(FEditorLog& Log)
+{
+	if (!ImGui::Begin(LogPanelName))
+	{
+		ImGui::End();
+		return;
+	}
+	static ImGuiTextFilter Filter;
+	if (ImGui::Button("Clear"))
+	{
+		Log.Clear();
+	}
+	ImGui::SameLine();
+	ImGui::SetNextItemWidth(200.0f);
+	Filter.Draw("Filter");
+	ImGui::Separator();
+	if (ImGui::BeginChild("##LogLines", ImVec2(0.0f, 0.0f), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar))
+	{
+		const bool bAtBottom = ImGui::GetScrollY() >= ImGui::GetScrollMaxY();
+		Log.ForEach(
+			[](const FEditorLogLine& Line)
+			{
+				if (!Filter.PassFilter(Line.Message.c_str()) && !Filter.PassFilter(Line.Category.c_str()))
+				{
+					return;
+				}
+				ImGui::PushStyleColor(ImGuiCol_Text, GetLogColor(Line.Verbosity));
+				ImGui::Text("[%s] %s: %s", LexToString(Line.Verbosity), Line.Category.c_str(), Line.Message.c_str());
+				ImGui::PopStyleColor();
+			});
+		// Follow new lines while the view is at the bottom, so scrolling up to read stays put.
+		if (bAtBottom)
+		{
+			ImGui::SetScrollHereY(1.0f);
+		}
+	}
+	ImGui::EndChild();
+	ImGui::End();
+}
+
+// ---- Content browser ----
+
+FContentBrowser::FContentBrowser(std::filesystem::path InRoot) : Root(std::move(InRoot))
+{
+	Refresh();
+}
+
+bool FContentBrowser::OpenFolder(const std::string& RelativeFolder)
+{
+	std::string Normalized;
+	if (!RelativeFolder.empty())
+	{
+		const std::optional<std::string> Reference = FAssetManager::NormalizeReference(RelativeFolder);
+		if (!Reference)
+		{
+			return false;
+		}
+		Normalized = *Reference;
+	}
+	std::error_code Error;
+	const std::filesystem::path Path =
+		Root / std::filesystem::path(std::u8string(Normalized.begin(), Normalized.end()));
+	if (!std::filesystem::is_directory(Path, Error))
+	{
+		return false;
+	}
+	Folder = std::move(Normalized);
+	Refresh();
+	return true;
+}
+
+void FContentBrowser::Refresh()
+{
+	Entries.clear();
+	std::error_code Error;
+	const std::filesystem::path Path = Root / std::filesystem::path(std::u8string(Folder.begin(), Folder.end()));
+	for (std::filesystem::directory_iterator It(Path, Error), End; !Error && It != End; It.increment(Error))
+	{
+		const std::u8string Name = It->path().filename().u8string();
+		std::error_code TypeError;
+		Entries.push_back({std::string(Name.begin(), Name.end()), It->is_directory(TypeError)});
+	}
+	std::sort(Entries.begin(),
+			  Entries.end(),
+			  [](const FEntry& A, const FEntry& B) { return A.bFolder != B.bFolder ? A.bFolder : A.Name < B.Name; });
+}
+
+std::optional<std::filesystem::path> FContentBrowser::Draw()
+{
+	std::optional<std::filesystem::path> SceneToOpen;
+	if (!ImGui::Begin(ContentPanelName))
+	{
+		ImGui::End();
+		return SceneToOpen;
+	}
+	if (!Folder.empty())
+	{
+		if (ImGui::Button("Up"))
+		{
+			const size_t Slash = Folder.rfind('/');
+			OpenFolder(Slash == std::string::npos ? std::string() : Folder.substr(0, Slash));
+		}
+		ImGui::SameLine();
+	}
+	if (ImGui::Button("Refresh"))
+	{
+		Refresh();
+	}
+	ImGui::SameLine();
+	ImGui::TextUnformatted(Folder.empty() ? "(project)" : Folder.c_str());
+	ImGui::Separator();
+
+	std::string FolderToOpen;
+	bool bOpenFolder = false;
+	for (const FEntry& Entry : Entries)
+	{
+		const std::string Path = Folder.empty() ? Entry.Name : Folder + "/" + Entry.Name;
+		const std::string Label = (Entry.bFolder ? "[" + Entry.Name + "]" : Entry.Name) + "##" + Path;
+		if (ImGui::Selectable(Label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick))
+		{
+			if (Entry.bFolder)
+			{
+				FolderToOpen = Path;
+				bOpenFolder = true;
+			}
+			else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && HasSuffix(Entry.Name, ".scene.json"))
+			{
+				SceneToOpen = Root / std::filesystem::path(std::u8string(Path.begin(), Path.end()));
+			}
+		}
+		if (!Entry.bFolder && ImGui::BeginDragDropSource())
+		{
+			ImGui::SetDragDropPayload(EditorDragAsset, Path.data(), Path.size());
+			ImGui::TextUnformatted(Path.c_str());
+			ImGui::EndDragDropSource();
+		}
+	}
+	ImGui::End();
+	if (bOpenFolder)
+	{
+		OpenFolder(FolderToOpen);
+	}
+	return SceneToOpen;
+}
+
+// ---- Viewport ----
+
+void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device)
+{
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
+	const bool bVisible = ImGui::Begin(ViewportPanelName);
+	ImGui::PopStyleVar();
+	if (!bVisible)
+	{
+		ImGui::End();
+		return;
+	}
+	const ImVec2 Available = ImGui::GetContentRegionAvail();
+	const uint32 Width = static_cast<uint32>(std::max(Available.x, 1.0f));
+	const uint32 Height = static_cast<uint32>(std::max(Available.y, 1.0f));
+	if (!SceneTexture || SceneTexture->getDesc().width != Width || SceneTexture->getDesc().height != Height)
+	{
+		// An sRGB frame needs an sRGB scene texture: sampling decodes it, and the frame encodes the result again.
+		const bool bSrgb = TargetFormat == nvrhi::Format::SRGBA8_UNORM || TargetFormat == nvrhi::Format::SBGRA8_UNORM;
+		SceneTexture = Device.CreateRenderTarget(
+			Width, Height, bSrgb ? nvrhi::Format::SRGBA8_UNORM : nvrhi::Format::RGBA8_UNORM, "Editor Viewport");
+	}
+	const FRenderView View = Camera.GetView();
+	Renderer.Render(Session.GetScene(), SceneTexture, &View);
+
+	// An invisible button takes the mouse; the image is drawn under it.
+	const ImVec2 Origin = ImGui::GetCursorScreenPos();
+	const ImVec2 Size(static_cast<float>(Width), static_cast<float>(Height));
+	ImGui::InvisibleButton("##ViewportInput",
+						   Size,
+						   ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
+							   ImGuiButtonFlags_MouseButtonMiddle);
+	ImGui::GetWindowDrawList()->AddImage(
+		ImTextureRef(FImGuiRenderer::GetTextureId(SceneTexture)), Origin, ImVec2(Origin.x + Size.x, Origin.y + Size.y));
+
+	const ImGuiIO& Io = ImGui::GetIO();
+	if (ImGui::IsItemActive())
+	{
+		const glm::vec2 Delta(Io.MouseDelta.x, Io.MouseDelta.y);
+		if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || (ImGui::IsMouseDown(ImGuiMouseButton_Left) && Io.KeyAlt))
+		{
+			Camera.Orbit(-Delta.x * 0.008f, -Delta.y * 0.008f);
+		}
+		else if (ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+		{
+			Camera.Pan(Delta, Size.y);
+		}
+	}
+	if (ImGui::IsItemHovered() && Io.MouseWheel != 0.0f)
+	{
+		Camera.Zoom(Io.MouseWheel);
+	}
+	const FEntity Selected = Session.GetSelection();
+	if (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_F) && !Selected.IsNull())
+	{
+		Camera.Frame(glm::vec3(Session.GetScene().GetWorldMatrix(Selected)[3]), 1.0f);
+	}
+	ImGui::End();
+}

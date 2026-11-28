@@ -39,6 +39,8 @@ public:
 
 	bool ShouldClose() const;
 	void RequestClose();
+	/** Clears a close request (from the user or RequestClose), for example to ask about unsaved changes first. */
+	void CancelClose();
 
 	/** Size in screen coordinates. */
 	glm::ivec2 GetSize() const;
