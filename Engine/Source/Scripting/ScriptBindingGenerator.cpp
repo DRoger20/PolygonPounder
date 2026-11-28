@@ -382,11 +382,25 @@ bool GenerateScriptBindings(const FTypeRegistry& Types,
 
 bool WriteScriptBindingsFile(const std::filesystem::path& Path, const std::string& Source, std::string& OutError)
 {
+	const auto Fail = [&Path, &OutError](const char* Why)
+	{
+		const std::u8string Utf8 = Path.u8string();
+		OutError = "cannot write " + std::string(Utf8.begin(), Utf8.end()) + Why;
+		return false;
+	};
+	std::error_code StatusError;
+	const std::filesystem::file_status Status = std::filesystem::status(Path, StatusError);
+	if (std::filesystem::exists(Status) && !std::filesystem::is_regular_file(Status))
+	{
+		// Some standard libraries open a directory as a stream, and then throw when it is read.
+		return Fail(": something other than a file is there");
+	}
+	if (std::filesystem::is_regular_file(Status))
 	{
 		std::ifstream Existing(Path, std::ios::binary);
-		if (Existing)
+		const std::string Current{std::istreambuf_iterator<char>(Existing), std::istreambuf_iterator<char>()};
+		if (Existing.good() || Existing.eof())
 		{
-			const std::string Current{std::istreambuf_iterator<char>(Existing), std::istreambuf_iterator<char>()};
 			if (Current == Source)
 			{
 				return true;
@@ -402,9 +416,7 @@ bool WriteScriptBindingsFile(const std::filesystem::path& Path, const std::strin
 	Output.write(Source.data(), static_cast<std::streamsize>(Source.size()));
 	if (!Output)
 	{
-		const std::u8string Utf8 = Path.u8string();
-		OutError = "cannot write " + std::string(Utf8.begin(), Utf8.end());
-		return false;
+		return Fail("");
 	}
 	return true;
 }
