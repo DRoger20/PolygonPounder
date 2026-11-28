@@ -13,7 +13,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ManagedApi
 {
-	public const uint CurrentVersion = 3;
+	public const uint CurrentVersion = 4;
 
 	public uint StructSize;
 	public uint Version;
@@ -27,6 +27,10 @@ internal unsafe struct ManagedApi
 	public delegate* unmanaged[Cdecl]<byte*, int, void*, delegate* unmanaged[Cdecl]<void*, byte*, int, int, int, void*, int, void>, int>
 		DescribeScript;
 	public delegate* unmanaged[Cdecl]<nint, int, ulong, int> CallScriptCollision;
+	public delegate* unmanaged[Cdecl]<nint, void*, delegate* unmanaged[Cdecl]<void*, byte*, int, int, int, void*, int, void>, int>
+		CaptureScriptFields;
+	public delegate* unmanaged[Cdecl]<void> UnloadScripts;
+	public delegate* unmanaged[Cdecl]<int> GetUnloadingContextCount;
 }
 
 /// <summary>
@@ -43,6 +47,7 @@ internal static unsafe class Bridge
 	private const int EventCollisionExit = 5;
 	private const int EventTriggerEnter = 6;
 	private const int EventTriggerExit = 7;
+	private const int EventReloaded = 8;
 
 	private const int StatusOk = 0;
 	private const int StatusScriptThrew = 1;
@@ -53,6 +58,8 @@ internal static unsafe class Bridge
 	// The live scripts of each entity (by handle), in the order they were created.
 	private static readonly Dictionary<ulong, List<Script>> s_ScriptsByEntity = new();
 	private static ScriptLoadContext? s_LoadContext;
+	// Load contexts that were unloaded, watched until the garbage collector has really freed them.
+	private static readonly List<WeakReference> s_UnloadingContexts = new();
 
 	/// <summary>Called once per host start with the engine's functions; fills in the managed ones.</summary>
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
@@ -77,6 +84,9 @@ internal static unsafe class Bridge
 			managed->SetScriptField = &SetScriptField;
 			managed->DescribeScript = &DescribeScript;
 			managed->CallScriptCollision = &CallScriptCollision;
+			managed->CaptureScriptFields = &CaptureScriptFields;
+			managed->UnloadScripts = &UnloadScripts;
+			managed->GetUnloadingContextCount = &GetUnloadingContextCount;
 			return StatusOk;
 		}
 		catch
@@ -101,7 +111,7 @@ internal static unsafe class Bridge
 					if (s_ScriptTypes.TryGetValue(type.FullName, out Type? existing) && existing != type)
 					{
 						Log.Warning($"Script class '{type.FullName}' from '{assemblyPath}' replaces the one from " +
-									$"'{existing.Assembly.Location}'");
+									$"assembly '{existing.Assembly.GetName().Name}'");
 					}
 					s_ScriptTypes[type.FullName] = type;
 					++count;
@@ -177,6 +187,9 @@ internal static unsafe class Bridge
 				case EventDestroy:
 					script.OnDestroy();
 					break;
+				case EventReloaded:
+					script.OnReloaded();
+					break;
 				default:
 					return StatusFailed;
 			}
@@ -194,6 +207,68 @@ internal static unsafe class Bridge
 			{
 				Free(handle);
 			}
+		}
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int CaptureScriptFields(nint handle, void* context,
+		delegate* unmanaged[Cdecl]<void*, byte*, int, int, int, void*, int, void> addField)
+	{
+		if (!s_LiveScripts.Contains(handle))
+		{
+			return StatusFailed;
+		}
+		var script = (Script)GCHandle.FromIntPtr(handle).Target!;
+		try
+		{
+			ScriptFields.Describe(script, context, addField);
+			return StatusOk;
+		}
+		catch (Exception exception)
+		{
+			ReportFailure($"Cannot read the fields of script '{script.GetType().FullName}' on " +
+						  SafeDescribe(script.Entity.Handle), Unwrap(exception));
+			return StatusFailed;
+		}
+	}
+
+	/// <summary>
+	/// Frees every script without calling OnDestroy and unloads the script assemblies, keeping the host running so
+	/// they can be loaded again (hot reload).
+	/// </summary>
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static void UnloadScripts()
+	{
+		try
+		{
+			UnloadScriptAssemblies();
+		}
+		catch (Exception exception)
+		{
+			ReportFailure("Cannot unload the script assemblies", exception);
+		}
+	}
+
+	/// <summary>
+	/// How many unloaded load contexts the garbage collector has not freed yet, after collecting a few times: more
+	/// than zero means something still references a type of an old script assembly.
+	/// </summary>
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int GetUnloadingContextCount()
+	{
+		try
+		{
+			for (int attempt = 0; attempt < 10 && s_UnloadingContexts.Exists(context => context.IsAlive); ++attempt)
+			{
+				GC.Collect();
+				GC.WaitForPendingFinalizers();
+			}
+			s_UnloadingContexts.RemoveAll(context => !context.IsAlive);
+			return s_UnloadingContexts.Count;
+		}
+		catch
+		{
+			return StatusFailed;
 		}
 	}
 
@@ -307,6 +382,20 @@ internal static unsafe class Bridge
 
 	private static void ResetState()
 	{
+		UnloadScriptAssemblies();
+		s_UnloadingContexts.Clear();
+		Time.TotalTime = 0;
+		Time.DeltaTime = 0;
+		Time.FixedDeltaTime = 0;
+		Time.FrameCount = 0;
+	}
+
+	/// <summary>
+	/// Frees every script and forgets every script type, then unloads the load context. Whatever still referenced a
+	/// script type (instances, the type table, the field cache) is released first, or the context could never go away.
+	/// </summary>
+	private static void UnloadScriptAssemblies()
+	{
 		foreach (nint handle in s_LiveScripts)
 		{
 			GCHandle.FromIntPtr(handle).Free();
@@ -314,14 +403,13 @@ internal static unsafe class Bridge
 		s_LiveScripts.Clear();
 		s_ScriptsByEntity.Clear();
 		s_ScriptTypes.Clear();
-		// The field cache holds script types; it must let go of them for the load context to unload.
 		ScriptFields.Clear();
-		s_LoadContext?.Unload();
-		s_LoadContext = null;
-		Time.TotalTime = 0;
-		Time.DeltaTime = 0;
-		Time.FixedDeltaTime = 0;
-		Time.FrameCount = 0;
+		if (s_LoadContext != null)
+		{
+			s_LoadContext.Unload();
+			s_UnloadingContexts.Add(new WeakReference(s_LoadContext));
+			s_LoadContext = null;
+		}
 	}
 
 	private static void Free(nint handle)
@@ -366,6 +454,7 @@ internal static unsafe class Bridge
 		EventCollisionExit => "OnCollisionExit",
 		EventTriggerEnter => "OnTriggerEnter",
 		EventTriggerExit => "OnTriggerExit",
+		EventReloaded => "OnReloaded",
 		_ => "OnDestroy",
 	};
 

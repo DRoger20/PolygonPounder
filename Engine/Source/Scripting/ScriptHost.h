@@ -66,8 +66,28 @@ public:
 	FScriptHost(const FScriptHost&) = delete;
 	FScriptHost& operator=(const FScriptHost&) = delete;
 
-	/** Loads a game assembly and registers its script classes. Returns false (after logging why) on failure. */
+	/**
+	 * Loads a game assembly and registers its script classes. Returns false (after logging why) on failure. The file
+	 * is read into memory, so it can be rebuilt while the game runs and then picked up by ReloadAssemblies.
+	 */
 	bool LoadAssembly(const std::filesystem::path& Path);
+
+	/**
+	 * Hot reload: loads every assembly LoadAssembly loaded again, from the same paths, and replaces every script
+	 * instance with one of the new classes. First it brings the scripts up to date with the scene, as an update would.
+	 * Each new instance receives the old one's script field values (and, for fields the old class did not have, the
+	 * values saved on its entry), then OnReloaded instead of OnStart; old instances get no OnDestroy. Private fields
+	 * start from their initial values. Classes that no longer exist are reported, and retried after LoadAssembly.
+	 * Returns false (after logging why) if an assembly could not be loaded again.
+	 */
+	bool ReloadAssemblies(FScene& Scene);
+
+	/**
+	 * Diagnostic for hot reload: forces garbage collections and returns how many script assembly contexts that earlier
+	 * reloads unloaded are still alive. More than 0 means something still references an old script type (for example
+	 * a delegate registered somewhere that outlives the scripts), so the old assemblies stay in memory.
+	 */
+	uint32 GetNumUnloadingScriptContexts();
 
 	/** Creates and starts instances for new scripts, then runs OnFixedUpdate on every started script. */
 	void FixedUpdate(FScene& Scene, double FixedDeltaSeconds);

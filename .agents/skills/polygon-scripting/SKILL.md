@@ -45,6 +45,14 @@ handled: the variant and `GetDynamicValueType`/`MakeDynamicValue` (`Core/Reflect
 `WriteValue`/`ReadValue`, `MarshalValue`/`UnmarshalValue` in `ScriptHost.cpp`, and `FieldType`, `Encode` and `TryRead`
 in `ScriptFields.cs`, with tests on each side.
 
+## Hot reload
+
+`FScriptHost::ReloadAssemblies` must leave nothing in the engine assembly that references a script type, or the old
+assembly can never unload: anything new in `Bridge.cs` that stores script types or instances (dictionaries, caches,
+delegates) must be cleared in `UnloadScriptAssemblies`. The reload tests (`FReloadFixture`) copy
+`Tests/ReloadScripts/V1` into a temp folder, load it, copy `V2` over it and reload; they check
+`GetNumUnloadingScriptContexts() == 0`. Add a class to both versions to test a new reload behaviour.
+
 ## C# pitfalls
 
 - Property setters on a struct returned by value do not compile (CS1612). Anything a script assigns through

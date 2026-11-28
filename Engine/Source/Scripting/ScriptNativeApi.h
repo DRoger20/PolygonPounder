@@ -144,6 +144,8 @@ enum class EScriptEvent : int32
 	CollisionExit = 5,
 	TriggerEnter = 6,
 	TriggerExit = 7,
+	/** Calls OnReloaded on an instance that replaces a started one after a hot reload. */
+	Reloaded = 8,
 };
 
 /**
@@ -155,7 +157,7 @@ using FScriptAddField = void (*)(
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 3;
+	static constexpr uint32 CurrentVersion = 4;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;
@@ -195,6 +197,21 @@ struct FScriptManagedApi
 	 * as CallScript does.
 	 */
 	int32 (*CallScriptCollision)(intptr_t Script, int32 Event, uint64 Other) = nullptr;
+	/**
+	 * Calls AddField for every script field of a live instance with its current value, as DescribeScript does for a
+	 * class. Returns 0 on success, negative for an unknown script or a getter that threw (logged).
+	 */
+	int32 (*CaptureScriptFields)(intptr_t Script, void* Context, FScriptAddField AddField) = nullptr;
+	/**
+	 * Frees every instance without calling OnDestroy and unloads the script assemblies; the host keeps running and
+	 * may load them again. Every script handle becomes invalid.
+	 */
+	void (*UnloadScripts)() = nullptr;
+	/**
+	 * Collects garbage a few times, then returns how many unloaded script load contexts are still alive because
+	 * something references their types (0 when unloading released everything).
+	 */
+	int32 (*GetUnloadingContextCount)() = nullptr;
 };
 
 /** Signature of PolygonPounder.Internal.Bridge.Initialize. */

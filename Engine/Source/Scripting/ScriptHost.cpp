@@ -1254,6 +1254,8 @@ struct FScriptHost::FImpl
 	int64 FrameCount = 0;
 	/** The physics step whose collision events were delivered last, so each step's events go out exactly once. */
 	uint64 DeliveredStep = 0;
+	/** Every assembly LoadAssembly loaded (UTF-8 absolute paths, each once), in order, for ReloadAssemblies. */
+	std::vector<std::string> AssemblyPaths;
 
 	~FImpl()
 	{
@@ -1516,6 +1518,118 @@ struct FScriptHost::FImpl
 		}
 	}
 
+	/** Drops instances whose class could not be created, so the next Sync tries to create them again. */
+	void ForgetFailedInstances()
+	{
+		for (auto& [Entity, EntityInstances] : Instances)
+		{
+			std::erase_if(EntityInstances,
+						  [](const FScriptInstance& Instance)
+						  { return Instance.Handle == 0 && !Instance.ClassName.empty(); });
+		}
+	}
+
+	bool LoadAssemblyPath(const std::string& Utf8Path)
+	{
+		return ManagedApi.LoadScriptAssembly(reinterpret_cast<const uint8*>(Utf8Path.data()),
+											 static_cast<int32>(Utf8Path.size())) == 0;
+	}
+
+	/** The live field values of an instance; empty if they cannot be read (the managed side logs why). */
+	std::vector<FScriptField> CaptureFields(intptr_t Handle)
+	{
+		FDescribedFields Captured;
+		if (ManagedApi.CaptureScriptFields(Handle, &Captured, &AddDescribedField) != 0 || !Captured.bValid)
+		{
+			return {};
+		}
+		return std::move(Captured.Fields);
+	}
+
+	/** See FScriptHost::ReloadAssemblies. */
+	bool Reload(FScene& Scene)
+	{
+		// Scripts the scene removed get OnDestroy and new ones OnStart first, so every instance is started (or failed).
+		Sync(Scene);
+		// Classes that failed before may exist in the reloaded assemblies: the next update tries them again. Those
+		// that fail during the reload keep their place and are reported once.
+		ForgetFailedInstances();
+
+		struct FOldInstance
+		{
+			FEntity Entity;
+			size_t Index = 0;
+			bool bStarted = false;
+			std::vector<FScriptField> Fields;
+		};
+		std::vector<FOldInstance> Old;
+		for (FEntity Entity : Order)
+		{
+			const std::vector<FScriptInstance>& EntityInstances = Instances.at(Entity);
+			for (size_t Index = 0; Index < EntityInstances.size(); ++Index)
+			{
+				const FScriptInstance& Instance = EntityInstances[Index];
+				if (Instance.Handle != 0)
+				{
+					Old.push_back({Entity, Index, Instance.bStarted, CaptureFields(Instance.Handle)});
+				}
+			}
+		}
+
+		ManagedApi.UnloadScripts();
+		bool bLoadedAll = true;
+		for (const std::string& Path : AssemblyPaths)
+		{
+			bLoadedAll = LoadAssemblyPath(Path) && bLoadedAll;
+		}
+
+		// Every new instance exists before any OnReloaded runs, so they can find each other.
+		FRegistry& Registry = Scene.GetRegistry();
+		std::vector<intptr_t> Reloaded;
+		for (FOldInstance& Previous : Old)
+		{
+			FScriptInstance& Instance = Instances.at(Previous.Entity)[Previous.Index];
+			Instance.Handle = ManagedApi.CreateScript(ToHandle(Previous.Entity),
+													  reinterpret_cast<const uint8*>(Instance.ClassName.data()),
+													  static_cast<int32>(Instance.ClassName.size()));
+			Instance.bStarted = Instance.Handle != 0 && Previous.bStarted;
+			if (Instance.Handle == 0)
+			{
+				continue;
+			}
+			// Saved values for fields the old class did not have, then everything the old instance held.
+			std::vector<FScriptField> Fields;
+			const FScriptComponent* Script = Registry.FindComponent<FScriptComponent>(Previous.Entity);
+			if (Script != nullptr && Previous.Index < Script->Scripts.size() &&
+				Script->Scripts[Previous.Index].ClassName == Instance.ClassName)
+			{
+				for (const FScriptField& Saved : Script->Scripts[Previous.Index].Fields)
+				{
+					const bool bCaptured =
+						std::any_of(Previous.Fields.begin(),
+									Previous.Fields.end(),
+									[&Saved](const FScriptField& Live) { return Live.Name == Saved.Name; });
+					if (!bCaptured)
+					{
+						Fields.push_back(Saved);
+					}
+				}
+			}
+			Fields.insert(Fields.end(), Previous.Fields.begin(), Previous.Fields.end());
+			const intptr_t Handle = Instance.Handle;
+			ApplyFields(Handle, Fields);
+			if (Previous.bStarted)
+			{
+				Reloaded.push_back(Handle);
+			}
+		}
+		for (intptr_t Handle : Reloaded)
+		{
+			ManagedApi.CallScript(Handle, static_cast<int32>(EScriptEvent::Reloaded), 0.0f);
+		}
+		return bLoadedAll;
+	}
+
 	void UsePhysics(IPhysicsWorld* Physics)
 	{
 		Context.Physics = Physics;
@@ -1620,20 +1734,29 @@ std::unique_ptr<FScriptHost> FScriptHost::Create(const FScriptHostDesc& Desc)
 bool FScriptHost::LoadAssembly(const std::filesystem::path& Path)
 {
 	const std::string Utf8 = ToUtf8(std::filesystem::absolute(Path));
-	const bool bLoaded = Impl->ManagedApi.LoadScriptAssembly(reinterpret_cast<const uint8*>(Utf8.data()),
-															 static_cast<int32>(Utf8.size())) == 0;
+	const bool bLoaded = Impl->LoadAssemblyPath(Utf8);
 	if (bLoaded)
 	{
+		if (std::find(Impl->AssemblyPaths.begin(), Impl->AssemblyPaths.end(), Utf8) == Impl->AssemblyPaths.end())
+		{
+			Impl->AssemblyPaths.push_back(Utf8);
+		}
 		// Classes that were missing may exist now: forget failed instances so the next update tries again. The
 		// entity's other instances stay, and the next Sync creates instances for the entries that lost theirs.
-		for (auto& [Entity, EntityInstances] : Impl->Instances)
-		{
-			std::erase_if(EntityInstances,
-						  [](const FScriptInstance& Instance)
-						  { return Instance.Handle == 0 && !Instance.ClassName.empty(); });
-		}
+		Impl->ForgetFailedInstances();
 	}
 	return bLoaded;
+}
+
+bool FScriptHost::ReloadAssemblies(FScene& Scene)
+{
+	const FImpl::FSceneScope Scope(Impl->Context, Scene);
+	return Impl->Reload(Scene);
+}
+
+uint32 FScriptHost::GetNumUnloadingScriptContexts()
+{
+	return static_cast<uint32>(std::max(Impl->ManagedApi.GetUnloadingContextCount(), 0));
 }
 
 void FScriptHost::FixedUpdate(FScene& Scene, double FixedDeltaSeconds)

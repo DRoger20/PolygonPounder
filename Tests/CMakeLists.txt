@@ -50,14 +50,28 @@ if (PP_WITH_SCRIPTING)
 		DEPENDS PolygonPounderManaged
 		PROPERTIES "PPEngineAssembly=${PP_MANAGED_OUTPUT_DIR}/PolygonPounder.Scripting.dll")
 
+	# Two versions of one assembly, which the hot reload tests swap while it is loaded.
+	foreach (Version V1 V2)
+		file(GLOB PP_RELOAD_SCRIPT_SOURCES_${Version} CONFIGURE_DEPENDS ReloadScripts/${Version}/*.cs)
+		PP_AddDotNetProject(PolygonPounderReloadScripts${Version}
+			PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/ReloadScripts/${Version}/PolygonPounder.ReloadScripts.${Version}.csproj"
+			OUTPUT_DIR "${PP_MANAGED_OUTPUT_DIR}/ReloadScripts/${Version}"
+			SOURCES ${PP_RELOAD_SCRIPT_SOURCES_${Version}}
+			DEPENDS PolygonPounderManaged
+			PROPERTIES "PPEngineAssembly=${PP_MANAGED_OUTPUT_DIR}/PolygonPounder.Scripting.dll")
+	endforeach()
+
 	file(GLOB PP_SCRIPTING_TEST_SOURCES CONFIGURE_DEPENDS Scripting/*.cpp)
 	add_executable(PolygonPounderScriptingTests ${PP_SCRIPTING_TEST_SOURCES})
 	target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::Scripting doctest::doctest)
 	target_compile_definitions(PolygonPounderScriptingTests PRIVATE
 		PP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data"
 		PP_MANAGED_DIR="${PP_MANAGED_OUTPUT_DIR}"
-		PP_TEST_SCRIPTS_ASSEMBLY="${PP_MANAGED_OUTPUT_DIR}/TestScripts/PolygonPounder.TestScripts.dll")
-	add_dependencies(PolygonPounderScriptingTests PolygonPounderManaged PolygonPounderTestScripts)
+		PP_TEST_SCRIPTS_ASSEMBLY="${PP_MANAGED_OUTPUT_DIR}/TestScripts/PolygonPounder.TestScripts.dll"
+		PP_RELOAD_SCRIPTS_V1_DIR="${PP_MANAGED_OUTPUT_DIR}/ReloadScripts/V1"
+		PP_RELOAD_SCRIPTS_V2_DIR="${PP_MANAGED_OUTPUT_DIR}/ReloadScripts/V2")
+	add_dependencies(PolygonPounderScriptingTests
+		PolygonPounderManaged PolygonPounderTestScripts PolygonPounderReloadScriptsV1 PolygonPounderReloadScriptsV2)
 	if (PP_WITH_PHYSICS)
 		# Physics from scripts is tested against the real physics world.
 		target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::Physics)

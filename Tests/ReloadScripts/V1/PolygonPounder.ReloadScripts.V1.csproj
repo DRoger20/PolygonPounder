@@ -1,0 +1,30 @@
+﻿<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    Version 1 of the scripts the hot reload tests swap in and out (Tests/Scripting). Both versions build the
+    same assembly, PolygonPounder.ReloadScripts, as a rebuilt game assembly would be. Built by CMake, which passes
+    PPEngineAssembly.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>PolygonPounder.ReloadScripts</AssemblyName>
+    <RootNamespace>ReloadScripts</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="PolygonPounder.Scripting">
+      <HintPath>$(PPEngineAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="PPCheckEngineAssembly" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(PPEngineAssembly)' == ''" Text="Build this project through CMake, which passes PPEngineAssembly." />
+  </Target>
+
+</Project>

@@ -54,7 +54,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] Collision callbacks with contact points and impulses
 - [x] Several scripts per entity: the Script component lists `FScriptEntry`s (scene format version 2, with a migration from version 1), one instance each in list order, instances kept across list edits by class; C# `Entity.AddScript`/`RemoveScript`/`ScriptClasses`/`GetScript<T>`
 - [ ] C# bindings for components games register (BindGen run over the game's types into the game's script project). This also restores end-to-end coverage of string properties from C#: the engine has none since `Script.Class` became the script list
-- [ ] Script hot reload (unload the collectible context, rebuild, reload, restore state)
+- [x] Script hot reload: `FScriptHost::ReloadAssemblies` reloads rebuilt assemblies (loaded from memory, so the files are not locked), restores script field values, calls `OnReloaded` instead of OnStart, and `GetNumUnloadingScriptContexts` detects old assemblies that leak
+- [ ] Hot reload, later: watching script assemblies for changes (or a rebuild command in the editor) to reload automatically; carrying private state across a reload
 
 ## Phase 6 - Editor and export
 - [ ] Editor shell, viewport, gizmos, inspector, content browser

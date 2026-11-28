@@ -30,7 +30,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless) |
 | `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers) |
-| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable |
+| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
 
@@ -169,7 +169,14 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 
 - `FScriptHost` starts .NET once per process through hostfxr (the runtime can never be unloaded) and allows one host
   at a time. The engine assembly loads into the default load context; game script assemblies load into a collectible
-  `ScriptLoadContext` that resolves the engine assembly from the default context, so hot reload can come later.
+  `ScriptLoadContext` that resolves the engine assembly from the default context. Script assemblies are read into
+  memory (with their .pdb), so their files stay free to be rebuilt while the game runs.
+- Hot reload: `FScriptHost::ReloadAssemblies(Scene)` syncs the scripts, captures every instance's script field values,
+  frees the instances without OnDestroy, unloads the context and loads the same paths again, then recreates each
+  instance (saved entry values for fields the old class lacked, then the captured values) and calls `OnReloaded`
+  instead of OnStart. Private fields start from their initializers. Everything that can hold a script type must let
+  go before the unload (`UnloadScriptAssemblies` in `Bridge.cs`: instances, the type table, the field cache);
+  `GetNumUnloadingScriptContexts` reports old contexts something still keeps alive, and the tests require 0.
 - Native and managed code meet only through two function tables: `FScriptNativeApi`/`FScriptManagedApi`
   (`Scripting/ScriptNativeApi.h`) and their C# twins `NativeApi` and `ManagedApi`. They must match field for field;
   change both sides and bump both `CurrentVersion`s together. Strings cross as UTF-8 plus length. Entities cross as

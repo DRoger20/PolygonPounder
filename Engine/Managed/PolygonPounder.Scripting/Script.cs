@@ -59,6 +59,16 @@ public abstract class Script
 	}
 
 	/// <summary>
+	/// Called instead of <see cref="OnStart"/> on the new instance that replaces a started script when the script
+	/// assemblies are reloaded (hot reload). The old instance's script fields have been copied in; private fields have
+	/// their initial values, so rebuild here whatever OnStart prepared that they held. The old instance gets no
+	/// <see cref="OnDestroy"/>, because its entity carries on.
+	/// </summary>
+	protected internal virtual void OnReloaded()
+	{
+	}
+
+	/// <summary>
 	/// Called when this entity's physics body starts touching another solid body. Collision callbacks run in the
 	/// fixed update after the physics step that detected them, before <see cref="OnFixedUpdate"/>.
 	/// </summary>

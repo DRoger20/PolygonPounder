@@ -18,7 +18,9 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <filesystem>
 #include <string>
 #include <vector>
 
@@ -1043,3 +1045,136 @@ TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collision callbacks reach every script
 	CHECK(CountLog(ELogVerbosity::Log, "Ball OnCollisionEnter Ground") == 2);
 }
 #endif
+namespace
+{
+/**
+ * A script fixture that also runs the hot reload test assembly from a folder of its own, so a test can replace the
+
+ * * loaded file with another version (as rebuilding a game's scripts does) and reload it.
+ */
+struct FReloadFixture : FScriptFixture
+{
+	std::filesystem::path Directory;
+	std::filesystem::path Assembly;
+
+	FReloadFixture()
+	{
+		Directory = std::filesystem::temp_directory_path() /
+					("pp_reload_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+		std::filesystem::create_directories(Directory);
+		Assembly = Directory / "PolygonPounder.ReloadScripts.dll";
+		Install(PP_RELOAD_SCRIPTS_V1_DIR);
+		REQUIRE(Host->LoadAssembly(Assembly));
+	}
+
+	~FReloadFixture()
+	{
+		std::error_code Error;
+		std::filesystem::remove_all(Directory, Error);
+	}
+
+	FReloadFixture(const FReloadFixture&) = delete;
+	FReloadFixture& operator=(const FReloadFixture&) = delete;
+
+	/** Copies a version's assembly (and its symbols) over the one the host loaded. Fails if the file is locked. */
+	void Install(const std::filesystem::path& VersionDirectory)
+	{
+		for (const char* File : {"PolygonPounder.ReloadScripts.dll", "PolygonPounder.ReloadScripts.pdb"})
+		{
+			if (std::filesystem::exists(VersionDirectory / File))
+			{
+				std::error_code Error;
+				std::filesystem::copy_file(VersionDirectory / File,
+										   Directory / File,
+										   std::filesystem::copy_options::overwrite_existing,
+										   Error);
+				REQUIRE_MESSAGE(!Error, Error.message());
+			}
+		}
+	}
+};
+} // namespace
+
+TEST_CASE_FIXTURE(FReloadFixture, "Hot reload replaces scripts with the rebuilt classes and keeps their fields")
+{
+	const FEntity Entity = AddScripted("Reloading", "ReloadScripts.Reloadable");
+	ScriptOf(Entity).Fields = {{"Value", FDynamicValue(int32(10))}, {"Added", FDynamicValue(std::string("saved"))}};
+	const FEntity Doomed = AddScripted("Doomed", "ReloadScripts.Doomed");
+	const FEntity Counted = AddScripted("Counted", "TestScripts.Counter");
+	Update();
+	Update();
+	CHECK(NameOf(Scene, Entity) == "V1 value 12 private 70");
+	// Version 1 has no Added field yet.
+	CHECK(CountLog(ELogVerbosity::Warning, "has no script field 'Added'") == 1);
+
+	// Rebuilding the scripts while they run: the loaded file can be overwritten.
+	Install(PP_RELOAD_SCRIPTS_V2_DIR);
+	REQUIRE(Host->ReloadAssemblies(Scene));
+	Update();
+
+	// Value kept the running instance's 12, Added got its saved value, the retyped Speed and the private field start
+	// from version 2's initial values, and OnReloaded ran instead of OnStart.
+	CHECK(NameOf(Scene, Entity) == "V2 value 12 speed 2 added saved private 8 reloaded True");
+	CHECK(CountLog(ELogVerbosity::Warning, "Field 'Speed' of script 'ReloadScripts.Reloadable'") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Reloadable V2 OnReloaded") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Reloadable V2 OnStart") == 0);
+	CHECK(CountLog(ELogVerbosity::Log, "OnDestroy") == 0);
+
+	// A class the new version removed is reported; its entity keeps the entry but runs nothing.
+	CHECK(CountLog(ELogVerbosity::Error, "Unknown script class 'ReloadScripts.Doomed'") == 1);
+	CHECK_FALSE(Host->HasScript(Doomed));
+	CHECK(CountErrors() == 1);
+
+	// Scripts from other assemblies are reloaded too, without starting again: Counter's start count stays 1.
+	CHECK(PositionOf(Counted) == glm::vec3(3.0f, 0.0f, 1.0f));
+	CHECK(Host->GetNumScripts() == 2);
+
+	// Nothing keeps the old assemblies alive.
+	CHECK(Host->GetNumUnloadingScriptContexts() == 0);
+
+	// A second reload of the same version changes nothing visible and releases everything again.
+	REQUIRE(Host->ReloadAssemblies(Scene));
+	Update();
+	CHECK(NameOf(Scene, Entity) == "V2 value 12 speed 2 added saved private 8 reloaded True");
+	CHECK(CountLog(ELogVerbosity::Log, "Reloadable V2 OnReloaded") == 2);
+	CHECK(Host->GetNumUnloadingScriptContexts() == 0);
+}
+
+TEST_CASE_FIXTURE(FReloadFixture, "A reload that cannot load an assembly fails, and the other scripts carry on")
+{
+	const FEntity Entity = AddScripted("Reloading", "ReloadScripts.Reloadable");
+	const FEntity Counted = AddScripted("Counted", "TestScripts.Counter");
+	Update();
+	std::filesystem::remove(Assembly);
+
+	CHECK_FALSE(Host->ReloadAssemblies(Scene));
+	CHECK(CountLog(ELogVerbosity::Error, "Cannot load script assembly") == 1);
+	CHECK(CountLog(ELogVerbosity::Error, "Unknown script class 'ReloadScripts.Reloadable'") == 1);
+	CHECK_FALSE(Host->HasScript(Entity));
+	Update();
+	CHECK(PositionOf(Counted) == glm::vec3(2.0f, 0.0f, 1.0f));
+
+	// Once the assembly is back, the next reload brings its scripts back as new instances, which start.
+	Install(PP_RELOAD_SCRIPTS_V2_DIR);
+	REQUIRE(Host->ReloadAssemblies(Scene));
+	Update();
+	CHECK(CountLog(ELogVerbosity::Log, "Reloadable V2 OnStart") == 1);
+	CHECK(Host->HasScript(Entity));
+	CHECK(Host->GetNumUnloadingScriptContexts() == 0);
+}
+
+TEST_CASE("Reloading without any script assembly does nothing")
+{
+	FScriptFixture Fixture(false);
+	CHECK(Fixture.Host->ReloadAssemblies(Fixture.Scene));
+	CHECK(Fixture.Host->GetNumUnloadingScriptContexts() == 0);
+	CHECK(Fixture.CountErrors() == 0);
+}
+TEST_CASE_FIXTURE(FReloadFixture, "Old script assemblies that something still references are reported as alive")
+{
+	AddScripted("Leaking", "ReloadScripts.Leaker");
+	Update();
+	REQUIRE(Host->ReloadAssemblies(Scene));
+	// The runtime's ProcessExit event still holds a handler from the old assembly, so it cannot be unloaded.
+	CHECK(Host->GetNumUnloadingScriptContexts() == 1);
+}
