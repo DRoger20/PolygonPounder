@@ -44,6 +44,31 @@ if (PP_WITH_GRAPHICS)
 		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Shadow.vert Shaders/SSAO.frag Shaders/SSAOBlur.frag)
 endif()
 
+if (PP_WITH_EDITOR)
+	# Dear ImGui, compiled as third party code: the core and the GLFW platform backend (the renderer is the engine's
+	# own, in the Ui module). Its headers are SYSTEM headers so engine warnings do not apply to them.
+	add_library(PolygonPounderImGui STATIC
+		${imgui_SOURCE_DIR}/imgui.cpp
+		${imgui_SOURCE_DIR}/imgui_demo.cpp
+		${imgui_SOURCE_DIR}/imgui_draw.cpp
+		${imgui_SOURCE_DIR}/imgui_tables.cpp
+		${imgui_SOURCE_DIR}/imgui_widgets.cpp
+		${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp)
+	target_include_directories(PolygonPounderImGui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
+	target_link_libraries(PolygonPounderImGui PUBLIC glfw)
+	target_compile_definitions(PolygonPounderImGui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS GLFW_INCLUDE_NONE)
+
+	file(GLOB_RECURSE PP_UI_SOURCES CONFIGURE_DEPENDS Source/Ui/*.cpp)
+	file(GLOB_RECURSE PP_UI_HEADERS CONFIGURE_DEPENDS Source/Ui/*.h)
+	add_library(PolygonPounderUi STATIC ${PP_UI_SOURCES} ${PP_UI_HEADERS})
+	add_library(PolygonPounder::Ui ALIAS PolygonPounderUi)
+	target_link_libraries(PolygonPounderUi PUBLIC PolygonPounder::Graphics PolygonPounderImGui)
+	PP_ApplyCompileOptions(PolygonPounderUi)
+	PP_CompileShaders(PolygonPounderUi
+		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
+		SOURCES Shaders/ImGui.vert Shaders/ImGui.frag)
+endif()
+
 if (PP_WITH_PHYSICS)
 	file(GLOB_RECURSE PP_PHYSICS_SOURCES CONFIGURE_DEPENDS Source/Physics/*.cpp)
 	file(GLOB_RECURSE PP_PHYSICS_HEADERS CONFIGURE_DEPENDS Source/Physics/*.h)

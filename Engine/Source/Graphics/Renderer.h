@@ -36,6 +36,15 @@ struct FAmbientOcclusionSettings
 	float Power = 1.5f;
 };
 
+/** A camera that is not part of the scene, such as the editor's: where it is and how it projects. */
+struct FRenderView
+{
+	/** Camera to world transform. The camera looks down its local -Z with +Y up, like a camera entity. */
+	glm::mat4 CameraToWorld{1.0f};
+	/** Projection settings and clear colour, as a camera component holds them. */
+	FCameraComponent Camera;
+};
+
 struct FTonemapSettings
 {
 	ETonemapper Mode = ETonemapper::ACES;
@@ -89,11 +98,12 @@ public:
 	uint32 GetNumEnvironments() const { return static_cast<uint32>(Environments.size()); }
 
 	/**
-	 * Renders the scene into ColorTarget (a 2D render target). The depth buffer is managed internally and resized to
-	 * match. Returns false if the target is unusable (nothing is drawn) or the scene has no camera (the target is
-	 * cleared to a neutral colour so a presented frame is never garbage).
+	 * Renders the scene into ColorTarget (a 2D render target) as seen by View, or without one by the scene's first
+	 * camera entity. The depth buffer is managed internally and resized to match. Returns false if the target is
+	 * unusable (nothing is drawn) or there is no view and the scene has no camera (the target is then cleared to a
+	 * neutral colour so a presented frame is never garbage).
 	 */
-	bool Render(const FScene& Scene, nvrhi::ITexture* ColorTarget);
+	bool Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const FRenderView* View = nullptr);
 
 	/** Constant ambient light added to every surface. */
 	void SetAmbientColor(const glm::vec3& NewAmbient) { AmbientColor = NewAmbient; }

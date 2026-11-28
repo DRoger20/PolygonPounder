@@ -21,6 +21,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
+| `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
@@ -114,6 +115,10 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 - Frame order in `FRenderer::Render`: shadow map, depth pre-pass (same vertex shader as the colour pass so depths are
   bit identical; the colour pass uses LessOrEqual), SSAO + two blur passes, HDR colour (sky first), tonemap. SSAO
   reconstructs normals from depth and its result only scales ambient and image based light, never direct light.
+- UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
+  is created on the first frame) and shows engine textures through `GetTextureId`. ImGui colours are authored for
+  direct display: the shader linearises them for sRGB targets. UI draws over the target without clearing it.
+  `FRenderer::Render` takes an optional `FRenderView` to draw from a camera that is not in the scene (the editor's).
 - Commit early and often. A sandbox reset loses uncommitted work; only committed, packaged state survives.
 
 ## Review checklist (before every commit)
@@ -131,7 +136,8 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 ## Dependencies
 
 Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11, nlohmann/json 3.12.0, NVRHI (pinned to commit `bf0bbd9`, no release tags exist; it fetches
-Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WITH_PHYSICS`), miniaudio 0.11.26 (audio only, behind `PP_WITH_AUDIO`).
+Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WITH_PHYSICS`), miniaudio 0.11.26 (audio only, behind `PP_WITH_AUDIO`),
+Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`).
 The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`). Planned: an FBX importer.
 
 ## Reflection and JSON

@@ -20,6 +20,12 @@ if (PP_WITH_GRAPHICS)
 		SOURCES Shaders/Triangle.vert Shaders/Triangle.frag)
 endif()
 
+if (PP_WITH_EDITOR)
+	file(GLOB PP_UI_TEST_SOURCES CONFIGURE_DEPENDS Ui/*.cpp)
+	target_sources(PolygonPounderTests PRIVATE ${PP_UI_TEST_SOURCES})
+	target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Ui)
+endif()
+
 if (PP_WITH_PHYSICS)
 	file(GLOB PP_PHYSICS_TEST_SOURCES CONFIGURE_DEPENDS Physics/*.cpp)
 	target_sources(PolygonPounderTests PRIVATE ${PP_PHYSICS_TEST_SOURCES})

@@ -735,7 +735,7 @@ nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffe
 	return Pipelines.emplace(Key, std::move(Pipeline)).first->second;
 }
 
-bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
+bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const FRenderView* ViewOverride)
 {
 	if (ColorTarget == nullptr)
 	{
@@ -750,21 +750,33 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 
 	const FRegistry& Registry = Scene.GetRegistry();
 
-	FEntity CameraEntity = NullEntity;
+	// The view: the caller's, or the scene's first camera.
+	bool bHasCamera = false;
 	FCameraComponent Camera;
-	Registry.ForEach<FCameraComponent>(
-		[&](FEntity Entity, const FCameraComponent& Component)
-		{
-			if (CameraEntity.IsNull())
+	glm::mat4 CameraToWorld(1.0f);
+	if (ViewOverride != nullptr)
+	{
+		bHasCamera = true;
+		Camera = ViewOverride->Camera;
+		CameraToWorld = ViewOverride->CameraToWorld;
+	}
+	else
+	{
+		Registry.ForEach<FCameraComponent>(
+			[&](FEntity Entity, const FCameraComponent& Component)
 			{
-				CameraEntity = Entity;
-				Camera = Component;
-			}
-		});
+				if (!bHasCamera)
+				{
+					bHasCamera = true;
+					Camera = Component;
+					CameraToWorld = Scene.GetWorldMatrix(Entity);
+				}
+			});
+	}
 
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
 
-	if (CameraEntity.IsNull())
+	if (!bHasCamera)
 	{
 		CommandList->open();
 		CommandList->clearTextureFloat(ColorTarget, nvrhi::AllSubresources, nvrhi::Color(0.05f, 0.06f, 0.08f, 1.0f));
@@ -842,11 +854,11 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget)
 
 	// ---- Per view data ----
 	const float Aspect = static_cast<float>(TargetDesc.width) / static_cast<float>(TargetDesc.height);
-	const glm::mat4 View = glm::inverse(Scene.GetWorldMatrix(CameraEntity));
+	const glm::mat4 View = glm::inverse(CameraToWorld);
 
 	FViewConstants ViewData{};
 	ViewData.ViewProjection = Camera.GetProjectionMatrix(Aspect) * View;
-	ViewData.CameraPosition = glm::vec4(glm::vec3(Scene.GetWorldMatrix(CameraEntity)[3]), 1.0f);
+	ViewData.CameraPosition = glm::vec4(glm::vec3(CameraToWorld[3]), 1.0f);
 	ViewData.InverseViewProjection = glm::inverse(ViewData.ViewProjection);
 	const FGpuEnvironment* ActiveEnvironment = nullptr;
 	FEnvironmentComponent ActiveEnvironmentSettings;

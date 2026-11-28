@@ -3,6 +3,7 @@
 #include "Core/Scene.h"
 #include "Graphics/Renderer.h"
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
@@ -1089,4 +1090,36 @@ TEST_CASE("Ambient occlusion survives render target resizes")
 	REQUIRE(Scene.Fixture.RenderAndRead());
 	CHECK(std::abs(static_cast<int>(Scene.At(Crease).R) - static_cast<int>(Reference)) <= 2);
 	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A render view draws the scene from a camera that is not in the scene")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddLight();
+	Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(0.5f, 0.25f, 0.1f, 1.0f));
+
+	// No camera entity at all: without a view nothing is drawn, with one the box is.
+	CHECK_FALSE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target));
+	FRenderView View;
+	View.CameraToWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 5.0f));
+	REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &View));
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
+	CHECK(PixelNear(Fixture.At(2, 2), ClearR, ClearG, ClearB));
+
+	// The scene's own camera looks away from the box; the view still wins, with its own clear colour.
+	const FEntity Away = Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Away).Rotation =
+		glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	View.Camera.ClearColor = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+	REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &View));
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
+	CHECK(PixelNear(Fixture.At(2, 2), 0, 0, 255));
+
+	// Without the view the scene camera is used again: it sees only its clear colour.
+	REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target));
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+	CHECK(PixelNear(Fixture.At(32, 32), ClearR, ClearG, ClearB));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

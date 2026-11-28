@@ -138,6 +138,24 @@ if (PP_WITH_AUDIO)
 	FetchContent_MakeAvailable(miniaudio)
 endif()
 
+# Dear ImGui: the immediate mode UI of the editor and of in-game debug UI (module PolygonPounderUi). Pinned to a
+# release of its docking branch, which the editor's dockable panels need. It has no CMake project of its own; the
+# engine compiles the sources it uses (Engine/CMakeLists.txt).
+option(PP_WITH_EDITOR "Build the UI module and the editor (needs the graphics module)" ON)
+if (PP_WITH_EDITOR AND NOT PP_WITH_GRAPHICS)
+	message(STATUS "PP_WITH_EDITOR is ignored: the editor needs PP_WITH_GRAPHICS")
+	set(PP_WITH_EDITOR OFF)
+endif()
+if (PP_WITH_EDITOR)
+	FetchContent_Declare(imgui
+		GIT_REPOSITORY https://github.com/ocornut/imgui.git
+		GIT_TAG v1.93.1-docking
+		GIT_SHALLOW TRUE
+		SOURCE_SUBDIR DoNotAddSubdirectory
+		SYSTEM)
+	FetchContent_MakeAvailable(imgui)
+endif()
+
 # C# scripting: the .NET SDK builds the managed API and hosts the runtime. See cmake/PPDotNet.cmake.
 option(PP_WITH_SCRIPTING "Build C# scripting (needs the .NET 10 SDK)" ON)
 if (PP_WITH_SCRIPTING)
