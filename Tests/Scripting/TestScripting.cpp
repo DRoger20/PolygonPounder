@@ -6,6 +6,7 @@
 #include "Core/SceneSerializer.h"
 #include "Platform/Input.h"
 #include "Scripting/ScriptHost.h"
+#include "TestGameTypes.h"
 
 #if defined(PP_TEST_WITH_PHYSICS)
 #include "Physics/PhysicsWorld.h"
@@ -49,6 +50,7 @@ struct FScriptFixture
 		FLog::SetSink([this](ELogVerbosity Verbosity, const char*, const std::string& Message)
 					  { Log.push_back({Verbosity, Message}); });
 		RegisterEngineTypes(Types);
+		RegisterTestGameTypes(Types);
 		Assets.Register(EAssetType::Mesh, "builtin:Cube", CubeMeshId);
 
 		FScriptHostDesc Desc;

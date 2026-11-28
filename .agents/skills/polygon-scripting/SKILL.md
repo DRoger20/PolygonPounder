@@ -20,6 +20,10 @@ Read the "Scripting" section of `AGENTS.md` first. The pieces:
 
 Reflect it (see `polygon-add-component`). The build regenerates the C# class; nothing else is needed.
 
+A game's components work the same way through the game's own binding generator (`RunScriptBindingTool`,
+`PP_AddScriptBindings`); see AGENTS.md. To test a new kind of game type, extend `Tests/Scripting/TestGameTypes.h` and
+use it from `Tests/Scripts/ApiCoverage.cs` through the generated `TestGame` namespace.
+
 ## Adding a native function for C#
 
 1. Append a field to `FScriptNativeApi` (`ScriptNativeApi.h`) and the same field, same position, to `NativeApi`

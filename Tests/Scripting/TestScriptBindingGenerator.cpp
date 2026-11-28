@@ -2,7 +2,12 @@
 
 #include "Core/EngineTypes.h"
 #include "Scripting/ScriptBindingGenerator.h"
+#include "TestGameTypes.h"
 
+#include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <string>
 
 namespace
@@ -164,4 +169,166 @@ TEST_CASE("Script bindings reject names C# cannot use")
 		Types.RegisterEnum<EProbeMode>("ProbeMode", {{"not valid", EProbeMode::Off}});
 		CHECK(GenerateError(Types).find("ProbeMode.not valid") != std::string::npos);
 	}
+}
+
+namespace
+{
+FScriptBindingOptions GameOptions(const FTypeRegistry& EngineTypes, std::string Namespace = TestGameNamespace)
+{
+	FScriptBindingOptions Options;
+	Options.Namespace = std::move(Namespace);
+	Options.Exclude = &EngineTypes;
+	return Options;
+}
+
+std::string ReadFile(const std::filesystem::path& Path)
+{
+	std::ifstream File(Path, std::ios::binary);
+	return std::string{std::istreambuf_iterator<char>(File), std::istreambuf_iterator<char>()};
+}
+} // namespace
+
+TEST_CASE("Game bindings hold only the game's types, in the game's namespace")
+{
+	FTypeRegistry EngineTypes;
+	RegisterEngineTypes(EngineTypes);
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	RegisterTestGameTypes(Types);
+
+	std::string Source;
+	std::string Error;
+	REQUIRE_MESSAGE(GenerateScriptBindings(Types, GameOptions(EngineTypes), Source, Error), Error);
+	CHECK(Contains(Source, "namespace TestGame;"));
+	CHECK(Contains(Source, "using PolygonPounder;\n"));
+	CHECK(Contains(Source, "using PolygonPounder.Bindings;\n"));
+	CHECK(Contains(Source, "public sealed class TestPlayer : IComponent<TestPlayer>"));
+	CHECK(Contains(Source, "public enum TestTeam : long"));
+	CHECK(Contains(Source, "public string Title"));
+	CHECK(Contains(Source, "public TestTeam Team"));
+	// Engine enums are used from the engine's namespace, not generated again.
+	CHECK(Contains(Source, "public BodyType PreferredBody"));
+	CHECK_FALSE(Contains(Source, "enum BodyType"));
+	CHECK(Contains(Source, "AssetType.Texture"));
+	CHECK_FALSE(Contains(Source, "class Transform"));
+	CHECK_FALSE(Contains(Source, "class ScriptComponent"));
+	CHECK(Contains(Source, "the game's reflected types"));
+
+	// The engine's own bindings use the same support namespace.
+	const std::string EngineSource = Generate(EngineTypes);
+	CHECK(Contains(EngineSource, "namespace PolygonPounder;"));
+	CHECK(Contains(EngineSource, "using PolygonPounder.Bindings;\n"));
+	CHECK_FALSE(Contains(EngineSource, "using PolygonPounder;\n"));
+	CHECK_FALSE(Contains(EngineSource, "TestPlayer"));
+}
+
+TEST_CASE("Game types may not take the C# names of engine types or the engine's API")
+{
+	FTypeRegistry EngineTypes;
+	RegisterEngineTypes(EngineTypes);
+	const auto ErrorFor = [&EngineTypes](const FTypeRegistry& Types)
+	{
+		std::string Source;
+		std::string Error;
+		CHECK_FALSE(GenerateScriptBindings(Types, GameOptions(EngineTypes), Source, Error));
+		return Error;
+	};
+
+	FTypeRegistry SameComponent;
+	SameComponent.RegisterComponent<FSceneComponentA>("Camera");
+	CHECK(ErrorFor(SameComponent) == "Component name \"Camera\" is already used by another C# type");
+
+	FTypeRegistry SameEnum;
+	SameEnum.RegisterEnum<EProbeMode>("BodyType", {{"Off", EProbeMode::Off}});
+	CHECK(ErrorFor(SameEnum) == "Enum name \"BodyType\" is already used by another C# type");
+
+	// "Script" becomes ScriptComponent, which the engine's Script component already is.
+	FTypeRegistry Script;
+	Script.RegisterComponent<FSceneComponentA>("Script");
+	CHECK(ErrorFor(Script) == "Component name \"ScriptComponent\" is already used by another C# type");
+
+	// A component named like part of the hand-written API gets a suffix; an enum cannot.
+	FTypeRegistry Api;
+	Api.RegisterEnum<EProbeMode>("Physics", {{"Off", EProbeMode::Off}});
+	CHECK(ErrorFor(Api) == "Enum name \"Physics\" is already used by another C# type");
+}
+
+TEST_CASE("Binding namespaces must be C# namespace names")
+{
+	FTypeRegistry EngineTypes;
+	RegisterEngineTypes(EngineTypes);
+	FTypeRegistry Types;
+	for (const char* Namespace : {"", "Test Game", "1Game", "Game.", ".Game", "Game..Logic", "class"})
+	{
+		CAPTURE(Namespace);
+		std::string Source;
+		std::string Error;
+		CHECK_FALSE(GenerateScriptBindings(Types, GameOptions(EngineTypes, Namespace), Source, Error));
+		CHECK(Contains(Error, "is not a C# namespace name"));
+	}
+	std::string Source;
+	std::string Error;
+	CHECK(GenerateScriptBindings(Types, GameOptions(EngineTypes, "My.Game_2"), Source, Error));
+	CHECK(Contains(Source, "namespace My.Game_2;"));
+}
+
+TEST_CASE("Bindings files are only rewritten when their contents change")
+{
+	const std::filesystem::path Directory =
+		std::filesystem::temp_directory_path() /
+		("pp_bindings_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	const std::filesystem::path Path = Directory / "Nested" / "Bindings.g.cs";
+	std::string Error;
+	REQUIRE(WriteScriptBindingsFile(Path, "// one\n", Error));
+	CHECK(ReadFile(Path) == "// one\n");
+
+	// Unchanged contents leave the file (and its time stamp, which drives rebuilds) alone.
+	const auto Old = std::filesystem::last_write_time(Path) - std::chrono::hours(1);
+	std::filesystem::last_write_time(Path, Old);
+	REQUIRE(WriteScriptBindingsFile(Path, "// one\n", Error));
+	CHECK(std::filesystem::last_write_time(Path) == Old);
+	REQUIRE(WriteScriptBindingsFile(Path, "// two\n", Error));
+	CHECK(ReadFile(Path) == "// two\n");
+	CHECK(std::filesystem::last_write_time(Path) != Old);
+
+	// A folder where the file should be cannot be written.
+	CHECK_FALSE(WriteScriptBindingsFile(Directory / "Nested", "// three\n", Error));
+	CHECK(Contains(Error, "cannot write"));
+	std::filesystem::remove_all(Directory);
+}
+
+TEST_CASE("The binding tool writes engine or game bindings and reports bad arguments")
+{
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	RegisterTestGameTypes(Types);
+	const std::filesystem::path Directory =
+		std::filesystem::temp_directory_path() /
+		("pp_bindtool_" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+	const std::string GamePath = (Directory / "Game.g.cs").string();
+	const std::string EnginePath = (Directory / "Engine.g.cs").string();
+
+	std::string Tool = "bindgen";
+	std::string Flag = "--namespace";
+	std::string Namespace = TestGameNamespace;
+	std::string Game = GamePath;
+	std::string Engine = EnginePath;
+	std::string Other = "--other";
+	char* GameArguments[] = {Tool.data(), Game.data(), Flag.data(), Namespace.data()};
+	CHECK(RunScriptBindingTool(Types, 4, GameArguments) == 0);
+	CHECK(Contains(ReadFile(GamePath), "public sealed class TestPlayer"));
+	CHECK_FALSE(Contains(ReadFile(GamePath), "class Transform"));
+
+	char* EngineArguments[] = {Tool.data(), Engine.data()};
+	CHECK(RunScriptBindingTool(Types, 2, EngineArguments) == 0);
+	CHECK(Contains(ReadFile(EnginePath), "class Transform"));
+
+	char* NoOutput[] = {Tool.data()};
+	CHECK(RunScriptBindingTool(Types, 1, NoOutput) == 2);
+	char* BadFlag[] = {Tool.data(), Game.data(), Other.data(), Namespace.data()};
+	CHECK(RunScriptBindingTool(Types, 4, BadFlag) == 2);
+	std::string BadNamespace = "Not a namespace";
+	char* Invalid[] = {Tool.data(), Game.data(), Flag.data(), BadNamespace.data()};
+	CHECK(RunScriptBindingTool(Types, 4, Invalid) == 1);
+	std::filesystem::remove_all(Directory);
 }

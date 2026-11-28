@@ -147,6 +147,8 @@ struct FEnumInfo
 {
 	std::string Name;
 	std::vector<FEnumEntry> Entries;
+	/** Identifies the C++ enum across registries (GetReflectedTypeId), as ComponentTypeId does for components. */
+	uint32 TypeId = 0;
 
 	const FEnumEntry* FindByName(std::string_view EntryName) const;
 	const FEnumEntry* FindByValue(int64 Value) const;

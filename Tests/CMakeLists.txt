@@ -42,13 +42,28 @@ add_test(NAME PolygonPounderTests COMMAND PolygonPounderTests)
 if (PP_WITH_SCRIPTING)
 	# Scripting tests run in their own executable: the .NET runtime starts once per process and never unloads, so
 	# keeping it out of the main test binary keeps every other test independent of it.
+	# The test game's binding generator, built as a game builds its own, writes C# classes for the test game's
+	# components (Scripting/TestGameTypes.h) into the test scripts.
+	add_executable(PolygonPounderTestBindGen BindGen/TestBindGen.cpp Scripting/TestGameTypes.cpp)
+	target_include_directories(PolygonPounderTestBindGen PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Scripting)
+	target_link_libraries(PolygonPounderTestBindGen PRIVATE PolygonPounder::Scripting)
+	PP_ApplyCompileOptions(PolygonPounderTestBindGen)
+	PP_CopyRuntimeDlls(PolygonPounderTestBindGen)
+	set(PP_TEST_GAME_BINDINGS_DIR "${CMAKE_CURRENT_BINARY_DIR}/Generated")
+	set(PP_TEST_GAME_BINDINGS "${PP_TEST_GAME_BINDINGS_DIR}/TestGameComponents.g.cs")
+	PP_AddScriptBindings(PolygonPounderTestGameBindings
+		GENERATOR PolygonPounderTestBindGen
+		NAMESPACE TestGame
+		OUTPUT "${PP_TEST_GAME_BINDINGS}")
+
 	file(GLOB_RECURSE PP_TEST_SCRIPT_SOURCES CONFIGURE_DEPENDS Scripts/*.cs)
 	PP_AddDotNetProject(PolygonPounderTestScripts
 		PROJECT "${CMAKE_CURRENT_SOURCE_DIR}/Scripts/PolygonPounder.TestScripts.csproj"
 		OUTPUT_DIR "${PP_MANAGED_OUTPUT_DIR}/TestScripts"
 		SOURCES ${PP_TEST_SCRIPT_SOURCES}
-		DEPENDS PolygonPounderManaged
-		PROPERTIES "PPEngineAssembly=${PP_MANAGED_OUTPUT_DIR}/PolygonPounder.Scripting.dll")
+		DEPENDS PolygonPounderManaged "${PP_TEST_GAME_BINDINGS}"
+		PROPERTIES "PPEngineAssembly=${PP_MANAGED_OUTPUT_DIR}/PolygonPounder.Scripting.dll"
+			"PPGeneratedDir=${PP_TEST_GAME_BINDINGS_DIR}")
 
 	# Two versions of one assembly, which the hot reload tests swap while it is loaded.
 	foreach (Version V1 V2)

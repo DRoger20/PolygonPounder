@@ -25,12 +25,12 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
-| `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time |
+| `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless) |
 | `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers) |
-| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests |
+| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/BindGen` is the test game's binding generator |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
 
@@ -187,6 +187,13 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   reflecting a component is all it takes to script it. They are sealed classes, not structs, because C# rejects
   `entity.Transform.Position = x` through a struct returned by value (CS1612). `Entity` stays a readonly struct;
   `Script.Entity` returns it by `ref readonly` so `Entity.Name = "x"` works inside scripts.
+- Games get C# classes for their own components the same way: a small generator executable registers the engine's
+  types and the game's, then returns `RunScriptBindingTool(Types, argc, argv)`; `PP_AddScriptBindings` (cmake/PPDotNet.cmake)
+  runs it with `--namespace <Game>` and the game's script project compiles the output. Only types the engine does not
+  register are written, matched by C++ type (`ComponentTypeId`, `FEnumInfo::TypeId`), so a game type reusing an engine
+  C# name is an error. Generated code uses the public `PolygonPounder.Bindings.ComponentAccess` and
+  `ComponentType.Find`/`FindProperty`. The test game (`Tests/Scripting/TestGameTypes.h`, generator `Tests/BindGen`)
+  covers this, and its `TestPlayer` component is how `ApiCoverage` reaches string properties.
 - An entity runs several scripts: `FScriptComponent::Scripts` lists `FScriptEntry`s (class name plus saved fields), one
   instance each, and they receive every event in list order. Lifecycle per instance: OnStart (in the first update or
   fixed update after it is created; all of an entity's new instances exist before any starts), OnFixedUpdate, OnUpdate,

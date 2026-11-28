@@ -237,6 +237,14 @@ TEST_CASE("Type registries are independent of each other")
 	CHECK(Second.FindEnum<EReflectMode>() == nullptr);
 	RegisterTestTypes(Second);
 	CHECK(Second.FindComponentType("ReflectTest") != First.FindComponentType("ReflectTest"));
+
+	// Each registry has its own infos, but they identify the same C++ types, so tools can tell them apart from
+	// different types that happen to share a name.
+	CHECK(Second.FindComponentType("ReflectTest")->ComponentTypeId ==
+		  First.FindComponentType("ReflectTest")->ComponentTypeId);
+	CHECK(Second.FindEnum<EReflectMode>()->TypeId == First.FindEnum<EReflectMode>()->TypeId);
+	CHECK(First.FindEnum<EReflectMode>()->TypeId == GetReflectedTypeId<EReflectMode>());
+	CHECK(First.FindEnum<EReflectMode>() != Second.FindEnum<EReflectMode>());
 }
 
 TEST_CASE("Engine types cover every engine component with distinct, reachable properties")

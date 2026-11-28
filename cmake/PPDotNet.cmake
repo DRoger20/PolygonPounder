@@ -91,6 +91,27 @@ message(STATUS "C# scripting: .NET SDK ${PP_DOTNET_SDK_VERSION} in ${PP_DOTNET_R
 # Managed build output, per configuration: <build>/Managed/<Config>.
 set(PP_MANAGED_OUTPUT_DIR "${CMAKE_BINARY_DIR}/Managed/$<CONFIG>")
 
+# PP_AddScriptBindings(<target> GENERATOR <executable target> NAMESPACE <C# namespace> OUTPUT <file.cs>)
+#
+# Writes C# classes for a game's own components and enums into OUTPUT whenever the generator changes, so the game's
+# script project can compile them (pass the file's folder to the project and include it, as Tests/Scripts does).
+# GENERATOR is the game's binding generator: an executable linking PolygonPounder::Scripting whose main registers the
+# engine's types and the game's, then returns RunScriptBindingTool(Types, argc, argv). The target <target> runs it;
+# make the C# project depend on OUTPUT.
+function(PP_AddScriptBindings Target)
+	cmake_parse_arguments(PARSE_ARGV 1 Arg "" "GENERATOR;NAMESPACE;OUTPUT" "")
+	if (NOT Arg_GENERATOR OR NOT Arg_NAMESPACE OR NOT Arg_OUTPUT)
+		message(FATAL_ERROR "PP_AddScriptBindings needs GENERATOR, NAMESPACE and OUTPUT")
+	endif()
+	add_custom_command(
+		OUTPUT "${Arg_OUTPUT}"
+		COMMAND ${Arg_GENERATOR} "${Arg_OUTPUT}" --namespace "${Arg_NAMESPACE}"
+		DEPENDS ${Arg_GENERATOR}
+		COMMENT "Generating C# bindings for ${Arg_NAMESPACE}"
+		VERBATIM)
+	add_custom_target(${Target} DEPENDS "${Arg_OUTPUT}")
+endfunction()
+
 # PP_AddDotNetProject(<target> PROJECT <csproj> OUTPUT_DIR <dir> SOURCES <files...> [DEPENDS <deps...>]
 #                     [PROPERTIES <Name=Value>...])
 #

@@ -53,7 +53,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Audio from scripts: C# `Audio` class (play, stop, pause and resume an entity's AudioSource, its state and position, one-shots, sound durations, master volume) through `IAudioEngine`
 - [ ] Collision callbacks with contact points and impulses
 - [x] Several scripts per entity: the Script component lists `FScriptEntry`s (scene format version 2, with a migration from version 1), one instance each in list order, instances kept across list edits by class; C# `Entity.AddScript`/`RemoveScript`/`ScriptClasses`/`GetScript<T>`
-- [ ] C# bindings for components games register (BindGen run over the game's types into the game's script project). This also restores end-to-end coverage of string properties from C#: the engine has none since `Script.Class` became the script list
+- [x] C# bindings for components games register: `RunScriptBindingTool` and `PP_AddScriptBindings` generate a game's own components and enums into its namespace (engine types left out by C++ type, name clashes rejected), on the public `PolygonPounder.Bindings` support API; the test game's `TestPlayer` restores end-to-end coverage of string properties from C#
 - [x] Script hot reload: `FScriptHost::ReloadAssemblies` reloads rebuilt assemblies (loaded from memory, so the files are not locked), restores script field values, calls `OnReloaded` instead of OnStart, and `GetNumUnloadingScriptContexts` detects old assemblies that leak
 - [ ] Hot reload, later: watching script assemblies for changes (or a rebuild command in the editor) to reload automatically; carrying private state across a reload
 

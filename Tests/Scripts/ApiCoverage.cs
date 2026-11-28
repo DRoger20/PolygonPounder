@@ -1,6 +1,7 @@
 using System;
 using System.Numerics;
 using PolygonPounder;
+using TestGame;
 
 namespace TestScripts;
 
@@ -32,6 +33,7 @@ public sealed class ApiCoverage : Script
 		Run("audio", CheckAudio);
 		Run("property types", CheckPropertyTypes);
 		Run("scripts", CheckScripts);
+		Run("game components", CheckGameComponents);
 		Run("assets", CheckAssets);
 		Run("destroyed entities", CheckDestroyedEntities);
 		Run("scene", CheckScene);
@@ -234,6 +236,41 @@ public sealed class ApiCoverage : Script
 		Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.0f);
 		Transform.Rotation = rotation;
 		Check(Transform.Rotation == rotation, "Quaternion properties keep X, Y, Z, W in order");
+	}
+
+	/// <summary>The test game's own component, through the bindings its generator wrote (namespace TestGame).</summary>
+	private void CheckGameComponents()
+	{
+		Entity target = Scene.FindEntity("Target");
+		Check(TestPlayer.ComponentType.Name == "TestPlayer", "game components know their engine name");
+		Check(ComponentType.Find("TestPlayer").Name == "TestPlayer", "ComponentType.Find finds game types");
+		Throws<InvalidOperationException>(() => ComponentType.Find("NoSuchComponent"), "Find of an unknown type");
+		Throws<InvalidOperationException>(() => TestPlayer.ComponentType.FindProperty("Nope"), "an unknown property");
+
+		TestPlayer player = target.AddComponent<TestPlayer>();
+		Check(player.ToString() == "Entity 'Target' TestPlayer" && target.HasComponent<TestPlayer>(), "AddComponent");
+		Check(player.Title == "Rookie" && player.Score == 0 && !player.Ready, "game components start with defaults");
+		player.Title = "Captain é";
+		Check(player.Title == "Captain é", "string properties round trip UTF-8");
+		player.Title = "";
+		Check(player.Title == "", "string properties hold empty text");
+		Throws<ArgumentNullException>(() => player.Title = null!, "string properties reject null");
+		player.Score = -7;
+		player.Ready = true;
+		player.Home = new Vector3(1, 2, 3);
+		player.Buddy = Entity;
+		Check(player.Score == -7 && player.Ready && player.Home == new Vector3(1, 2, 3) && player.Buddy == Entity,
+			"int, bool, vector and entity properties of game components");
+		player.Team = TestTeam.Blue;
+		Check(player.Team == TestTeam.Blue, "game enums");
+		Throws<ArgumentException>(() => player.Team = (TestTeam)9, "values outside a game enum are rejected");
+		player.PreferredBody = BodyType.Kinematic;
+		Check(player.PreferredBody == BodyType.Kinematic, "engine enums in game components");
+		Asset cube = Assets.Load(AssetType.Mesh, "builtin:Cube");
+		Check(!player.Badge.IsValid, "an unset game asset property is no asset");
+		Throws<ArgumentException>(() => player.Badge = cube, "game asset properties check the asset type");
+		target.RemoveComponent<TestPlayer>();
+		Throws<InvalidOperationException>(() => _ = player.Title, "a removed game component cannot be used");
 	}
 
 	private void CheckScripts()

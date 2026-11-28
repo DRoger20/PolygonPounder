@@ -250,6 +250,7 @@ const FEnumInfo& FTypeRegistry::AddEnum(uint32 TypeId, std::unique_ptr<FEnumInfo
 	PP_CHECKF(!Info->Name.empty(), "Enum names cannot be empty");
 	PP_CHECKF(FindEnum(Info->Name) == nullptr, "Duplicate enum name");
 	PP_CHECKF(!Info->Entries.empty(), "Enums need at least one entry");
+	Info->TypeId = TypeId;
 	if (TypeId >= EnumsByTypeId.size())
 	{
 		EnumsByTypeId.resize(static_cast<size_t>(TypeId) + 1, nullptr);

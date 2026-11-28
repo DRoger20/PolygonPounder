@@ -3,7 +3,8 @@
   <!--
     C# scripts driven by Tests/Scripting. Built by CMake (target PolygonPounderTestScripts), which passes
     PPEngineAssembly: the path of the engine's PolygonPounder.Scripting.dll. It is referenced, not copied, exactly
-    as a game's script project does: at runtime the engine provides it.
+    as a game's script project does: at runtime the engine provides it. PPGeneratedDir holds the bindings for the
+    test game's components.
   -->
 
   <PropertyGroup>
@@ -14,6 +15,11 @@
     <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
     <EnableDynamicLoading>true</EnableDynamicLoading>
   </PropertyGroup>
+
+  <!-- C# classes for the test game's own components, written by its binding generator (PP_AddScriptBindings). -->
+  <ItemGroup Condition="'$(PPGeneratedDir)' != ''">
+    <Compile Include="$(PPGeneratedDir)/*.cs" />
+  </ItemGroup>
 
   <ItemGroup>
     <Reference Include="PolygonPounder.Scripting">
