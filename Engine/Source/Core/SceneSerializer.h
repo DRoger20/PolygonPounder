@@ -86,15 +86,20 @@ public:
 	/** Assets may be null: asset ids are then saved and loaded as raw numbers. */
 	explicit FSceneSerializer(const FTypeRegistry& InTypes, IAssetResolver* InAssets = nullptr);
 
-	/** Every root entity of the scene (in creation order) with all of its descendants. */
-	FJson SaveScene(const FScene& Scene) const;
+	/**
+	 * Every root entity of the scene (in creation order) with all of its descendants. OutEntities, if given, receives
+	 * the saved entities in document order: entry i is the one written with Id i (and created i-th by Load).
+	 */
+	FJson SaveScene(const FScene& Scene, std::vector<FEntity>* OutEntities = nullptr) const;
 
 	/**
 	 * The given entities with all of their descendants, as a prefab. Each listed entity becomes a root of the
 	 * document; entities that are invalid, or already included as a descendant of another listed one, are skipped.
-	 * Entity properties pointing outside the saved entities are written as null.
+	 * Entity properties pointing outside the saved entities are written as null. OutEntities as for SaveScene.
 	 */
-	FJson SaveEntities(const FScene& Scene, std::span<const FEntity> Roots) const;
+	FJson SaveEntities(const FScene& Scene,
+					   std::span<const FEntity> Roots,
+					   std::vector<FEntity>* OutEntities = nullptr) const;
 
 	/** Adds the document's entities to Scene. Its root entities are attached to Parent unless that is NullEntity. */
 	FSceneLoadResult Load(FScene& Scene, const FJson& Document, FEntity Parent = NullEntity) const;

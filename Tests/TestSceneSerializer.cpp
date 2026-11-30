@@ -310,6 +310,37 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Entity references are remapped to the loa
 	CHECK(Prefab["Entities"][0]["Components"]["Follower"]["Target"].is_null());
 }
 
+TEST_CASE_FIXTURE(FSerializerFixture, "Saving reports which entity each document id stands for")
+{
+	// Created out of hierarchy order: Second is a root created before First's child.
+	const FEntity First = Scene.CreateEntity("First");
+	const FEntity Second = Scene.CreateEntity("Second");
+	const FEntity Child = Scene.CreateEntity("Child");
+	Scene.SetParent(Child, First);
+
+	std::vector<FEntity> Entities;
+	const FJson Saved = Serializer().SaveScene(Scene, &Entities);
+	REQUIRE(Entities.size() == 3);
+	for (size_t Index = 0; Index < Entities.size(); ++Index)
+	{
+		const FJson& Entity = Saved["Entities"][Index];
+		CHECK(Entity["Id"].get<int64>() == static_cast<int64>(Index));
+		CHECK(Entity["Name"].get<std::string>() ==
+			  Scene.GetRegistry().GetComponent<FNameComponent>(Entities[Index]).Name);
+	}
+	CHECK(Entities == std::vector<FEntity>{First, Child, Second});
+
+	// Loading creates them in the same order.
+	FScene Loaded;
+	const FSceneLoadResult Result = Serializer().Load(Loaded, Saved);
+	REQUIRE(Result.Entities.size() == 3);
+	CHECK(Loaded.GetParent(Result.Entities[1]) == Result.Entities[0]);
+
+	const FEntity Subset[] = {Child, Second};
+	Serializer().SaveEntities(Scene, Subset, &Entities);
+	CHECK(Entities == std::vector<FEntity>{Child, Second});
+}
+
 TEST_CASE_FIXTURE(FSerializerFixture, "Transient properties are neither saved nor loaded")
 {
 	const FEntity Entity = Scene.CreateEntity("Debugged");

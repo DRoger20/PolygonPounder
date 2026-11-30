@@ -97,7 +97,27 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	{
 		Save();
 	}
+	// Text fields take Ctrl+Z for themselves (their routes win over global ones). A gesture in progress keeps its
+	// changes until it ends.
+	const bool bGesture = ImGui::IsAnyItemActive() || Viewport.GetGizmo().IsUsing();
+	constexpr ImGuiInputFlags HistoryFlags = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, HistoryFlags) && !bGesture)
+	{
+		Session->Undo();
+	}
+	if ((ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Y, HistoryFlags) ||
+		 ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_Z, HistoryFlags)) &&
+		!bGesture)
+	{
+		Session->Redo();
+	}
 	DrawPopups();
+	// Once no gesture holds them, the frame's edits (a gizmo drag, a dragged number, a typed name) become one undo
+	// step.
+	if (Session->HasUncommittedChanges() && !ImGui::IsAnyItemActive() && !Viewport.GetGizmo().IsUsing())
+	{
+		Session->Commit();
+	}
 
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
 	nvrhi::CommandListHandle CommandList = NvDevice->createCommandList();
@@ -162,6 +182,21 @@ void FEditor::DrawMenuBar()
 		if (ImGui::MenuItem("Quit"))
 		{
 			RequestQuit();
+		}
+		ImGui::EndMenu();
+	}
+	if (ImGui::BeginMenu("Edit"))
+	{
+		// "###" keeps each item's id the same while its label names the step.
+		const std::string UndoLabel = "Undo " + Session->GetUndoDescription() + "###Undo";
+		if (ImGui::MenuItem(UndoLabel.c_str(), "Ctrl+Z", false, Session->CanUndo()))
+		{
+			Session->Undo();
+		}
+		const std::string RedoLabel = "Redo " + Session->GetRedoDescription() + "###Redo";
+		if (ImGui::MenuItem(RedoLabel.c_str(), "Ctrl+Y", false, Session->CanRedo()))
+		{
+			Session->Redo();
 		}
 		ImGui::EndMenu();
 	}

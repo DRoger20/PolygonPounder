@@ -5,20 +5,37 @@
 #include "Core/Scene.h"
 #include "Core/SceneSerializer.h"
 
+#include "Core/Json.h"
+
+#include <deque>
 #include <filesystem>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <vector>
 
 /**
- * The document the editor works on: one scene, the file it came from, the selection and whether it has unsaved
- * changes. Every change the editor makes goes through a session function, so it is in one place to test, and in one
- * place to record for undo and to drive from the AI agent control API later. Property values are edited in place by
- * the inspector, which calls MarkModified.
+ * The document the editor works on: one scene, the file it came from, the selection, whether it has unsaved changes,
+ * and the undo history. Every change the editor makes goes through a session function, so it is in one place to test,
+ * to record for undo, and to drive from the AI agent control API later. Property values are edited in place by the
+ * inspector, which calls MarkModified.
+ *
+ * Undo works on snapshots: after each recorded change the session keeps the scene as a document (saved with raw asset
+ * ids, which stay valid for the whole run), and undoing loads the previous one into a new scene. So entity handles
+ * change on undo and redo (the selection is carried over), and only what a scene file holds is restored: reflected
+ * components, names and the hierarchy, not transient runtime state.
+ *
+ * Edits complete in one call (create, destroy, duplicate, instantiate, reparent, add or remove a component) are
+ * recorded as an undo step at once. Edits that a gesture repeats frame after frame (SetWorldMatrix while dragging a
+ * gizmo, RenameEntity while typing, MarkModified while dragging a number) stay uncommitted until Commit, which the
+ * editor calls when the gesture ends, so the whole gesture is one step.
  */
 class FEditorSession
 {
 public:
+	/** Undo steps kept; older ones are forgotten. */
+	static constexpr size_t MaxUndoSteps = 100;
+
 	/** Types describes the components the editor shows; Assets (optional) resolves asset references in scene files. */
 	explicit FEditorSession(const FTypeRegistry& InTypes, IAssetResolver* InAssets = nullptr);
 
@@ -35,7 +52,7 @@ public:
 	/** Selects an entity; NullEntity or an entity that is not valid clears the selection. */
 	void Select(FEntity Entity);
 
-	// ---- Edits (each marks the scene modified) ----
+	// ---- Edits ----
 
 	/** Creates an entity (under Parent unless that is NullEntity or not valid) and selects it. */
 	FEntity CreateEntity(std::string Name = "Entity", FEntity Parent = NullEntity);
@@ -69,7 +86,7 @@ public:
 	 */
 	bool SetWorldMatrix(FEntity Entity, const glm::mat4& World);
 
-	/** Renames an entity; false if it is not valid. */
+	/** Renames an entity (uncommitted, see Commit); false if it is not valid. */
 	bool RenameEntity(FEntity Entity, std::string Name);
 
 	/** Adds a default component of the type unless the entity already has one; false if it is not valid. */
@@ -78,23 +95,53 @@ public:
 	/** Removes a component; false if the entity is not valid or the type is the Transform, which every entity keeps. */
 	bool RemoveComponent(FEntity Entity, const FComponentTypeInfo& Type);
 
-	/** Records that the scene changed in a way the session did not do itself (the inspector editing a property). */
-	void MarkModified() { bModified = true; }
+	/**
+	 * Records that the scene changed in a way the session did not do itself (the inspector editing a property in
+	 * place). The change is uncommitted; Description names the undo step if it is the first change since the last
+	 * commit.
+	 */
+	void MarkModified(std::string_view Description = "Edit");
 
-	bool IsModified() const { return bModified; }
+	/** True when the scene differs from its file (or, never saved, from the empty scene it started as). */
+	bool IsModified() const;
+
+	// ---- Undo ----
+
+	/**
+	 * Records the uncommitted changes as one undo step, named after the first of them. Nothing is recorded if the
+	 * scene ended up as it was (a value dragged away and back).
+	 */
+	void Commit();
+
+	bool HasUncommittedChanges() const { return bUncommitted; }
+
+	/** True if there is something to undo (uncommitted changes count: Undo commits them first). */
+	bool CanUndo() const { return bUncommitted || !UndoStack.empty(); }
+	bool CanRedo() const { return !RedoStack.empty(); }
+
+	/** What Undo and Redo would change ("Create Entity"), or an empty string if there is nothing. */
+	std::string GetUndoDescription() const;
+	std::string GetRedoDescription() const;
+
+	/** Returns the scene (and the selection) to before the last step; false if there is none. */
+	bool Undo();
+
+	/** Applies the last undone step again; false if there is none. Any new step clears what can be redone. */
+	bool Redo();
 
 	// ---- Files ----
 
-	/** Replaces the scene with an empty one that has no file. */
+	/** Replaces the scene with an empty one that has no file, and forgets the undo history. */
 	void NewScene();
 
 	/**
-	 * Replaces the scene with the one in a scene file. On failure the current scene stays and OutError says why.
-	 * Warnings about the file's contents (see FSceneSerializer) are returned either way.
+	 * Replaces the scene with the one in a scene file and forgets the undo history. On failure the current scene (and
+	 * its history) stays and OutError says why. Warnings about the file's contents (see FSceneSerializer) are returned
+	 * either way.
 	 */
 	bool OpenScene(const std::filesystem::path& Path, std::string& OutError, std::vector<std::string>& OutWarnings);
 
-	/** Saves to the scene's file; false if it has none (use SaveSceneAs) or writing fails. */
+	/** Saves to the scene's file (committing what is uncommitted); false if it has none or writing fails. */
 	bool SaveScene();
 
 	/** Saves to Path, which becomes the scene's file. */
@@ -104,10 +151,42 @@ public:
 	const std::filesystem::path& GetScenePath() const { return ScenePath; }
 
 private:
+	/** The scene at one point of its history. */
+	struct FSnapshot
+	{
+		FJson Document;
+		/** Document index of the selected entity, or -1. */
+		int64 Selection = -1;
+		/** Live entities in document order; only kept up to date for the current state. */
+		std::vector<FEntity> Entities;
+		/** Tells states apart, to know whether the current one is the saved one. */
+		uint64 Version = 0;
+		/** The change that led to this state. */
+		std::string Description;
+	};
+
+	FSnapshot TakeSnapshot() const;
+	/** Rebuilds the scene and the selection from Current. */
+	void RestoreCurrent();
+	/** Starts the history over from the scene as it is. */
+	void ResetHistory();
+	/** Before a change complete in one call: commits what is pending and notes the selection to come back to. */
+	void BeginEdit();
+	/** Records the change just made as one undo step. */
+	void Record(std::string_view Description);
+	int64 FindSelectionIndex() const;
+
 	const FTypeRegistry& Types;
 	IAssetResolver* Assets = nullptr;
 	std::unique_ptr<FScene> Scene;
 	FEntity Selection = NullEntity;
 	std::filesystem::path ScenePath;
-	bool bModified = false;
+
+	FSnapshot Current;
+	std::deque<FSnapshot> UndoStack;
+	std::vector<FSnapshot> RedoStack;
+	uint64 NextVersion = 1;
+	uint64 SavedVersion = 0;
+	bool bUncommitted = false;
+	std::string PendingDescription;
 };

@@ -104,6 +104,16 @@ struct FEditorFixture
 		Frames(1);
 	}
 
+	/** Presses Key while Modifiers are held. */
+	void PressShortcut(ImGuiKey Modifiers, ImGuiKey Key)
+	{
+		ImGui::GetIO().AddKeyEvent(Modifiers, true);
+		Frames(1);
+		PressKey(Key);
+		ImGui::GetIO().AddKeyEvent(Modifiers, false);
+		Frames(1);
+	}
+
 	/** The screen rectangle the viewport shows the scene in. */
 	ImRect GetViewportRect() const
 	{
@@ -309,6 +319,19 @@ TEST_CASE("Dragging the gizmo in the viewport moves the selected entity")
 	const ImGuiWindow* Viewport = ImGui::FindWindowByName(ViewportPanelName);
 	REQUIRE(Viewport != nullptr);
 	CHECK(Viewport->DockIsActive);
+
+	// The whole drag became one undo step when the button was released. Ctrl+Z takes it back, Ctrl+Y redoes it.
+	CHECK_FALSE(Session.HasUncommittedChanges());
+	CHECK(Session.GetUndoDescription() == "Transform");
+	const glm::vec3 Moved = Transform.Position;
+	Fixture.PressShortcut(ImGuiMod_Ctrl, ImGuiKey_Z);
+	const FEntity Restored = Fixture.Find("Box");
+	CHECK(Session.GetSelection() == Restored);
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Restored).Position == glm::vec3(0.0f));
+	CHECK_FALSE(Session.IsModified());
+	Fixture.PressShortcut(ImGuiMod_Ctrl, ImGuiKey_Y);
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Fixture.Find("Box")).Position == Moved);
+	CHECK_FALSE(Session.CanRedo());
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

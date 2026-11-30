@@ -583,7 +583,7 @@ void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets)
 				ImGui::BeginDisabled(bReadOnly);
 				if (EditProperty(Session, Assets, Property, Component) && !bReadOnly)
 				{
-					Session.MarkModified();
+					Session.MarkModified("Edit " + Type->Name);
 				}
 				ImGui::EndDisabled();
 				ImGui::PopID();

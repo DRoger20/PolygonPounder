@@ -8,6 +8,7 @@
 
 #include <doctest/doctest.h>
 
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <fstream>
@@ -365,6 +366,225 @@ TEST_CASE("Prefabs are instantiated under a parent and their first root is selec
 	CHECK(Session.InstantiatePrefab("does/not/exist.prefab.json", NullEntity, Error, Warnings).IsNull());
 	CHECK_FALSE(Error.empty());
 	CHECK(Session.GetSelection() == AtRoot);
+}
+
+// ---- Undo ----
+
+TEST_CASE("Undo and redo step through edits, restoring names, hierarchy and selection")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	CHECK_FALSE(Session.CanUndo());
+	CHECK_FALSE(Session.CanRedo());
+	CHECK(Session.GetUndoDescription().empty());
+
+	const FEntity Parent = Session.CreateEntity("Parent");
+	Session.CreateEntity("Child", Parent);
+	CHECK(Session.CanUndo());
+	CHECK(Session.GetUndoDescription() == "Create Entity");
+	CHECK(Session.GetScene().GetRegistry().Num() == 2);
+
+	// Undoing the child's creation selects what was selected before it: the parent.
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 1);
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Parent");
+	CHECK(Session.CanRedo());
+	CHECK(Session.GetRedoDescription() == "Create Entity");
+
+	REQUIRE(Session.Redo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 2);
+	const FEntity Child = Session.GetSelection();
+	CHECK(GetName(Session.GetScene(), Child) == "Child");
+	CHECK(GetName(Session.GetScene(), Session.GetScene().GetParent(Child)) == "Parent");
+
+	REQUIRE(Session.Undo());
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 0);
+	CHECK(Session.GetSelection().IsNull());
+	CHECK_FALSE(Session.Undo());
+	CHECK_FALSE(Session.CanUndo());
+
+	// A new edit forgets what could be redone.
+	REQUIRE(Session.Redo());
+	Session.CreateEntity("Other");
+	CHECK_FALSE(Session.CanRedo());
+	CHECK_FALSE(Session.Redo());
+}
+
+TEST_CASE("Gestures stay uncommitted until Commit, which makes them one step")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	Session.CreateEntity("Mover");
+
+	// A gizmo drag: many SetWorldMatrix calls, one step.
+	for (int32 Frame = 1; Frame <= 5; ++Frame)
+	{
+		REQUIRE(Session.SetWorldMatrix(
+			Session.GetSelection(), glm::translate(glm::mat4(1.0f), glm::vec3(static_cast<float>(Frame), 0.0f, 0.0f))));
+	}
+	CHECK(Session.HasUncommittedChanges());
+	CHECK(Session.GetUndoDescription() == "Transform");
+	Session.Commit();
+	CHECK_FALSE(Session.HasUncommittedChanges());
+	CHECK(Session.GetUndoDescription() == "Transform");
+
+	REQUIRE(Session.Undo());
+	const FEntity Restored = Session.GetSelection();
+	CHECK(GetName(Session.GetScene(), Restored) == "Mover");
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Restored).Position == glm::vec3(0.0f));
+	REQUIRE(Session.Redo());
+	CHECK(Near(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Session.GetSelection()).Position,
+			   glm::vec3(5.0f, 0.0f, 0.0f)));
+
+	// Undoing a gesture selects what was selected when it began.
+	const FEntity Other = Session.CreateEntity("Other");
+	Session.Select(Session.GetScene().FindEntityByName("Mover"));
+	Session.RenameEntity(Session.GetSelection(), "Moved Again");
+	Session.Select(Other);
+	REQUIRE(Session.Undo());
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Mover");
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().FindEntityByName("Other").IsNull());
+
+	// An in-place edit (the inspector's) is named by its MarkModified; a value changed and changed back records
+	// nothing.
+	FTransformComponent& Transform =
+		Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Session.GetSelection());
+	Transform.Scale = glm::vec3(2.0f);
+	Session.MarkModified("Edit Transform");
+	Session.MarkModified("Ignored, not the first");
+	CHECK(Session.GetUndoDescription() == "Edit Transform");
+	Transform.Scale = glm::vec3(1.0f);
+	Session.Commit();
+	CHECK(Session.GetUndoDescription() == "Transform");
+
+	// Undo with uncommitted changes commits them first and undoes them.
+	Session.RenameEntity(Session.GetSelection(), "Renamed");
+	REQUIRE(Session.Undo());
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Mover");
+	CHECK(Session.GetRedoDescription() == "Rename");
+
+	// A one-call edit commits what is pending as its own step first.
+	Session.RenameEntity(Session.GetSelection(), "Pending");
+	Session.CreateEntity("Next");
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetUndoDescription() == "Rename");
+	REQUIRE(Session.Undo());
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Mover");
+}
+
+TEST_CASE("Undo restores deleted entities with the references to them, and every kind of edit")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	FRegistry* Registry = &Session.GetScene().GetRegistry();
+	const FEntity Target = Session.CreateEntity("Target");
+	const FEntity Watcher = Session.CreateEntity("Watcher");
+	FScriptEntry Entry;
+	Entry.ClassName = "Game.Watch";
+	Entry.Fields.push_back({"Target", FDynamicValue(Target)});
+	Registry->AddComponent<FScriptComponent>(Watcher).Scripts.push_back(Entry);
+	// Asset ids survive as they are, even ones no asset manager knows.
+	Registry->AddComponent<FMeshRendererComponent>(Target).MeshId = 77;
+	Session.MarkModified("Setup");
+	Session.Commit();
+
+	Session.DestroyEntity(Target);
+	CHECK(Session.GetUndoDescription() == "Delete");
+	REQUIRE(Session.Undo());
+	Registry = &Session.GetScene().GetRegistry();
+	const FEntity RestoredTarget = Session.GetScene().FindEntityByName("Target");
+	const FEntity RestoredWatcher = Session.GetScene().FindEntityByName("Watcher");
+	REQUIRE_FALSE(RestoredTarget.IsNull());
+	CHECK(Registry->GetComponent<FMeshRendererComponent>(RestoredTarget).MeshId == 77);
+	const FScriptComponent& Scripts = Registry->GetComponent<FScriptComponent>(RestoredWatcher);
+	REQUIRE(Scripts.Scripts.size() == 1);
+	CHECK(std::get<FEntity>(Scripts.Scripts[0].Fields[0].Value) == RestoredTarget);
+
+	const FComponentTypeInfo& Light = *Types.FindComponentType("DirectionalLight");
+	REQUIRE(Session.AddComponent(RestoredWatcher, Light));
+	CHECK(Session.GetUndoDescription() == "Add DirectionalLight");
+	REQUIRE(Session.Undo());
+	CHECK_FALSE(Session.GetScene().GetRegistry().HasComponent<FDirectionalLightComponent>(
+		Session.GetScene().FindEntityByName("Watcher")));
+
+	const FEntity Copy = Session.DuplicateEntity(Session.GetScene().FindEntityByName("Target"));
+	REQUIRE_FALSE(Copy.IsNull());
+	CHECK(Session.GetUndoDescription() == "Duplicate");
+	REQUIRE(Session.SetParent(Copy, Session.GetScene().FindEntityByName("Watcher")));
+	CHECK(Session.GetUndoDescription() == "Reparent");
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetParent(Session.GetSelection()).IsNull());
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 2);
+
+	std::string Error;
+	std::vector<std::string> Warnings;
+	const std::filesystem::path Crate = std::filesystem::path(PP_TEST_DATA_DIR) / "Prefabs" / "Crate.prefab.json";
+	REQUIRE_FALSE(Session.InstantiatePrefab(Crate, NullEntity, Error, Warnings).IsNull());
+	CHECK(Session.GetUndoDescription() == "Instantiate Prefab");
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 2);
+}
+
+TEST_CASE("The modified flag follows the history: undoing back to the saved state is unmodified")
+{
+	const FTypeRegistry Types = MakeTypes();
+	const FScopedTempDir Dir("pp_editor_undo_saved");
+	FEditorSession Session(Types);
+	CHECK_FALSE(Session.IsModified());
+	Session.CreateEntity("A");
+	CHECK(Session.IsModified());
+	REQUIRE(Session.Undo());
+	CHECK_FALSE(Session.IsModified());
+	REQUIRE(Session.Redo());
+	CHECK(Session.IsModified());
+
+	REQUIRE(Session.SaveSceneAs(Dir.Path / "Saved.scene.json"));
+	CHECK_FALSE(Session.IsModified());
+	Session.CreateEntity("B");
+	REQUIRE(Session.Undo());
+	CHECK_FALSE(Session.IsModified());
+	REQUIRE(Session.Undo());
+	CHECK(Session.IsModified());
+
+	// Saving commits what is uncommitted.
+	REQUIRE(Session.Redo());
+	Session.RenameEntity(Session.GetScene().FindEntityByName("A"), "Saved");
+	REQUIRE(Session.SaveScene());
+	CHECK_FALSE(Session.HasUncommittedChanges());
+	CHECK_FALSE(Session.IsModified());
+	CHECK(Session.GetUndoDescription() == "Rename");
+
+	// New and opened scenes start without history.
+	std::string Error;
+	std::vector<std::string> Warnings;
+	REQUIRE(Session.OpenScene(Dir.Path / "Saved.scene.json", Error, Warnings));
+	CHECK_FALSE(Session.CanUndo());
+	CHECK_FALSE(Session.CanRedo());
+	Session.CreateEntity("C");
+	Session.NewScene();
+	CHECK_FALSE(Session.CanUndo());
+	CHECK_FALSE(Session.IsModified());
+}
+
+TEST_CASE("The undo history keeps the most recent steps")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const size_t Steps = FEditorSession::MaxUndoSteps + 20;
+	for (size_t Step = 0; Step < Steps; ++Step)
+	{
+		Session.CreateEntity("E" + std::to_string(Step));
+	}
+	size_t Undone = 0;
+	while (Session.Undo())
+	{
+		++Undone;
+	}
+	CHECK(Undone == FEditorSession::MaxUndoSteps);
+	CHECK(Session.GetScene().GetRegistry().Num() == Steps - FEditorSession::MaxUndoSteps);
 }
 
 // ---- Camera ----

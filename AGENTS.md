@@ -272,11 +272,19 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 
 ## Editor
 
-- `FEditorSession` is the document: one scene, its file, the selection and the modified flag. Every scene change the
-  editor makes goes through a session function (create, destroy, duplicate, instantiate a prefab, reparent, rename,
-  add/remove components, new/open/save), so undo and the agent control API can hook in there later. The inspector
-  edits property values in place and calls `MarkModified`. Duplicating saves the subtree as a prefab and loads it
-  again, so references inside the copy point into the copy.
+- `FEditorSession` is the document: one scene, its file, the selection, the modified flag and the undo history. Every
+  scene change the editor makes goes through a session function (create, destroy, duplicate, instantiate a prefab,
+  reparent, rename, set a world matrix, add/remove components, new/open/save), so the agent control API can hook in
+  there later. The inspector edits property values in place and calls `MarkModified("Edit <Component>")`.
+  Duplicating saves the subtree as a prefab and loads it again, so references inside the copy point into the copy.
+- Undo is snapshot based: after each recorded step the session keeps the scene as a document saved with raw asset ids
+  (valid for the run, so assets without a path survive), and undo/redo load a snapshot into a new scene. Entity
+  handles therefore change on undo; the selection is carried over by document index (`SaveScene`'s `OutEntities`).
+  One-call edits record a step at once. Gesture edits (`SetWorldMatrix`, `RenameEntity`, `MarkModified`) stay
+  uncommitted until `Commit`, which `FEditor::Frame` calls once no ImGui item is active and the gizmo is released, so
+  a drag is one step. A commit that leaves the scene as it was records nothing. `IsModified` compares the current
+  state with the saved one, so undoing back to it clears the flag. History is capped at `MaxUndoSteps` and cleared
+  by New and Open. Snapshots cost a full serialisation per step; switch to deltas if scenes outgrow that.
 - Panels (`Editor/EditorPanels.h`) draw one ImGui window each and change the scene only through the session; tree
   edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`) and
   `PP_ASSET` (a project relative path). The inspector is driven entirely by reflection, so a registered component

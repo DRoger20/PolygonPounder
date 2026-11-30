@@ -581,7 +581,7 @@ FSceneSerializer::FSceneSerializer(const FTypeRegistry& InTypes, IAssetResolver*
 {
 }
 
-FJson FSceneSerializer::SaveScene(const FScene& Scene) const
+FJson FSceneSerializer::SaveScene(const FScene& Scene, std::vector<FEntity>* OutEntities) const
 {
 	std::vector<FEntity> Roots;
 	Scene.GetRegistry().ForEach<FHierarchyComponent>(
@@ -594,10 +594,12 @@ FJson FSceneSerializer::SaveScene(const FScene& Scene) const
 		});
 	// Entity indices follow creation order, which keeps saved files stable from one save to the next.
 	std::sort(Roots.begin(), Roots.end(), [](FEntity A, FEntity B) { return A.Index < B.Index; });
-	return SaveEntities(Scene, Roots);
+	return SaveEntities(Scene, Roots, OutEntities);
 }
 
-FJson FSceneSerializer::SaveEntities(const FScene& Scene, std::span<const FEntity> Roots) const
+FJson FSceneSerializer::SaveEntities(const FScene& Scene,
+									 std::span<const FEntity> Roots,
+									 std::vector<FEntity>* OutEntities) const
 {
 	// A listed entity that is a descendant of another listed one is saved as part of that one's subtree.
 	std::vector<FEntity> TopRoots;
@@ -678,6 +680,10 @@ FJson FSceneSerializer::SaveEntities(const FScene& Scene, std::span<const FEntit
 	Document["Format"] = FormatName;
 	Document["Version"] = FormatVersion;
 	Document["Entities"] = std::move(EntitiesJson);
+	if (OutEntities != nullptr)
+	{
+		*OutEntities = Ordered;
+	}
 	return Document;
 }
 

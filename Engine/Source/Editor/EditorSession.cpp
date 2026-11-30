@@ -1,10 +1,14 @@
 #include "Editor/EditorSession.h"
 
+#include "Core/Assert.h"
 #include "Core/Components.h"
+
+#include <algorithm>
 
 FEditorSession::FEditorSession(const FTypeRegistry& InTypes, IAssetResolver* InAssets)
 	: Types(InTypes), Assets(InAssets), Scene(std::make_unique<FScene>())
 {
+	ResetHistory();
 }
 
 FEntity FEditorSession::GetSelection() const
@@ -19,13 +23,14 @@ void FEditorSession::Select(FEntity Entity)
 
 FEntity FEditorSession::CreateEntity(std::string Name, FEntity Parent)
 {
+	BeginEdit();
 	const FEntity Entity = Scene->CreateEntity(std::move(Name));
 	if (Scene->GetRegistry().IsValid(Parent))
 	{
 		Scene->SetParent(Entity, Parent);
 	}
 	Select(Entity);
-	bModified = true;
+	Record("Create Entity");
 	return Entity;
 }
 
@@ -35,13 +40,14 @@ void FEditorSession::DestroyEntity(FEntity Entity)
 	{
 		return;
 	}
+	BeginEdit();
 	const FEntity Selected = GetSelection();
 	if (Selected == Entity || Scene->IsAncestorOf(Entity, Selected))
 	{
 		Selection = NullEntity;
 	}
 	Scene->DestroyEntity(Entity);
-	bModified = true;
+	Record("Delete");
 }
 
 FEntity FEditorSession::DuplicateEntity(FEntity Entity)
@@ -50,6 +56,7 @@ FEntity FEditorSession::DuplicateEntity(FEntity Entity)
 	{
 		return NullEntity;
 	}
+	BeginEdit();
 	// A prefab of the subtree, loaded again under the same parent: the serializer remaps references into the copy.
 	const FSceneSerializer Serializer(Types, Assets);
 	const FEntity Roots[] = {Entity};
@@ -60,7 +67,7 @@ FEntity FEditorSession::DuplicateEntity(FEntity Entity)
 		return NullEntity;
 	}
 	Select(Result.Roots.front());
-	bModified = true;
+	Record("Duplicate");
 	return Result.Roots.front();
 }
 
@@ -69,6 +76,7 @@ FEntity FEditorSession::InstantiatePrefab(const std::filesystem::path& File,
 										  std::string& OutError,
 										  std::vector<std::string>& OutWarnings)
 {
+	BeginEdit();
 	const FSceneSerializer Serializer(Types, Assets);
 	const FEntity Under = Scene->GetRegistry().IsValid(Parent) ? Parent : NullEntity;
 	FSceneLoadResult Result = Serializer.LoadFromFile(*Scene, File, Under);
@@ -78,22 +86,22 @@ FEntity FEditorSession::InstantiatePrefab(const std::filesystem::path& File,
 		OutError = std::move(Result.Error);
 		return NullEntity;
 	}
-	bModified = true;
-	if (Result.Roots.empty())
+	if (!Result.Roots.empty())
 	{
-		return NullEntity;
+		Select(Result.Roots.front());
 	}
-	Select(Result.Roots.front());
-	return Result.Roots.front();
+	Record("Instantiate Prefab");
+	return Result.Roots.empty() ? NullEntity : Result.Roots.front();
 }
 
 bool FEditorSession::SetParent(FEntity Entity, FEntity NewParent)
 {
+	BeginEdit();
 	if (!Scene->SetParent(Entity, NewParent))
 	{
 		return false;
 	}
-	bModified = true;
+	Record("Reparent");
 	return true;
 }
 
@@ -119,7 +127,7 @@ bool FEditorSession::SetWorldMatrix(FEntity Entity, const glm::mat4& World)
 	{
 		Registry.AddComponent<FTransformComponent>(Entity, *Transform);
 	}
-	bModified = true;
+	MarkModified("Transform");
 	return true;
 }
 
@@ -136,7 +144,7 @@ bool FEditorSession::RenameEntity(FEntity Entity, std::string Name)
 		NameComponent = &Registry.AddComponent<FNameComponent>(Entity);
 	}
 	NameComponent->Name = std::move(Name);
-	bModified = true;
+	MarkModified("Rename");
 	return true;
 }
 
@@ -149,8 +157,9 @@ bool FEditorSession::AddComponent(FEntity Entity, const FComponentTypeInfo& Type
 	}
 	if (!Type.Has(Registry, Entity))
 	{
+		BeginEdit();
 		Type.FindOrAdd(Registry, Entity);
-		bModified = true;
+		Record("Add " + Type.Name);
 	}
 	return true;
 }
@@ -164,18 +173,170 @@ bool FEditorSession::RemoveComponent(FEntity Entity, const FComponentTypeInfo& T
 	}
 	if (Type.Has(Registry, Entity))
 	{
+		BeginEdit();
 		Type.Remove(Registry, Entity);
-		bModified = true;
+		Record("Remove " + Type.Name);
 	}
 	return true;
 }
+
+void FEditorSession::MarkModified(std::string_view Description)
+{
+	if (!bUncommitted)
+	{
+		PendingDescription = Description;
+		// The selection to come back to on undo. In place edits leave the entities as Current lists them.
+		Current.Selection = FindSelectionIndex();
+	}
+	bUncommitted = true;
+}
+
+bool FEditorSession::IsModified() const
+{
+	return bUncommitted || Current.Version != SavedVersion;
+}
+
+// ---- Undo ----
+
+void FEditorSession::Commit()
+{
+	if (bUncommitted)
+	{
+		Record(PendingDescription);
+	}
+}
+
+std::string FEditorSession::GetUndoDescription() const
+{
+	if (bUncommitted)
+	{
+		return PendingDescription;
+	}
+	return UndoStack.empty() ? std::string() : Current.Description;
+}
+
+std::string FEditorSession::GetRedoDescription() const
+{
+	return RedoStack.empty() ? std::string() : RedoStack.back().Description;
+}
+
+bool FEditorSession::Undo()
+{
+	Commit();
+	if (UndoStack.empty())
+	{
+		return false;
+	}
+	// Redo comes back to this state with the selection it has now.
+	Current.Selection = FindSelectionIndex();
+	RedoStack.push_back(std::move(Current));
+	Current = std::move(UndoStack.back());
+	UndoStack.pop_back();
+	RestoreCurrent();
+	return true;
+}
+
+bool FEditorSession::Redo()
+{
+	Commit();
+	if (RedoStack.empty())
+	{
+		return false;
+	}
+	Current.Selection = FindSelectionIndex();
+	UndoStack.push_back(std::move(Current));
+	Current = std::move(RedoStack.back());
+	RedoStack.pop_back();
+	RestoreCurrent();
+	return true;
+}
+
+FEditorSession::FSnapshot FEditorSession::TakeSnapshot() const
+{
+	// Raw asset ids: they stay valid while the program runs, need no file access, and keep assets that have no path.
+	const FSceneSerializer Serializer(Types);
+	FSnapshot Snapshot;
+	Snapshot.Document = Serializer.SaveScene(*Scene, &Snapshot.Entities);
+	const auto Found = std::find(Snapshot.Entities.begin(), Snapshot.Entities.end(), GetSelection());
+	Snapshot.Selection =
+		Found != Snapshot.Entities.end() ? static_cast<int64>(Found - Snapshot.Entities.begin()) : int64(-1);
+	return Snapshot;
+}
+
+void FEditorSession::RestoreCurrent()
+{
+	auto Restored = std::make_unique<FScene>();
+	const FSceneSerializer Serializer(Types);
+	const FSceneLoadResult Result = Serializer.Load(*Restored, Current.Document);
+	// The session wrote the document itself, from a valid scene.
+	PP_CHECKF(Result.bSuccess && Result.Entities.size() == Current.Document["Entities"].size(),
+			  "An undo snapshot did not load back");
+	Scene = std::move(Restored);
+	Current.Entities = Result.Entities;
+	const bool bHasSelection =
+		Current.Selection >= 0 && static_cast<size_t>(Current.Selection) < Result.Entities.size();
+	Selection = bHasSelection ? Result.Entities[static_cast<size_t>(Current.Selection)] : NullEntity;
+	bUncommitted = false;
+	PendingDescription.clear();
+}
+
+void FEditorSession::ResetHistory()
+{
+	Current = TakeSnapshot();
+	Current.Version = NextVersion++;
+	SavedVersion = Current.Version;
+	UndoStack.clear();
+	RedoStack.clear();
+	bUncommitted = false;
+	PendingDescription.clear();
+}
+
+void FEditorSession::BeginEdit()
+{
+	Commit();
+	Current.Selection = FindSelectionIndex();
+}
+
+void FEditorSession::Record(std::string_view Description)
+{
+	// Copied first: Description may view PendingDescription, which is cleared next.
+	std::string Name(Description);
+	FSnapshot Next = TakeSnapshot();
+	bUncommitted = false;
+	PendingDescription.clear();
+	if (Next.Document == Current.Document)
+	{
+		// Nothing to undo; the handles and selection still describe the scene as it is.
+		Current.Entities = std::move(Next.Entities);
+		Current.Selection = Next.Selection;
+		return;
+	}
+	Next.Version = NextVersion++;
+	Next.Description = std::move(Name);
+	UndoStack.push_back(std::move(Current));
+	if (UndoStack.size() > MaxUndoSteps)
+	{
+		UndoStack.pop_front();
+	}
+	RedoStack.clear();
+	Current = std::move(Next);
+}
+
+int64 FEditorSession::FindSelectionIndex() const
+{
+	// Current.Entities describes the live scene whenever nothing is uncommitted, which is when this is called.
+	const auto Found = std::find(Current.Entities.begin(), Current.Entities.end(), GetSelection());
+	return Found != Current.Entities.end() ? static_cast<int64>(Found - Current.Entities.begin()) : int64(-1);
+}
+
+// ---- Files ----
 
 void FEditorSession::NewScene()
 {
 	Scene = std::make_unique<FScene>();
 	Selection = NullEntity;
 	ScenePath.clear();
-	bModified = false;
+	ResetHistory();
 }
 
 bool FEditorSession::OpenScene(const std::filesystem::path& Path,
@@ -195,7 +356,7 @@ bool FEditorSession::OpenScene(const std::filesystem::path& Path,
 	Scene = std::move(Loaded);
 	Selection = NullEntity;
 	ScenePath = Path;
-	bModified = false;
+	ResetHistory();
 	return true;
 }
 
@@ -206,12 +367,13 @@ bool FEditorSession::SaveScene()
 
 bool FEditorSession::SaveSceneAs(const std::filesystem::path& Path)
 {
+	Commit();
 	const FSceneSerializer Serializer(Types, Assets);
 	if (!Serializer.SaveSceneToFile(*Scene, Path))
 	{
 		return false;
 	}
 	ScenePath = Path;
-	bModified = false;
+	SavedVersion = Current.Version;
 	return true;
 }
