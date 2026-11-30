@@ -11,6 +11,8 @@
 #include <nvrhi/nvrhi.h>
 
 #include <memory>
+#include <optional>
+#include <span>
 #include <unordered_map>
 #include <vector>
 
@@ -43,6 +45,15 @@ struct FRenderView
 	glm::mat4 CameraToWorld{1.0f};
 	/** Projection settings and clear colour, as a camera component holds them. */
 	FCameraComponent Camera;
+	/**
+	 * Entities whose meshes get an outline (the editor's selection). The outline follows the whole silhouette, also
+	 * where other meshes hide it. Only the listed entities count, not their children.
+	 */
+	std::vector<FEntity> Outlined;
+	/** Outline colour, authored for display like UI colours; alpha blends it over the image. */
+	glm::vec4 OutlineColor{1.0f, 0.6f, 0.1f, 1.0f};
+	/** Outline thickness in pixels. */
+	int32 OutlineWidth = 2;
 };
 
 /**
@@ -119,6 +130,12 @@ public:
 	 */
 	FEntity Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& ViewSize, const glm::vec2& Pixel);
 
+	/**
+	 * The world space box around the meshes of the given entities as Render draws them (each mesh's bounds moved by
+	 * its world matrix), or nullopt if none of them has a mesh. Children are not included unless listed.
+	 */
+	std::optional<FBounds> GetWorldBounds(const FScene& Scene, std::span<const FEntity> Entities) const;
+
 	/** Constant ambient light added to every surface. */
 	void SetAmbientColor(const glm::vec3& NewAmbient) { AmbientColor = NewAmbient; }
 
@@ -180,6 +197,16 @@ private:
 	nvrhi::IGraphicsPipeline* GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer);
 	/** Creates the picking pass on first use, so renderers that never pick do not pay for it. */
 	bool EnsurePickResources();
+	/** Creates the outline passes on first use and sizes the mask to the target. */
+	bool EnsureOutlineResources(uint32 Width, uint32 Height);
+	nvrhi::IGraphicsPipeline* GetOutlinePipeline(nvrhi::IFramebuffer* Framebuffer);
+	/** Records View's outline over the target into the open CommandList (after EnsureOutlineResources). */
+	void DrawOutline(const FScene& Scene,
+					 const FRenderView& View,
+					 const glm::mat4& ViewProjection,
+					 nvrhi::IFramebuffer* TargetFramebuffer,
+					 nvrhi::IGraphicsPipeline* Pipeline,
+					 bool bSRGBTarget);
 
 	FRenderDevice& Device;
 	nvrhi::ShaderHandle VertexShader;
@@ -245,4 +272,13 @@ private:
 	nvrhi::TextureHandle PickDepth;
 	nvrhi::FramebufferHandle PickFramebuffer;
 	nvrhi::GraphicsPipelineHandle PickPipeline;
+	// Outlines: the outlined meshes' coverage (drawn with the pick vertex shader), then a fullscreen edge pass.
+	nvrhi::ShaderHandle OutlineMaskPixelShader;
+	nvrhi::ShaderHandle OutlinePixelShader;
+	nvrhi::GraphicsPipelineHandle OutlineMaskPipeline;
+	nvrhi::TextureHandle OutlineMask;
+	nvrhi::FramebufferHandle OutlineMaskFramebuffer;
+	nvrhi::BindingLayoutHandle OutlineBindingLayout;
+	nvrhi::BindingSetHandle OutlineBindingSet;
+	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> OutlinePipelines;
 };

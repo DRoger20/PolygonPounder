@@ -335,6 +335,53 @@ TEST_CASE("Dragging the gizmo in the viewport moves the selected entity")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("The viewport outlines the selection and frames its meshes with F")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const FEntity Box = Fixture.Find("Box");
+	FTransformComponent& Transform = Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Box);
+	Transform.Position = glm::vec3(3.0f, 1.0f, 0.0f);
+	Transform.Scale = glm::vec3(2.0f);
+	Fixture.Editor->GetViewport().GetCamera().Frame(glm::vec3(3.0f, 1.0f, 0.0f), 3.0f);
+
+	// The default outline colour (1, 0.6, 0.1) appears in the scene image only while the box is selected.
+	const auto CountOutlinePixels = [&Fixture]
+	{
+		std::vector<uint8> Pixels;
+		nvrhi::ITexture* Scene = Fixture.Editor->GetViewport().GetSceneTexture();
+		REQUIRE(Fixture.Device->ReadbackTexture(Scene, Pixels));
+		size_t Count = 0;
+		for (size_t Offset = 0; Offset + 3 < Pixels.size(); Offset += 4)
+		{
+			Count += std::abs(Pixels[Offset] - 255) <= 2 && std::abs(Pixels[Offset + 1] - 153) <= 2 &&
+							 std::abs(Pixels[Offset + 2] - 26) <= 2
+						 ? 1
+						 : 0;
+		}
+		return Count;
+	};
+	Fixture.Frames(3);
+	CHECK(CountOutlinePixels() == 0);
+	Session.Select(Box);
+	Fixture.Frames(2);
+	CHECK(CountOutlinePixels() > 50);
+
+	// F, with the mouse over the viewport: centred on the box, far enough to see its 2 m cube whole.
+	Fixture.MoveMouse(Fixture.GetViewportCenter());
+	Fixture.PressKey(ImGuiKey_F);
+	const FEditorCamera& Camera = Fixture.Editor->GetViewport().GetCamera();
+	CHECK(glm::length(Camera.GetTarget() - glm::vec3(3.0f, 1.0f, 0.0f)) < 1e-4f);
+	CHECK(Camera.GetDistance() == doctest::Approx(std::sqrt(3.0f) / std::sin(glm::radians(30.0f)) * 1.1f));
+
+	// An entity without meshes is framed a metre around its position.
+	Session.Select(Fixture.Find("Sun"));
+	Fixture.PressKey(ImGuiKey_F);
+	CHECK(glm::length(Camera.GetTarget()) < 1e-4f);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("The viewport orbits, pans and zooms with the mouse, and switches gizmo modes with W, E and R")
 {
 	REQUIRE_EDITOR_FIXTURE(Fixture);

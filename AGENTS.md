@@ -124,6 +124,10 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 - Picking (`FRenderer::Pick`) renders entity ids into a 1x1 `R32_UINT` target: `MakePickMatrix` blows the picked
   pixel up to the whole clip square, so only that pixel is rasterised, with the colour pass's culling and depth test.
   It waits for the GPU, so it is for clicks only.
+- Outlines (`FRenderView::Outlined`) come after the tonemap: the listed entities' meshes are drawn into an R8 mask
+  (culled, not depth tested, so hidden parts are outlined too), and a fullscreen pass blends the outline colour over
+  pixels outside the mask that have a masked pixel within `OutlineWidth`. The colour is authored for display and
+  linearised for sRGB targets, like UI colours. Mask and pick share `Pick.vert`.
 - Frames rendered offscreen (tests, screenshots) end with `FRenderDevice::EndOffscreenFrame`, as swapchain frames
   end with `Present`: it limits frames in flight and runs NVRHI's garbage collection. Without it, more than 16
   frames in a row exhaust the versions of volatile constant buffers (the renderer's view constants).
@@ -299,7 +303,8 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   Camera drags are tracked by the panel (`EDragMode`) and last while their button is held. A left click picks only
   when it is not on a gizmo handle or the toolbar. The gizmo (`FTransformGizmo`, the only code that talks to ImGuizmo)
   edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
-  (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped).
+  (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped). The selection and its
+  descendants are outlined, and F frames their meshes (`FRenderer::GetWorldBounds`).
 - Tests: session, camera, log and content browser tests need no GPU; panels and the gizmo are driven headless through
   an ImGui context without a renderer (`Tests/Editor/HeadlessImGui.h`), with mouse events queued one per frame;
   `TestEditor.cpp` renders real editor frames and clicks and drags in them (picking, gizmo, camera), checking layout,

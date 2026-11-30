@@ -1260,3 +1260,115 @@ TEST_CASE("Offscreen frames ended with EndOffscreenFrame can be rendered one aft
 	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+namespace
+{
+/** The fixture's view from z = 5: the unit box at the origin covers pixels 26 to 37 of the 64x64 target. */
+FRenderView MakeOutlineView(std::vector<FEntity> Outlined)
+{
+	FRenderView View;
+	View.CameraToWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 5.0f));
+	View.Outlined = std::move(Outlined);
+	View.OutlineColor = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+	View.OutlineWidth = 2;
+	return View;
+}
+} // namespace
+
+TEST_CASE("An outline of the given width is drawn around an outlined entity's silhouette")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddLight();
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(0.5f, 0.25f, 0.1f, 1.0f));
+	const FRenderView View = MakeOutlineView({Box});
+	REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &View));
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+
+	// Two pixels wide on every side, outside the silhouette; the box itself and the rest are untouched.
+	for (const uint32 Outside : {24u, 25u, 38u, 39u})
+	{
+		CHECK(PixelNear(Fixture.At(Outside, 32), 0, 255, 0));
+		CHECK(PixelNear(Fixture.At(32, Outside), 0, 255, 0));
+	}
+	CHECK(PixelNear(Fixture.At(23, 32), ClearR, ClearG, ClearB));
+	CHECK(PixelNear(Fixture.At(40, 32), ClearR, ClearG, ClearB));
+	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
+	CHECK(PixelNear(Fixture.At(26, 32), 138, 69, 28));
+	CHECK(PixelNear(Fixture.At(2, 2), ClearR, ClearG, ClearB));
+
+	// Without outlined entities (or with a width of 0) nothing is drawn.
+	for (const bool bEmptyList : {true, false})
+	{
+		FRenderView Plain = MakeOutlineView(bEmptyList ? std::vector<FEntity>{} : std::vector<FEntity>{Box});
+		Plain.OutlineWidth = 0;
+		REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &Plain));
+		REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+		CHECK(PixelNear(Fixture.At(25, 32), ClearR, ClearG, ClearB));
+	}
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Outlines show through what hides the outlined entity, and skip entities without meshes")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddLight();
+	const FEntity Hidden = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(0.5f, 0.25f, 0.1f, 1.0f));
+	// A bigger box in front covers pixels 14 to 50.
+	Fixture.AddBox(glm::vec3(0.0f, 0.0f, 1.0f), glm::vec3(2.0f), glm::vec4(0.2f, 0.2f, 0.8f, 1.0f));
+	const FEntity Empty = Fixture.Scene.CreateEntity("Empty");
+	const FRenderView View = MakeOutlineView({Empty, Hidden, FEntity{999, 0}});
+	REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &View));
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+	CHECK(PixelNear(Fixture.At(25, 32), 0, 255, 0));
+	CHECK(PixelNear(Fixture.At(38, 32), 0, 255, 0));
+	// Inside the hidden box's silhouette the front box shows.
+	const FPixel Front = Fixture.At(32, 32);
+	CHECK(Front.B > Front.R);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Outline colours come out the same on sRGB targets")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+	FRenderView View = MakeOutlineView({Box});
+	View.OutlineColor = glm::vec4(0.5f, 0.25f, 1.0f, 1.0f);
+	for (const nvrhi::Format Format : {nvrhi::Format::RGBA8_UNORM, nvrhi::Format::SRGBA8_UNORM})
+	{
+		nvrhi::TextureHandle Target = Fixture.Device->CreateRenderTarget(Size, Size, Format, "OutlineTarget");
+		REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Target, &View));
+		REQUIRE(Fixture.Device->ReadbackTexture(Target, Fixture.Pixels));
+		CHECK(PixelNear(Fixture.At(25, 32), 128, 64, 255));
+	}
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("World bounds enclose the listed entities' meshes as drawn")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	FRenderer& Renderer = *Fixture.Renderer;
+	const FEntity Scaled = Fixture.AddBox(glm::vec3(1.0f, 0.0f, 0.0f), glm::vec3(2.0f), glm::vec4(1.0f));
+	const FEntity Entities[] = {Scaled};
+	std::optional<FBounds> Bounds = Renderer.GetWorldBounds(Fixture.Scene, Entities);
+	REQUIRE(Bounds.has_value());
+	CHECK(glm::length(Bounds->Min - glm::vec3(0.0f, -1.0f, -1.0f)) < 1e-4f);
+	CHECK(glm::length(Bounds->Max - glm::vec3(2.0f, 1.0f, 1.0f)) < 1e-4f);
+
+	// Turned 45 degrees about Y, the unit box reaches sqrt(1/2) along X and Z; a parent moves it.
+	const FEntity Parent = Fixture.Scene.CreateEntity("Parent");
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Parent).Position = glm::vec3(0.0f, 5.0f, 0.0f);
+	const FEntity Turned = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Turned).Rotation =
+		glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	Fixture.Scene.SetParent(Turned, Parent);
+	const FEntity Both[] = {Scaled, Turned, Parent, FEntity{999, 0}};
+	Bounds = Renderer.GetWorldBounds(Fixture.Scene, Both);
+	REQUIRE(Bounds.has_value());
+	CHECK(Bounds->Min.x == doctest::Approx(-std::sqrt(0.5f)));
+	CHECK(Bounds->Max.y == doctest::Approx(5.5f));
+	CHECK(Bounds->Max.x == doctest::Approx(2.0f));
+
+	const FEntity Nothing[] = {Parent};
+	CHECK_FALSE(Renderer.GetWorldBounds(Fixture.Scene, Nothing).has_value());
+	CHECK_FALSE(Renderer.GetWorldBounds(Fixture.Scene, {}).has_value());
+}

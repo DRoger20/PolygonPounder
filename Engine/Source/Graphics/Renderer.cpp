@@ -5,6 +5,8 @@
 
 #include "Mesh_frag.spv.h"
 #include "Mesh_vert.spv.h"
+#include "OutlineMask_frag.spv.h"
+#include "Outline_frag.spv.h"
 #include "Pick_frag.spv.h"
 #include "Pick_vert.spv.h"
 #include "Shadow_vert.spv.h"
@@ -95,6 +97,32 @@ struct FPickConstants
 static_assert(sizeof(FPickConstants) == 68, "FPickConstants must match the push constant block");
 
 constexpr nvrhi::Format PickFormat = nvrhi::Format::R32_UINT;
+
+// Must match the FOutline push constant block in Outline.frag.
+struct FOutlineConstants
+{
+	glm::vec4 Color;
+	int32 Radius;
+	uint32 bLinearize;
+	uint32 Padding[2];
+};
+static_assert(sizeof(FOutlineConstants) == 32, "FOutlineConstants must match the push constant block");
+
+constexpr nvrhi::Format OutlineMaskFormat = nvrhi::Format::R8_UNORM;
+
+/** Grows Min/Max to hold the eight corners of Local moved by Model. */
+void AddTransformedBounds(const FBounds& Local, const glm::mat4& Model, glm::vec3& Min, glm::vec3& Max)
+{
+	for (int Corner = 0; Corner < 8; ++Corner)
+	{
+		const glm::vec3 Point((Corner & 1) ? Local.Max.x : Local.Min.x,
+							  (Corner & 2) ? Local.Max.y : Local.Min.y,
+							  (Corner & 4) ? Local.Max.z : Local.Min.z);
+		const glm::vec3 World = glm::vec3(Model * glm::vec4(Point, 1.0f));
+		Min = glm::min(Min, World);
+		Max = glm::max(Max, World);
+	}
+}
 
 bool IsSRGBFormat(nvrhi::Format Format)
 {
@@ -962,17 +990,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		bool bAnyCaster = false;
 		for (const FDrawItem& Draw : Draws)
 		{
-			const FBounds& Local = Meshes[Draw.MeshId].Bounds;
-			const glm::mat4 Model = Scene.GetWorldMatrix(Draw.Entity);
-			for (int Corner = 0; Corner < 8; ++Corner)
-			{
-				const glm::vec3 Point((Corner & 1) ? Local.Max.x : Local.Min.x,
-									  (Corner & 2) ? Local.Max.y : Local.Min.y,
-									  (Corner & 4) ? Local.Max.z : Local.Min.z);
-				const glm::vec3 World = glm::vec3(Model * glm::vec4(Point, 1.0f));
-				BoundsMin = glm::min(BoundsMin, World);
-				BoundsMax = glm::max(BoundsMax, World);
-			}
+			AddTransformedBounds(Meshes[Draw.MeshId].Bounds, Scene.GetWorldMatrix(Draw.Entity), BoundsMin, BoundsMax);
 			bAnyCaster = bAnyCaster || Draw.bCastShadows;
 		}
 		if (bAnyCaster)
@@ -991,6 +1009,22 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			ViewData.ShadowParams =
 				glm::vec4(1.0f, LightSettings.ShadowBias / (2.0f * Radius), 1.5f, std::tan(AngleRadians));
 			ViewData.ShadowParams2 = glm::vec4(1.0f / static_cast<float>(ShadowMapSize), 2.0f * Radius, 0.0f, 0.0f);
+		}
+	}
+
+	// ---- Outline resources (only views that ask for one) ----
+	const bool bDrawOutline = ViewOverride != nullptr && !ViewOverride->Outlined.empty();
+	nvrhi::IGraphicsPipeline* OutlineGraphicsPipeline = nullptr;
+	if (bDrawOutline)
+	{
+		if (!EnsureOutlineResources(TargetDesc.width, TargetDesc.height))
+		{
+			return false;
+		}
+		OutlineGraphicsPipeline = GetOutlinePipeline(TargetFramebuffer);
+		if (OutlineGraphicsPipeline == nullptr)
+		{
+			return false;
 		}
 	}
 
@@ -1168,6 +1202,16 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	FullscreenArgs.vertexCount = 3;
 	CommandList->draw(FullscreenArgs);
 
+	if (bDrawOutline)
+	{
+		DrawOutline(Scene,
+					*ViewOverride,
+					ViewData.ViewProjection,
+					TargetFramebuffer,
+					OutlineGraphicsPipeline,
+					IsSRGBFormat(TargetDesc.format));
+	}
+
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
 	return true;
@@ -1331,4 +1375,185 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 	}
 	std::memcpy(&Id, Pixels.data(), sizeof(Id));
 	return Id == 0 || Id > Draws.size() ? NullEntity : Draws[Id - 1].Entity;
+}
+
+std::optional<FBounds> FRenderer::GetWorldBounds(const FScene& Scene, std::span<const FEntity> Entities) const
+{
+	const FRegistry& Registry = Scene.GetRegistry();
+	glm::vec3 Min(std::numeric_limits<float>::max());
+	glm::vec3 Max(std::numeric_limits<float>::lowest());
+	bool bAny = false;
+	for (FEntity Entity : Entities)
+	{
+		const FMeshRendererComponent* MeshRenderer =
+			Registry.IsValid(Entity) ? Registry.FindComponent<FMeshRendererComponent>(Entity) : nullptr;
+		if (MeshRenderer != nullptr && IsValidMesh(MeshRenderer->MeshId))
+		{
+			AddTransformedBounds(Meshes[MeshRenderer->MeshId].Bounds, Scene.GetWorldMatrix(Entity), Min, Max);
+			bAny = true;
+		}
+	}
+	if (!bAny)
+	{
+		return std::nullopt;
+	}
+	return FBounds{Min, Max};
+}
+
+bool FRenderer::EnsureOutlineResources(uint32 Width, uint32 Height)
+{
+	if (!EnsurePickResources())
+	{
+		return false;
+	}
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	if (!OutlinePixelShader)
+	{
+		OutlineMaskPixelShader =
+			Device.CreateShader(nvrhi::ShaderType::Pixel, OutlineMask_frag_spv, sizeof(OutlineMask_frag_spv));
+		OutlinePixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, Outline_frag_spv, sizeof(Outline_frag_spv));
+		nvrhi::BindingLayoutDesc LayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Pixel);
+		LayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(FOutlineConstants)));
+		LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+		LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+		OutlineBindingLayout = NvDevice->createBindingLayout(LayoutDesc);
+		if (!OutlineMaskPixelShader || !OutlinePixelShader || !OutlineBindingLayout)
+		{
+			PP_LOG(Renderer, Error, "Failed to create the outline shaders");
+			return false;
+		}
+	}
+	if (OutlineMask && OutlineMask->getDesc().width == Width && OutlineMask->getDesc().height == Height)
+	{
+		return true;
+	}
+
+	nvrhi::TextureDesc Desc;
+	Desc.width = Width;
+	Desc.height = Height;
+	Desc.format = OutlineMaskFormat;
+	Desc.debugName = "Outline Mask";
+	Desc.isRenderTarget = true;
+	Desc.initialState = nvrhi::ResourceStates::ShaderResource;
+	Desc.keepInitialState = true;
+	Desc.setClearValue(nvrhi::Color(0.0f));
+	Desc.useClearValue = true;
+	OutlineMask = NvDevice->createTexture(Desc);
+	if (!OutlineMask)
+	{
+		return false;
+	}
+	OutlineMaskFramebuffer = NvDevice->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(OutlineMask));
+	nvrhi::BindingSetDesc SetDesc;
+	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(FOutlineConstants)));
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, OutlineMask));
+	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(0, ClampSampler));
+	OutlineBindingSet = NvDevice->createBindingSet(SetDesc, OutlineBindingLayout);
+	if (!OutlineMaskPipeline && OutlineMaskFramebuffer)
+	{
+		nvrhi::GraphicsPipelineDesc PipelineDesc;
+		PipelineDesc.inputLayout = PickInputLayout;
+		PipelineDesc.VS = PickVertexShader;
+		PipelineDesc.PS = OutlineMaskPixelShader;
+		PipelineDesc.primType = nvrhi::PrimitiveType::TriangleList;
+		PipelineDesc.bindingLayouts = {PickBindingLayout};
+		// Culled like the colour pass, but not depth tested: the outline shows the whole silhouette.
+		PipelineDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
+		PipelineDesc.renderState.rasterState.frontCounterClockwise = true;
+		PipelineDesc.renderState.depthStencilState.depthTestEnable = false;
+		PipelineDesc.renderState.depthStencilState.depthWriteEnable = false;
+		OutlineMaskPipeline =
+			NvDevice->createGraphicsPipeline(PipelineDesc, OutlineMaskFramebuffer->getFramebufferInfo());
+	}
+	if (!OutlineMaskFramebuffer || !OutlineBindingSet || !OutlineMaskPipeline)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the outline resources");
+		return false;
+	}
+	return true;
+}
+
+nvrhi::IGraphicsPipeline* FRenderer::GetOutlinePipeline(nvrhi::IFramebuffer* Framebuffer)
+{
+	const nvrhi::FramebufferInfoEx& Info = Framebuffer->getFramebufferInfo();
+	const uint32 Key = static_cast<uint32>(Info.colorFormats[0]);
+	const auto Found = OutlinePipelines.find(Key);
+	if (Found != OutlinePipelines.end())
+	{
+		return Found->second;
+	}
+	nvrhi::GraphicsPipelineDesc Desc;
+	Desc.VS = FullscreenVertexShader;
+	Desc.PS = OutlinePixelShader;
+	Desc.primType = nvrhi::PrimitiveType::TriangleList;
+	Desc.bindingLayouts = {OutlineBindingLayout};
+	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
+	Desc.renderState.depthStencilState.depthTestEnable = false;
+	Desc.renderState.depthStencilState.depthWriteEnable = false;
+	nvrhi::BlendState::RenderTarget& Blend = Desc.renderState.blendState.targets[0];
+	Blend.blendEnable = true;
+	Blend.srcBlend = nvrhi::BlendFactor::SrcAlpha;
+	Blend.destBlend = nvrhi::BlendFactor::InvSrcAlpha;
+	Blend.srcBlendAlpha = nvrhi::BlendFactor::One;
+	Blend.destBlendAlpha = nvrhi::BlendFactor::InvSrcAlpha;
+	nvrhi::GraphicsPipelineHandle Pipeline = Device.GetDevice()->createGraphicsPipeline(Desc, Info);
+	if (!Pipeline)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the outline pipeline");
+		return nullptr;
+	}
+	return OutlinePipelines.emplace(Key, std::move(Pipeline)).first->second;
+}
+
+void FRenderer::DrawOutline(const FScene& Scene,
+							const FRenderView& View,
+							const glm::mat4& ViewProjection,
+							nvrhi::IFramebuffer* TargetFramebuffer,
+							nvrhi::IGraphicsPipeline* Pipeline,
+							bool bSRGBTarget)
+{
+	const nvrhi::Viewport Viewport(static_cast<float>(OutlineMask->getDesc().width),
+								   static_cast<float>(OutlineMask->getDesc().height));
+	CommandList->clearTextureFloat(OutlineMask, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+	nvrhi::GraphicsState MaskState;
+	MaskState.pipeline = OutlineMaskPipeline;
+	MaskState.framebuffer = OutlineMaskFramebuffer;
+	MaskState.bindings = {PickBindingSet};
+	MaskState.viewport.addViewportAndScissorRect(Viewport);
+	const FRegistry& Registry = Scene.GetRegistry();
+	for (FEntity Entity : View.Outlined)
+	{
+		const FMeshRendererComponent* MeshRenderer =
+			Registry.IsValid(Entity) ? Registry.FindComponent<FMeshRendererComponent>(Entity) : nullptr;
+		if (MeshRenderer == nullptr || !IsValidMesh(MeshRenderer->MeshId))
+		{
+			continue;
+		}
+		const FGpuMesh& Mesh = Meshes[MeshRenderer->MeshId];
+		MaskState.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
+		MaskState.indexBuffer =
+			nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
+		CommandList->setGraphicsState(MaskState);
+		FPickConstants Constants{};
+		Constants.ModelViewProjection = ViewProjection * Scene.GetWorldMatrix(Entity);
+		CommandList->setPushConstants(&Constants, sizeof(Constants));
+		nvrhi::DrawArguments Args;
+		Args.vertexCount = Mesh.IndexCount;
+		CommandList->drawIndexed(Args);
+	}
+
+	nvrhi::GraphicsState OutlineState;
+	OutlineState.pipeline = Pipeline;
+	OutlineState.framebuffer = TargetFramebuffer;
+	OutlineState.bindings = {OutlineBindingSet};
+	OutlineState.viewport.addViewportAndScissorRect(Viewport);
+	CommandList->setGraphicsState(OutlineState);
+	FOutlineConstants Constants{};
+	Constants.Color = View.OutlineColor;
+	Constants.Radius = std::max(View.OutlineWidth, 0);
+	Constants.bLinearize = bSRGBTarget ? 1u : 0u;
+	CommandList->setPushConstants(&Constants, sizeof(Constants));
+	nvrhi::DrawArguments FullscreenArgs;
+	FullscreenArgs.vertexCount = 3;
+	CommandList->draw(FullscreenArgs);
 }

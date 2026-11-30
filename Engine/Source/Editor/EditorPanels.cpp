@@ -783,6 +783,23 @@ bool ToolbarButton(const char* Label, const char* Tooltip, bool bActive)
 	}
 	return bClicked;
 }
+
+/** An entity and all of its descendants (none if it is null). */
+std::vector<FEntity> CollectSubtree(const FScene& Scene, FEntity Root)
+{
+	std::vector<FEntity> Entities;
+	if (Root.IsNull())
+	{
+		return Entities;
+	}
+	Entities.push_back(Root);
+	for (size_t Index = 0; Index < Entities.size(); ++Index)
+	{
+		const std::vector<FEntity>& Children = Scene.GetChildren(Entities[Index]);
+		Entities.insert(Entities.end(), Children.begin(), Children.end());
+	}
+	return Entities;
+}
 } // namespace
 
 void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device)
@@ -860,7 +877,16 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 		}
 		else if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !Selected.IsNull())
 		{
-			Camera.Frame(glm::vec3(Session.GetScene().GetWorldMatrix(Selected)[3]), 1.0f);
+			// Around the meshes of the selection and its children, or a metre around an entity without any.
+			const std::vector<FEntity> Subtree = CollectSubtree(Session.GetScene(), Selected);
+			if (const std::optional<FBounds> Bounds = Renderer.GetWorldBounds(Session.GetScene(), Subtree))
+			{
+				Camera.Frame(Bounds->GetCenter(), glm::length(Bounds->GetExtent()) * 0.5f);
+			}
+			else
+			{
+				Camera.Frame(glm::vec3(Session.GetScene().GetWorldMatrix(Selected)[3]), 1.0f);
+			}
 		}
 	}
 
@@ -888,7 +914,8 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 		Gizmo.Space = bLocal ? EGizmoSpace::World : EGizmoSpace::Local;
 	}
 
-	const FRenderView View = Camera.GetView();
+	FRenderView View = Camera.GetView();
+	View.Outlined = CollectSubtree(Session.GetScene(), Selected);
 	if (!Selected.IsNull())
 	{
 		glm::mat4 World = Session.GetScene().GetWorldMatrix(Selected);
