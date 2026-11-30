@@ -46,6 +46,9 @@ struct FEditorDesc
  *
  * Scene files are chosen by typing a project relative path; changes are confirmed before they would be lost.
  *
+ * With scripting (SetScripting), the inspector lists each script's fields, and scripts reload when their assemblies
+ * change on disk or on Ctrl+R (Scripts menu), also while playing.
+ *
  * Play mode runs the scene's systems (FEditorDesc::PlaySystems) every frame, on the scene being edited, while the
  * panels keep showing and editing it live; Stop brings the scene back as it was (FEditorSession::BeginPlay). Files
  * cannot be saved, opened or created while playing, and opening or creating one stops play first.
@@ -102,6 +105,25 @@ public:
 	/** The time step of the play systems' fixed updates, in seconds. */
 	static constexpr double PlayFixedDeltaSeconds = 1.0 / 60.0;
 
+	/**
+	 * True while the game should get keyboard and mouse input: it plays and the viewport has focus (the editor's own
+	 * keys stand aside meanwhile). Applications pass input to scripts only then (FInputState::Follow).
+	 */
+	bool WantsGameInput() const { return IsPlaying() && Viewport.IsFocused(); }
+
+	// ---- Scripting ----
+
+	/** Connects C# scripting (null disconnects it); it must outlive the editor or be disconnected first. */
+	void SetScripting(IEditorScripting* InScripting) { Scripting = InScripting; }
+	IEditorScripting* GetScripting() const { return Scripting; }
+
+	/** Reloads the script assemblies (the running scripts too, while playing); false without scripting or on failure.
+	 */
+	bool ReloadScripts();
+
+	/** How often the editor asks scripting whether the assemblies changed on disk, in seconds. */
+	static constexpr double ScriptWatchSeconds = 1.0;
+
 	FEditorSession& GetSession() { return *Session; }
 	FEditorLog& GetLog() { return Log; }
 	FRenderer& GetRenderer() { return *Renderer; }
@@ -152,6 +174,8 @@ private:
 	std::unique_ptr<FEngineLoop> PlayLoop;
 	bool bPaused = false;
 	bool bStepRequested = false;
+	IEditorScripting* Scripting = nullptr;
+	double SecondsSinceScriptWatch = 0.0;
 
 	EPendingAction PendingAction = EPendingAction::None;
 	/** Popups to open this frame (ImGui opens popups from the same ID stack that draws them). */

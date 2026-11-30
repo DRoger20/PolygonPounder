@@ -1,0 +1,37 @@
+#pragma once
+
+#include "Core/Components.h"
+#include "Core/Scene.h"
+
+#include <string_view>
+#include <vector>
+
+/**
+ * What the editor uses C# scripting for. The application implements it over its FScriptHost when the build has
+ * scripting, so the editor library itself does not depend on the scripting module (FEditor::SetScripting).
+ */
+class IEditorScripting
+{
+public:
+	virtual ~IEditorScripting() = default;
+
+	/**
+	 * The public fields of a script class with the values a new instance starts with (FScriptHost::DescribeScript), or
+	 * null if the class is unknown. The inspector asks every frame, so implementations cache: the list stays valid
+	 * until the next ReloadScripts.
+	 */
+	virtual const std::vector<FScriptField>* DescribeScript(std::string_view ClassName) = 0;
+
+	/**
+	 * Loads the script assemblies again (hot reload). PlayScene is the scene being played, whose running scripts are
+	 * replaced by instances of the new classes that keep their field values, or null when nothing plays. False (after
+	 * logging why) if an assembly could not be loaded.
+	 */
+	virtual bool ReloadScripts(FScene* PlayScene) = 0;
+
+	/**
+	 * True once when the script assemblies have changed on disk (a build finished writing them) since they were last
+	 * loaded. The editor asks about once a second and reloads when it is true.
+	 */
+	virtual bool HaveScriptsChanged() = 0;
+};

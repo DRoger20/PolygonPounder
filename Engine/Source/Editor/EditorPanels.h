@@ -3,6 +3,7 @@
 #include "Core/AssetManager.h"
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorLog.h"
+#include "Editor/EditorScripting.h"
 #include "Editor/EditorSession.h"
 #include "Editor/TransformGizmo.h"
 #include "Graphics/RenderDevice.h"
@@ -14,6 +15,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 /*
@@ -48,7 +50,38 @@ void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets);
  * (drop an entity from the hierarchy), asset references (type a project path or drop a file; Assets resolves them)
  * and script lists with their fields. Components can be added and removed (except the Transform).
  */
-void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets);
+void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets, IEditorScripting* Scripting = nullptr);
+
+/** How a field of a script entry shows in the inspector. */
+struct FScriptFieldRow
+{
+	enum class EState : uint8
+	{
+		/** The class's own value: the entry saves none. */
+		Default,
+		/** A value the entry saves. */
+		Saved,
+		/** A value the entry saves, but the class has no field of that name and type (new instances skip it). */
+		Stale,
+	};
+
+	std::string Name;
+	FDynamicValue Value;
+	EState State = EState::Default;
+};
+
+/**
+ * The rows the inspector shows for a script entry. With the class's description (IEditorScripting::DescribeScript),
+ * every field of the class in its order, with the entry's saved value where it has one of the field's type and the
+ * class's value otherwise, then the saved values that match no field. Without one, the saved values.
+ */
+std::vector<FScriptFieldRow> GetScriptFieldRows(const FScriptEntry& Entry, const std::vector<FScriptField>* Described);
+
+/** Saves a value for one of the entry's fields, replacing a value saved before. */
+void SetScriptFieldValue(FScriptEntry& Entry, const std::string& Name, const FDynamicValue& Value);
+
+/** Removes the entry's saved value for a field, so new instances start with the class's own; false if it had none. */
+bool ResetScriptField(FScriptEntry& Entry, std::string_view Name);
 
 /** The log, coloured by verbosity, with a filter and a button to clear it. */
 void DrawLogPanel(FEditorLog& Log);
@@ -93,7 +126,8 @@ private:
  * the mouse (nothing clears the selection), and drag the selection's gizmo handles to move, rotate or scale it (W, E
  * and R, or the toolbar, switch between them; hold Ctrl to snap). Delete deletes the selection. Drag with the right
  * mouse button (or Alt and the left) to orbit, with the middle button to pan, and scroll to zoom. The selection and its
- * children are outlined, and F frames their meshes.
+ * children are outlined, and F frames their meshes. While the scene plays, the keyboard belongs to the game when the
+ * viewport has focus.
  */
 class FViewportPanel
 {
@@ -113,6 +147,9 @@ public:
 	void SetUseSceneCamera(bool bUse) { bSceneCamera = bUse; }
 	bool IsUsingSceneCamera() const { return bSceneCamera; }
 
+	/** True when the viewport had keyboard focus in the last frame drawn. */
+	bool IsFocused() const { return bFocused; }
+
 	/** The texture the scene was last rendered into (null before the first frame). */
 	nvrhi::ITexture* GetSceneTexture() const { return SceneTexture; }
 
@@ -131,4 +168,5 @@ private:
 	FTransformGizmo Gizmo;
 	EDragMode DragMode = EDragMode::None;
 	bool bSceneCamera = false;
+	bool bFocused = false;
 };

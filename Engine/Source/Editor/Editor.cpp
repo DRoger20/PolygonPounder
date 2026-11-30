@@ -72,6 +72,18 @@ FEditor::~FEditor()
 
 void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 {
+	// A build that finished writing the script assemblies is picked up by itself.
+	SecondsSinceScriptWatch += DeltaSeconds;
+	if (Scripting != nullptr && SecondsSinceScriptWatch >= ScriptWatchSeconds)
+	{
+		SecondsSinceScriptWatch = 0.0;
+		if (Scripting->HaveScriptsChanged())
+		{
+			PP_LOG(Editor, Log, "The script assemblies changed on disk: reloading them");
+			ReloadScripts();
+		}
+	}
+
 	// The systems run before the panels are built, so they show this frame's state.
 	if (PlayLoop != nullptr && (!bPaused || bStepRequested))
 	{
@@ -86,7 +98,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	DrawMenuBar();
 	DrawDockSpace();
 	DrawHierarchyPanel(*Session, &Assets);
-	DrawInspectorPanel(*Session, &Assets);
+	DrawInspectorPanel(*Session, &Assets, Scripting);
 	Viewport.Draw(*Session, *Renderer, Device);
 	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw())
 	{
@@ -107,6 +119,10 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal))
 	{
 		Save();
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, ImGuiInputFlags_RouteGlobal) && Scripting != nullptr)
+	{
+		ReloadScripts();
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal))
 	{
@@ -175,6 +191,20 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 void FEditor::RequestQuit()
 {
 	RunOrConfirm(EPendingAction::Quit);
+}
+
+bool FEditor::ReloadScripts()
+{
+	if (Scripting == nullptr)
+	{
+		return false;
+	}
+	const bool bReloaded = Scripting->ReloadScripts(IsPlaying() ? &Session->GetScene() : nullptr);
+	if (bReloaded)
+	{
+		PP_LOG(Editor, Log, "Reloaded the scripts");
+	}
+	return bReloaded;
 }
 
 bool FEditor::Play()
@@ -316,6 +346,18 @@ void FEditor::DrawMenuBar()
 		if (ImGui::MenuItem("Delete", "Del", false, bSelected))
 		{
 			Session->DestroyEntity(Session->GetSelection());
+		}
+		ImGui::EndMenu();
+	}
+	if (ImGui::BeginMenu("Scripts"))
+	{
+		if (ImGui::MenuItem("Reload Scripts", "Ctrl+R", false, Scripting != nullptr))
+		{
+			ReloadScripts();
+		}
+		if (Scripting == nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			ImGui::SetTooltip("This editor runs without C# scripting");
 		}
 		ImGui::EndMenu();
 	}

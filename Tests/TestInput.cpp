@@ -96,6 +96,44 @@ TEST_CASE("Input ReleaseAll generates release edges for held buttons")
 	CHECK(Input.WasMouseButtonReleased(EMouseButton::Right));
 }
 
+TEST_CASE("Input that follows another mirrors it while passing, and otherwise reads as untouched")
+{
+	FInputState Window;
+	FInputState Game;
+	Window.SetCursorPosition(glm::dvec2(10.0, 10.0));
+	Window.SetKey(EKey::W, true);
+	Window.SetMouseButton(EMouseButton::Left, true);
+	Game.Follow(Window, true);
+	CHECK(Game.IsKeyDown(EKey::W));
+	CHECK(Game.WasKeyPressed(EKey::W));
+	CHECK(Game.IsMouseButtonDown(EMouseButton::Left));
+
+	// The game loses the input: what it held is released once, and nothing moves.
+	Window.BeginFrame();
+	Window.SetCursorPosition(glm::dvec2(30.0, 40.0));
+	Window.AddScroll(glm::dvec2(0.0, 1.0));
+	Game.Follow(Window, false);
+	CHECK_FALSE(Game.IsKeyDown(EKey::W));
+	CHECK(Game.WasKeyReleased(EKey::W));
+	CHECK(Game.WasMouseButtonReleased(EMouseButton::Left));
+	CHECK(Game.GetCursorPosition() == glm::dvec2(10.0, 10.0));
+	CHECK(Game.GetCursorDelta() == glm::dvec2(0.0));
+	CHECK(Game.GetScroll() == glm::dvec2(0.0));
+
+	Window.BeginFrame();
+	Window.SetKey(EKey::A, true);
+	Game.Follow(Window, false);
+	CHECK_FALSE(Game.WasKeyReleased(EKey::W));
+	CHECK_FALSE(Game.IsKeyDown(EKey::A));
+
+	// Passing again picks up the window's state as it is.
+	Window.BeginFrame();
+	Game.Follow(Window, true);
+	CHECK(Game.IsKeyDown(EKey::A));
+	CHECK(Game.IsKeyDown(EKey::W));
+	CHECK(Game.GetCursorPosition() == glm::dvec2(30.0, 40.0));
+}
+
 TEST_CASE("GLFW key codes map to engine keys")
 {
 	CHECK(MapGlfwKey(GLFW_KEY_A) == EKey::A);

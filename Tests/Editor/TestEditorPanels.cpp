@@ -5,6 +5,7 @@
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
 
+#include "FakeEditorScripting.h"
 #include "HeadlessImGui.h"
 
 #include <doctest/doctest.h>
@@ -154,4 +155,83 @@ TEST_CASE("EditorInputText edits a std::string of any length")
 	// Focusing from code may select the old text, so typing replaces it or appends to it.
 	CHECK(Text.size() >= Long.size());
 	CHECK(Text.find(Long) != std::string::npos);
+}
+
+TEST_CASE("Script field rows show the class's fields with saved values, defaults and stale values")
+{
+	const std::vector<FScriptField> Described = {
+		{"Speed", FDynamicValue(2.0f)},
+		{"Title", FDynamicValue(std::string("Hero"))},
+		{"Lives", FDynamicValue(int32(3))},
+	};
+	FScriptEntry Entry;
+	Entry.ClassName = "Game.Player";
+	Entry.Fields = {
+		{"Title", FDynamicValue(std::string("Villain"))},
+		{"Lives", FDynamicValue(5.0f)}, // saved as a float, but the field is an int
+		{"Removed", FDynamicValue(true)},
+	};
+
+	const std::vector<FScriptFieldRow> Rows = GetScriptFieldRows(Entry, &Described);
+	REQUIRE(Rows.size() == 5);
+	CHECK(Rows[0].Name == "Speed");
+	CHECK(Rows[0].State == FScriptFieldRow::EState::Default);
+	CHECK(std::get<float>(Rows[0].Value) == 2.0f);
+	CHECK(Rows[1].Name == "Title");
+	CHECK(Rows[1].State == FScriptFieldRow::EState::Saved);
+	CHECK(std::get<std::string>(Rows[1].Value) == "Villain");
+	CHECK(Rows[2].Name == "Lives");
+	CHECK(Rows[2].State == FScriptFieldRow::EState::Default);
+	CHECK(std::get<int32>(Rows[2].Value) == 3);
+	// Saved values that match no field come last.
+	CHECK(Rows[3].Name == "Lives");
+	CHECK(Rows[3].State == FScriptFieldRow::EState::Stale);
+	CHECK(Rows[4].Name == "Removed");
+	CHECK(Rows[4].State == FScriptFieldRow::EState::Stale);
+
+	// Without a description only the saved values show, all as saved.
+	const std::vector<FScriptFieldRow> Saved = GetScriptFieldRows(Entry, nullptr);
+	REQUIRE(Saved.size() == 3);
+	CHECK(Saved[2].State == FScriptFieldRow::EState::Saved);
+	CHECK(GetScriptFieldRows(FScriptEntry{}, &Described).size() == 3);
+}
+
+TEST_CASE("Editing a script field saves a value for it, and resetting removes it")
+{
+	FScriptEntry Entry;
+	SetScriptFieldValue(Entry, "Speed", FDynamicValue(4.0f));
+	REQUIRE(Entry.Fields.size() == 1);
+	SetScriptFieldValue(Entry, "Speed", FDynamicValue(5.0f));
+	REQUIRE(Entry.Fields.size() == 1);
+	CHECK(std::get<float>(Entry.Fields[0].Value) == 5.0f);
+	SetScriptFieldValue(Entry, "Title", FDynamicValue(std::string("A")));
+	CHECK(Entry.Fields.size() == 2);
+
+	CHECK(ResetScriptField(Entry, "Speed"));
+	CHECK_FALSE(ResetScriptField(Entry, "Speed"));
+	REQUIRE(Entry.Fields.size() == 1);
+	CHECK(Entry.Fields[0].Name == "Title");
+}
+
+TEST_CASE("The inspector asks scripting for a script's fields, but not while its class name is typed")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Entity = Session.CreateEntity("Scripted");
+	FScriptComponent& Scripts = Session.GetScene().GetRegistry().AddComponent<FScriptComponent>(Entity);
+	Scripts.Scripts.push_back(FScriptEntry{"Game.Player", {{"Speed", FDynamicValue(9.0f)}}});
+	Scripts.Scripts.push_back(FScriptEntry{"Game.Unknown", {}});
+	Scripts.Scripts.push_back(FScriptEntry{});
+	const FScriptComponent Before = Scripts;
+
+	FFakeEditorScripting Scripting;
+	FHeadlessImGui Ui;
+	for (int32 Frame = 0; Frame < 3; ++Frame)
+	{
+		Ui.Frame([&] { DrawInspectorPanel(Session, nullptr, &Scripting); });
+	}
+	// Both named classes, every frame; the entry without a class is not looked up. Drawing changes nothing.
+	CHECK(Scripting.NumDescribes == 6);
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FScriptComponent>(Entity).Scripts == Before.Scripts);
+	CHECK_FALSE(Session.HasUncommittedChanges());
 }

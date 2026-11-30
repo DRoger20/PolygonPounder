@@ -41,6 +41,17 @@ void FInputState::ReleaseAll()
 	MouseButtons.ReleaseAll();
 }
 
+void FInputState::Follow(const FInputState& Source, bool bPass)
+{
+	if (bPass)
+	{
+		*this = Source;
+		return;
+	}
+	BeginFrame();
+	ReleaseAll();
+}
+
 void FInputState::SetKey(EKey Key, bool bDown)
 {
 	if (Key == EKey::Unknown || Key >= EKey::Count)

@@ -10,12 +10,15 @@
 // FILE is relative to the project folder; without one, the project's start scene opens. The project's Project.json
 // (see Core/Project.h) names its script assemblies. Play mode runs physics, audio and C# scripts, as far as the build
 // has those modules; scripting finds the engine's managed assembly in the Managed folder next to the executable.
+// Scripts reload when their assemblies change on disk, and read the keyboard and mouse only while the game has the
+// viewport's focus.
 
 #include "Core/ImageIO.h"
 #include "Core/Log.h"
 #include "Core/Project.h"
 #include "Editor/Editor.h"
 #include "Graphics/RenderDevice.h"
+#include "Platform/Input.h"
 #include "Platform/Window.h"
 
 #if PP_EDITOR_WITH_PHYSICS
@@ -26,6 +29,7 @@
 #include "Audio/AudioEngine.h"
 #endif
 #if PP_EDITOR_WITH_SCRIPTING
+#include "Core/FileWatcher.h"
 #include "Platform/ExecutablePath.h"
 #include "Scripting/ScriptHost.h"
 #endif
@@ -35,6 +39,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
+#include <functional>
+#include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -79,6 +86,44 @@ private:
 };
 #endif
 
+#if PP_EDITOR_WITH_SCRIPTING
+/** The editor's use of the script host: field descriptions (cached until a reload), hot reload, watching assemblies. */
+class FHostScripting final : public IEditorScripting
+{
+public:
+	FHostScripting(FScriptHost& InHost, std::vector<std::filesystem::path> Assemblies)
+		: Host(InHost), Watcher(std::move(Assemblies))
+	{
+	}
+
+	const std::vector<FScriptField>* DescribeScript(std::string_view ClassName) override
+	{
+		auto Found = Descriptions.find(ClassName);
+		if (Found == Descriptions.end())
+		{
+			// Unknown classes are remembered too, so they are reported once, not every frame.
+			Found = Descriptions.emplace(std::string(ClassName), Host.DescribeScript(ClassName)).first;
+		}
+		return Found->second ? &*Found->second : nullptr;
+	}
+
+	bool ReloadScripts(FScene* PlayScene) override
+	{
+		Descriptions.clear();
+		// Without a scene playing, an empty one: the edited scene's scripts must not start.
+		FScene Empty;
+		return Host.ReloadAssemblies(PlayScene != nullptr ? *PlayScene : Empty);
+	}
+
+	bool HaveScriptsChanged() override { return Watcher.Poll(); }
+
+private:
+	FScriptHost& Host;
+	FFileWatcher Watcher;
+	std::map<std::string, std::optional<std::vector<FScriptField>>, std::less<>> Descriptions;
+};
+#endif
+
 /** The project's settings from its Project.json, or defaults without one; problems are logged. */
 FProject LoadProjectSettings(const std::filesystem::path& ProjectRoot)
 {
@@ -117,14 +162,17 @@ public:
 
 	/**
 	 * Creates the editor and connects the modules to it; false if the editor cannot be created. Sound is audible only
-	 * with bAudible; scripts read the window's input (none without a window).
+	 * with bAudible.
 	 */
-	bool Create(FRenderDevice& Device, FWindow* Window, FEditorDesc Desc, bool bAudible);
+	bool Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* Window, bool bAudible);
 
 	FEditor& Get() { return *Editor; }
 
 	/** The scene the project opens with, if it names one. */
 	const std::string& GetStartScene() const { return StartScene; }
+
+	/** Passes the window's input on to scripts while the game has the viewport, and nothing otherwise. Every frame. */
+	void UpdateGameInput(const FInputState& WindowInput) { GameInput.Follow(WindowInput, Editor->WantsGameInput()); }
 
 private:
 	/** Play mode's systems, in the order they run: physics, audio, then scripts (which use both). */
@@ -135,7 +183,10 @@ private:
 #endif
 #if PP_EDITOR_WITH_SCRIPTING
 	std::unique_ptr<FScriptHost> Scripts;
+	std::unique_ptr<FHostScripting> EditorScripting;
 #endif
+	/** What scripts read: the window's input while the game has the viewport. */
+	FInputState GameInput;
 	std::string StartScene;
 	/** Declared last, so it is destroyed before the modules. */
 	std::unique_ptr<FEditor> Editor;
@@ -146,13 +197,15 @@ FEditorInstance::~FEditorInstance()
 	if (Editor)
 	{
 		Editor->Stop();
+		Editor->SetScripting(nullptr);
 	}
 #if PP_EDITOR_WITH_SCRIPTING
+	EditorScripting.reset();
 	Scripts.reset();
 #endif
 }
 
-bool FEditorInstance::Create(FRenderDevice& Device, FWindow* Window, FEditorDesc Desc, bool bAudible)
+bool FEditorInstance::Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* Window, bool bAudible)
 {
 	Desc.PlaySystems = [this](FScene& Scene, FEngineLoop& Loop) { AddPlaySystems(Scene, Loop); };
 	Editor = FEditor::Create(Device, Window, Desc);
@@ -179,15 +232,19 @@ bool FEditorInstance::Create(FRenderDevice& Device, FWindow* Window, FEditorDesc
 	ScriptDesc.EngineAssemblyDirectory = GetExecutablePath().parent_path() / "Managed";
 	ScriptDesc.Types = &Editor->GetTypes();
 	ScriptDesc.Assets = &Editor->GetAssets();
-	ScriptDesc.Input = Window != nullptr ? &Window->GetInput() : nullptr;
+	ScriptDesc.Input = &GameInput;
 	Scripts = FScriptHost::Create(ScriptDesc);
 	if (Scripts)
 	{
-		// Failures are logged; the scripts of other assemblies still run.
+		// Failures are logged; the scripts of other assemblies still run, and a rebuilt assembly is picked up.
+		std::vector<std::filesystem::path> Assemblies;
 		for (const std::string& Assembly : Project.ScriptAssemblies)
 		{
-			Scripts->LoadAssembly(Desc.ProjectRoot / FromUtf8(Assembly));
+			Assemblies.push_back(Desc.ProjectRoot / FromUtf8(Assembly));
+			Scripts->LoadAssembly(Assemblies.back());
 		}
+		EditorScripting = std::make_unique<FHostScripting>(*Scripts, std::move(Assemblies));
+		Editor->SetScripting(EditorScripting.get());
 	}
 #else
 	if (!Project.ScriptAssemblies.empty())
@@ -350,7 +407,7 @@ int RunScreenshot(const FArguments& Arguments)
 	FEditorInstance Instance;
 	nvrhi::TextureHandle Target =
 		Device->CreateRenderTarget(Arguments.Width, Arguments.Height, Desc.TargetFormat, "Editor Screenshot");
-	if (!Target || !Instance.Create(*Device, nullptr, Desc, false) || !OpenStartScene(Instance, Arguments))
+	if (!Target || !Instance.Create(*Device, Desc, nullptr, false) || !OpenStartScene(Instance, Arguments))
 	{
 		return EXIT_FAILURE;
 	}
@@ -401,7 +458,7 @@ int RunWindowed(const FArguments& Arguments)
 	Desc.IniPath = (Arguments.Project / "Editor.ini").string();
 	Desc.TargetFormat = Device->GetBackBufferFormat();
 	FEditorInstance Instance;
-	if (!Instance.Create(*Device, Window.get(), Desc, true))
+	if (!Instance.Create(*Device, Desc, Window.get(), true))
 	{
 		return EXIT_FAILURE;
 	}
@@ -413,6 +470,7 @@ int RunWindowed(const FArguments& Arguments)
 	for (uint64 Frame = 0; !Editor.WantsToQuit() && (Arguments.MaxFrames == 0 || Frame < Arguments.MaxFrames); ++Frame)
 	{
 		Window->PollEvents();
+		Instance.UpdateGameInput(Window->GetInput());
 		if (Window->ShouldClose())
 		{
 			// Closing the window is a quit request like any other: unsaved changes are confirmed first.

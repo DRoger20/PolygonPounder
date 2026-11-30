@@ -367,8 +367,27 @@ bool EditDynamicValue(const FEditorSession& Session, FAssetManager* Assets, FDyn
 		Value);
 }
 
-/** The scripts of an entity: each class name with its saved field values, plus buttons to add and remove scripts. */
-bool EditScripts(const FEditorSession& Session, FAssetManager* Assets, std::vector<FScriptEntry>& Scripts)
+/** A small button at the end of a row, with a tooltip. */
+bool RowButton(const char* Label, const char* Tooltip)
+{
+	ImGui::SameLine();
+	const bool bClicked = ImGui::SmallButton(Label);
+	if (ImGui::IsItemHovered())
+	{
+		ImGui::SetTooltip("%s", Tooltip);
+	}
+	return bClicked;
+}
+
+/**
+ * The scripts of an entity: each class name and its fields, plus buttons to add and remove scripts. With scripting,
+ * every field of the class shows, with its saved value or (dimmed) the class's own; editing a field saves a value
+ * for it, and R removes a saved value again. Without, only the saved values show.
+ */
+bool EditScripts(const FEditorSession& Session,
+				 FAssetManager* Assets,
+				 IEditorScripting* Scripting,
+				 std::vector<FScriptEntry>& Scripts)
 {
 	bool bChanged = false;
 	std::optional<size_t> Removed;
@@ -378,21 +397,66 @@ bool EditScripts(const FEditorSession& Session, FAssetManager* Assets, std::vect
 		ImGui::PushID(static_cast<int>(Index));
 		ImGui::SetNextItemWidth(-ImGui::GetFrameHeightWithSpacing());
 		bChanged |= InputString("##Class", Entry.ClassName);
-		ImGui::SameLine();
-		if (ImGui::Button("X"))
+		// Not while the name is being typed: every partial name would be looked up (and reported unknown).
+		const bool bTypingName = ImGui::IsItemActive();
+		if (RowButton("X", "Remove this script"))
 		{
 			Removed = Index;
 		}
-		if (!Entry.Fields.empty() && ImGui::BeginTable("##Fields", 2, ImGuiTableFlags_SizingStretchProp))
+		const std::vector<FScriptField>* Described = nullptr;
+		if (Scripting != nullptr && !bTypingName && !Entry.ClassName.empty())
 		{
-			for (FScriptField& Field : Entry.Fields)
+			Described = Scripting->DescribeScript(Entry.ClassName);
+			if (Described == nullptr)
 			{
-				ImGui::PushID(Field.Name.c_str());
-				BeginPropertyRow(Field.Name.c_str(), {});
-				bChanged |= EditDynamicValue(Session, Assets, Field.Value);
+				ImGui::TextDisabled("No script class has this name (yet)");
+			}
+		}
+		const std::vector<FScriptFieldRow> Rows = GetScriptFieldRows(Entry, Described);
+		if (!Rows.empty() && ImGui::BeginTable("##Fields", 2, ImGuiTableFlags_SizingStretchProp))
+		{
+			std::optional<std::string> Reset;
+			for (const FScriptFieldRow& Row : Rows)
+			{
+				ImGui::PushID(Row.Name.c_str());
+				ImGui::TableNextRow();
+				ImGui::TableSetColumnIndex(0);
+				ImGui::AlignTextToFramePadding();
+				if (Row.State == FScriptFieldRow::EState::Default)
+				{
+					ImGui::TextDisabled("%s", Row.Name.c_str());
+				}
+				else
+				{
+					ImGui::TextUnformatted(Row.Name.c_str());
+				}
+				if (Row.State == FScriptFieldRow::EState::Stale && ImGui::IsItemHovered())
+				{
+					ImGui::SetTooltip("The class has no field of this name and type: new instances skip this value");
+				}
+				ImGui::TableSetColumnIndex(1);
+				const bool bHasButton = Row.State != FScriptFieldRow::EState::Default;
+				ImGui::SetNextItemWidth(bHasButton ? -ImGui::GetFrameHeightWithSpacing() : -FLT_MIN);
+				FDynamicValue Value = Row.Value;
+				if (EditDynamicValue(Session, Assets, Value))
+				{
+					SetScriptFieldValue(Entry, Row.Name, Value);
+					bChanged = true;
+				}
+				if (bHasButton &&
+					RowButton(Row.State == FScriptFieldRow::EState::Stale ? "X" : "R",
+							  Row.State == FScriptFieldRow::EState::Stale ? "Remove this value"
+																		  : "Reset to the class's own value"))
+				{
+					Reset = Row.Name;
+				}
 				ImGui::PopID();
 			}
 			ImGui::EndTable();
+			if (Reset)
+			{
+				bChanged |= ResetScriptField(Entry, *Reset);
+			}
 		}
 		ImGui::PopID();
 	}
@@ -429,7 +493,11 @@ bool EditEnum(const FPropertyInfo& Property, void* Component)
 	return bChanged;
 }
 
-bool EditProperty(const FEditorSession& Session, FAssetManager* Assets, const FPropertyInfo& Property, void* Component)
+bool EditProperty(const FEditorSession& Session,
+				  FAssetManager* Assets,
+				  IEditorScripting* Scripting,
+				  const FPropertyInfo& Property,
+				  void* Component)
 {
 	const bool bColor = Property.HasFlag(EPropertyFlags::Color);
 	switch (Property.Type)
@@ -459,7 +527,8 @@ bool EditProperty(const FEditorSession& Session, FAssetManager* Assets, const FP
 		case EPropertyType::Asset:
 			return EditAsset(Assets, Property.AssetType, Property.GetRef<uint32>(Component));
 		case EPropertyType::Scripts:
-			return EditScripts(Session, Assets, *static_cast<std::vector<FScriptEntry>*>(Property.Access(Component)));
+			return EditScripts(
+				Session, Assets, Scripting, *static_cast<std::vector<FScriptEntry>*>(Property.Access(Component)));
 	}
 	return false;
 }
@@ -525,7 +594,70 @@ void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets)
 	ApplyHierarchyActions(Session, Assets, Actions);
 }
 
-void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets)
+std::vector<FScriptFieldRow> GetScriptFieldRows(const FScriptEntry& Entry, const std::vector<FScriptField>* Described)
+{
+	std::vector<FScriptFieldRow> Rows;
+	const auto FindSaved = [&Entry](const std::string& Name) -> const FScriptField*
+	{
+		const auto Found = std::find_if(Entry.Fields.begin(),
+										Entry.Fields.end(),
+										[&Name](const FScriptField& Field) { return Field.Name == Name; });
+		return Found != Entry.Fields.end() ? &*Found : nullptr;
+	};
+	if (Described == nullptr)
+	{
+		for (const FScriptField& Field : Entry.Fields)
+		{
+			Rows.push_back({Field.Name, Field.Value, FScriptFieldRow::EState::Saved});
+		}
+		return Rows;
+	}
+	for (const FScriptField& Field : *Described)
+	{
+		const FScriptField* Saved = FindSaved(Field.Name);
+		if (Saved != nullptr && Saved->Value.index() == Field.Value.index())
+		{
+			Rows.push_back({Field.Name, Saved->Value, FScriptFieldRow::EState::Saved});
+		}
+		else
+		{
+			Rows.push_back({Field.Name, Field.Value, FScriptFieldRow::EState::Default});
+		}
+	}
+	for (const FScriptField& Saved : Entry.Fields)
+	{
+		const auto Match =
+			std::find_if(Described->begin(),
+						 Described->end(),
+						 [&Saved](const FScriptField& Field)
+						 { return Field.Name == Saved.Name && Field.Value.index() == Saved.Value.index(); });
+		if (Match == Described->end())
+		{
+			Rows.push_back({Saved.Name, Saved.Value, FScriptFieldRow::EState::Stale});
+		}
+	}
+	return Rows;
+}
+
+void SetScriptFieldValue(FScriptEntry& Entry, const std::string& Name, const FDynamicValue& Value)
+{
+	for (FScriptField& Field : Entry.Fields)
+	{
+		if (Field.Name == Name)
+		{
+			Field.Value = Value;
+			return;
+		}
+	}
+	Entry.Fields.push_back({Name, Value});
+}
+
+bool ResetScriptField(FScriptEntry& Entry, std::string_view Name)
+{
+	return std::erase_if(Entry.Fields, [Name](const FScriptField& Field) { return Field.Name == Name; }) > 0;
+}
+
+void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets, IEditorScripting* Scripting)
 {
 	if (!ImGui::Begin(InspectorPanelName))
 	{
@@ -570,25 +702,45 @@ void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets)
 			}
 			ImGui::EndPopup();
 		}
-		if (bOpen && ImGui::BeginTable("##Properties", 2, ImGuiTableFlags_SizingStretchProp))
+		// Script lists hold tables of their own and get the panel's whole width, after the other properties.
+		const auto IsScripts = [](const FPropertyInfo& Property) { return Property.Type == EPropertyType::Scripts; };
+		const auto EditOne = [&](const FPropertyInfo& Property)
+		{
+			// Runtime state is shown for reference; the system that owns it would overwrite an edit.
+			const bool bReadOnly = Property.HasFlag(EPropertyFlags::Transient);
+			ImGui::BeginDisabled(bReadOnly);
+			if (EditProperty(Session, Assets, Scripting, Property, Component) && !bReadOnly)
+			{
+				Session.MarkModified("Edit " + Type->Name);
+			}
+			ImGui::EndDisabled();
+		};
+		const bool bHasPlain = !std::all_of(Type->Properties.begin(), Type->Properties.end(), IsScripts);
+		if (bOpen && bHasPlain && ImGui::BeginTable("##Properties", 2, ImGuiTableFlags_SizingStretchProp))
 		{
 			ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthFixed, 110.0f);
 			ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch);
 			for (const FPropertyInfo& Property : Type->Properties)
 			{
+				if (IsScripts(Property))
+				{
+					continue;
+				}
 				ImGui::PushID(Property.Name.c_str());
 				BeginPropertyRow(Property.Name.c_str(), Property.Description);
-				// Runtime state is shown for reference; the system that owns it would overwrite an edit.
-				const bool bReadOnly = Property.HasFlag(EPropertyFlags::Transient);
-				ImGui::BeginDisabled(bReadOnly);
-				if (EditProperty(Session, Assets, Property, Component) && !bReadOnly)
-				{
-					Session.MarkModified("Edit " + Type->Name);
-				}
-				ImGui::EndDisabled();
+				EditOne(Property);
 				ImGui::PopID();
 			}
 			ImGui::EndTable();
+		}
+		for (const FPropertyInfo& Property : Type->Properties)
+		{
+			if (bOpen && IsScripts(Property))
+			{
+				ImGui::PushID(Property.Name.c_str());
+				EditOne(Property);
+				ImGui::PopID();
+			}
 		}
 		ImGui::PopID();
 	}
@@ -859,9 +1011,11 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 		}
 	}
 
-	// Shortcuts, unless a text field has the keyboard.
+	// Shortcuts, unless a text field has the keyboard, a Ctrl (Cmd) shortcut is meant, or the game playing in here has
+	// it.
+	bFocused = ImGui::IsWindowFocused();
 	FEntity Selected = Session.GetSelection();
-	if ((bHovered || ImGui::IsWindowFocused()) && !Io.WantTextInput && !Gizmo.IsUsing())
+	if ((bHovered || bFocused) && !Io.WantTextInput && !Io.KeyCtrl && !Session.IsPlaying() && !Gizmo.IsUsing())
 	{
 		if (ImGui::IsKeyPressed(ImGuiKey_W, false))
 		{

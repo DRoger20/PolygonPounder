@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI |
@@ -327,6 +327,14 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   assemblies, as project relative paths; it loads forgivingly, like scene files. The editor app opens the start scene
   when no `--scene` is given, starts one script host for its whole run (`FEditorInstance` in the app tears play,
   host, editor and audio down in that order), loads the assemblies, and adds an `FScriptSessionSystem` to play mode.
+- Scripting in the editor goes through `IEditorScripting` (`Editor/EditorScripting.h`, set with `SetScripting`), which
+  the app implements over its host, so the editor library still depends on no optional module. The inspector lists a
+  script's fields from `DescribeScript` (cached until a reload, never asked while the class name is typed): saved
+  values, the class's own (dimmed), and stale saved values (`GetScriptFieldRows`). Scripts reload on Ctrl+R and when
+  an `FFileWatcher` sees an assembly settle after a change (polled once a second); while playing, the running
+  scripts are replaced, otherwise an empty scene is passed so nothing in the edited scene starts.
+- Game input: scripts read an `FInputState` that `Follow`s the window only while `FEditor::WantsGameInput()` (playing,
+  viewport focused); the viewport's own keys are off while playing.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
   editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
   paste, duplicate) are global shortcuts unless a text field is typed in; Delete works in the hierarchy and viewport.

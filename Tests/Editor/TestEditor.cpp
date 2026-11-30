@@ -4,6 +4,8 @@
 #include "Core/Json.h"
 #include "Editor/Editor.h"
 
+#include "FakeEditorScripting.h"
+
 #include <imgui.h>
 #include <imgui_internal.h>
 
@@ -664,5 +666,80 @@ TEST_CASE("The viewport can look through the scene's own camera")
 	CHECK_FALSE(Viewport.IsUsingSceneCamera());
 	const FPixel Back = CenterPixel();
 	CHECK_FALSE((Back.R > 150 && Back.G < 80 && Back.B > 150));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Scripts reload on Ctrl+R and when their assemblies change, the running ones too while playing")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FFakeEditorScripting Scripting;
+	FEditor& Editor = *Fixture.Editor;
+	CHECK_FALSE(Editor.ReloadScripts());
+	Editor.SetScripting(&Scripting);
+	CHECK(Editor.GetScripting() == &Scripting);
+	Fixture.Frames(1);
+
+	Fixture.PressCtrlShortcut(ImGuiKey_R);
+	CHECK(Scripting.NumReloads == 1);
+	REQUIRE(Scripting.LastPlayScene.has_value());
+	CHECK(*Scripting.LastPlayScene == nullptr);
+	// Ctrl+R is not the viewport's R (scale).
+	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Translate);
+
+	// The assemblies are checked about once a second; a change reloads them.
+	const auto Advance = [&Fixture](double Seconds)
+	{
+		Fixture.Editor->Frame(Seconds, Fixture.Target);
+		Fixture.Device->EndOffscreenFrame();
+	};
+	const int32 PollsBefore = Scripting.NumPolls;
+	Advance(0.4);
+	CHECK(Scripting.NumPolls == PollsBefore);
+	Advance(0.7);
+	CHECK(Scripting.NumPolls == PollsBefore + 1);
+	CHECK(Scripting.NumReloads == 1);
+	Scripting.bChanged = true;
+	Advance(1.1);
+	CHECK(Scripting.NumReloads == 2);
+
+	// While playing, the scene being played is reloaded.
+	REQUIRE(Editor.Play());
+	Fixture.PressCtrlShortcut(ImGuiKey_R);
+	CHECK(Scripting.NumReloads == 3);
+	CHECK(*Scripting.LastPlayScene == &Editor.GetSession().GetScene());
+	Editor.Stop();
+	Editor.SetScripting(nullptr);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("While playing, the game gets the input when the viewport has focus, and the viewport's keys stand aside")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditor& Editor = *Fixture.Editor;
+	Fixture.Frames(3);
+	const ImRect Rect = Fixture.GetViewportRect();
+	const glm::vec2 Inside(Rect.Max.x - 10.0f, Rect.Max.y - 10.0f);
+	Fixture.Click(Inside);
+	CHECK(Editor.GetViewport().IsFocused());
+	CHECK_FALSE(Editor.WantsGameInput());
+
+	REQUIRE(Editor.Play());
+	Fixture.Frames(1);
+	CHECK(Editor.WantsGameInput());
+	Fixture.PressKey(ImGuiKey_E);
+	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Translate);
+
+	// Another panel takes the focus: the game no longer gets input.
+	const ImGuiWindow* Hierarchy = ImGui::FindWindowByName(HierarchyPanelName);
+	REQUIRE(Hierarchy != nullptr);
+	Fixture.Click(glm::vec2(Hierarchy->InnerRect.GetCenter().x, Hierarchy->InnerRect.Max.y - 10.0f));
+	CHECK_FALSE(Editor.GetViewport().IsFocused());
+	CHECK_FALSE(Editor.WantsGameInput());
+
+	Editor.Stop();
+	Fixture.Click(Inside);
+	Fixture.PressKey(ImGuiKey_E);
+	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Rotate);
+	CHECK_FALSE(Editor.WantsGameInput());
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

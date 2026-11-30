@@ -98,6 +98,14 @@ public:
 	/** Releases every held key and button (generating release edges). Use when the window loses focus. */
 	void ReleaseAll();
 
+	/**
+	 * Mirrors Source while bPass. Otherwise it reads as if nothing were touched: what was held is released (with one
+	 * release edge), and the cursor stays where it was without moving or scrolling. For input that belongs to one
+	 * receiver only some of the time, such as a game playing in the editor's viewport. Call it once per frame, after
+	 * Source has been updated.
+	 */
+	void Follow(const FInputState& Source, bool bPass);
+
 	void SetKey(EKey Key, bool bDown);
 	void SetMouseButton(EMouseButton Button, bool bDown);
 	void SetCursorPosition(const glm::dvec2& NewPosition);
