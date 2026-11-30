@@ -643,6 +643,12 @@ void FAudioEngine::StopAll()
 	Impl->DestroyAllVoices();
 }
 
+void FAudioEngine::Reset()
+{
+	Impl->DestroyAllVoices();
+	Impl->SeenSources.clear();
+}
+
 void FAudioEngine::SetMasterVolume(float Volume)
 {
 	ma_engine_set_volume(&Impl->Engine, std::max(Volume, 0.0f));

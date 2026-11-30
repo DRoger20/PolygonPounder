@@ -1,6 +1,7 @@
 #include "../Graphics/GraphicsTestUtils.h"
 
 #include "Core/Components.h"
+#include "Core/Json.h"
 #include "Editor/Editor.h"
 
 #include <imgui.h>
@@ -22,6 +23,8 @@ struct FEditorFixture
 	std::unique_ptr<FEditor> Editor;
 	nvrhi::TextureHandle Target;
 	std::filesystem::path Project = std::filesystem::temp_directory_path() / "pp_editor_project";
+	/** Set before Init to give the editor play systems. */
+	FPlaySystemsFactory PlaySystems;
 
 	bool Init()
 	{
@@ -39,6 +42,7 @@ struct FEditorFixture
 		FEditorDesc Desc;
 		Desc.ProjectRoot = Project;
 		Desc.TargetFormat = nvrhi::Format::RGBA8_UNORM;
+		Desc.PlaySystems = PlaySystems;
 		Editor = FEditor::Create(*Device, nullptr, Desc);
 		REQUIRE(Editor != nullptr);
 		Target = Device->CreateRenderTarget(Width, Height, Desc.TargetFormat, "EditorTest");
@@ -472,5 +476,193 @@ TEST_CASE("The viewport orbits, pans and zooms with the mouse, and switches gizm
 	CHECK(YawAfter != doctest::Approx(YawBefore));
 	Fixture.MoveMouse(Center);
 	CHECK(Camera.GetYaw() == doctest::Approx(YawAfter));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+namespace
+{
+/** A stand-in for physics: every fixed step moves each mesh 1 m/s along +X. Records its lifetime for the tests. */
+class FMoveMeshesSystem : public FSystem
+{
+public:
+	struct FLife
+	{
+		int32 NumCreated = 0;
+		int32 NumDestroyed = 0;
+		/** Meshes the scene held when the system was destroyed: the scene must still be the played one then. */
+		uint32 MeshesAtDestruction = 0;
+	};
+
+	FMoveMeshesSystem(FScene& InScene, FLife& InLife) : Scene(InScene), Life(InLife) { ++Life.NumCreated; }
+
+	~FMoveMeshesSystem() override
+	{
+		++Life.NumDestroyed;
+		Scene.GetRegistry().ForEach<FMeshRendererComponent>([this](FEntity, const FMeshRendererComponent&)
+															{ ++Life.MeshesAtDestruction; });
+	}
+
+	void OnFixedUpdate(FScene& InScene, double FixedDeltaSeconds) override
+	{
+		InScene.GetRegistry().ForEach<FMeshRendererComponent, FTransformComponent>(
+			[FixedDeltaSeconds](FEntity, const FMeshRendererComponent&, FTransformComponent& Transform)
+			{ Transform.Position.x += static_cast<float>(FixedDeltaSeconds); });
+	}
+
+private:
+	FScene& Scene;
+	FLife& Life;
+};
+
+#define REQUIRE_PLAYING_EDITOR_FIXTURE(Name, Life)                                                                     \
+	FEditorFixture Name;                                                                                               \
+	Name.PlaySystems = [&Life](FScene& Scene, FEngineLoop& Loop)                                                       \
+	{ Loop.AddSystem(std::make_unique<FMoveMeshesSystem>(Scene, Life)); };                                             \
+	if (!Name.Init())                                                                                                  \
+	{                                                                                                                  \
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());                                   \
+		return;                                                                                                        \
+	}
+} // namespace
+
+TEST_CASE("Play runs the play systems on the scene, and Stop brings the scene back as it was")
+{
+	FMoveMeshesSystem::FLife Life;
+	REQUIRE_PLAYING_EDITOR_FIXTURE(Fixture, Life);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const FEntity Box = Fixture.Find("Box");
+	Session.Select(Box);
+	Fixture.Frames(1);
+	CHECK_FALSE(Fixture.Editor->IsPlaying());
+	CHECK(Fixture.Editor->GetPlayFrameCount() == 0);
+
+	REQUIRE(Fixture.Editor->Play());
+	CHECK_FALSE(Fixture.Editor->Play());
+	CHECK(Life.NumCreated == 1);
+	Fixture.Frames(30);
+	CHECK(Fixture.Editor->GetPlayFrameCount() == 30);
+	const float Moved = Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Box).Position.x;
+	CHECK(Moved == doctest::Approx(0.5f).epsilon(0.05));
+	// Playing is not editing: nothing to undo, nothing unsaved, and saving is refused.
+	CHECK_FALSE(Session.IsModified());
+	CHECK_FALSE(Session.CanUndo());
+	const std::string Saved = WriteJson(*LoadJsonFile(Fixture.Project / "Level.scene.json"));
+	Fixture.PressCtrlShortcut(ImGuiKey_S);
+	CHECK(WriteJson(*LoadJsonFile(Fixture.Project / "Level.scene.json")) == Saved);
+
+	REQUIRE(Fixture.Editor->Stop());
+	CHECK_FALSE(Fixture.Editor->Stop());
+	CHECK(Life.NumDestroyed == 1);
+	CHECK(Life.MeshesAtDestruction == 1);
+	CHECK(Fixture.Editor->GetPlayFrameCount() == 0);
+	const FEntity Restored = Fixture.Find("Box");
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Restored).Position.x == 0.0f);
+	CHECK(Session.GetSelection() == Restored);
+	CHECK_FALSE(Session.IsModified());
+
+	// Frames after stopping run no systems.
+	Fixture.Frames(5);
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Restored).Position.x == 0.0f);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Play mode pauses, steps one fixed update at a time, and answers to Ctrl+P and Ctrl+Shift+P")
+{
+	FMoveMeshesSystem::FLife Life;
+	REQUIRE_PLAYING_EDITOR_FIXTURE(Fixture, Life);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	const auto BoxX = [&Fixture]
+	{
+		return Fixture.Editor->GetSession()
+			.GetScene()
+			.GetRegistry()
+			.GetComponent<FTransformComponent>(Fixture.Find("Box"))
+			.Position.x;
+	};
+	Fixture.Frames(1);
+
+	Fixture.PressCtrlShortcut(ImGuiKey_P);
+	REQUIRE(Fixture.Editor->IsPlaying());
+	Fixture.Frames(3);
+	const float Before = BoxX();
+	CHECK(Before > 0.0f);
+
+	Fixture.Editor->SetPaused(true);
+	Fixture.Frames(5);
+	CHECK(BoxX() == Before);
+	Fixture.Editor->StepFrame();
+	Fixture.Frames(1);
+	CHECK(BoxX() == doctest::Approx(Before + static_cast<float>(FEditor::PlayFixedDeltaSeconds)));
+	Fixture.Frames(2);
+	CHECK(BoxX() == doctest::Approx(Before + static_cast<float>(FEditor::PlayFixedDeltaSeconds)));
+
+	// Ctrl+Shift+P resumes.
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+	Fixture.PressCtrlShortcut(ImGuiKey_P);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+	Fixture.Frames(1);
+	CHECK_FALSE(Fixture.Editor->IsPaused());
+	CHECK(Fixture.Editor->IsPlaying());
+
+	// Ctrl+N does nothing while playing; Ctrl+P stops.
+	Fixture.PressCtrlShortcut(ImGuiKey_N);
+	CHECK(Fixture.Editor->IsPlaying());
+	CHECK_FALSE(Fixture.Find("Box").IsNull());
+	Fixture.PressCtrlShortcut(ImGuiKey_P);
+	CHECK_FALSE(Fixture.Editor->IsPlaying());
+	CHECK(BoxX() == 0.0f);
+
+	// Quitting while playing stops first, so the systems let go of the scene.
+	REQUIRE(Fixture.Editor->Play());
+	Fixture.Editor->RequestQuit();
+	CHECK(Fixture.Editor->WantsToQuit());
+	CHECK_FALSE(Fixture.Editor->IsPlaying());
+	CHECK(Life.NumCreated == 2);
+	CHECK(Life.NumDestroyed == 2);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("The viewport can look through the scene's own camera")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	const auto CenterPixel = [&Fixture]
+	{
+		std::vector<uint8> Pixels;
+		nvrhi::ITexture* Scene = Fixture.Editor->GetViewport().GetSceneTexture();
+		REQUIRE(Fixture.Device->ReadbackTexture(Scene, Pixels));
+		return GetPixel(Pixels, Scene->getDesc().width, Scene->getDesc().width / 2, Scene->getDesc().height / 4);
+	};
+
+	// No camera in the scene: nothing to look through.
+	Viewport.SetUseSceneCamera(true);
+	Fixture.Frames(2);
+	const FPixel Empty = CenterPixel();
+	CHECK_FALSE((Empty.R > 150 && Empty.G < 80 && Empty.B > 150));
+
+	// A camera looking away from the box with a magenta background.
+	const FEntity Camera = Session.CreateEntity("Camera");
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	Registry.AddComponent<FCameraComponent>(Camera).ClearColor = glm::vec4(1.0f, 0.0f, 1.0f, 1.0f);
+	Registry.GetComponent<FTransformComponent>(Camera).Position = glm::vec3(0.0f, 0.0f, -10.0f);
+	Session.Select(NullEntity);
+	Fixture.Frames(2);
+	const FPixel Through = CenterPixel();
+	CHECK(Through.R > 150);
+	CHECK(Through.G < 80);
+	CHECK(Through.B > 150);
+
+	// The editor's tools are off: a click picks nothing.
+	Fixture.Click(Fixture.GetViewportCenter());
+	CHECK(Session.GetSelection().IsNull());
+
+	Viewport.SetUseSceneCamera(false);
+	Fixture.Frames(2);
+	CHECK_FALSE(Viewport.IsUsingSceneCamera());
+	const FPixel Back = CenterPixel();
+	CHECK_FALSE((Back.R > 150 && Back.G < 80 && Back.B > 150));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

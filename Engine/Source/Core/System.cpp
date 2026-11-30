@@ -10,6 +10,14 @@ FEngineLoop::FEngineLoop(double InFixedDeltaSeconds, int32 InMaxStepsPerFrame)
 {
 }
 
+FEngineLoop::~FEngineLoop()
+{
+	while (!Systems.empty())
+	{
+		Systems.pop_back();
+	}
+}
+
 FSystem* FEngineLoop::AddSystem(std::unique_ptr<FSystem> System)
 {
 	PP_CHECKF(System != nullptr, "Cannot add a null system");

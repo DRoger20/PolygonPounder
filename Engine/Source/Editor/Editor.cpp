@@ -7,6 +7,7 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <algorithm>
 #include <cstdio>
 
 namespace
@@ -22,7 +23,8 @@ std::string ToUtf8(const std::filesystem::path& Path)
 } // namespace
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
-	: Device(InDevice), Assets(Desc.ProjectRoot), Viewport(Desc.TargetFormat), ContentBrowser(Desc.ProjectRoot)
+	: Device(InDevice), Assets(Desc.ProjectRoot), Viewport(Desc.TargetFormat), ContentBrowser(Desc.ProjectRoot),
+	  PlaySystems(Desc.PlaySystems)
 {
 }
 
@@ -63,11 +65,20 @@ std::unique_ptr<FEditor> FEditor::Create(FRenderDevice& Device, FWindow* Window,
 
 FEditor::~FEditor()
 {
+	// The play systems may hold on to the scene and log while letting go.
+	Stop();
 	FLog::SetSink(nullptr);
 }
 
 void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 {
+	// The systems run before the panels are built, so they show this frame's state.
+	if (PlayLoop != nullptr && (!bPaused || bStepRequested))
+	{
+		PlayLoop->Tick(Session->GetScene(), bStepRequested ? PlayFixedDeltaSeconds : DeltaSeconds);
+		bStepRequested = false;
+	}
+
 	const nvrhi::TextureDesc& TargetDesc = Target->getDesc();
 	Ui->BeginFrame(DeltaSeconds,
 				   glm::ivec2(static_cast<int32>(TargetDesc.width), static_cast<int32>(TargetDesc.height)));
@@ -84,11 +95,11 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	DrawLogPanel(Log);
 
-	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal))
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
 	{
 		RunOrConfirm(EPendingAction::New);
 	}
-	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal))
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
 	{
 		bOpenPathPrompt = true;
 		bPromptSaves = false;
@@ -96,6 +107,21 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal))
 	{
 		Save();
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal))
+	{
+		if (IsPlaying())
+		{
+			Stop();
+		}
+		else
+		{
+			Play();
+		}
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal) && IsPlaying())
+	{
+		SetPaused(!bPaused);
 	}
 	// Text fields take Ctrl+Z for themselves (their routes win over global ones). A gesture in progress keeps its
 	// changes until it ends.
@@ -151,6 +177,47 @@ void FEditor::RequestQuit()
 	RunOrConfirm(EPendingAction::Quit);
 }
 
+bool FEditor::Play()
+{
+	if (IsPlaying() || !Session->BeginPlay())
+	{
+		return false;
+	}
+	PlayLoop = std::make_unique<FEngineLoop>(PlayFixedDeltaSeconds);
+	if (PlaySystems)
+	{
+		PlaySystems(Session->GetScene(), *PlayLoop);
+	}
+	bPaused = false;
+	bStepRequested = false;
+	PP_LOG(Editor, Log, "Playing");
+	return true;
+}
+
+bool FEditor::Stop()
+{
+	if (!IsPlaying())
+	{
+		return false;
+	}
+	PlayLoop.reset();
+	Session->EndPlay();
+	bPaused = false;
+	bStepRequested = false;
+	PP_LOG(Editor, Log, "Stopped playing; the scene is back as it was");
+	return true;
+}
+
+void FEditor::SetPaused(bool bInPaused)
+{
+	bPaused = IsPlaying() && bInPaused;
+}
+
+void FEditor::StepFrame()
+{
+	bStepRequested = IsPlaying() && bPaused;
+}
+
 bool FEditor::OpenScene(const std::filesystem::path& Path)
 {
 	const std::filesystem::path File = Path.is_absolute() ? Path : Assets.GetProjectRoot() / Path;
@@ -172,26 +239,37 @@ bool FEditor::OpenScene(const std::filesystem::path& Path)
 
 void FEditor::DrawMenuBar()
 {
-	if (!ImGui::BeginMainMenuBar())
+	// A tinted bar says the scene on screen is being played, and that changes to it will not last.
+	if (IsPlaying())
+	{
+		ImGui::PushStyleColor(ImGuiCol_MenuBarBg, ImVec4(0.12f, 0.24f, 0.40f, 1.0f));
+	}
+	const bool bBarOpen = ImGui::BeginMainMenuBar();
+	if (IsPlaying())
+	{
+		ImGui::PopStyleColor();
+	}
+	if (!bBarOpen)
 	{
 		return;
 	}
+	const bool bEditing = !IsPlaying();
 	if (ImGui::BeginMenu("File"))
 	{
-		if (ImGui::MenuItem("New Scene", "Ctrl+N"))
+		if (ImGui::MenuItem("New Scene", "Ctrl+N", false, bEditing))
 		{
 			RunOrConfirm(EPendingAction::New);
 		}
-		if (ImGui::MenuItem("Open Scene...", "Ctrl+O"))
+		if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, bEditing))
 		{
 			bOpenPathPrompt = true;
 			bPromptSaves = false;
 		}
-		if (ImGui::MenuItem("Save Scene", "Ctrl+S"))
+		if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, bEditing))
 		{
 			Save();
 		}
-		if (ImGui::MenuItem("Save Scene As..."))
+		if (ImGui::MenuItem("Save Scene As...", nullptr, false, bEditing))
 		{
 			bOpenPathPrompt = true;
 			bPromptSaves = true;
@@ -241,6 +319,7 @@ void FEditor::DrawMenuBar()
 		}
 		ImGui::EndMenu();
 	}
+	DrawPlayControls();
 	// The scene's file and whether it has unsaved changes, at the right end of the bar.
 	const std::filesystem::path& ScenePath = Session->GetScenePath();
 	std::string Title = ScenePath.empty() ? std::string("Untitled") : ToUtf8(ScenePath.filename());
@@ -252,6 +331,45 @@ void FEditor::DrawMenuBar()
 	ImGui::SameLine(ImGui::GetWindowWidth() - Width);
 	ImGui::TextUnformatted(Title.c_str());
 	ImGui::EndMainMenuBar();
+}
+
+void FEditor::DrawPlayControls()
+{
+	// In the middle of the menu bar.
+	const ImGuiStyle& Style = ImGui::GetStyle();
+	const auto ButtonWidth = [&Style](const char* Label)
+	{ return ImGui::CalcTextSize(Label).x + Style.FramePadding.x * 2.0f + Style.ItemSpacing.x; };
+	const char* PauseLabel = bPaused ? "Resume" : "Pause";
+	const float Width =
+		IsPlaying() ? ButtonWidth("Stop") + ButtonWidth(PauseLabel) + ButtonWidth("Step") : ButtonWidth("Play");
+	ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (ImGui::GetWindowWidth() - Width) * 0.5f));
+	if (!IsPlaying())
+	{
+		if (ImGui::Button("Play"))
+		{
+			Play();
+		}
+		if (ImGui::IsItemHovered())
+		{
+			ImGui::SetTooltip("Run the scene's systems (Ctrl+P); Stop brings the scene back as it is now");
+		}
+		return;
+	}
+	if (ImGui::Button("Stop"))
+	{
+		Stop();
+		return;
+	}
+	if (ImGui::Button(PauseLabel))
+	{
+		SetPaused(!bPaused);
+	}
+	ImGui::BeginDisabled(!bPaused);
+	if (ImGui::Button("Step"))
+	{
+		StepFrame();
+	}
+	ImGui::EndDisabled();
 }
 
 void FEditor::DrawDockSpace()
@@ -365,6 +483,11 @@ void FEditor::RunOrConfirm(EPendingAction Action)
 
 void FEditor::RunAction(EPendingAction Action)
 {
+	// Whatever replaces the scene or quits ends play first, so the play systems let go of the scene.
+	if (Action != EPendingAction::None)
+	{
+		Stop();
+	}
 	switch (Action)
 	{
 		case EPendingAction::None:
@@ -426,6 +549,11 @@ void FEditor::PasteClipboard()
 
 void FEditor::Save()
 {
+	if (IsPlaying())
+	{
+		PP_LOG(Editor, Warning, "Stop playing to save: the scene being played is not the one being edited");
+		return;
+	}
 	if (Session->GetScenePath().empty())
 	{
 		bOpenPathPrompt = true;

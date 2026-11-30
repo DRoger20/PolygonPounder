@@ -108,6 +108,13 @@ public:
 	/** Stops every voice, entity sources and one-shots alike. */
 	void StopAll();
 
+	/**
+	 * Stops every voice and forgets every source Update has seen, as if the engine had just been created. Call it when
+	 * the scene Update is given changes (loading a level, stopping the editor's play mode): entity handles are reused
+	 * between scenes, so without it the new scene's sources would not play on start.
+	 */
+	void Reset();
+
 	void SetMasterVolume(float Volume) override;
 	float GetMasterVolume() const override;
 

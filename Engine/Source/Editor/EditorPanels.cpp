@@ -919,10 +919,18 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 	{
 		Gizmo.Space = bLocal ? EGizmoSpace::World : EGizmoSpace::Local;
 	}
+	ImGui::SameLine();
+	if (ToolbarButton("Scene Camera",
+					  "Look through the scene's first camera, as the game does, instead of the editor's",
+					  bSceneCamera))
+	{
+		bSceneCamera = !bSceneCamera;
+	}
 
+	// Through the scene's camera the editor's tools (gizmo, picking, camera controls) have no view to work in.
 	FRenderView View = Camera.GetView();
 	View.Outlined = CollectSubtree(Session.GetScene(), Selected);
-	if (!Selected.IsNull())
+	if (!bSceneCamera && !Selected.IsNull())
 	{
 		glm::mat4 World = Session.GetScene().GetWorldMatrix(Selected);
 		if (Gizmo.Manipulate(View, glm::vec2(Origin.x, Origin.y), Size, World, Io.KeyCtrl))
@@ -932,7 +940,7 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 	}
 
 	// Clicks on the scene itself (not on a handle or the toolbar): camera drags, or picking with the left button.
-	if (bHovered && DragMode == EDragMode::None && !Gizmo.IsHovered() && !ImGui::IsAnyItemHovered())
+	if (!bSceneCamera && bHovered && DragMode == EDragMode::None && !Gizmo.IsHovered() && !ImGui::IsAnyItemHovered())
 	{
 		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
 			(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && Io.KeyAlt))
@@ -954,6 +962,18 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 		}
 	}
 
-	Renderer.Render(Session.GetScene(), SceneTexture, &View);
+	if (!bSceneCamera)
+	{
+		Renderer.Render(Session.GetScene(), SceneTexture, &View);
+	}
+	else if (!Renderer.Render(Session.GetScene(), SceneTexture))
+	{
+		const char* Message = "The scene has no camera";
+		const ImVec2 TextSize = ImGui::CalcTextSize(Message);
+		ImGui::GetWindowDrawList()->AddText(
+			ImVec2(Origin.x + (Size.x - TextSize.x) * 0.5f, Origin.y + (Size.y - TextSize.y) * 0.5f),
+			ImGui::GetColorU32(ImGuiCol_Text),
+			Message);
+	}
 	ImGui::End();
 }

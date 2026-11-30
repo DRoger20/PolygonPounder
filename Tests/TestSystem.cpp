@@ -99,6 +99,29 @@ TEST_CASE("Engine loop can add and remove systems")
 	CHECK(Loop.GetNumSystems() == 0);
 }
 
+TEST_CASE("Engine loop destroys its systems in reverse order of addition")
+{
+	class FDestroyLogger : public FSystem
+	{
+	public:
+		FDestroyLogger(std::string InName, std::vector<std::string>& InLog) : Name(std::move(InName)), Log(InLog) {}
+		~FDestroyLogger() override { Log.push_back(Name); }
+
+	private:
+		std::string Name;
+		std::vector<std::string>& Log;
+	};
+
+	std::vector<std::string> Destroyed;
+	{
+		FEngineLoop Loop;
+		Loop.AddSystem(std::make_unique<FDestroyLogger>("Physics", Destroyed));
+		Loop.AddSystem(std::make_unique<FDestroyLogger>("Scripts", Destroyed));
+		Loop.AddSystem(std::make_unique<FDestroyLogger>("Audio", Destroyed));
+	}
+	CHECK(Destroyed == std::vector<std::string>{"Audio", "Scripts", "Physics"});
+}
+
 TEST_CASE("Engine loop rejects null systems")
 {
 	FEngineLoop Loop;

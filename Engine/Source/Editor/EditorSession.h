@@ -130,8 +130,8 @@ public:
 	bool HasUncommittedChanges() const { return bUncommitted; }
 
 	/** True if there is something to undo (uncommitted changes count: Undo commits them first). */
-	bool CanUndo() const { return bUncommitted || !UndoStack.empty(); }
-	bool CanRedo() const { return !RedoStack.empty(); }
+	bool CanUndo() const { return !bPlaying && (bUncommitted || !UndoStack.empty()); }
+	bool CanRedo() const { return !bPlaying && !RedoStack.empty(); }
 
 	/** What Undo and Redo would change ("Create Entity"), or an empty string if there is nothing. */
 	std::string GetUndoDescription() const;
@@ -143,22 +143,40 @@ public:
 	/** Applies the last undone step again; false if there is none. Any new step clears what can be redone. */
 	bool Redo();
 
+	// ---- Play mode ----
+
+	/**
+	 * Starts playing the scene: systems may change it freely from now on, but nothing is recorded for undo, undo and
+	 * redo are unavailable, and the scene cannot be saved; EndPlay brings it back. Uncommitted changes are committed
+	 * first. The session's edit functions still work (their changes are discarded with the rest). False if playing.
+	 */
+	bool BeginPlay();
+
+	/**
+	 * Returns the scene to how it was when BeginPlay was called (entity handles change, as with undo). The selection
+	 * stays on the same entity if it existed before playing, is cleared if it was cleared, and otherwise (an entity
+	 * created while playing) goes back to the selection from before. False if not playing.
+	 */
+	bool EndPlay();
+
+	bool IsPlaying() const { return bPlaying; }
+
 	// ---- Files ----
 
-	/** Replaces the scene with an empty one that has no file, and forgets the undo history. */
+	/** Replaces the scene with an empty one that has no file, and forgets the undo history (and ends play mode). */
 	void NewScene();
 
 	/**
-	 * Replaces the scene with the one in a scene file and forgets the undo history. On failure the current scene (and
-	 * its history) stays and OutError says why. Warnings about the file's contents (see FSceneSerializer) are returned
-	 * either way.
+	 * Replaces the scene with the one in a scene file, forgets the undo history and ends play mode. On failure the
+	 * current scene (and its history) stays and OutError says why. Warnings about the file's contents (see
+	 * FSceneSerializer) are returned either way.
 	 */
 	bool OpenScene(const std::filesystem::path& Path, std::string& OutError, std::vector<std::string>& OutWarnings);
 
 	/** Saves to the scene's file (committing what is uncommitted); false if it has none or writing fails. */
 	bool SaveScene();
 
-	/** Saves to Path, which becomes the scene's file. */
+	/** Saves to Path, which becomes the scene's file; false while playing. */
 	bool SaveSceneAs(const std::filesystem::path& Path);
 
 	/** The scene's file, or an empty path for a scene never saved. */
@@ -202,5 +220,6 @@ private:
 	uint64 NextVersion = 1;
 	uint64 SavedVersion = 0;
 	bool bUncommitted = false;
+	bool bPlaying = false;
 	std::string PendingDescription;
 };

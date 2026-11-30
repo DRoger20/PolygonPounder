@@ -5,14 +5,23 @@
 //                                           renders N editor frames offscreen (no window needed) and saves the last
 //   ... --frames N                          closes the window after N frames (smoke tests)
 //   ... --select NAME                       selects the first entity called NAME (its gizmo shows in screenshots)
+//   ... --play                              starts in play mode (screenshots then show the scene N frames in)
 //
-// FILE is relative to the project folder.
+// FILE is relative to the project folder. Play mode runs physics and audio when the build has those modules.
 
 #include "Core/ImageIO.h"
 #include "Core/Log.h"
 #include "Editor/Editor.h"
 #include "Graphics/RenderDevice.h"
 #include "Platform/Window.h"
+
+#if PP_EDITOR_WITH_PHYSICS
+#include "Physics/PhysicsWorld.h"
+#endif
+#if PP_EDITOR_WITH_AUDIO
+#include "Audio/AudioAssets.h"
+#include "Audio/AudioEngine.h"
+#endif
 
 #include <charconv>
 #include <cstdio>
@@ -34,7 +43,78 @@ struct FArguments
 	uint32 Width = 1280;
 	uint32 Height = 720;
 	uint64 MaxFrames = 0;
+	bool bPlay = false;
 };
+
+#if PP_EDITOR_WITH_AUDIO
+/**
+ * Runs the editor's audio engine while playing. It lives as long as the editor, because sound assets are loaded through
+ * it, so play mode only resets it: when play starts, so sources play on start, and when it stops, to silence them.
+ */
+class FPlayAudioSystem final : public FSystem
+{
+public:
+	explicit FPlayAudioSystem(FAudioEngine& InEngine) : Engine(InEngine) { Engine.Reset(); }
+	~FPlayAudioSystem() override { Engine.Reset(); }
+
+	FPlayAudioSystem(const FPlayAudioSystem&) = delete;
+	FPlayAudioSystem& operator=(const FPlayAudioSystem&) = delete;
+
+	void OnUpdate(FScene& Scene, double DeltaSeconds) override { Engine.Update(Scene, DeltaSeconds); }
+
+private:
+	FAudioEngine& Engine;
+};
+#endif
+
+/** The engine modules this build has that outlive play sessions. Create it before the editor, so it goes after. */
+struct FModules
+{
+#if PP_EDITOR_WITH_AUDIO
+	std::unique_ptr<FAudioEngine> Audio;
+#endif
+};
+
+/** Connects the modules to a new editor: sound assets load through the audio engine (silent without bAudible). */
+void ConnectModules(FModules& Modules, FEditor& Editor, bool bAudible)
+{
+#if PP_EDITOR_WITH_AUDIO
+	FAudioEngineDesc AudioDesc;
+	AudioDesc.bUseDevice = bAudible;
+	Modules.Audio = FAudioEngine::Create(AudioDesc);
+	if (Modules.Audio)
+	{
+		RegisterAudioAssets(Editor.GetAssets(), *Modules.Audio);
+	}
+#else
+	(void)Modules;
+	(void)Editor;
+	(void)bAudible;
+#endif
+}
+
+/** Play mode's systems: physics, then audio, as far as the build has them. */
+FPlaySystemsFactory MakePlaySystems(FModules& Modules)
+{
+	return [&Modules](FScene& Scene, FEngineLoop& Loop)
+	{
+		(void)Scene;
+		(void)Modules;
+		(void)Loop;
+#if PP_EDITOR_WITH_PHYSICS
+		if (std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create())
+		{
+			Loop.AddSystem(std::make_unique<FPhysicsSystem>(std::move(World)));
+		}
+#endif
+#if PP_EDITOR_WITH_AUDIO
+		if (Modules.Audio)
+		{
+			Loop.AddSystem(std::make_unique<FPlayAudioSystem>(*Modules.Audio));
+		}
+#endif
+	};
+}
 
 std::filesystem::path FromUtf8(const std::string& Text)
 {
@@ -100,12 +180,15 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			Out.MaxFrames = std::strtoull(Argv[++Index], nullptr, 10);
 		}
+		else if (std::strcmp(Argument, "--play") == 0)
+		{
+			Out.bPlay = true;
+		}
 		else
 		{
-			std::fprintf(
-				stderr,
-				"Usage: Editor [--project DIR] [--scene FILE] [--select NAME] [--screenshot OUT.png [--size WxH]] "
-				"[--frames N]\n");
+			std::fprintf(stderr,
+						 "Usage: Editor [--project DIR] [--scene FILE] [--select NAME] [--play] [--screenshot OUT.png "
+						 "[--size WxH]] [--frames N]\n");
 			return false;
 		}
 	}
@@ -116,7 +199,7 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 	return true;
 }
 
-/** Opens the scene and selects the entity the arguments ask for; false (after logging) if either fails. */
+/** Opens the scene, selects and plays as the arguments ask; false (after logging) if opening or selecting fails. */
 bool OpenStartScene(FEditor& Editor, const FArguments& Arguments)
 {
 	if (!Arguments.Scene.empty() && !Editor.OpenScene(FromUtf8(Arguments.Scene)))
@@ -133,6 +216,10 @@ bool OpenStartScene(FEditor& Editor, const FArguments& Arguments)
 		}
 		Editor.GetSession().Select(Entity);
 	}
+	if (Arguments.bPlay)
+	{
+		Editor.Play();
+	}
 	return true;
 }
 
@@ -143,13 +230,20 @@ int RunScreenshot(const FArguments& Arguments)
 	{
 		return EXIT_FAILURE;
 	}
+	FModules Modules;
 	FEditorDesc Desc;
 	Desc.ProjectRoot = Arguments.Project;
 	Desc.TargetFormat = nvrhi::Format::RGBA8_UNORM;
+	Desc.PlaySystems = MakePlaySystems(Modules);
 	std::unique_ptr<FEditor> Editor = FEditor::Create(*Device, nullptr, Desc);
 	nvrhi::TextureHandle Target =
 		Device->CreateRenderTarget(Arguments.Width, Arguments.Height, Desc.TargetFormat, "Editor Screenshot");
-	if (!Editor || !Target || !OpenStartScene(*Editor, Arguments))
+	if (!Editor || !Target)
+	{
+		return EXIT_FAILURE;
+	}
+	ConnectModules(Modules, *Editor, false);
+	if (!OpenStartScene(*Editor, Arguments))
 	{
 		return EXIT_FAILURE;
 	}
@@ -194,15 +288,18 @@ int RunWindowed(const FArguments& Arguments)
 	{
 		return EXIT_FAILURE;
 	}
+	FModules Modules;
 	FEditorDesc Desc;
 	Desc.ProjectRoot = Arguments.Project;
 	Desc.IniPath = (Arguments.Project / "Editor.ini").string();
 	Desc.TargetFormat = Device->GetBackBufferFormat();
+	Desc.PlaySystems = MakePlaySystems(Modules);
 	std::unique_ptr<FEditor> Editor = FEditor::Create(*Device, Window.get(), Desc);
 	if (!Editor)
 	{
 		return EXIT_FAILURE;
 	}
+	ConnectModules(Modules, *Editor, true);
 	// Problems are shown in the log panel; the editor then starts with an empty scene or no selection.
 	OpenStartScene(*Editor, Arguments);
 

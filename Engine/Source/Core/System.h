@@ -41,6 +41,12 @@ class FEngineLoop
 public:
 	explicit FEngineLoop(double InFixedDeltaSeconds = 1.0 / 60.0, int32 InMaxStepsPerFrame = 8);
 
+	/** Destroys the systems in reverse order of addition, so a system can rely on the ones added before it. */
+	~FEngineLoop();
+
+	FEngineLoop(const FEngineLoop&) = delete;
+	FEngineLoop& operator=(const FEngineLoop&) = delete;
+
 	/** Takes ownership and returns a non-owning pointer for later removal or inspection. */
 	FSystem* AddSystem(std::unique_ptr<FSystem> System);
 

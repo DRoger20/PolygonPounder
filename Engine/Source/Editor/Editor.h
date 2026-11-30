@@ -2,6 +2,7 @@
 
 #include "Core/AssetManager.h"
 #include "Core/Reflection.h"
+#include "Core/System.h"
 #include "Editor/EditorLog.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
@@ -12,10 +13,18 @@
 #include <nvrhi/nvrhi.h>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 
 class FWindow;
+
+/**
+ * Adds the systems a scene runs in play mode (physics, scripts, audio, game systems) to Loop, in the order they run.
+ * Called with the scene when Play starts. When play stops, the loop is destroyed, its systems newest first, before the
+ * scene is restored, so systems can let go of the scene (and of each other) in their destructors.
+ */
+using FPlaySystemsFactory = std::function<void(FScene& Scene, FEngineLoop& Loop)>;
 
 struct FEditorDesc
 {
@@ -25,15 +34,21 @@ struct FEditorDesc
 	std::string IniPath;
 	/** The format of the frames passed to Frame (the swapchain's, or an offscreen target's). */
 	nvrhi::Format TargetFormat = nvrhi::Format::RGBA8_UNORM;
+	/** The systems play mode runs. Without any, playing only shows the scene as the game starts it. */
+	FPlaySystemsFactory PlaySystems;
 };
 
 /**
- * The scene editor: a docked layout of the hierarchy, inspector, viewport, content browser and log panels under a
- * File menu (New, Open, Save, Save As, Quit). It owns everything it needs: the type registry (engine types), the
- * asset manager for the project, a renderer, the UI context and the session. While it exists, engine log messages go
- * to its log panel (warnings and errors are also written to stderr).
+ * The scene editor: a docked layout of the hierarchy, inspector, viewport, content browser and log panels under File
+ * and Edit menus, with play controls in the menu bar. It owns everything it needs: the type registry (engine types),
+ * the asset manager for the project, a renderer, the UI context and the session. While it exists, engine log messages
+ * go to its log panel (warnings and errors are also written to stderr).
  *
  * Scene files are chosen by typing a project relative path; changes are confirmed before they would be lost.
+ *
+ * Play mode runs the scene's systems (FEditorDesc::PlaySystems) every frame, on the scene being edited, while the
+ * panels keep showing and editing it live; Stop brings the scene back as it was (FEditorSession::BeginPlay). Files
+ * cannot be saved, opened or created while playing, and opening or creating one stops play first.
  */
 class FEditor
 {
@@ -64,6 +79,29 @@ public:
 	/** Opens a scene file (absolute, or relative to the project), logging why if it cannot. */
 	bool OpenScene(const std::filesystem::path& Path);
 
+	// ---- Play mode (Ctrl+P plays and stops, Ctrl+Shift+P pauses) ----
+
+	/** Starts playing the scene; false if already playing. */
+	bool Play();
+
+	/** Stops playing, destroys the play systems and restores the scene; false if not playing. */
+	bool Stop();
+
+	bool IsPlaying() const { return PlayLoop != nullptr; }
+
+	/** Pausing keeps the play systems but stops running them. Only while playing. */
+	void SetPaused(bool bInPaused);
+	bool IsPaused() const { return bPaused; }
+
+	/** While paused: the next frame runs the systems for one fixed time step. */
+	void StepFrame();
+
+	/** Frames the play systems have run since Play (0 when not playing). */
+	uint64 GetPlayFrameCount() const { return PlayLoop != nullptr ? PlayLoop->GetFrameCount() : 0; }
+
+	/** The time step of the play systems' fixed updates, in seconds. */
+	static constexpr double PlayFixedDeltaSeconds = 1.0 / 60.0;
+
 	FEditorSession& GetSession() { return *Session; }
 	FEditorLog& GetLog() { return Log; }
 	FRenderer& GetRenderer() { return *Renderer; }
@@ -86,6 +124,7 @@ private:
 	FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc);
 
 	void DrawMenuBar();
+	void DrawPlayControls();
 	void DrawDockSpace();
 	void DrawPopups();
 	/** Runs Action now, or after asking when the scene has unsaved changes. */
@@ -108,6 +147,11 @@ private:
 	std::unique_ptr<FEditorSession> Session;
 	FViewportPanel Viewport;
 	FContentBrowser ContentBrowser;
+	FPlaySystemsFactory PlaySystems;
+	/** The play systems, while playing. Declared after the session so it goes first. */
+	std::unique_ptr<FEngineLoop> PlayLoop;
+	bool bPaused = false;
+	bool bStepRequested = false;
 
 	EPendingAction PendingAction = EPendingAction::None;
 	/** Popups to open this frame (ImGui opens popups from the same ID stack that draws them). */

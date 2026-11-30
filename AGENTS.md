@@ -27,7 +27,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels |
-| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR] [--scene FILE]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen |
+| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen. It gives play mode the physics and audio modules the build has |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
@@ -276,6 +276,8 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 - Spatial sounds are gain smoothed over 8 ms by miniaudio: tests render a warm-up block before measuring levels.
 - Other modules use audio only through `IAudioEngine` (`Core/AudioTypes.h`), which `FAudioEngine` implements, so
   nothing but the game depends on the optional audio module.
+- The engine remembers which sources it has started by entity handle, and handles repeat between scenes: call
+  `Reset` whenever the scene given to `Update` changes, or the new scene's `bPlayOnStart` sources stay silent.
 
 ## Editor
 
@@ -308,6 +310,13 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
   (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped). The selection and its
   descendants are outlined, and F frames their meshes (`FRenderer::GetWorldBounds`).
+- Play mode runs `FEditorDesc::PlaySystems` (a factory filling an `FEngineLoop`) on the edited scene itself, so the
+  panels show and edit it live; `FEditorSession::BeginPlay`/`EndPlay` stop recording history and restore the
+  pre-play snapshot afterwards. The loop is destroyed (systems newest first, `FEngineLoop`'s guarantee) before the
+  scene is restored, so systems clean up in their destructors. The editor library depends on no optional module:
+  the app supplies physics and audio (`Engine/Tools/Editor/Main.cpp`); the audio engine lives as long as the editor
+  because sound assets load through it, and play mode resets it. Files cannot be saved, opened or created while
+  playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
   editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
   paste, duplicate) are global shortcuts unless a text field is typed in; Delete works in the hierarchy and viewport.

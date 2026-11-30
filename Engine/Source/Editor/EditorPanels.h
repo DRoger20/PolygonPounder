@@ -106,6 +106,13 @@ public:
 	FEditorCamera& GetCamera() { return Camera; }
 	FTransformGizmo& GetGizmo() { return Gizmo; }
 
+	/**
+	 * Shows the scene through its first camera entity, as the game sees it (a message says so if it has none), instead
+	 * of through the editor camera. The gizmo, picking and camera controls are off meanwhile. A toolbar button too.
+	 */
+	void SetUseSceneCamera(bool bUse) { bSceneCamera = bUse; }
+	bool IsUsingSceneCamera() const { return bSceneCamera; }
+
 	/** The texture the scene was last rendered into (null before the first frame). */
 	nvrhi::ITexture* GetSceneTexture() const { return SceneTexture; }
 
@@ -123,4 +130,5 @@ private:
 	FEditorCamera Camera;
 	FTransformGizmo Gizmo;
 	EDragMode DragMode = EDragMode::None;
+	bool bSceneCamera = false;
 };

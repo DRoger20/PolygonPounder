@@ -397,6 +397,30 @@ TEST_CASE_FIXTURE(FAudioFixture, "Sources without bPlayOnStart wait for Play, an
 	CHECK(Engine->IsPlaying(Entity));
 }
 
+TEST_CASE_FIXTURE(FAudioFixture, "After Reset, a new scene's sources play on start even where entity handles repeat")
+{
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.5f, 48000);
+	const FEntity First = MakeSource(Sound);
+	Update();
+	REQUIRE(Engine->IsPlaying(First));
+
+	// A scene replaced by a copy (the editor stopping play mode): the same handle, a new source.
+	FScene Replacement;
+	const FEntity Copy = Replacement.CreateEntity("Source");
+	Replacement.GetRegistry().AddComponent<FAudioSourceComponent>(Copy).SoundId = Sound;
+	REQUIRE(Copy == First);
+	Engine->Update(Replacement, 1.0 / 60.0);
+	// Without a reset the engine takes it for the source it already started.
+	Engine->StopAll();
+	Engine->Update(Replacement, 1.0 / 60.0);
+	CHECK_FALSE(Engine->IsPlaying(Copy));
+
+	Engine->Reset();
+	CHECK(Engine->GetNumActiveVoices() == 0);
+	Engine->Update(Replacement, 1.0 / 60.0);
+	CHECK(Engine->IsPlaying(Copy));
+}
+
 TEST_CASE_FIXTURE(FAudioFixture, "Pausing a source holds its playback position until it is resumed")
 {
 	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 48000));

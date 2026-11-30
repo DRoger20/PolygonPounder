@@ -667,6 +667,96 @@ TEST_CASE("Pasting text that holds no entities changes nothing")
 	CHECK(Warnings.size() == 1);
 }
 
+// ---- Play mode ----
+
+TEST_CASE("Ending play returns the scene to how it was, whatever happened while playing")
+{
+	const FTypeRegistry Types = MakeTypes();
+	const FScopedTempDir Dir("pp_editor_play");
+	FEditorSession Session(Types);
+	const FEntity Player = Session.CreateEntity("Player");
+	Session.CreateEntity("Enemy");
+	Session.Select(Player);
+	REQUIRE(Session.SaveSceneAs(Dir.Path / "Level.scene.json"));
+	Session.RenameEntity(Player, "Hero");
+	CHECK(Session.HasUncommittedChanges());
+
+	REQUIRE(Session.BeginPlay());
+	CHECK(Session.IsPlaying());
+	CHECK_FALSE(Session.BeginPlay());
+	// The pending rename was committed before playing.
+	CHECK_FALSE(Session.HasUncommittedChanges());
+	CHECK(Session.GetUndoDescription() == "Rename");
+
+	// Anything goes while playing: systems move things, entities come and go, the editor's own edits work too.
+	FScene& Scene = Session.GetScene();
+	Scene.GetRegistry().GetComponent<FTransformComponent>(Player).Position = glm::vec3(5.0f, 0.0f, 0.0f);
+	Scene.DestroyEntity(Scene.FindEntityByName("Enemy"));
+	Scene.CreateEntity("Bullet");
+	Session.CreateEntity("Spawned");
+	Session.RenameEntity(Player, "Moved");
+	Session.MarkModified("Edit Transform");
+	Session.Commit();
+	CHECK_FALSE(Session.HasUncommittedChanges());
+	CHECK_FALSE(Session.CanUndo());
+	CHECK_FALSE(Session.CanRedo());
+	CHECK_FALSE(Session.Undo());
+	CHECK_FALSE(Session.SaveSceneAs(Dir.Path / "Played.scene.json"));
+	CHECK_FALSE(std::filesystem::exists(Dir.Path / "Played.scene.json"));
+	CHECK(Session.IsModified());
+
+	Session.Select(Player);
+	REQUIRE(Session.EndPlay());
+	CHECK_FALSE(Session.IsPlaying());
+	CHECK_FALSE(Session.EndPlay());
+	const FScene& Restored = Session.GetScene();
+	CHECK(Restored.GetRegistry().Num() == 2);
+	const FEntity Hero = Restored.FindEntityByName("Hero");
+	REQUIRE_FALSE(Hero.IsNull());
+	CHECK(Restored.GetRegistry().GetComponent<FTransformComponent>(Hero).Position == glm::vec3(0.0f));
+	CHECK_FALSE(Restored.FindEntityByName("Enemy").IsNull());
+	CHECK(Restored.FindEntityByName("Bullet").IsNull());
+	CHECK(Session.GetSelection() == Hero);
+
+	// The history from before playing is still there, and only the rename is unsaved.
+	CHECK(Session.IsModified());
+	REQUIRE(Session.Undo());
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Player");
+	CHECK_FALSE(Session.IsModified());
+}
+
+TEST_CASE("After play the selection follows the entity, or goes back to the one from before")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity First = Session.CreateEntity("First");
+	const FEntity Second = Session.CreateEntity("Second");
+
+	// Selected before, changed while playing: the new choice stays.
+	Session.Select(First);
+	REQUIRE(Session.BeginPlay());
+	Session.Select(Second);
+	REQUIRE(Session.EndPlay());
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Second");
+
+	// An entity that only existed while playing: back to the selection from before.
+	REQUIRE(Session.BeginPlay());
+	Session.Select(Session.GetScene().CreateEntity("Temporary"));
+	REQUIRE(Session.EndPlay());
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Second");
+
+	// Cleared while playing: stays cleared.
+	REQUIRE(Session.BeginPlay());
+	Session.Select(NullEntity);
+	REQUIRE(Session.EndPlay());
+	CHECK(Session.GetSelection().IsNull());
+
+	// New and Open end play mode.
+	REQUIRE(Session.BeginPlay());
+	Session.NewScene();
+	CHECK_FALSE(Session.IsPlaying());
+}
+
 // ---- Camera ----
 
 TEST_CASE("The editor camera looks at its target from its distance")

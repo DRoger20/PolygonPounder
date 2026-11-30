@@ -222,6 +222,11 @@ bool FEditorSession::RemoveComponent(FEntity Entity, const FComponentTypeInfo& T
 
 void FEditorSession::MarkModified(std::string_view Description)
 {
+	// Changes made while playing are thrown away when play ends, so there is nothing to record.
+	if (bPlaying)
+	{
+		return;
+	}
 	if (!bUncommitted)
 	{
 		PendingDescription = Description;
@@ -262,6 +267,10 @@ std::string FEditorSession::GetRedoDescription() const
 
 bool FEditorSession::Undo()
 {
+	if (bPlaying)
+	{
+		return false;
+	}
 	Commit();
 	if (UndoStack.empty())
 	{
@@ -278,6 +287,10 @@ bool FEditorSession::Undo()
 
 bool FEditorSession::Redo()
 {
+	if (bPlaying)
+	{
+		return false;
+	}
 	Commit();
 	if (RedoStack.empty())
 	{
@@ -322,6 +335,7 @@ void FEditorSession::RestoreCurrent()
 
 void FEditorSession::ResetHistory()
 {
+	bPlaying = false;
 	Current = TakeSnapshot();
 	Current.Version = NextVersion++;
 	SavedVersion = Current.Version;
@@ -334,11 +348,21 @@ void FEditorSession::ResetHistory()
 void FEditorSession::BeginEdit()
 {
 	Commit();
-	Current.Selection = FindSelectionIndex();
+	// While playing, Current keeps the selection from before play for EndPlay.
+	if (!bPlaying)
+	{
+		Current.Selection = FindSelectionIndex();
+	}
 }
 
 void FEditorSession::Record(std::string_view Description)
 {
+	if (bPlaying)
+	{
+		bUncommitted = false;
+		PendingDescription.clear();
+		return;
+	}
 	// Copied first: Description may view PendingDescription, which is cleared next.
 	std::string Name(Description);
 	FSnapshot Next = TakeSnapshot();
@@ -367,6 +391,37 @@ int64 FEditorSession::FindSelectionIndex() const
 	// Current.Entities describes the live scene whenever nothing is uncommitted, which is when this is called.
 	const auto Found = std::find(Current.Entities.begin(), Current.Entities.end(), GetSelection());
 	return Found != Current.Entities.end() ? static_cast<int64>(Found - Current.Entities.begin()) : int64(-1);
+}
+
+// ---- Play mode ----
+
+bool FEditorSession::BeginPlay()
+{
+	if (bPlaying)
+	{
+		return false;
+	}
+	Commit();
+	Current.Selection = FindSelectionIndex();
+	bPlaying = true;
+	return true;
+}
+
+bool FEditorSession::EndPlay()
+{
+	if (!bPlaying)
+	{
+		return false;
+	}
+	// Current.Entities still names the entities that existed before playing, by the handles they have kept since.
+	const int64 Live = FindSelectionIndex();
+	if (Live >= 0 || GetSelection().IsNull())
+	{
+		Current.Selection = Live;
+	}
+	bPlaying = false;
+	RestoreCurrent();
+	return true;
 }
 
 // ---- Files ----
@@ -407,6 +462,11 @@ bool FEditorSession::SaveScene()
 
 bool FEditorSession::SaveSceneAs(const std::filesystem::path& Path)
 {
+	// The scene being played is not the one being edited.
+	if (bPlaying)
+	{
+		return false;
+	}
 	Commit();
 	const FSceneSerializer Serializer(Types, Assets);
 	if (!Serializer.SaveSceneToFile(*Scene, Path))
