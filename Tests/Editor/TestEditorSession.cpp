@@ -1,3 +1,4 @@
+#include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
@@ -585,6 +586,85 @@ TEST_CASE("The undo history keeps the most recent steps")
 	}
 	CHECK(Undone == FEditorSession::MaxUndoSteps);
 	CHECK(Session.GetScene().GetRegistry().Num() == Steps - FEditorSession::MaxUndoSteps);
+}
+
+// ---- Clipboard ----
+
+TEST_CASE("Copied entities paste as a copy with their children, references and asset paths, as one undo step")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FAssetManager Assets(std::filesystem::temp_directory_path());
+	REQUIRE(Assets.Register(EAssetType::Mesh, "builtin:Cube", 5));
+	FEditorSession Session(Types, &Assets);
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	const FEntity Crate = Session.CreateEntity("Crate");
+	const FEntity Lid = Session.CreateEntity("Lid", Crate);
+	Registry.AddComponent<FMeshRendererComponent>(Crate).MeshId = 5;
+	FScriptEntry Entry;
+	Entry.ClassName = "Game.Crate";
+	Entry.Fields.push_back({"Lid", FDynamicValue(Lid)});
+	Registry.AddComponent<FScriptComponent>(Crate).Scripts.push_back(Entry);
+	Session.MarkModified("Setup");
+	Session.Commit();
+
+	const std::string Text = Session.CopyEntity(Crate);
+	// Asset ids travel as paths, so the text pastes into other scenes and other runs.
+	CHECK(Text.find("builtin:Cube") != std::string::npos);
+	CHECK(Session.CopyEntity(FEntity{404, 0}).empty());
+
+	std::string Error;
+	std::vector<std::string> Warnings;
+	const FEntity Shelf = Session.CreateEntity("Shelf");
+	const FEntity Pasted = Session.Paste(Text, Shelf, Error, Warnings);
+	REQUIRE_FALSE(Pasted.IsNull());
+	CHECK(Warnings.empty());
+	FRegistry& After = Session.GetScene().GetRegistry();
+	CHECK(Pasted != Crate);
+	CHECK(Session.GetSelection() == Pasted);
+	CHECK(Session.GetScene().GetParent(Pasted) == Shelf);
+	CHECK(GetName(Session.GetScene(), Pasted) == "Crate");
+	CHECK(After.GetComponent<FMeshRendererComponent>(Pasted).MeshId == 5);
+	REQUIRE(Session.GetScene().GetChildren(Pasted).size() == 1);
+	const FEntity PastedLid = Session.GetScene().GetChildren(Pasted).front();
+	CHECK(std::get<FEntity>(After.GetComponent<FScriptComponent>(Pasted).Scripts[0].Fields[0].Value) == PastedLid);
+	CHECK(Session.GetUndoDescription() == "Paste");
+
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 3);
+
+	// At the root without a parent.
+	const FEntity AtRoot = Session.Paste(Text, NullEntity, Error, Warnings);
+	REQUIRE_FALSE(AtRoot.IsNull());
+	CHECK(Session.GetScene().GetParent(AtRoot).IsNull());
+}
+
+TEST_CASE("Pasting text that holds no entities changes nothing")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	Session.CreateEntity("Keep");
+	const std::string UndoBefore = Session.GetUndoDescription();
+	std::string Error;
+	std::vector<std::string> Warnings;
+	for (const char* Text : {"", "not json at all", "{ \"Format\": \"Something else\" }", "[1, 2, 3]"})
+	{
+		Error.clear();
+		CHECK(Session.Paste(Text, NullEntity, Error, Warnings).IsNull());
+		CHECK_FALSE(Error.empty());
+	}
+	CHECK(Session.GetScene().GetRegistry().Num() == 1);
+	CHECK(Session.GetUndoDescription() == UndoBefore);
+
+	// A hand written document with a mistake pastes what it can and says what it skipped.
+	const FEntity Pasted = Session.Paste(
+		R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+			{ "Name": "Typed", "Components": { "Transform": { "Position": [1, 2] } } } ] })",
+		NullEntity,
+		Error,
+		Warnings);
+	REQUIRE_FALSE(Pasted.IsNull());
+	CHECK(GetName(Session.GetScene(), Pasted) == "Typed");
+	CHECK(Warnings.size() == 1);
 }
 
 // ---- Camera ----

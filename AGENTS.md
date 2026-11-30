@@ -120,6 +120,9 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 - UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
   is created on the first frame) and shows engine textures through `GetTextureId`. ImGui colours are authored for
   direct display: the shader linearises them for sRGB targets. UI draws over the target without clearing it.
+  Without a window ImGui keeps its clipboard in memory (`IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS`), so tests
+  never touch the system clipboard; the GLFW backend installs the real one for windows. On macOS ImGui reads Cmd as
+  Ctrl (`ConfigMacOSXBehaviors`), so tests that press Ctrl shortcuts press `ImGuiMod_Super` there.
   `FRenderer::Render` takes an optional `FRenderView` to draw from a camera that is not in the scene (the editor's).
 - Picking (`FRenderer::Pick`) renders entity ids into a 1x1 `R32_UINT` target: `MakePickMatrix` blows the picked
   pixel up to the whole clip square, so only that pixel is rasterised, with the colour pass's culling and depth test.
@@ -305,6 +308,9 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
   (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped). The selection and its
   descendants are outlined, and F frames their meshes (`FRenderer::GetWorldBounds`).
+- The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
+  editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
+  paste, duplicate) are global shortcuts unless a text field is typed in; Delete works in the hierarchy and viewport.
 - Tests: session, camera, log and content browser tests need no GPU; panels and the gizmo are driven headless through
   an ImGui context without a renderer (`Tests/Editor/HeadlessImGui.h`), with mouse events queued one per frame;
   `TestEditor.cpp` renders real editor frames and clicks and drags in them (picking, gizmo, camera), checking layout,

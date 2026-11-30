@@ -111,6 +111,24 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	{
 		Session->Redo();
 	}
+	// The clipboard keys belong to a text field while one is being typed in.
+	const bool bTyping = ImGui::GetIO().WantTextInput;
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, ImGuiInputFlags_RouteGlobal) && !bTyping && !bGesture)
+	{
+		CopySelection();
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_X, ImGuiInputFlags_RouteGlobal) && !bTyping && !bGesture)
+	{
+		CutSelection();
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, ImGuiInputFlags_RouteGlobal) && !bTyping && !bGesture)
+	{
+		PasteClipboard();
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal) && !bTyping && !bGesture)
+	{
+		Session->DuplicateEntity(Session->GetSelection());
+	}
 	DrawPopups();
 	// Once no gesture holds them, the frame's edits (a gizmo drag, a dragged number, a typed name) become one undo
 	// step.
@@ -197,6 +215,29 @@ void FEditor::DrawMenuBar()
 		if (ImGui::MenuItem(RedoLabel.c_str(), "Ctrl+Y", false, Session->CanRedo()))
 		{
 			Session->Redo();
+		}
+		ImGui::Separator();
+		const bool bSelected = !Session->GetSelection().IsNull();
+		if (ImGui::MenuItem("Cut", "Ctrl+X", false, bSelected))
+		{
+			CutSelection();
+		}
+		if (ImGui::MenuItem("Copy", "Ctrl+C", false, bSelected))
+		{
+			CopySelection();
+		}
+		const char* Clipboard = ImGui::GetClipboardText();
+		if (ImGui::MenuItem("Paste", "Ctrl+V", false, Clipboard != nullptr && Clipboard[0] != '\0'))
+		{
+			PasteClipboard();
+		}
+		if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, bSelected))
+		{
+			Session->DuplicateEntity(Session->GetSelection());
+		}
+		if (ImGui::MenuItem("Delete", "Del", false, bSelected))
+		{
+			Session->DestroyEntity(Session->GetSelection());
 		}
 		ImGui::EndMenu();
 	}
@@ -337,6 +378,49 @@ void FEditor::RunAction(EPendingAction Action)
 		case EPendingAction::Quit:
 			bWantsToQuit = true;
 			break;
+	}
+}
+
+void FEditor::CopySelection()
+{
+	const std::string Text = Session->CopyEntity(Session->GetSelection());
+	if (!Text.empty())
+	{
+		ImGui::SetClipboardText(Text.c_str());
+	}
+}
+
+void FEditor::CutSelection()
+{
+	const FEntity Selected = Session->GetSelection();
+	const std::string Text = Session->CopyEntity(Selected);
+	if (!Text.empty())
+	{
+		ImGui::SetClipboardText(Text.c_str());
+		Session->DestroyEntity(Selected);
+	}
+}
+
+void FEditor::PasteClipboard()
+{
+	const char* Text = ImGui::GetClipboardText();
+	if (Text == nullptr || Text[0] == '\0')
+	{
+		return;
+	}
+	// Next to the selection (under its parent), or at the root.
+	const FEntity Selected = Session->GetSelection();
+	const FEntity Parent = Selected.IsNull() ? NullEntity : Session->GetScene().GetParent(Selected);
+	std::string Error;
+	std::vector<std::string> Warnings;
+	const FEntity Pasted = Session->Paste(Text, Parent, Error, Warnings);
+	for (const std::string& Warning : Warnings)
+	{
+		PP_LOG(Editor, Warning, "Paste: %s", Warning.c_str());
+	}
+	if (Pasted.IsNull() && !Error.empty())
+	{
+		PP_LOG(Editor, Error, "Cannot paste: the clipboard holds no entities (%s)", Error.c_str());
 	}
 }
 

@@ -860,7 +860,7 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 	}
 
 	// Shortcuts, unless a text field has the keyboard.
-	const FEntity Selected = Session.GetSelection();
+	FEntity Selected = Session.GetSelection();
 	if ((bHovered || ImGui::IsWindowFocused()) && !Io.WantTextInput && !Gizmo.IsUsing())
 	{
 		if (ImGui::IsKeyPressed(ImGuiKey_W, false))
@@ -888,7 +888,13 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 				Camera.Frame(glm::vec3(Session.GetScene().GetWorldMatrix(Selected)[3]), 1.0f);
 			}
 		}
+		else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && !Selected.IsNull())
+		{
+			Session.DestroyEntity(Selected);
+		}
 	}
+	// The keys may have deleted it.
+	Selected = Session.GetSelection();
 
 	ImGui::SetCursorScreenPos(ImVec2(Origin.x + 8.0f, Origin.y + 8.0f));
 	if (ToolbarButton("Move", "Move along axes and planes (W)", Gizmo.Operation == EGizmoOperation::Translate))

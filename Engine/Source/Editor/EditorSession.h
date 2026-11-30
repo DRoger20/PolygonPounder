@@ -75,6 +75,20 @@ public:
 							  std::string& OutError,
 							  std::vector<std::string>& OutWarnings);
 
+	/**
+	 * An entity with its descendants as prefab text for the clipboard: a scene document (see FSceneSerializer) with
+	 * asset references written as paths when the session has a resolver, so it pastes into other scenes and other
+	 * editors. Empty for an invalid entity.
+	 */
+	std::string CopyEntity(FEntity Entity) const;
+
+	/**
+	 * Adds the entities of prefab text (from CopyEntity, or written by hand) under Parent (NullEntity: at the root) and
+	 * selects its first root, as one undo step. Returns NullEntity with OutError set, changing nothing, for text that
+	 * is not a scene document; warnings about its contents are returned either way.
+	 */
+	FEntity Paste(std::string_view Text, FEntity Parent, std::string& OutError, std::vector<std::string>& OutWarnings);
+
 	/** Moves an entity under another (NullEntity: to the root), keeping its local transform; false for a cycle. */
 	bool SetParent(FEntity Entity, FEntity NewParent);
 

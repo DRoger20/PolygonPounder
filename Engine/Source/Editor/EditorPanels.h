@@ -91,9 +91,9 @@ private:
 /**
  * The scene as the editor camera sees it, rendered into a texture the size of the panel. Click to select what is under
  * the mouse (nothing clears the selection), and drag the selection's gizmo handles to move, rotate or scale it (W, E
- * and R, or the toolbar, switch between them; hold Ctrl to snap). Drag with the right mouse button (or Alt and the
- * left) to orbit, with the middle button to pan, and scroll to zoom. The selection and its children are outlined, and
- * F frames their meshes.
+ * and R, or the toolbar, switch between them; hold Ctrl to snap). Delete deletes the selection. Drag with the right
+ * mouse button (or Alt and the left) to orbit, with the middle button to pan, and scroll to zoom. The selection and its
+ * children are outlined, and F frames their meshes.
  */
 class FViewportPanel
 {

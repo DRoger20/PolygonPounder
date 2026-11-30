@@ -104,13 +104,17 @@ struct FEditorFixture
 		Frames(1);
 	}
 
-	/** Presses Key while Modifiers are held. */
-	void PressShortcut(ImGuiKey Modifiers, ImGuiKey Key)
+	/**
+	 * Presses Key with the shortcut modifier held: Ctrl, or Cmd on macOS, where ImGui swaps the two so that Ctrl
+	 * shortcuts (ImGuiMod_Ctrl) answer to Cmd.
+	 */
+	void PressCtrlShortcut(ImGuiKey Key)
 	{
-		ImGui::GetIO().AddKeyEvent(Modifiers, true);
+		const ImGuiKey Modifier = ImGui::GetIO().ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+		ImGui::GetIO().AddKeyEvent(Modifier, true);
 		Frames(1);
 		PressKey(Key);
-		ImGui::GetIO().AddKeyEvent(Modifiers, false);
+		ImGui::GetIO().AddKeyEvent(Modifier, false);
 		Frames(1);
 	}
 
@@ -324,14 +328,53 @@ TEST_CASE("Dragging the gizmo in the viewport moves the selected entity")
 	CHECK_FALSE(Session.HasUncommittedChanges());
 	CHECK(Session.GetUndoDescription() == "Transform");
 	const glm::vec3 Moved = Transform.Position;
-	Fixture.PressShortcut(ImGuiMod_Ctrl, ImGuiKey_Z);
+	Fixture.PressCtrlShortcut(ImGuiKey_Z);
 	const FEntity Restored = Fixture.Find("Box");
 	CHECK(Session.GetSelection() == Restored);
 	CHECK(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Restored).Position == glm::vec3(0.0f));
 	CHECK_FALSE(Session.IsModified());
-	Fixture.PressShortcut(ImGuiMod_Ctrl, ImGuiKey_Y);
+	Fixture.PressCtrlShortcut(ImGuiKey_Y);
 	CHECK(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Fixture.Find("Box")).Position == Moved);
 	CHECK_FALSE(Session.CanRedo());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Copy, cut, paste, duplicate and delete work on the selection from the keyboard")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	Session.Select(Fixture.Find("Box"));
+	Fixture.Frames(2);
+
+	// The clipboard of a UI without a window lives in memory, so this never touches the system clipboard.
+	Fixture.PressCtrlShortcut(ImGuiKey_C);
+	const char* Clipboard = ImGui::GetClipboardText();
+	REQUIRE(Clipboard != nullptr);
+	CHECK(std::string(Clipboard).find("\"Box\"") != std::string::npos);
+
+	Fixture.PressCtrlShortcut(ImGuiKey_V);
+	CHECK(Session.GetScene().GetRegistry().Num() == 3);
+	CHECK(Session.GetSelection() != Fixture.Find("Box"));
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FNameComponent>(Session.GetSelection()).Name == "Box");
+	CHECK(Session.GetUndoDescription() == "Paste");
+
+	Fixture.PressCtrlShortcut(ImGuiKey_D);
+	CHECK(Session.GetScene().GetRegistry().Num() == 4);
+	CHECK(Session.GetUndoDescription() == "Duplicate");
+
+	Fixture.PressCtrlShortcut(ImGuiKey_X);
+	CHECK(Session.GetScene().GetRegistry().Num() == 3);
+	CHECK(Session.GetSelection().IsNull());
+	Fixture.PressCtrlShortcut(ImGuiKey_V);
+	CHECK(Session.GetScene().GetRegistry().Num() == 4);
+
+	// Delete, with the mouse over the viewport.
+	const ImRect Rect = Fixture.GetViewportRect();
+	Fixture.MoveMouse(glm::vec2(Rect.Max.x - 10.0f, Rect.Max.y - 10.0f));
+	Fixture.PressKey(ImGuiKey_Delete);
+	CHECK(Session.GetScene().GetRegistry().Num() == 3);
+	CHECK(Session.GetUndoDescription() == "Delete");
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

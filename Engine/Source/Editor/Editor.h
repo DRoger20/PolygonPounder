@@ -92,6 +92,11 @@ private:
 	void RunOrConfirm(EPendingAction Action);
 	void RunAction(EPendingAction Action);
 	void Save();
+	/** Clipboard operations on the selection; the clipboard holds prefab text (FEditorSession::CopyEntity). */
+	void CopySelection();
+	void CutSelection();
+	/** Pastes next to the selection (under its parent), or at the root; problems are logged. */
+	void PasteClipboard();
 	std::filesystem::path ResolveProjectPath(const std::string& Path) const;
 
 	FRenderDevice& Device;

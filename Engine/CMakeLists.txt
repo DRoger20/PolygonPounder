@@ -57,6 +57,9 @@ if (PP_WITH_EDITOR)
 	target_include_directories(PolygonPounderImGui SYSTEM PUBLIC ${imgui_SOURCE_DIR} ${imgui_SOURCE_DIR}/backends)
 	target_link_libraries(PolygonPounderImGui PUBLIC glfw)
 	target_compile_definitions(PolygonPounderImGui PUBLIC IMGUI_DISABLE_OBSOLETE_FUNCTIONS GLFW_INCLUDE_NONE)
+	# Without a window ImGui keeps its clipboard in memory, so offscreen UI (tests) never touches the system one; the
+	# GLFW backend installs the real clipboard for windows.
+	target_compile_definitions(PolygonPounderImGui PRIVATE IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS)
 
 	file(GLOB_RECURSE PP_UI_SOURCES CONFIGURE_DEPENDS Source/Ui/*.cpp)
 	file(GLOB_RECURSE PP_UI_HEADERS CONFIGURE_DEPENDS Source/Ui/*.h)

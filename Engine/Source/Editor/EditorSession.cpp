@@ -94,6 +94,46 @@ FEntity FEditorSession::InstantiatePrefab(const std::filesystem::path& File,
 	return Result.Roots.empty() ? NullEntity : Result.Roots.front();
 }
 
+std::string FEditorSession::CopyEntity(FEntity Entity) const
+{
+	if (!Scene->GetRegistry().IsValid(Entity))
+	{
+		return std::string();
+	}
+	const FSceneSerializer Serializer(Types, Assets);
+	const FEntity Roots[] = {Entity};
+	return WriteJson(Serializer.SaveEntities(*Scene, Roots));
+}
+
+FEntity FEditorSession::Paste(std::string_view Text,
+							  FEntity Parent,
+							  std::string& OutError,
+							  std::vector<std::string>& OutWarnings)
+{
+	OutWarnings.clear();
+	const std::optional<FJson> Document = ParseJson(Text, &OutError);
+	if (!Document)
+	{
+		return NullEntity;
+	}
+	BeginEdit();
+	const FSceneSerializer Serializer(Types, Assets);
+	const FEntity Under = Scene->GetRegistry().IsValid(Parent) ? Parent : NullEntity;
+	FSceneLoadResult Result = Serializer.Load(*Scene, *Document, Under);
+	OutWarnings = std::move(Result.Warnings);
+	if (!Result.bSuccess)
+	{
+		OutError = std::move(Result.Error);
+		return NullEntity;
+	}
+	if (!Result.Roots.empty())
+	{
+		Select(Result.Roots.front());
+	}
+	Record("Paste");
+	return Result.Roots.empty() ? NullEntity : Result.Roots.front();
+}
+
 bool FEditorSession::SetParent(FEntity Entity, FEntity NewParent)
 {
 	BeginEdit();
