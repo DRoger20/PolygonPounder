@@ -91,6 +91,23 @@ message(STATUS "C# scripting: .NET SDK ${PP_DOTNET_SDK_VERSION} in ${PP_DOTNET_R
 # Managed build output, per configuration: <build>/Managed/<Config>.
 set(PP_MANAGED_OUTPUT_DIR "${CMAKE_BINARY_DIR}/Managed/$<CONFIG>")
 
+# PP_CopyEngineAssembly(<target>)
+#
+# Copies the engine's managed assembly (PolygonPounder.Scripting with its runtime configuration) into a Managed folder
+# next to the target's executable after every build. A program that ships scripting finds it there at run time:
+# GetExecutablePath().parent_path() / "Managed" (Platform/ExecutablePath.h), rather than in the build tree.
+function(PP_CopyEngineAssembly Target)
+	add_dependencies(${Target} PolygonPounderManaged)
+	set(Files "")
+	foreach (Extension .dll .pdb .deps.json .runtimeconfig.json)
+		list(APPEND Files "${PP_MANAGED_OUTPUT_DIR}/PolygonPounder.Scripting${Extension}")
+	endforeach()
+	add_custom_command(TARGET ${Target} POST_BUILD
+		COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:${Target}>/Managed"
+		COMMAND "${CMAKE_COMMAND}" -E copy_if_different ${Files} "$<TARGET_FILE_DIR:${Target}>/Managed"
+		VERBATIM)
+endfunction()
+
 # PP_AddScriptBindings(<target> GENERATOR <executable target> NAMESPACE <C# namespace> OUTPUT <file.cs>)
 #
 # Writes C# classes for a game's own components and enums into OUTPUT whenever the generator changes, so the game's

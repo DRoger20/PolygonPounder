@@ -150,3 +150,23 @@ public:
 private:
 	FScriptHost& Host;
 };
+
+/**
+ * Runs the scripts of one session of a scene, such as a run of the editor's play mode, with a host that outlives the
+ * session. It connects the host to the session's physics world and audio engine (either may be null), and when
+ * destroyed it runs every script's OnDestroy, then disconnects them, so the host is ready for the next session.
+ * Add it after the physics and audio systems: the loop destroys it first, while scripts can still use them.
+ */
+class FScriptSessionSystem final : public FScriptSystem
+{
+public:
+	FScriptSessionSystem(FScriptHost& InHost, FScene& InScene, IPhysicsWorld* Physics, IAudioEngine* Audio);
+	~FScriptSessionSystem() override;
+
+	FScriptSessionSystem(const FScriptSessionSystem&) = delete;
+	FScriptSessionSystem& operator=(const FScriptSessionSystem&) = delete;
+
+private:
+	FScriptHost& SessionHost;
+	FScene& Scene;
+};

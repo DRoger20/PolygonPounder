@@ -2,6 +2,7 @@
 
 #include "Core/Log.h"
 #include "Platform/Application.h"
+#include "Platform/ExecutablePath.h"
 #include "Platform/Window.h"
 
 #include <string>
@@ -102,4 +103,15 @@ TEST_CASE("Application runs the requested number of frames through the engine lo
 
 	Application->GetWindow().RequestClose();
 	CHECK(Application->Run(5) == 0);
+}
+
+TEST_CASE("The executable path names the running test program")
+{
+	const std::filesystem::path Path = GetExecutablePath();
+	REQUIRE_FALSE(Path.empty());
+	CHECK(Path.is_absolute());
+	CHECK(std::filesystem::is_regular_file(Path));
+	const std::u8string Stem = Path.stem().u8string();
+	CHECK(std::string(Stem.begin(), Stem.end()) == "PolygonPounderTests");
+	CHECK(std::filesystem::is_directory(Path.parent_path()));
 }

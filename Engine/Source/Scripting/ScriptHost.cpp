@@ -1847,3 +1847,21 @@ std::optional<std::vector<FScriptField>> FScriptHost::DescribeScript(std::string
 	}
 	return std::move(Described.Fields);
 }
+
+FScriptSessionSystem::FScriptSessionSystem(FScriptHost& InHost,
+										   FScene& InScene,
+										   IPhysicsWorld* Physics,
+										   IAudioEngine* Audio)
+	: FScriptSystem(InHost), SessionHost(InHost), Scene(InScene)
+{
+	SessionHost.SetPhysics(Physics);
+	SessionHost.SetAudio(Audio);
+}
+
+FScriptSessionSystem::~FScriptSessionSystem()
+{
+	// OnDestroy may still use physics and audio, so they are disconnected only afterwards.
+	SessionHost.DestroyAllScripts(Scene);
+	SessionHost.SetPhysics(nullptr);
+	SessionHost.SetAudio(nullptr);
+}

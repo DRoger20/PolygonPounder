@@ -18,8 +18,8 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
-| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
+| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -27,7 +27,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels |
-| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen. It gives play mode the physics and audio modules the build has |
+| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
@@ -236,6 +236,12 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   `FScriptHost::FixedUpdate` delivers each new physics step's collision events once, after starting new scripts and
   before OnFixedUpdate: OnCollisionEnter/Exit, or OnTriggerEnter/Exit when either entity is a trigger, on the scripts of
   both entities. Add the script system after the physics system so events arrive in the same fixed update.
+- A host outlives play sessions (the runtime starts once): `FScriptSessionSystem` runs one session's scripts, connects
+  the host to that session's physics and audio, and when destroyed runs every OnDestroy and disconnects them. Add it
+  after the physics and audio systems so `FEngineLoop` destroys it first.
+- Programs that ship scripting call `PP_CopyEngineAssembly` (cmake/PPDotNet.cmake): it copies the engine's managed
+  assembly into a `Managed` folder next to the executable, found at run time through `GetExecutablePath()`
+  (Platform/ExecutablePath.h), never through a build path. Only tests use `PP_MANAGED_DIR`.
 - Audio from scripts: the C# `Audio` class (Play/Stop/Pause/Resume an entity's AudioSource, IsPlaying, IsPaused,
   GetPlaybackPosition, PlayOneShot/PlayOneShotAt, GetDuration, MasterVolume) works through the host's `IAudioEngine`
   (`FScriptHostDesc::Audio`, `SetAudio`). Sounds are `Asset`s of type Sound, loaded with `Assets.Load`.
@@ -317,6 +323,10 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   the app supplies physics and audio (`Engine/Tools/Editor/Main.cpp`); the audio engine lives as long as the editor
   because sound assets load through it, and play mode resets it. Files cannot be saved, opened or created while
   playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then.
+- Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene and the game's script
+  assemblies, as project relative paths; it loads forgivingly, like scene files. The editor app opens the start scene
+  when no `--scene` is given, starts one script host for its whole run (`FEditorInstance` in the app tears play,
+  host, editor and audio down in that order), loads the assemblies, and adds an `FScriptSessionSystem` to play mode.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
   editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
   paste, duplicate) are global shortcuts unless a text field is typed in; Delete works in the hierarchy and viewport.

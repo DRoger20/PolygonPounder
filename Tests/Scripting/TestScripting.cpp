@@ -625,6 +625,36 @@ TEST_CASE_FIXTURE(FScriptFixture, "Script fields saved in a scene reach the scri
 	CHECK(Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Result.Entities[1]).MeshId == CubeMeshId);
 	CHECK(CountErrors() == 0);
 }
+TEST_CASE_FIXTURE(FScriptFixture, "A session's script system connects its physics and cleans up after the session")
+{
+	AddScripted("One", "TestScripts.Counter");
+	const FEntity Probe = AddScripted("Probe", "TestScripts.PhysicsAvailability");
+#if defined(PP_TEST_WITH_PHYSICS)
+	std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create();
+	IPhysicsWorld* Physics = World.get();
+#else
+	IPhysicsWorld* Physics = nullptr;
+#endif
+	{
+		FEngineLoop Loop;
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, Physics, nullptr));
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK(Host->GetNumScripts() == 2);
+		CHECK(Scene.FindEntityByName("Destroyed One").IsNull());
+#if defined(PP_TEST_WITH_PHYSICS)
+		CHECK(NameOf(Scene, Probe) == "Has physics");
+#endif
+	}
+	// The session is over: every script got OnDestroy, and the host no longer reaches the session's physics world.
+	CHECK(Host->GetNumScripts() == 0);
+	CHECK_FALSE(Scene.FindEntityByName("Destroyed One").IsNull());
+	const FEntity Later = AddScripted("Later", "TestScripts.PhysicsAvailability");
+	Host->FixedUpdate(Scene, 1.0 / 60.0);
+	CHECK(NameOf(Scene, Later) == "Cannot read gravity: the game runs without a physics world");
+	CHECK(CountErrors() == 0);
+	(void)Probe;
+}
+
 TEST_CASE_FIXTURE(FScriptFixture, "Without a physics world the Physics class throws and no collision callbacks run")
 {
 	const FEntity Entity = AddScripted("Probe", "TestScripts.PhysicsAvailability");
