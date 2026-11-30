@@ -45,6 +45,12 @@ struct FRenderView
 	FCameraComponent Camera;
 };
 
+/**
+ * A matrix applied after a projection that blows one pixel of a ViewSize image up to the whole clip space square, so a
+ * 1x1 target sees exactly what that pixel covers (picking). Pixel counts from the top left; clip space y points up.
+ */
+glm::mat4 MakePickMatrix(const glm::uvec2& ViewSize, const glm::uvec2& Pixel);
+
 struct FTonemapSettings
 {
 	ETonemapper Mode = ETonemapper::ACES;
@@ -105,6 +111,14 @@ public:
 	 */
 	bool Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const FRenderView* View = nullptr);
 
+	/**
+	 * The entity whose mesh is visible at a pixel, or NullEntity where no mesh is (or the pixel lies outside the
+	 * image). ViewSize is the size in pixels of the image View is shown at and Pixel a position in it from the top
+	 * left. Meshes are culled and depth tested as Render draws them. Only that pixel is rendered, but the call waits
+	 * for the GPU: it is meant for clicks, not for every frame.
+	 */
+	FEntity Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& ViewSize, const glm::vec2& Pixel);
+
 	/** Constant ambient light added to every surface. */
 	void SetAmbientColor(const glm::vec3& NewAmbient) { AmbientColor = NewAmbient; }
 
@@ -164,6 +178,8 @@ private:
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
 	bool EnsureHdrTexture(uint32 Width, uint32 Height);
 	nvrhi::IGraphicsPipeline* GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer);
+	/** Creates the picking pass on first use, so renderers that never pick do not pay for it. */
+	bool EnsurePickResources();
 
 	FRenderDevice& Device;
 	nvrhi::ShaderHandle VertexShader;
@@ -219,4 +235,14 @@ private:
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	std::vector<FGpuMesh> Meshes;
 	glm::vec3 AmbientColor{0.08f};
+	// Picking: one pixel of draw ids (index into the pick's draw list plus one; 0 is nothing) with its own depth.
+	nvrhi::ShaderHandle PickVertexShader;
+	nvrhi::ShaderHandle PickPixelShader;
+	nvrhi::InputLayoutHandle PickInputLayout;
+	nvrhi::BindingLayoutHandle PickBindingLayout;
+	nvrhi::BindingSetHandle PickBindingSet;
+	nvrhi::TextureHandle PickTarget;
+	nvrhi::TextureHandle PickDepth;
+	nvrhi::FramebufferHandle PickFramebuffer;
+	nvrhi::GraphicsPipelineHandle PickPipeline;
 };

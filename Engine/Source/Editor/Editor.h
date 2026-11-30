@@ -49,7 +49,10 @@ public:
 	FEditor(const FEditor&) = delete;
 	FEditor& operator=(const FEditor&) = delete;
 
-	/** Builds and draws one editor frame into Target (cleared first), which must have the format given at creation. */
+	/**
+	 * Builds and draws one editor frame into Target (cleared first), which must have the format given at creation.
+	 * End the frame as any other: Present for a swapchain image, FRenderDevice::EndOffscreenFrame for an offscreen one.
+	 */
 	void Frame(double DeltaSeconds, nvrhi::ITexture* Target);
 
 	/** Asks to quit; with unsaved changes the user confirms first. */

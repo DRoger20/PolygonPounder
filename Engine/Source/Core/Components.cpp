@@ -12,6 +12,59 @@ glm::mat4 FTransformComponent::GetLocalMatrix() const
 	return Matrix;
 }
 
+std::optional<FTransformComponent> FTransformComponent::FromMatrix(const glm::mat4& Matrix)
+{
+	constexpr float MinScale = 1e-6f;
+	for (int32 Column = 0; Column < 4; ++Column)
+	{
+		if (glm::any(glm::isnan(Matrix[Column])) || glm::any(glm::isinf(Matrix[Column])))
+		{
+			return std::nullopt;
+		}
+	}
+	if (Matrix[0][3] != 0.0f || Matrix[1][3] != 0.0f || Matrix[2][3] != 0.0f || Matrix[3][3] != 1.0f)
+	{
+		return std::nullopt;
+	}
+
+	// Gram-Schmidt: each axis loses its components along the previous ones, which removes shear.
+	FTransformComponent Result;
+	glm::vec3 X(Matrix[0]);
+	glm::vec3 Y(Matrix[1]);
+	glm::vec3 Z(Matrix[2]);
+	Result.Scale.x = glm::length(X);
+	if (Result.Scale.x < MinScale)
+	{
+		return std::nullopt;
+	}
+	X /= Result.Scale.x;
+	Y -= glm::dot(X, Y) * X;
+	Result.Scale.y = glm::length(Y);
+	if (Result.Scale.y < MinScale)
+	{
+		return std::nullopt;
+	}
+	Y /= Result.Scale.y;
+	Z -= glm::dot(X, Z) * X + glm::dot(Y, Z) * Y;
+	Result.Scale.z = glm::length(Z);
+	if (Result.Scale.z < MinScale)
+	{
+		return std::nullopt;
+	}
+	Z /= Result.Scale.z;
+	// A left handed basis is a mirror: a rotation with all scales negated.
+	if (glm::dot(glm::cross(X, Y), Z) < 0.0f)
+	{
+		Result.Scale = -Result.Scale;
+		X = -X;
+		Y = -Y;
+		Z = -Z;
+	}
+	Result.Position = glm::vec3(Matrix[3]);
+	Result.Rotation = glm::normalize(glm::quat_cast(glm::mat3(X, Y, Z)));
+	return Result;
+}
+
 glm::mat4 FCameraComponent::GetProjectionMatrix(float AspectRatio) const
 {
 	return glm::perspectiveRH_ZO(glm::radians(FovYDegrees), AspectRatio, NearPlane, FarPlane);

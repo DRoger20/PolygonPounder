@@ -61,6 +61,14 @@ public:
 	/** Moves an entity under another (NullEntity: to the root), keeping its local transform; false for a cycle. */
 	bool SetParent(FEntity Entity, FEntity NewParent);
 
+	/**
+	 * Moves an entity so its world transform becomes World, by setting its local transform under its parent (what the
+	 * gizmo does). Shear that a non-uniformly scaled parent would need is dropped (see
+	 * FTransformComponent::FromMatrix). False, changing nothing, if the entity is not valid or World is not a usable
+	 * transform.
+	 */
+	bool SetWorldMatrix(FEntity Entity, const glm::mat4& World);
+
 	/** Renames an entity; false if it is not valid. */
 	bool RenameEntity(FEntity Entity, std::string Name);
 

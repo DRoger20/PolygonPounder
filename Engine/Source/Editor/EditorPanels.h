@@ -4,6 +4,7 @@
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorLog.h"
 #include "Editor/EditorSession.h"
+#include "Editor/TransformGizmo.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
 
@@ -88,8 +89,10 @@ private:
 };
 
 /**
- * The scene as the editor camera sees it, rendered into a texture the size of the panel. Drag with the right mouse
- * button (or Alt and the left) to orbit, with the middle button to pan, and scroll to zoom; F frames the selection.
+ * The scene as the editor camera sees it, rendered into a texture the size of the panel. Click to select what is under
+ * the mouse (nothing clears the selection), and drag the selection's gizmo handles to move, rotate or scale it (W, E
+ * and R, or the toolbar, switch between them; hold Ctrl to snap). Drag with the right mouse button (or Alt and the
+ * left) to orbit, with the middle button to pan, and scroll to zoom; F frames the selection.
  */
 class FViewportPanel
 {
@@ -100,12 +103,23 @@ public:
 	void Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device);
 
 	FEditorCamera& GetCamera() { return Camera; }
+	FTransformGizmo& GetGizmo() { return Gizmo; }
 
 	/** The texture the scene was last rendered into (null before the first frame). */
 	nvrhi::ITexture* GetSceneTexture() const { return SceneTexture; }
 
 private:
+	/** A camera drag in progress: it started over the viewport and lasts while its button is held. */
+	enum class EDragMode : uint8
+	{
+		None,
+		Orbit,
+		Pan,
+	};
+
 	nvrhi::Format TargetFormat;
 	nvrhi::TextureHandle SceneTexture;
 	FEditorCamera Camera;
+	FTransformGizmo Gizmo;
+	EDragMode DragMode = EDragMode::None;
 };

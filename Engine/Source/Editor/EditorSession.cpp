@@ -97,6 +97,32 @@ bool FEditorSession::SetParent(FEntity Entity, FEntity NewParent)
 	return true;
 }
 
+bool FEditorSession::SetWorldMatrix(FEntity Entity, const glm::mat4& World)
+{
+	FRegistry& Registry = Scene->GetRegistry();
+	if (!Registry.IsValid(Entity))
+	{
+		return false;
+	}
+	const FEntity Parent = Scene->GetParent(Entity);
+	const glm::mat4 Local = Parent.IsNull() ? World : glm::inverse(Scene->GetWorldMatrix(Parent)) * World;
+	const std::optional<FTransformComponent> Transform = FTransformComponent::FromMatrix(Local);
+	if (!Transform)
+	{
+		return false;
+	}
+	if (FTransformComponent* Existing = Registry.FindComponent<FTransformComponent>(Entity))
+	{
+		*Existing = *Transform;
+	}
+	else
+	{
+		Registry.AddComponent<FTransformComponent>(Entity, *Transform);
+	}
+	bModified = true;
+	return true;
+}
+
 bool FEditorSession::RenameEntity(FEntity Entity, std::string Name)
 {
 	FRegistry& Registry = Scene->GetRegistry();

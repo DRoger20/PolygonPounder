@@ -5,6 +5,8 @@
 
 #include "Mesh_frag.spv.h"
 #include "Mesh_vert.spv.h"
+#include "Pick_frag.spv.h"
+#include "Pick_vert.spv.h"
 #include "Shadow_vert.spv.h"
 #include "SSAOBlur_frag.spv.h"
 #include "SSAO_frag.spv.h"
@@ -20,6 +22,7 @@
 
 #include <cmath>
 #include <cstddef>
+#include <cstring>
 #include <limits>
 
 namespace
@@ -82,6 +85,16 @@ struct FTonemapConstants
 	uint32 bEncodeSRGB;
 	uint32 Padding;
 };
+
+// Must match the FPick push constant block in Pick.vert / Pick.frag.
+struct FPickConstants
+{
+	glm::mat4 ModelViewProjection;
+	uint32 Id;
+};
+static_assert(sizeof(FPickConstants) == 68, "FPickConstants must match the push constant block");
+
+constexpr nvrhi::Format PickFormat = nvrhi::Format::R32_UINT;
 
 bool IsSRGBFormat(nvrhi::Format Format)
 {
@@ -1158,4 +1171,164 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
 	return true;
+}
+
+glm::mat4 MakePickMatrix(const glm::uvec2& ViewSize, const glm::uvec2& Pixel)
+{
+	const glm::vec2 Size(ViewSize);
+	// The pixel's centre in normalised device coordinates (y up, while pixel rows count down from the top).
+	const glm::vec2 Center(2.0f * (static_cast<float>(Pixel.x) + 0.5f) / Size.x - 1.0f,
+						   1.0f - 2.0f * (static_cast<float>(Pixel.y) + 0.5f) / Size.y);
+	// x' = Size.x * (x - Center.x) in NDC, written for clip space so it holds before the divide by w.
+	glm::mat4 Matrix(1.0f);
+	Matrix[0][0] = Size.x;
+	Matrix[1][1] = Size.y;
+	Matrix[3][0] = -Size.x * Center.x;
+	Matrix[3][1] = -Size.y * Center.y;
+	return Matrix;
+}
+
+bool FRenderer::EnsurePickResources()
+{
+	if (PickPipeline)
+	{
+		return true;
+	}
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	PickVertexShader = Device.CreateShader(nvrhi::ShaderType::Vertex, Pick_vert_spv, sizeof(Pick_vert_spv));
+	PickPixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, Pick_frag_spv, sizeof(Pick_frag_spv));
+	if (!PickVertexShader || !PickPixelShader)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the picking shaders");
+		return false;
+	}
+	const nvrhi::VertexAttributeDesc Attributes[] = {
+		nvrhi::VertexAttributeDesc()
+			.setName("POSITION")
+			.setFormat(nvrhi::Format::RGB32_FLOAT)
+			.setOffset(offsetof(FVertex, Position))
+			.setElementStride(sizeof(FVertex)),
+	};
+	PickInputLayout = NvDevice->createInputLayout(Attributes, 1, PickVertexShader);
+	nvrhi::BindingLayoutDesc LayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(FPickConstants)));
+	PickBindingLayout = NvDevice->createBindingLayout(LayoutDesc);
+	nvrhi::BindingSetDesc SetDesc;
+	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(FPickConstants)));
+	PickBindingSet = PickBindingLayout ? NvDevice->createBindingSet(SetDesc, PickBindingLayout) : nullptr;
+
+	nvrhi::TextureDesc TargetDesc;
+	TargetDesc.width = 1;
+	TargetDesc.height = 1;
+	TargetDesc.format = PickFormat;
+	TargetDesc.debugName = "Pick Target";
+	TargetDesc.isRenderTarget = true;
+	TargetDesc.initialState = nvrhi::ResourceStates::RenderTarget;
+	TargetDesc.keepInitialState = true;
+	TargetDesc.setClearValue(nvrhi::Color(0.0f));
+	TargetDesc.useClearValue = true;
+	PickTarget = NvDevice->createTexture(TargetDesc);
+	nvrhi::TextureDesc DepthDesc = TargetDesc;
+	DepthDesc.format = DepthFormat;
+	DepthDesc.debugName = "Pick Depth";
+	DepthDesc.initialState = nvrhi::ResourceStates::DepthWrite;
+	DepthDesc.setClearValue(nvrhi::Color(1.0f));
+	PickDepth = NvDevice->createTexture(DepthDesc);
+	if (!PickInputLayout || !PickBindingSet || !PickTarget || !PickDepth)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the picking resources");
+		return false;
+	}
+	PickFramebuffer = NvDevice->createFramebuffer(
+		nvrhi::FramebufferDesc().addColorAttachment(PickTarget).setDepthAttachment(PickDepth));
+
+	nvrhi::GraphicsPipelineDesc PipelineDesc;
+	PipelineDesc.inputLayout = PickInputLayout;
+	PipelineDesc.VS = PickVertexShader;
+	PipelineDesc.PS = PickPixelShader;
+	PipelineDesc.primType = nvrhi::PrimitiveType::TriangleList;
+	PipelineDesc.bindingLayouts = {PickBindingLayout};
+	// The same culling and depth test as the colour pass: only what is visible can be picked.
+	PipelineDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
+	PipelineDesc.renderState.rasterState.frontCounterClockwise = true;
+	PipelineDesc.renderState.depthStencilState.depthTestEnable = true;
+	PipelineDesc.renderState.depthStencilState.depthWriteEnable = true;
+	PipelineDesc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
+	PickPipeline = PickFramebuffer
+					   ? NvDevice->createGraphicsPipeline(PipelineDesc, PickFramebuffer->getFramebufferInfo())
+					   : nullptr;
+	if (!PickPipeline)
+	{
+		PP_LOG(Renderer, Error, "Failed to create the picking pipeline");
+		return false;
+	}
+	return true;
+}
+
+FEntity
+FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& ViewSize, const glm::vec2& Pixel)
+{
+	// Written so NaN positions fail too.
+	if (ViewSize.x == 0 || ViewSize.y == 0 || !(Pixel.x >= 0.0f && Pixel.y >= 0.0f) ||
+		!(Pixel.x < static_cast<float>(ViewSize.x) && Pixel.y < static_cast<float>(ViewSize.y)))
+	{
+		return NullEntity;
+	}
+	if (!EnsurePickResources())
+	{
+		return NullEntity;
+	}
+
+	struct FPickDraw
+	{
+		FEntity Entity;
+		FMeshId MeshId;
+	};
+	std::vector<FPickDraw> Draws;
+	Scene.GetRegistry().ForEach<FMeshRendererComponent>(
+		[&](FEntity Entity, const FMeshRendererComponent& MeshRenderer)
+		{
+			if (IsValidMesh(MeshRenderer.MeshId))
+			{
+				Draws.push_back({Entity, MeshRenderer.MeshId});
+			}
+		});
+
+	const float Aspect = static_cast<float>(ViewSize.x) / static_cast<float>(ViewSize.y);
+	const glm::mat4 ViewProjection = MakePickMatrix(ViewSize, glm::uvec2(Pixel)) *
+									 View.Camera.GetProjectionMatrix(Aspect) * glm::inverse(View.CameraToWorld);
+
+	CommandList->open();
+	CommandList->clearTextureUInt(PickTarget, nvrhi::AllSubresources, 0);
+	CommandList->clearDepthStencilTexture(PickDepth, nvrhi::AllSubresources, true, 1.0f, false, 0);
+	nvrhi::GraphicsState State;
+	State.pipeline = PickPipeline;
+	State.framebuffer = PickFramebuffer;
+	State.bindings = {PickBindingSet};
+	State.viewport.addViewportAndScissorRect(nvrhi::Viewport(1.0f, 1.0f));
+	for (size_t Index = 0; Index < Draws.size(); ++Index)
+	{
+		const FGpuMesh& Mesh = Meshes[Draws[Index].MeshId];
+		State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
+		State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
+		CommandList->setGraphicsState(State);
+		FPickConstants Constants{};
+		Constants.ModelViewProjection = ViewProjection * Scene.GetWorldMatrix(Draws[Index].Entity);
+		Constants.Id = static_cast<uint32>(Index) + 1;
+		CommandList->setPushConstants(&Constants, sizeof(Constants));
+		nvrhi::DrawArguments Args;
+		Args.vertexCount = Mesh.IndexCount;
+		CommandList->drawIndexed(Args);
+	}
+	CommandList->close();
+	Device.GetDevice()->executeCommandList(CommandList);
+
+	std::vector<uint8> Pixels;
+	uint32 Id = 0;
+	if (!Device.ReadbackTexture(PickTarget, Pixels) || Pixels.size() < sizeof(Id))
+	{
+		return NullEntity;
+	}
+	std::memcpy(&Id, Pixels.data(), sizeof(Id));
+	return Id == 0 || Id > Draws.size() ? NullEntity : Draws[Id - 1].Entity;
 }

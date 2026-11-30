@@ -6,6 +6,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -23,6 +24,13 @@ struct FTransformComponent
 	glm::vec3 Scale{1.0f};
 
 	glm::mat4 GetLocalMatrix() const;
+
+	/**
+	 * The transform whose matrix is closest to Matrix: shear (which a non-uniformly scaled, rotated parent can produce)
+	 * is dropped, and a mirroring matrix gets negative scales. Returns nullopt for a matrix that is not finite, has a
+	 * projective part, or flattens an axis to (nearly) nothing.
+	 */
+	static std::optional<FTransformComponent> FromMatrix(const glm::mat4& Matrix);
 };
 
 /** Identifies a mesh registered with the renderer. */

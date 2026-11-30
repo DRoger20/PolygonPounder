@@ -763,13 +763,38 @@ std::optional<std::filesystem::path> FContentBrowser::Draw()
 
 // ---- Viewport ----
 
+namespace
+{
+/** A toolbar button drawn pressed while its mode is on. Returns true when clicked. */
+bool ToolbarButton(const char* Label, const char* Tooltip, bool bActive)
+{
+	if (bActive)
+	{
+		ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+	}
+	const bool bClicked = ImGui::Button(Label);
+	if (bActive)
+	{
+		ImGui::PopStyleColor();
+	}
+	if (ImGui::IsItemHovered())
+	{
+		ImGui::SetTooltip("%s", Tooltip);
+	}
+	return bClicked;
+}
+} // namespace
+
 void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device)
 {
+	Gizmo.BeginFrame();
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-	const bool bVisible = ImGui::Begin(ViewportPanelName);
+	const bool bVisible =
+		ImGui::Begin(ViewportPanelName, nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
 	ImGui::PopStyleVar();
 	if (!bVisible)
 	{
+		DragMode = EDragMode::None;
 		ImGui::End();
 		return;
 	}
@@ -783,40 +808,119 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 		SceneTexture = Device.CreateRenderTarget(
 			Width, Height, bSrgb ? nvrhi::Format::SRGBA8_UNORM : nvrhi::Format::RGBA8_UNORM, "Editor Viewport");
 	}
-	const FRenderView View = Camera.GetView();
-	Renderer.Render(Session.GetScene(), SceneTexture, &View);
-
-	// An invisible button takes the mouse; the image is drawn under it.
+	// The image is not an ImGui item, so nothing stops the gizmo from taking the mouse over it. The scene is rendered
+	// into it at the end, once this frame's edits are made; the UI is drawn after that.
 	const ImVec2 Origin = ImGui::GetCursorScreenPos();
-	const ImVec2 Size(static_cast<float>(Width), static_cast<float>(Height));
-	ImGui::InvisibleButton("##ViewportInput",
-						   Size,
-						   ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight |
-							   ImGuiButtonFlags_MouseButtonMiddle);
-	ImGui::GetWindowDrawList()->AddImage(
-		ImTextureRef(FImGuiRenderer::GetTextureId(SceneTexture)), Origin, ImVec2(Origin.x + Size.x, Origin.y + Size.y));
-
+	const ImVec2 End(Origin.x + static_cast<float>(Width), Origin.y + static_cast<float>(Height));
+	const glm::vec2 Size(static_cast<float>(Width), static_cast<float>(Height));
+	ImGui::GetWindowDrawList()->AddImage(ImTextureRef(FImGuiRenderer::GetTextureId(SceneTexture)), Origin, End);
 	const ImGuiIO& Io = ImGui::GetIO();
-	if (ImGui::IsItemActive())
+	const bool bHovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(Origin, End);
+
+	// Camera drags continue while their button is held, even outside the panel.
+	const glm::vec2 Delta(Io.MouseDelta.x, Io.MouseDelta.y);
+	if (DragMode == EDragMode::Orbit)
 	{
-		const glm::vec2 Delta(Io.MouseDelta.x, Io.MouseDelta.y);
-		if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || (ImGui::IsMouseDown(ImGuiMouseButton_Left) && Io.KeyAlt))
+		if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Left))
 		{
 			Camera.Orbit(-Delta.x * 0.008f, -Delta.y * 0.008f);
 		}
-		else if (ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+		else
+		{
+			DragMode = EDragMode::None;
+		}
+	}
+	else if (DragMode == EDragMode::Pan)
+	{
+		if (ImGui::IsMouseDown(ImGuiMouseButton_Middle))
 		{
 			Camera.Pan(Delta, Size.y);
 		}
+		else
+		{
+			DragMode = EDragMode::None;
+		}
 	}
-	if (ImGui::IsItemHovered() && Io.MouseWheel != 0.0f)
-	{
-		Camera.Zoom(Io.MouseWheel);
-	}
+
+	// Shortcuts, unless a text field has the keyboard.
 	const FEntity Selected = Session.GetSelection();
-	if (ImGui::IsWindowFocused() && ImGui::IsKeyPressed(ImGuiKey_F) && !Selected.IsNull())
+	if ((bHovered || ImGui::IsWindowFocused()) && !Io.WantTextInput && !Gizmo.IsUsing())
 	{
-		Camera.Frame(glm::vec3(Session.GetScene().GetWorldMatrix(Selected)[3]), 1.0f);
+		if (ImGui::IsKeyPressed(ImGuiKey_W, false))
+		{
+			Gizmo.Operation = EGizmoOperation::Translate;
+		}
+		else if (ImGui::IsKeyPressed(ImGuiKey_E, false))
+		{
+			Gizmo.Operation = EGizmoOperation::Rotate;
+		}
+		else if (ImGui::IsKeyPressed(ImGuiKey_R, false))
+		{
+			Gizmo.Operation = EGizmoOperation::Scale;
+		}
+		else if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !Selected.IsNull())
+		{
+			Camera.Frame(glm::vec3(Session.GetScene().GetWorldMatrix(Selected)[3]), 1.0f);
+		}
 	}
+
+	ImGui::SetCursorScreenPos(ImVec2(Origin.x + 8.0f, Origin.y + 8.0f));
+	if (ToolbarButton("Move", "Move along axes and planes (W)", Gizmo.Operation == EGizmoOperation::Translate))
+	{
+		Gizmo.Operation = EGizmoOperation::Translate;
+	}
+	ImGui::SameLine();
+	if (ToolbarButton("Rotate", "Rotate around axes (E)", Gizmo.Operation == EGizmoOperation::Rotate))
+	{
+		Gizmo.Operation = EGizmoOperation::Rotate;
+	}
+	ImGui::SameLine();
+	if (ToolbarButton("Scale", "Scale along the object's axes (R)", Gizmo.Operation == EGizmoOperation::Scale))
+	{
+		Gizmo.Operation = EGizmoOperation::Scale;
+	}
+	ImGui::SameLine();
+	const bool bLocal = Gizmo.Space == EGizmoSpace::Local;
+	if (ToolbarButton(bLocal ? "Local" : "World",
+					  "Handles follow the object's axes (Local) or the world's (World). Hold Ctrl to snap.",
+					  false))
+	{
+		Gizmo.Space = bLocal ? EGizmoSpace::World : EGizmoSpace::Local;
+	}
+
+	const FRenderView View = Camera.GetView();
+	if (!Selected.IsNull())
+	{
+		glm::mat4 World = Session.GetScene().GetWorldMatrix(Selected);
+		if (Gizmo.Manipulate(View, glm::vec2(Origin.x, Origin.y), Size, World, Io.KeyCtrl))
+		{
+			Session.SetWorldMatrix(Selected, World);
+		}
+	}
+
+	// Clicks on the scene itself (not on a handle or the toolbar): camera drags, or picking with the left button.
+	if (bHovered && DragMode == EDragMode::None && !Gizmo.IsHovered() && !ImGui::IsAnyItemHovered())
+	{
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
+			(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && Io.KeyAlt))
+		{
+			DragMode = EDragMode::Orbit;
+		}
+		else if (ImGui::IsMouseClicked(ImGuiMouseButton_Middle))
+		{
+			DragMode = EDragMode::Pan;
+		}
+		else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+		{
+			const glm::vec2 Pixel(Io.MousePos.x - Origin.x, Io.MousePos.y - Origin.y);
+			Session.Select(Renderer.Pick(Session.GetScene(), View, glm::uvec2(Width, Height), Pixel));
+		}
+		if (Io.MouseWheel != 0.0f)
+		{
+			Camera.Zoom(Io.MouseWheel);
+		}
+	}
+
+	Renderer.Render(Session.GetScene(), SceneTexture, &View);
 	ImGui::End();
 }

@@ -76,6 +76,18 @@ public:
 	/** Presents the backbuffer acquired by BeginFrame. */
 	bool Present();
 
+	// ---- Offscreen frames ----
+
+	/**
+	 * Ends a frame rendered without the swapchain (tests, screenshots, the editor's offscreen mode), as Present ends a
+	 * swapchain frame: waits until at most OffscreenFramesInFlight such frames are unfinished on the GPU, then frees
+	 * what the finished ones used. Rendering frame after frame offscreen without it exhausts per frame resources (each
+	 * volatile constant buffer has a limited number of versions in flight).
+	 */
+	void EndOffscreenFrame();
+
+	static constexpr uint32 OffscreenFramesInFlight = 2;
+
 private:
 	FRenderDevice();
 
@@ -86,4 +98,7 @@ private:
 	nvrhi::DeviceHandle Device;
 	std::unique_ptr<FSwapchain> Swapchain;
 	FWindow* Window = nullptr;
+	nvrhi::EventQueryHandle OffscreenFrameQueries[OffscreenFramesInFlight];
+	bool bOffscreenQueryPending[OffscreenFramesInFlight] = {};
+	uint64 OffscreenFrameCounter = 0;
 };

@@ -41,7 +41,7 @@ if (PP_WITH_GRAPHICS)
 	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
 	PP_CompileShaders(PolygonPounderGraphics
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
-		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Shadow.vert Shaders/SSAO.frag Shaders/SSAOBlur.frag)
+		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Shadow.vert Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.vert Shaders/Pick.frag)
 endif()
 
 if (PP_WITH_EDITOR)
@@ -73,7 +73,12 @@ if (PP_WITH_EDITOR)
 	file(GLOB_RECURSE PP_EDITOR_HEADERS CONFIGURE_DEPENDS Source/Editor/*.h)
 	add_library(PolygonPounderEditor STATIC ${PP_EDITOR_SOURCES} ${PP_EDITOR_HEADERS})
 	add_library(PolygonPounder::Editor ALIAS PolygonPounderEditor)
-	target_link_libraries(PolygonPounderEditor PUBLIC PolygonPounder::Ui)
+	# ImGuizmo, compiled as third party code against the engine's ImGui.
+	add_library(PolygonPounderImGuizmo STATIC ${imguizmo_SOURCE_DIR}/src/ImGuizmo.cpp)
+	target_include_directories(PolygonPounderImGuizmo SYSTEM PUBLIC ${imguizmo_SOURCE_DIR}/src)
+	target_link_libraries(PolygonPounderImGuizmo PUBLIC PolygonPounderImGui)
+
+	target_link_libraries(PolygonPounderEditor PUBLIC PolygonPounder::Ui PolygonPounderImGuizmo)
 	PP_ApplyCompileOptions(PolygonPounderEditor)
 
 	add_executable(Editor Tools/Editor/Main.cpp)

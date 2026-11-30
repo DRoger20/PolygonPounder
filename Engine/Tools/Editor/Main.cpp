@@ -4,6 +4,7 @@
 //   ... --screenshot OUT.png [--size WxH] [--frames N]
 //                                           renders N editor frames offscreen (no window needed) and saves the last
 //   ... --frames N                          closes the window after N frames (smoke tests)
+//   ... --select NAME                       selects the first entity called NAME (its gizmo shows in screenshots)
 //
 // FILE is relative to the project folder.
 
@@ -28,6 +29,7 @@ struct FArguments
 {
 	std::filesystem::path Project;
 	std::string Scene;
+	std::string Select;
 	std::string ScreenshotPath;
 	uint32 Width = 1280;
 	uint32 Height = 720;
@@ -78,6 +80,10 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			Out.Scene = Argv[++Index];
 		}
+		else if (std::strcmp(Argument, "--select") == 0 && bHasValue)
+		{
+			Out.Select = Argv[++Index];
+		}
 		else if (std::strcmp(Argument, "--screenshot") == 0 && bHasValue)
 		{
 			Out.ScreenshotPath = Argv[++Index];
@@ -98,13 +104,34 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			std::fprintf(
 				stderr,
-				"Usage: Editor [--project DIR] [--scene FILE] [--screenshot OUT.png [--size WxH]] [--frames N]\n");
+				"Usage: Editor [--project DIR] [--scene FILE] [--select NAME] [--screenshot OUT.png [--size WxH]] "
+				"[--frames N]\n");
 			return false;
 		}
 	}
 	if (Out.Project.empty())
 	{
 		Out.Project = std::filesystem::current_path();
+	}
+	return true;
+}
+
+/** Opens the scene and selects the entity the arguments ask for; false (after logging) if either fails. */
+bool OpenStartScene(FEditor& Editor, const FArguments& Arguments)
+{
+	if (!Arguments.Scene.empty() && !Editor.OpenScene(FromUtf8(Arguments.Scene)))
+	{
+		return false;
+	}
+	if (!Arguments.Select.empty())
+	{
+		const FEntity Entity = Editor.GetSession().GetScene().FindEntityByName(Arguments.Select);
+		if (Entity.IsNull())
+		{
+			PP_LOG(Editor, Error, "No entity is called '%s'", Arguments.Select.c_str());
+			return false;
+		}
+		Editor.GetSession().Select(Entity);
 	}
 	return true;
 }
@@ -122,7 +149,7 @@ int RunScreenshot(const FArguments& Arguments)
 	std::unique_ptr<FEditor> Editor = FEditor::Create(*Device, nullptr, Desc);
 	nvrhi::TextureHandle Target =
 		Device->CreateRenderTarget(Arguments.Width, Arguments.Height, Desc.TargetFormat, "Editor Screenshot");
-	if (!Editor || !Target || (!Arguments.Scene.empty() && !Editor->OpenScene(FromUtf8(Arguments.Scene))))
+	if (!Editor || !Target || !OpenStartScene(*Editor, Arguments))
 	{
 		return EXIT_FAILURE;
 	}
@@ -131,6 +158,7 @@ int RunScreenshot(const FArguments& Arguments)
 	for (uint64 Frame = 0; Frame < NumFrames; ++Frame)
 	{
 		Editor->Frame(1.0 / 60.0, Target);
+		Device->EndOffscreenFrame();
 	}
 
 	FImageData Image;
@@ -175,10 +203,8 @@ int RunWindowed(const FArguments& Arguments)
 	{
 		return EXIT_FAILURE;
 	}
-	if (!Arguments.Scene.empty())
-	{
-		Editor->OpenScene(FromUtf8(Arguments.Scene));
-	}
+	// Problems are shown in the log panel; the editor then starts with an empty scene or no selection.
+	OpenStartScene(*Editor, Arguments);
 
 	double LastTime = FWindow::GetTimeSeconds();
 	for (uint64 Frame = 0; !Editor->WantsToQuit() && (Arguments.MaxFrames == 0 || Frame < Arguments.MaxFrames); ++Frame)

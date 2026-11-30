@@ -54,6 +54,10 @@ FRenderDevice::~FRenderDevice()
 		Device->waitForIdle();
 	}
 	Swapchain.reset();
+	for (nvrhi::EventQueryHandle& Query : OffscreenFrameQueries)
+	{
+		Query = nullptr;
+	}
 	Device = nullptr;
 	RawDevice = nullptr;
 	Context.reset();
@@ -217,4 +221,24 @@ nvrhi::Format FRenderDevice::GetBackBufferFormat() const
 bool FRenderDevice::Present()
 {
 	return Swapchain != nullptr && Swapchain->Present();
+}
+
+void FRenderDevice::EndOffscreenFrame()
+{
+	const uint32 Slot = static_cast<uint32>(OffscreenFrameCounter % OffscreenFramesInFlight);
+	nvrhi::EventQueryHandle& Query = OffscreenFrameQueries[Slot];
+	if (!Query)
+	{
+		Query = Device->createEventQuery();
+	}
+	// The frame that used this slot before must be done before another one is queued behind it.
+	if (bOffscreenQueryPending[Slot])
+	{
+		Device->waitEventQuery(Query);
+		Device->resetEventQuery(Query);
+	}
+	Device->setEventQuery(Query, nvrhi::CommandQueue::Graphics);
+	bOffscreenQueryPending[Slot] = true;
+	++OffscreenFrameCounter;
+	Device->runGarbageCollection();
 }

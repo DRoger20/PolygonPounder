@@ -1123,3 +1123,140 @@ TEST_CASE("A render view draws the scene from a camera that is not in the scene"
 	CHECK(PixelNear(Fixture.At(32, 32), ClearR, ClearG, ClearB));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+TEST_CASE("The pick matrix maps one pixel of the view onto the whole clip square")
+{
+	const glm::uvec2 ViewSize(300, 200);
+	const glm::mat4 Pick = MakePickMatrix(ViewSize, glm::uvec2(10, 20));
+	// Normalised device coordinates of points of pixel (10, 20); y points up while rows count down.
+	const auto ToNdc = [](float X, float Y)
+	{ return glm::vec4(2.0f * X / 300.0f - 1.0f, 1.0f - 2.0f * Y / 200.0f, 0.5f, 1.0f); };
+	const auto Near = [](const glm::vec4& A, const glm::vec2& B)
+	{ return std::abs(A.x / A.w - B.x) < 1e-4f && std::abs(A.y / A.w - B.y) < 1e-4f; };
+	CHECK(Near(Pick * ToNdc(10.5f, 20.5f), glm::vec2(0.0f, 0.0f)));
+	CHECK(Near(Pick * ToNdc(10.0f, 20.0f), glm::vec2(-1.0f, 1.0f)));
+	CHECK(Near(Pick * ToNdc(11.0f, 21.0f), glm::vec2(1.0f, -1.0f)));
+	// It works before the divide by w, and leaves depth alone.
+	const glm::vec4 Scaled = Pick * (ToNdc(10.5f, 20.0f) * 3.0f);
+	CHECK(Near(Scaled, glm::vec2(0.0f, 1.0f)));
+	CHECK(Scaled.z == doctest::Approx(1.5f));
+	CHECK(Scaled.w == doctest::Approx(3.0f));
+}
+
+TEST_CASE("Picking finds the mesh visible at a pixel, to the pixel")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	// A 300x200 view from z = 5 (60 degree vertical field of view): the unit box's front face, 4.5 m away, covers
+	// 19.245 pixels either side of the centre (150, 100).
+	FRenderView View;
+	View.CameraToWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 5.0f));
+	const glm::uvec2 ViewSize(300, 200);
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+	FRenderer& Renderer = *Fixture.Renderer;
+	const FScene& Scene = Fixture.Scene;
+
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 100.0f)) == Box);
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(131.2f, 100.0f)) == Box);
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(130.9f, 100.0f)).IsNull());
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(168.0f, 100.0f)) == Box);
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(169.0f, 100.0f)).IsNull());
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 81.0f)) == Box);
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 80.0f)).IsNull());
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 118.0f)) == Box);
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 119.0f)).IsNull());
+
+	// Up is up: a box above the first, placed through a parent, is found in the upper half of the image only.
+	const FEntity Parent = Fixture.Scene.CreateEntity("Parent");
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Parent).Position = glm::vec3(0.0f, 1.5f, 0.0f);
+	const FEntity Upper = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+	Fixture.Scene.SetParent(Upper, Parent);
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 42.0f)) == Upper);
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 158.0f)).IsNull());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Picking finds the nearest mesh, whatever the draw order")
+{
+	for (const bool bNearFirst : {true, false})
+	{
+		REQUIRE_RENDER_FIXTURE(Fixture);
+		FRenderView View;
+		View.CameraToWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 5.0f));
+		const glm::uvec2 ViewSize(300, 200);
+		FEntity Near;
+		FEntity Far;
+		if (bNearFirst)
+		{
+			Near = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+			Far = Fixture.AddBox(glm::vec3(0.0f, 0.0f, -3.0f), glm::vec3(3.0f), glm::vec4(1.0f));
+		}
+		else
+		{
+			Far = Fixture.AddBox(glm::vec3(0.0f, 0.0f, -3.0f), glm::vec3(3.0f), glm::vec4(1.0f));
+			Near = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+		}
+		CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, ViewSize, glm::vec2(150.0f, 100.0f)) == Near);
+		// Around the near box the far one shows (its front face covers 40 pixels either side of the centre).
+		CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, ViewSize, glm::vec2(150.0f, 70.0f)) == Far);
+		CHECK(Fixture.Device->GetErrorCount() == 0);
+	}
+}
+
+TEST_CASE("Picking skips faces turned away, like rendering does")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	FRenderView View;
+	View.CameraToWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 5.0f));
+	const glm::uvec2 ViewSize(64, 64);
+	const FEntity Plane = Fixture.Scene.CreateEntity("Plane");
+	FRegistry& Registry = Fixture.Scene.GetRegistry();
+	Registry.AddComponent<FMeshRendererComponent>(
+		Plane, FMeshRendererComponent{Fixture.Renderer->CreateMesh(FMeshPrimitives::CreatePlane(2.0f, 2.0f))});
+	FTransformComponent& Transform = Registry.GetComponent<FTransformComponent>(Plane);
+
+	// Facing the camera (+Y turned to +Z), then away from it.
+	Transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, ViewSize, glm::vec2(32.0f, 32.0f)) == Plane);
+	Transform.Rotation = glm::angleAxis(glm::radians(-90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, ViewSize, glm::vec2(32.0f, 32.0f)).IsNull());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Picking outside the image or without meshes finds nothing")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	FRenderView View;
+	View.CameraToWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 5.0f));
+	FRenderer& Renderer = *Fixture.Renderer;
+	const glm::uvec2 ViewSize(64, 64);
+
+	// An entity whose mesh id is not valid is not drawn, so it cannot be picked either.
+	const FEntity Broken = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+	Fixture.Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Broken).MeshId = InvalidMeshId;
+	CHECK(Renderer.Pick(Fixture.Scene, View, ViewSize, glm::vec2(32.0f, 32.0f)).IsNull());
+
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(4.0f), glm::vec4(1.0f));
+	CHECK(Renderer.Pick(Fixture.Scene, View, ViewSize, glm::vec2(32.0f, 32.0f)) == Box);
+	CHECK(Renderer.Pick(Fixture.Scene, View, ViewSize, glm::vec2(-0.5f, 32.0f)).IsNull());
+	CHECK(Renderer.Pick(Fixture.Scene, View, ViewSize, glm::vec2(32.0f, 64.0f)).IsNull());
+	CHECK(Renderer.Pick(Fixture.Scene, View, ViewSize, glm::vec2(std::nanf(""), 32.0f)).IsNull());
+	CHECK(Renderer.Pick(Fixture.Scene, View, glm::uvec2(0, 64), glm::vec2(0.0f, 0.0f)).IsNull());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Offscreen frames ended with EndOffscreenFrame can be rendered one after another without limit")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.AddLight();
+	Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(0.5f, 0.25f, 0.1f, 1.0f));
+	// More frames than any per frame resource has versions (the view constants have 16).
+	for (int32 Frame = 0; Frame < 40; ++Frame)
+	{
+		REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target));
+		Fixture.Device->EndOffscreenFrame();
+	}
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

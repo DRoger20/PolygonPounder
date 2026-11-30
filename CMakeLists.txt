@@ -154,6 +154,14 @@ if (PP_WITH_EDITOR)
 		SOURCE_SUBDIR DoNotAddSubdirectory
 		SYSTEM)
 	FetchContent_MakeAvailable(imgui)
+	# Transform gizmos for the editor viewport. No recent release tags exist, so a commit is pinned.
+	FetchContent_Declare(imguizmo
+		GIT_REPOSITORY https://github.com/CedricGuillemet/ImGuizmo.git
+		GIT_TAG 5b473bc30438dc128520b90b688745bca85c4a91
+		GIT_SHALLOW FALSE
+		SOURCE_SUBDIR DoNotAddSubdirectory
+		SYSTEM)
+	FetchContent_MakeAvailable(imguizmo)
 endif()
 
 # C# scripting: the .NET SDK builds the managed API and hosts the runtime. See cmake/PPDotNet.cmake.

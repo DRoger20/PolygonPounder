@@ -183,6 +183,47 @@ TEST_CASE("Reparenting refuses cycles and keeps the scene unchanged then")
 	std::filesystem::remove(std::filesystem::temp_directory_path() / "pp_editor_reparent.scene.json");
 }
 
+TEST_CASE("Setting a world matrix moves an entity under its parent")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	FScene& Scene = Session.GetScene();
+	const FEntity Parent = Session.CreateEntity("Parent");
+	FTransformComponent& ParentTransform = Scene.GetRegistry().GetComponent<FTransformComponent>(Parent);
+	ParentTransform.Position = glm::vec3(1.0f, 2.0f, 3.0f);
+	ParentTransform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	ParentTransform.Scale = glm::vec3(2.0f);
+	const FEntity Child = Session.CreateEntity("Child", Parent);
+	Session.SaveSceneAs(std::filesystem::temp_directory_path() / "pp_editor_world.scene.json");
+
+	FTransformComponent Target;
+	Target.Position = glm::vec3(-4.0f, 0.5f, 7.0f);
+	Target.Rotation = glm::angleAxis(glm::radians(30.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+	Target.Scale = glm::vec3(1.0f, 3.0f, 1.0f);
+	REQUIRE(Session.SetWorldMatrix(Child, Target.GetLocalMatrix()));
+	CHECK(Session.IsModified());
+	const glm::mat4 World = Scene.GetWorldMatrix(Child);
+	const glm::mat4 Expected = Target.GetLocalMatrix();
+	for (int32 Column = 0; Column < 4; ++Column)
+	{
+		CHECK(Near(glm::vec3(World[Column]), glm::vec3(Expected[Column])));
+	}
+	// Stored relative to the parent, which is unchanged.
+	CHECK(Near(Scene.GetRegistry().GetComponent<FTransformComponent>(Child).Scale, glm::vec3(0.5f, 1.5f, 0.5f)));
+	CHECK(Scene.GetRegistry().GetComponent<FTransformComponent>(Parent).Position == glm::vec3(1.0f, 2.0f, 3.0f));
+
+	// A root takes the matrix as its local transform.
+	REQUIRE(Session.SetWorldMatrix(Parent, Target.GetLocalMatrix()));
+	CHECK(Near(Scene.GetRegistry().GetComponent<FTransformComponent>(Parent).Position, Target.Position));
+
+	// Unusable matrices and invalid entities change nothing.
+	const FTransformComponent Before = Scene.GetRegistry().GetComponent<FTransformComponent>(Child);
+	CHECK_FALSE(Session.SetWorldMatrix(Child, glm::mat4(0.0f)));
+	CHECK(Scene.GetRegistry().GetComponent<FTransformComponent>(Child).Position == Before.Position);
+	CHECK_FALSE(Session.SetWorldMatrix(FEntity{321, 0}, glm::mat4(1.0f)));
+	std::filesystem::remove(std::filesystem::temp_directory_path() / "pp_editor_world.scene.json");
+}
+
 TEST_CASE("Renaming sets the name, adding a name component if needed")
 {
 	const FTypeRegistry Types = MakeTypes();

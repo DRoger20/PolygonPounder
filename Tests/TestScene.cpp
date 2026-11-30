@@ -2,6 +2,9 @@
 
 #include "Core/Scene.h"
 
+#include <cmath>
+#include <limits>
+
 namespace
 {
 bool NearlyEqual(const glm::vec3& A, const glm::vec3& B)
@@ -111,6 +114,60 @@ TEST_CASE("Local matrix applies scale, rotation, then translation")
 
 	const glm::vec4 Result = Transform.GetLocalMatrix() * glm::vec4(1.0f, 0.0f, 0.0f, 1.0f);
 	CHECK(NearlyEqual(glm::vec3(Result), glm::vec3(1.0f, 4.0f, 3.0f)));
+}
+
+TEST_CASE("A transform is recovered from its matrix")
+{
+	FTransformComponent Transform;
+	Transform.Position = glm::vec3(1.0f, -2.0f, 3.0f);
+	Transform.Rotation = glm::normalize(glm::angleAxis(0.7f, glm::normalize(glm::vec3(1.0f, 2.0f, -0.5f))));
+	Transform.Scale = glm::vec3(2.0f, 0.5f, 3.0f);
+	const std::optional<FTransformComponent> Recovered = FTransformComponent::FromMatrix(Transform.GetLocalMatrix());
+	REQUIRE(Recovered.has_value());
+	CHECK(NearlyEqual(Recovered->Position, Transform.Position));
+	CHECK(NearlyEqual(Recovered->Scale, Transform.Scale));
+	CHECK(std::abs(glm::dot(Recovered->Rotation, Transform.Rotation)) == doctest::Approx(1.0f));
+
+	// A mirror comes back as negative scales that rebuild the same matrix.
+	Transform.Scale = glm::vec3(-1.0f, 1.0f, 1.0f);
+	const std::optional<FTransformComponent> Mirrored = FTransformComponent::FromMatrix(Transform.GetLocalMatrix());
+	REQUIRE(Mirrored.has_value());
+	const glm::mat4 Rebuilt = Mirrored->GetLocalMatrix();
+	const glm::mat4 Expected = Transform.GetLocalMatrix();
+	for (int32 Column = 0; Column < 4; ++Column)
+	{
+		CHECK(NearlyEqual(glm::vec3(Rebuilt[Column]), glm::vec3(Expected[Column])));
+	}
+}
+
+TEST_CASE("Recovering a transform drops shear and refuses unusable matrices")
+{
+	// A rotated child under a non-uniformly scaled parent is sheared in world space.
+	FTransformComponent Parent;
+	Parent.Scale = glm::vec3(3.0f, 1.0f, 1.0f);
+	FTransformComponent Child;
+	Child.Rotation = glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 0.0f, 1.0f));
+	const glm::mat4 Sheared = Parent.GetLocalMatrix() * Child.GetLocalMatrix();
+	const std::optional<FTransformComponent> Recovered = FTransformComponent::FromMatrix(Sheared);
+	REQUIRE(Recovered.has_value());
+	// The first axis is kept exactly; the result is a proper rotation.
+	CHECK(NearlyEqual(glm::vec3(Recovered->GetLocalMatrix()[0]), glm::vec3(Sheared[0])));
+	CHECK(glm::length(
+			  glm::vec4(Recovered->Rotation.x, Recovered->Rotation.y, Recovered->Rotation.z, Recovered->Rotation.w)) ==
+		  doctest::Approx(1.0f));
+
+	glm::mat4 Flat(1.0f);
+	Flat[1] = glm::vec4(0.0f);
+	CHECK_FALSE(FTransformComponent::FromMatrix(Flat).has_value());
+	glm::mat4 Degenerate(1.0f);
+	Degenerate[2] = Degenerate[0];
+	CHECK_FALSE(FTransformComponent::FromMatrix(Degenerate).has_value());
+	glm::mat4 NotFinite(1.0f);
+	NotFinite[3][0] = std::numeric_limits<float>::infinity();
+	CHECK_FALSE(FTransformComponent::FromMatrix(NotFinite).has_value());
+	glm::mat4 Projective(1.0f);
+	Projective[2][3] = -1.0f;
+	CHECK_FALSE(FTransformComponent::FromMatrix(Projective).has_value());
 }
 
 TEST_CASE("Scene finds entities by name")

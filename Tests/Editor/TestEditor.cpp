@@ -6,7 +6,9 @@
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <cmath>
 #include <fstream>
+#include <vector>
 
 namespace
 {
@@ -60,8 +62,75 @@ struct FEditorFixture
 		for (int32 Frame = 0; Frame < Count; ++Frame)
 		{
 			Editor->Frame(1.0 / 60.0, Target);
+			Device->EndOffscreenFrame();
 		}
 	}
+
+	// Input, one event per frame (ImGui applies one button change per frame).
+
+	void MoveMouse(const glm::vec2& Position)
+	{
+		ImGui::GetIO().AddMousePosEvent(Position.x, Position.y);
+		Frames(1);
+	}
+
+	void SetButton(ImGuiMouseButton Button, bool bDown)
+	{
+		ImGui::GetIO().AddMouseButtonEvent(Button, bDown);
+		Frames(1);
+	}
+
+	void Click(const glm::vec2& Position)
+	{
+		MoveMouse(Position);
+		SetButton(ImGuiMouseButton_Left, true);
+		SetButton(ImGuiMouseButton_Left, false);
+	}
+
+	void Drag(ImGuiMouseButton Button, const glm::vec2& From, const glm::vec2& To)
+	{
+		MoveMouse(From);
+		SetButton(Button, true);
+		MoveMouse((From + To) * 0.5f);
+		MoveMouse(To);
+		SetButton(Button, false);
+	}
+
+	void PressKey(ImGuiKey Key)
+	{
+		ImGui::GetIO().AddKeyEvent(Key, true);
+		Frames(1);
+		ImGui::GetIO().AddKeyEvent(Key, false);
+		Frames(1);
+	}
+
+	/** The screen rectangle the viewport shows the scene in. */
+	ImRect GetViewportRect() const
+	{
+		const ImGuiWindow* Viewport = ImGui::FindWindowByName(ViewportPanelName);
+		REQUIRE(Viewport != nullptr);
+		return Viewport->ContentRegionRect;
+	}
+
+	glm::vec2 GetViewportCenter() const
+	{
+		const ImRect Rect = GetViewportRect();
+		return glm::vec2(Rect.GetCenter().x, Rect.GetCenter().y);
+	}
+
+	/** Where a world point appears on screen in the viewport. */
+	glm::vec2 ToScreen(const glm::vec3& Point)
+	{
+		const ImRect Rect = GetViewportRect();
+		const FRenderView View = Editor->GetViewport().GetCamera().GetView();
+		const glm::vec4 Clip = View.Camera.GetProjectionMatrix(Rect.GetWidth() / Rect.GetHeight()) *
+							   glm::inverse(View.CameraToWorld) * glm::vec4(Point, 1.0f);
+		const glm::vec2 Ndc = glm::vec2(Clip) / Clip.w;
+		return glm::vec2(Rect.Min.x + (0.5f + 0.5f * Ndc.x) * Rect.GetWidth(),
+						 Rect.Min.y + (0.5f - 0.5f * Ndc.y) * Rect.GetHeight());
+	}
+
+	FEntity Find(const char* Name) const { return Editor->GetSession().GetScene().FindEntityByName(Name); }
 };
 
 #define REQUIRE_EDITOR_FIXTURE(Name)                                                                                   \
@@ -174,4 +243,121 @@ TEST_CASE("Prefab files and asset paths resolve against the editor's project")
 	CHECK(Assets.Find(EAssetType::Mesh, "builtin:Cube") != InvalidAssetId);
 	CHECK(Fixture.Editor->GetContentBrowser().GetEntries().size() == 1);
 	CHECK(Fixture.Editor->GetTypes().FindComponentType("Transform") != nullptr);
+}
+
+TEST_CASE("Clicking the viewport selects the entity under the mouse, and empty space clears the selection")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	Fixture.Editor->GetViewport().GetCamera().Frame(glm::vec3(0.0f), 1.0f);
+	Fixture.Frames(3);
+	const FEntity Box = Fixture.Find("Box");
+	REQUIRE_FALSE(Box.IsNull());
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	CHECK(Session.GetSelection().IsNull());
+
+	Fixture.Click(Fixture.ToScreen(glm::vec3(0.0f)));
+	CHECK(Session.GetSelection() == Box);
+
+	const ImRect Rect = Fixture.GetViewportRect();
+	Fixture.Click(glm::vec2(Rect.Max.x - 10.0f, Rect.Max.y - 10.0f));
+	CHECK(Session.GetSelection().IsNull());
+	// Selecting is not an edit.
+	CHECK_FALSE(Session.IsModified());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Dragging the gizmo in the viewport moves the selected entity")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	Fixture.Editor->GetViewport().GetCamera().Frame(glm::vec3(0.0f), 1.0f);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const FEntity Box = Fixture.Find("Box");
+	Session.Select(Box);
+	Fixture.Frames(3);
+	CHECK(Fixture.Editor->GetViewport().GetGizmo().Operation == EGizmoOperation::Translate);
+
+	// Find the X arrow by walking out from the box's centre along the screen direction of world +X.
+	const glm::vec2 Origin = Fixture.ToScreen(glm::vec3(0.0f));
+	const glm::vec2 Direction = glm::normalize(Fixture.ToScreen(glm::vec3(1.0f, 0.0f, 0.0f)) - Origin);
+	// The first run of hovered positions is the arrow; it ends where the mouse leaves it.
+	std::vector<float> Run;
+	for (float Distance = 12.0f; Distance <= 200.0f; Distance += 3.0f)
+	{
+		Fixture.MoveMouse(Origin + Direction * Distance);
+		if (Fixture.Editor->GetViewport().GetGizmo().IsHovered())
+		{
+			Run.push_back(Distance);
+		}
+		else if (!Run.empty())
+		{
+			break;
+		}
+	}
+	REQUIRE_FALSE(Run.empty());
+
+	const glm::vec2 Start = Origin + Direction * Run[Run.size() / 2];
+	Fixture.Drag(ImGuiMouseButton_Left, Start, Start + Direction * 50.0f);
+	const FTransformComponent& Transform = Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Box);
+	CHECK(Transform.Position.x > 0.05f);
+	CHECK(std::abs(Transform.Position.y) < 1e-3f);
+	CHECK(std::abs(Transform.Position.z) < 1e-3f);
+	CHECK(Session.IsModified());
+	// The press went to the gizmo: it did not pick (and so did not clear the selection), and the panel stayed docked.
+	CHECK(Session.GetSelection() == Box);
+	const ImGuiWindow* Viewport = ImGui::FindWindowByName(ViewportPanelName);
+	REQUIRE(Viewport != nullptr);
+	CHECK(Viewport->DockIsActive);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("The viewport orbits, pans and zooms with the mouse, and switches gizmo modes with W, E and R")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	Fixture.Frames(3);
+	FEditorCamera& Camera = Fixture.Editor->GetViewport().GetCamera();
+	const glm::vec2 Center = Fixture.GetViewportCenter();
+
+	const float Yaw = Camera.GetYaw();
+	Fixture.Drag(ImGuiMouseButton_Right, Center, Center + glm::vec2(60.0f, 0.0f));
+	CHECK(Camera.GetYaw() != doctest::Approx(Yaw));
+
+	// Alt and the left button orbit too, without picking.
+	const float Pitch = Camera.GetPitch();
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+	Fixture.Drag(ImGuiMouseButton_Left, Center, Center + glm::vec2(0.0f, 40.0f));
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
+	Fixture.Frames(1);
+	CHECK(Camera.GetPitch() != doctest::Approx(Pitch));
+
+	const glm::vec3 Target = Camera.GetTarget();
+	Fixture.Drag(ImGuiMouseButton_Middle, Center, Center + glm::vec2(30.0f, 30.0f));
+	CHECK(glm::length(Camera.GetTarget() - Target) > 0.01f);
+
+	const float Distance = Camera.GetDistance();
+	Fixture.MoveMouse(Center);
+	ImGui::GetIO().AddMouseWheelEvent(0.0f, 1.0f);
+	Fixture.Frames(1);
+	CHECK(Camera.GetDistance() < Distance);
+
+	FTransformGizmo& Gizmo = Fixture.Editor->GetViewport().GetGizmo();
+	Fixture.PressKey(ImGuiKey_E);
+	CHECK(Gizmo.Operation == EGizmoOperation::Rotate);
+	Fixture.PressKey(ImGuiKey_R);
+	CHECK(Gizmo.Operation == EGizmoOperation::Scale);
+	Fixture.PressKey(ImGuiKey_W);
+	CHECK(Gizmo.Operation == EGizmoOperation::Translate);
+
+	// A camera drag that leaves the panel keeps going until the button is released, and then stops.
+	const float YawBefore = Camera.GetYaw();
+	Fixture.MoveMouse(Center);
+	Fixture.SetButton(ImGuiMouseButton_Right, true);
+	Fixture.MoveMouse(glm::vec2(2.0f, 2.0f));
+	Fixture.SetButton(ImGuiMouseButton_Right, false);
+	const float YawAfter = Camera.GetYaw();
+	CHECK(YawAfter != doctest::Approx(YawBefore));
+	Fixture.MoveMouse(Center);
+	CHECK(Camera.GetYaw() == doctest::Approx(YawAfter));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

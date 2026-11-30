@@ -121,6 +121,12 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
   is created on the first frame) and shows engine textures through `GetTextureId`. ImGui colours are authored for
   direct display: the shader linearises them for sRGB targets. UI draws over the target without clearing it.
   `FRenderer::Render` takes an optional `FRenderView` to draw from a camera that is not in the scene (the editor's).
+- Picking (`FRenderer::Pick`) renders entity ids into a 1x1 `R32_UINT` target: `MakePickMatrix` blows the picked
+  pixel up to the whole clip square, so only that pixel is rasterised, with the colour pass's culling and depth test.
+  It waits for the GPU, so it is for clicks only.
+- Frames rendered offscreen (tests, screenshots) end with `FRenderDevice::EndOffscreenFrame`, as swapchain frames
+  end with `Present`: it limits frames in flight and runs NVRHI's garbage collection. Without it, more than 16
+  frames in a row exhaust the versions of volatile constant buffers (the renderer's view constants).
 - Commit early and often. A sandbox reset loses uncommitted work; only committed, packaged state survives.
 
 ## Review checklist (before every commit)
@@ -139,7 +145,8 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 
 Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11, nlohmann/json 3.12.0, NVRHI (pinned to commit `bf0bbd9`, no release tags exist; it fetches
 Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WITH_PHYSICS`), miniaudio 0.11.26 (audio only, behind `PP_WITH_AUDIO`),
-Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`).
+Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`), ImGuizmo (editor only, pinned to commit
+`5b473bc`; no recent release tags exist).
 The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`). Planned: an FBX importer.
 
 ## Reflection and JSON
@@ -280,9 +287,15 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   `FLog` into its log panel while it exists (warnings and errors also go to stderr). The default dock layout is
   built with ImGui's DockBuilder when the ini file has none. New, Open and Quit confirm before unsaved changes are lost;
   closing the window is a quit request (`FWindow::CancelClose`).
-- Tests: session, camera, log and content browser tests need no GPU; panels are driven headless through an ImGui
-  context without a renderer (`Tests/Editor/TestEditorPanels.cpp`); `TestEditor.cpp` renders real editor frames and
-  checks layout, pixels and validation.
+- Viewport input: the scene image is not an ImGui item, because ImGuizmo only starts a drag when no item is hovered.
+  Camera drags are tracked by the panel (`EDragMode`) and last while their button is held. A left click picks only
+  when it is not on a gizmo handle or the toolbar. The gizmo (`FTransformGizmo`, the only code that talks to ImGuizmo)
+  edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
+  (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped).
+- Tests: session, camera, log and content browser tests need no GPU; panels and the gizmo are driven headless through
+  an ImGui context without a renderer (`Tests/Editor/HeadlessImGui.h`), with mouse events queued one per frame;
+  `TestEditor.cpp` renders real editor frames and clicks and drags in them (picking, gizmo, camera), checking layout,
+  pixels and validation.
 
 ## Skills
 
