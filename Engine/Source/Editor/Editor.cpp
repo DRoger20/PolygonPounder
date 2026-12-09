@@ -115,12 +115,15 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
 	{
-		bOpenPathPrompt = true;
-		bPromptSaves = false;
+		RequestSceneFile(false);
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal))
 	{
 		Save();
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
+	{
+		RequestSceneFile(true);
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, ImGuiInputFlags_RouteGlobal) && Scripting != nullptr)
 	{
@@ -193,6 +196,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
 	Ui->Render(Target);
+	RunFileDialog();
 }
 
 void FEditor::RequestQuit()
@@ -347,17 +351,15 @@ void FEditor::DrawMenuBar()
 		}
 		if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, bEditing))
 		{
-			bOpenPathPrompt = true;
-			bPromptSaves = false;
+			RequestSceneFile(false);
 		}
 		if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, bEditing))
 		{
 			Save();
 		}
-		if (ImGui::MenuItem("Save Scene As...", nullptr, false, bEditing))
+		if (ImGui::MenuItem("Save Scene As...", "Ctrl+Shift+S", false, bEditing))
 		{
-			bOpenPathPrompt = true;
-			bPromptSaves = true;
+			RequestSceneFile(true);
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("Quit"))
@@ -566,15 +568,7 @@ void FEditor::DrawPopups()
 			const std::filesystem::path File = ResolveProjectPath(PromptPath);
 			if (bPromptSaves)
 			{
-				if (Session->SaveSceneAs(File))
-				{
-					PP_LOG(Editor, Log, "Saved %s", ToUtf8(File).c_str());
-					ContentBrowser.Refresh();
-				}
-				else
-				{
-					PP_LOG(Editor, Error, "Cannot save %s", ToUtf8(File).c_str());
-				}
+				SaveAs(File);
 			}
 			else
 			{
@@ -663,6 +657,67 @@ void FEditor::PasteClipboard()
 	}
 }
 
+void FEditor::SaveAs(const std::filesystem::path& File)
+{
+	if (Session->SaveSceneAs(File))
+	{
+		PP_LOG(Editor, Log, "Saved %s", ToUtf8(File).c_str());
+		ContentBrowser.Refresh();
+	}
+	else
+	{
+		PP_LOG(Editor, Error, "Cannot save %s", ToUtf8(File).c_str());
+	}
+}
+
+void FEditor::RequestSceneFile(bool bSave)
+{
+	if (FileDialogs.Open && FileDialogs.Save)
+	{
+		PendingDialogSaves = bSave;
+		return;
+	}
+	bOpenPathPrompt = true;
+	bPromptSaves = bSave;
+}
+
+void FEditor::RunFileDialog()
+{
+	if (!PendingDialogSaves)
+	{
+		return;
+	}
+	const bool bSave = *PendingDialogSaves;
+	PendingDialogSaves.reset();
+	FFileDialogDesc Desc;
+	Desc.Filters = {{"Scene", "json"}};
+	const std::filesystem::path& ScenePath = Session->GetScenePath();
+	Desc.DefaultFolder = ScenePath.empty() ? Assets.GetProjectRoot() : ScenePath.parent_path();
+	Desc.DefaultName = ScenePath.empty() ? std::string("Untitled.scene.json") : ToUtf8(ScenePath.filename());
+	const FFileDialogChoice Choice = bSave ? FileDialogs.Save(Desc) : FileDialogs.Open(Desc);
+	switch (Choice.Result)
+	{
+		case EFileDialogResult::Chosen:
+			if (bSave)
+			{
+				SaveAs(Choice.Path);
+			}
+			else
+			{
+				SceneToOpen = Choice.Path;
+				RunOrConfirm(EPendingAction::Open);
+			}
+			break;
+		case EFileDialogResult::Cancelled:
+			break;
+		case EFileDialogResult::Failed:
+			PP_LOG(Editor, Warning, "No file dialog could be shown (%s): type the path instead", Choice.Error.c_str());
+			bOpenPathPrompt = true;
+			bPromptSaves = bSave;
+			break;
+	}
+}
+
 void FEditor::Save()
 {
 	if (IsPlaying())
@@ -672,8 +727,7 @@ void FEditor::Save()
 	}
 	if (Session->GetScenePath().empty())
 	{
-		bOpenPathPrompt = true;
-		bPromptSaves = true;
+		RequestSceneFile(true);
 		return;
 	}
 	if (Session->SaveScene())

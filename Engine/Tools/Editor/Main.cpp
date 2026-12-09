@@ -226,6 +226,24 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* W
 	{
 		return false;
 	}
+	// With a window, scene files are chosen in the system's dialogs, in front of it; offscreen, by typed paths.
+	if (Window != nullptr)
+	{
+		FEditorFileDialogs Dialogs;
+		Dialogs.Open = [Window](const FFileDialogDesc& DialogDesc)
+		{
+			FFileDialogDesc InFront = DialogDesc;
+			InFront.Parent = Window;
+			return ShowOpenFileDialog(InFront);
+		};
+		Dialogs.Save = [Window](const FFileDialogDesc& DialogDesc)
+		{
+			FFileDialogDesc InFront = DialogDesc;
+			InFront.Parent = Window;
+			return ShowSaveFileDialog(InFront);
+		};
+		Editor->SetFileDialogs(std::move(Dialogs));
+	}
 	// Created after the editor, so what goes wrong shows in its log panel.
 	const FProject Project = LoadProjectSettings(Desc.ProjectRoot);
 	StartScene = Project.StartScene;

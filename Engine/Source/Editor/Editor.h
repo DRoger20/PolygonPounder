@@ -9,6 +9,7 @@
 #include "Editor/ScriptBuild.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
+#include "Ui/FileDialog.h"
 #include "Ui/UiContext.h"
 
 #include <nvrhi/nvrhi.h>
@@ -16,6 +17,7 @@
 #include <filesystem>
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 
 class FWindow;
@@ -26,6 +28,16 @@ class FWindow;
  * scene is restored, so systems can let go of the scene (and of each other) in their destructors.
  */
 using FPlaySystemsFactory = std::function<void(FScene& Scene, FEngineLoop& Loop)>;
+
+/** Shows a file dialog (blocking until the user is done), such as ShowOpenFileDialog. */
+using FFileDialogFunction = std::function<FFileDialogChoice(const FFileDialogDesc& Desc)>;
+
+/** The file dialogs the editor uses to choose scene files to open and to save to. */
+struct FEditorFileDialogs
+{
+	FFileDialogFunction Open;
+	FFileDialogFunction Save;
+};
 
 struct FEditorDesc
 {
@@ -45,7 +57,9 @@ struct FEditorDesc
  * the asset manager for the project, a renderer, the UI context and the session. While it exists, engine log messages
  * go to its log panel (warnings and errors are also written to stderr).
  *
- * Scene files are chosen by typing a project relative path; changes are confirmed before they would be lost.
+ * Scene files are chosen with the system's file dialogs when the application provides them (SetFileDialogs), and
+ * otherwise, or when a dialog cannot be shown, by typing a project relative path. Changes are confirmed before they
+ * would be lost.
  *
  * With a build command (SetScriptBuild), Ctrl+B builds the scripts in the background, logging the output, and reloads
  * them when the build succeeds.
@@ -133,6 +147,12 @@ public:
 	 * (FProject::ScriptProject). An empty Program means there is none, which is the default.
 	 */
 	void SetScriptBuild(FProcessDesc InCommand) { ScriptBuildCommand = std::move(InCommand); }
+
+	/**
+	 * The dialogs that choose scene files (both or neither). Without them, the default, Open and Save As ask for a
+	 * typed path. They are shown at the end of a frame, after it is drawn, since they block until the user is done.
+	 */
+	void SetFileDialogs(FEditorFileDialogs InDialogs) { FileDialogs = std::move(InDialogs); }
 	bool CanBuildScripts() const { return !ScriptBuildCommand.Program.empty(); }
 
 	/**
@@ -175,6 +195,12 @@ private:
 	void RunOrConfirm(EPendingAction Action);
 	void RunAction(EPendingAction Action);
 	void Save();
+	/** Saves to File, which becomes the scene's file, and logs the outcome. */
+	void SaveAs(const std::filesystem::path& File);
+	/** Asks for a scene file to open or to save to: a dialog after this frame, or the typed path prompt. */
+	void RequestSceneFile(bool bSave);
+	/** Shows the dialog RequestSceneFile asked for, if any. */
+	void RunFileDialog();
 	/** Clipboard operations on the selection; the clipboard holds prefab text (FEditorSession::CopyEntity). */
 	void CopySelection();
 	void CutSelection();
@@ -205,6 +231,9 @@ private:
 	/** Popups to open this frame (ImGui opens popups from the same ID stack that draws them). */
 	bool bOpenConfirm = false;
 	bool bOpenPathPrompt = false;
+	FEditorFileDialogs FileDialogs;
+	/** A dialog to show after the frame: none, or one to open (false) or save to (true). */
+	std::optional<bool> PendingDialogSaves;
 	/** The path prompt saves (Save As) rather than opens. */
 	bool bPromptSaves = false;
 	std::string PromptPath;

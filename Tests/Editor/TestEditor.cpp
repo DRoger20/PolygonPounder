@@ -14,6 +14,7 @@
 #include <cmath>
 #include <fstream>
 #include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -822,4 +823,135 @@ TEST_CASE("A build command that cannot start is reported and leaves no build run
 	CHECK_FALSE(Fixture.Editor->BuildScripts());
 	CHECK_FALSE(Fixture.Editor->IsBuildingScripts());
 	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Error, "pp_there_is_no_such_build_tool") == 1);
+}
+
+namespace
+{
+/** File dialogs that answer with a prepared choice and remember what they were asked. */
+struct FFakeFileDialogs
+{
+	FFileDialogChoice Answer;
+	std::vector<std::pair<bool, FFileDialogDesc>> Asked;
+
+	FEditorFileDialogs Make()
+	{
+		FEditorFileDialogs Dialogs;
+		Dialogs.Open = [this](const FFileDialogDesc& Desc)
+		{
+			Asked.emplace_back(false, Desc);
+			return Answer;
+		};
+		Dialogs.Save = [this](const FFileDialogDesc& Desc)
+		{
+			Asked.emplace_back(true, Desc);
+			return Answer;
+		};
+		return Dialogs;
+	}
+};
+
+FFileDialogChoice MakeChoice(EFileDialogResult Result, const std::filesystem::path& Path = {}, std::string Error = {})
+{
+	return FFileDialogChoice{Result, Path, std::move(Error)};
+}
+
+/** The name of the topmost modal popup, or an empty string. */
+std::string GetModalName()
+{
+	const ImGuiWindow* Modal = ImGui::GetTopMostPopupModal();
+	return Modal != nullptr ? std::string(Modal->Name) : std::string();
+}
+} // namespace
+
+TEST_CASE("Open and Save As choose scene files in the file dialogs, after the frame is drawn")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FFakeFileDialogs Dialogs;
+	FEditor& Editor = *Fixture.Editor;
+	Editor.SetFileDialogs(Dialogs.Make());
+	FEditorSession& Session = Editor.GetSession();
+	Fixture.Frames(1);
+
+	// A new scene saves through the save dialog, which suggests a name in the project folder.
+	Session.CreateEntity("Saved");
+	const std::filesystem::path SavedFile = Fixture.Project / "Chosen.scene.json";
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Chosen, SavedFile);
+	Fixture.PressCtrlShortcut(ImGuiKey_S);
+	REQUIRE(Dialogs.Asked.size() == 1);
+	CHECK(Dialogs.Asked[0].first);
+	CHECK(Dialogs.Asked[0].second.DefaultName == "Untitled.scene.json");
+	CHECK(Dialogs.Asked[0].second.DefaultFolder == Fixture.Project);
+	REQUIRE(Dialogs.Asked[0].second.Filters.size() == 1);
+	CHECK(Dialogs.Asked[0].second.Filters[0].Extensions == "json");
+	CHECK(std::filesystem::exists(SavedFile));
+	CHECK(Session.GetScenePath() == SavedFile);
+	CHECK_FALSE(Session.IsModified());
+	// The typed path prompt never opened.
+	CHECK(GetModalName().empty());
+
+	// Open: the dialog starts in the current scene's folder; the chosen file opens.
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Chosen, Fixture.Project / "Level.scene.json");
+	Fixture.PressCtrlShortcut(ImGuiKey_O);
+	REQUIRE(Dialogs.Asked.size() == 2);
+	CHECK_FALSE(Dialogs.Asked[1].first);
+	CHECK(Dialogs.Asked[1].second.DefaultFolder == Fixture.Project);
+	CHECK(Session.GetScenePath() == Fixture.Project / "Level.scene.json");
+	CHECK_FALSE(Fixture.Find("Box").IsNull());
+
+	// Save As (Ctrl+Shift+S) suggests the current file's name.
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Cancelled);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+	Fixture.PressCtrlShortcut(ImGuiKey_S);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+	Fixture.Frames(1);
+	REQUIRE(Dialogs.Asked.size() == 3);
+	CHECK(Dialogs.Asked[2].first);
+	CHECK(Dialogs.Asked[2].second.DefaultName == "Level.scene.json");
+
+	// Opening another scene over unsaved changes still asks first.
+	Session.CreateEntity("Unsaved");
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Chosen, SavedFile);
+	Fixture.PressCtrlShortcut(ImGuiKey_O);
+	Fixture.Frames(1);
+	CHECK(Session.GetScenePath() == Fixture.Project / "Level.scene.json");
+	CHECK(GetModalName().find("Unsaved Changes") != std::string::npos);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A cancelled dialog changes nothing, and a dialog that cannot be shown falls back to a typed path")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FFakeFileDialogs Dialogs;
+	FEditor& Editor = *Fixture.Editor;
+	Editor.SetFileDialogs(Dialogs.Make());
+	Fixture.Frames(1);
+
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Cancelled);
+	Fixture.PressCtrlShortcut(ImGuiKey_O);
+	CHECK(Dialogs.Asked.size() == 1);
+	CHECK(Editor.GetSession().GetScenePath().empty());
+	CHECK(GetModalName().empty());
+
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Failed, {}, "No portal");
+	Fixture.PressCtrlShortcut(ImGuiKey_O);
+	Fixture.Frames(1);
+	CHECK(Dialogs.Asked.size() == 2);
+	CHECK(GetModalName().find("Scene File") != std::string::npos);
+	int32 Warnings = 0;
+	Editor.GetLog().ForEach(
+		[&Warnings](const FEditorLogLine& Line)
+		{
+			Warnings += Line.Verbosity == ELogVerbosity::Warning && Line.Message.find("No portal") != std::string::npos;
+		});
+	CHECK(Warnings == 1);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Without file dialogs, Open and Save As ask for a typed path")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	Fixture.Frames(1);
+	Fixture.PressCtrlShortcut(ImGuiKey_O);
+	Fixture.Frames(1);
+	CHECK(GetModalName().find("Scene File") != std::string::npos);
 }

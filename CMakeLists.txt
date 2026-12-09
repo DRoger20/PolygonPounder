@@ -162,6 +162,19 @@ if (PP_WITH_EDITOR)
 		SOURCE_SUBDIR DoNotAddSubdirectory
 		SYSTEM)
 	FetchContent_MakeAvailable(imguizmo)
+	# Native open and save dialogs for the editor. On Linux through xdg-desktop-portal (D-Bus, libdbus-1-dev) rather
+	# than GTK, with X11 parent windows only: Wayland support would need wayland-scanner at build time.
+	FetchContent_Declare(nfd
+		GIT_REPOSITORY https://github.com/btzy/nativefiledialog-extended.git
+		GIT_TAG v1.4.1
+		GIT_SHALLOW TRUE
+		SYSTEM)
+	set(NFD_BUILD_TESTS OFF CACHE BOOL "" FORCE)
+	set(NFD_INSTALL OFF CACHE BOOL "" FORCE)
+	set(NFD_PORTAL ON CACHE BOOL "" FORCE)
+	set(NFD_WAYLAND OFF CACHE BOOL "" FORCE)
+	set(NFD_X11 ON CACHE BOOL "" FORCE)
+	FetchContent_MakeAvailable(nfd)
 endif()
 
 # C# scripting: the .NET SDK builds the managed API and hosts the runtime. See cmake/PPDotNet.cmake.

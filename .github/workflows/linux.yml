@@ -50,7 +50,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build \
             libvulkan-dev glslang-tools vulkan-validationlayers mesa-vulkan-drivers \
-            xvfb xauth libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
+            xvfb xauth libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev \
+            pkg-config libdbus-1-dev
 
       # Ubuntu 24.04 kernels randomise mmap addresses with 32 bits, which collides with the sanitizer runtimes'
       # fixed shadow memory layout and makes sanitized programs crash at startup.

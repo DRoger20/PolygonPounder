@@ -65,7 +65,12 @@ if (PP_WITH_EDITOR)
 	file(GLOB_RECURSE PP_UI_HEADERS CONFIGURE_DEPENDS Source/Ui/*.h)
 	add_library(PolygonPounderUi STATIC ${PP_UI_SOURCES} ${PP_UI_HEADERS})
 	add_library(PolygonPounder::Ui ALIAS PolygonPounderUi)
-	target_link_libraries(PolygonPounderUi PUBLIC PolygonPounder::Graphics PolygonPounderImGui)
+	target_link_libraries(PolygonPounderUi PUBLIC PolygonPounder::Graphics PolygonPounderImGui PRIVATE nfd::nfd)
+	# FileDialog.cpp passes dialogs their parent window through GLFW's native access, for the window systems GLFW was
+	# built with (a headless GLFW has none, and Wayland parents are not supported by the dialogs as configured).
+	if (UNIX AND NOT APPLE AND GLFW_BUILD_X11)
+		target_compile_definitions(PolygonPounderUi PRIVATE PP_UI_GLFW_X11=1)
+	endif()
 	PP_ApplyCompileOptions(PolygonPounderUi)
 	PP_CompileShaders(PolygonPounderUi
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders

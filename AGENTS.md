@@ -21,7 +21,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path, child processes with collected output (`FProcess`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
-| `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI |
+| `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open and save dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
@@ -59,6 +59,9 @@ The graphics module needs a Vulkan 1.3 device with timeline semaphores, synchron
 sudo apt install libvulkan-dev glslang-tools vulkan-validationlayers
 sudo apt install mesa-vulkan-drivers xvfb libx11-dev libxrandr-dev libxinerama-dev libxcursor-dev libxi-dev
 ```
+
+Editor builds (`PP_WITH_EDITOR`) also need `sudo apt install pkg-config libdbus-1-dev`: the file dialogs go through
+xdg-desktop-portal over D-Bus. Where no portal runs (CI, containers) the editor falls back to typed paths.
 
 `mesa-vulkan-drivers` provides lavapipe, a software Vulkan driver, so the graphics tests run without a GPU.
 Graphics tests always run with Vulkan validation enabled and assert that zero validation errors occurred. Only
@@ -153,7 +156,8 @@ Warnings are errors. Debug builds should always be run with sanitizers before co
 Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11, nlohmann/json 3.12.0, NVRHI (pinned to commit `bf0bbd9`, no release tags exist; it fetches
 Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WITH_PHYSICS`), miniaudio 0.11.26 (audio only, behind `PP_WITH_AUDIO`),
 Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`), ImGuizmo (editor only, pinned to commit
-`5b473bc`; no recent release tags exist).
+`5b473bc`; no recent release tags exist), nativefiledialog-extended v1.4.1 (editor only; xdg-desktop-portal on Linux,
+with X11 parent windows).
 The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`). Planned: an FBX importer.
 
 ## Reflection and JSON
@@ -340,6 +344,11 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   `ClassifyBuildLine` gives it, and reloads the scripts when it exits with 0. A reload resets the app's file watcher,
   so the build's new assemblies are not reloaded twice. The inspector's "..." button picks a script class from
   `FScriptHost::GetScriptClasses` (`ListScriptClasses` in the managed table, version 5).
+- File dialogs: `FEditor::SetFileDialogs` takes the dialogs that choose scene files (the app passes
+  `Ui/FileDialog.h`'s, with the window as parent; `Ui/FileDialog.cpp` is the only code that talks to
+  nativefiledialog-extended). They block, so the editor shows them after the frame is drawn (`RunFileDialog`).
+  Without them (offscreen, tests), or when one fails (no portal), Open and Save As ask for a typed path. Tests drive
+  the flows with fake dialogs; the real ones cannot be tested automatically.
 - Game input: scripts read an `FInputState` that `Follow`s the window only while `FEditor::WantsGameInput()` (playing,
   viewport focused); the viewport's own keys are off while playing.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
