@@ -5,6 +5,8 @@
 
 #include <GLFW/glfw3.h>
 
+#include <string>
+
 TEST_CASE("Input key press produces a one frame pressed edge and stays down")
 {
 	FInputState Input;
@@ -132,6 +134,30 @@ TEST_CASE("Input that follows another mirrors it while passing, and otherwise re
 	CHECK(Game.IsKeyDown(EKey::A));
 	CHECK(Game.IsKeyDown(EKey::W));
 	CHECK(Game.GetCursorPosition() == glm::dvec2(30.0, 40.0));
+}
+
+TEST_CASE("Keys and mouse buttons have names that read back")
+{
+	for (uint8 Index = 1; Index < static_cast<uint8>(EKey::Count); ++Index)
+	{
+		const EKey Key = static_cast<EKey>(Index);
+		EKey Parsed = EKey::Unknown;
+		REQUIRE(LexFromString(LexToString(Key), Parsed));
+		CHECK(Parsed == Key);
+	}
+	CHECK(std::string(LexToString(EKey::LeftShift)) == "LeftShift");
+	CHECK(std::string(LexToString(EKey::Num7)) == "Num7");
+	EKey Key = EKey::A;
+	CHECK_FALSE(LexFromString("Unknown", Key));
+	CHECK_FALSE(LexFromString("space", Key));
+	CHECK_FALSE(LexFromString("", Key));
+	CHECK(Key == EKey::A);
+
+	EMouseButton Button = EMouseButton::Left;
+	CHECK(LexFromString("Middle", Button));
+	CHECK(Button == EMouseButton::Middle);
+	CHECK_FALSE(LexFromString("Back", Button));
+	CHECK(std::string(LexToString(EMouseButton::Right)) == "Right");
 }
 
 TEST_CASE("GLFW key codes map to engine keys")

@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <string_view>
 
 /** Platform independent key identifiers. */
 enum class EKey : uint8
@@ -84,6 +85,14 @@ enum class EMouseButton : uint8
 	Middle,
 	Count
 };
+
+/** The enumerator's name, as the C# Key and MouseButton enums spell it ("Space", "LeftShift", "Left"). */
+const char* LexToString(EKey Key);
+const char* LexToString(EMouseButton Button);
+
+/** Parse the names LexToString returns (not Unknown or Count). Return false, leaving Out alone, for any other text. */
+bool LexFromString(std::string_view Text, EKey& OutKey);
+bool LexFromString(std::string_view Text, EMouseButton& OutButton);
 
 /**
  * Per-frame input snapshot. Call BeginFrame once per frame before feeding events: "pressed" and "released"

@@ -91,6 +91,7 @@ if (PP_WITH_EDITOR)
 
 	add_executable(Editor Tools/Editor/Main.cpp)
 	target_link_libraries(Editor PRIVATE PolygonPounder::Editor)
+	target_compile_definitions(Editor PRIVATE PP_VERSION="${PROJECT_VERSION}")
 	# Play mode runs the optional modules the build has; the editor library itself depends on none of them.
 	if (PP_WITH_PHYSICS)
 		target_link_libraries(Editor PRIVATE PolygonPounder::Physics)

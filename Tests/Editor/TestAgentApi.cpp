@@ -6,6 +6,7 @@
 #include "Editor/AgentApi.h"
 #include "Editor/Editor.h"
 
+#include "AgentFixture.h"
 #include "FakeEditorScripting.h"
 
 #include <algorithm>
@@ -15,84 +16,6 @@
 
 namespace
 {
-/** A headless editor on a temporary project folder, and the agent API over it. */
-struct FAgentFixture
-{
-	std::unique_ptr<FRenderDevice> Device;
-	std::unique_ptr<FEditor> Editor;
-	std::unique_ptr<FAgentApi> Api;
-	std::filesystem::path Project = std::filesystem::temp_directory_path() / "pp_agent_project";
-	/** Set before Init to give the editor play systems. */
-	FPlaySystemsFactory PlaySystems;
-
-	bool Init()
-	{
-		Device = CreateTestDevice();
-		if (!Device)
-		{
-			return false;
-		}
-		std::filesystem::remove_all(Project);
-		std::filesystem::create_directories(Project / "Prefabs");
-		std::ofstream(Project / "Prefabs" / "Crate.prefab.json")
-			<< R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
-				{ "Id": 0, "Name": "Crate", "Components": { "MeshRenderer": { "Mesh": "builtin:Cube" } } },
-				{ "Id": 1, "Name": "Lid", "Parent": 0, "Components": { "NoSuchThing": {} } } ] })";
-		FEditorDesc Desc;
-		Desc.ProjectRoot = Project;
-		Desc.PlaySystems = PlaySystems;
-		Editor = FEditor::Create(*Device, nullptr, Desc);
-		REQUIRE(Editor != nullptr);
-		Api = std::make_unique<FAgentApi>(*Editor);
-		return true;
-	}
-
-	~FAgentFixture()
-	{
-		Api.reset();
-		Editor.reset();
-		std::error_code Error;
-		std::filesystem::remove_all(Project, Error);
-	}
-
-	FAgentFixture() = default;
-	FAgentFixture(const FAgentFixture&) = delete;
-	FAgentFixture& operator=(const FAgentFixture&) = delete;
-
-	/** Runs a command and returns its response. */
-	FJson Run(const char* Command, FJson Args = FJson::object())
-	{
-		return Api->Execute(FJson{{"Command", Command}, {"Args", std::move(Args)}});
-	}
-
-	/** Runs a command that must succeed and returns its result. */
-	FJson Ok(const char* Command, FJson Args = FJson::object())
-	{
-		const FJson Response = Run(Command, std::move(Args));
-		INFO(WriteJson(Response));
-		REQUIRE(Response["Ok"] == true);
-		return Response["Result"];
-	}
-
-	/** Runs a command that must fail and returns its error. */
-	std::string Error(const char* Command, FJson Args = FJson::object())
-	{
-		const FJson Response = Run(Command, std::move(Args));
-		INFO(WriteJson(Response));
-		REQUIRE(Response["Ok"] == false);
-		return Response["Error"].get<std::string>();
-	}
-
-	FScene& Scene() { return Editor->GetSession().GetScene(); }
-};
-
-#define REQUIRE_AGENT_FIXTURE(Name)                                                                                    \
-	if (!Name.Init())                                                                                                  \
-	{                                                                                                                  \
-		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());                                   \
-		return;                                                                                                        \
-	}
-
 bool Contains(const std::string& Text, const char* Part)
 {
 	return Text.find(Part) != std::string::npos;
@@ -451,4 +374,50 @@ TEST_CASE("Served over a stream, each line is a request and gets a line back")
 	CHECK(Responses[2][0]["Result"]["Name"] == "A");
 	CHECK(Responses[2][1]["Ok"] == false);
 	CHECK(Responses[3]["Result"]["Entities"].size() == 1);
+}
+
+namespace
+{
+/** Records, each frame, what the game reads of the Left key. */
+class FRecordInput final : public FSystem
+{
+public:
+	FRecordInput(const FInputState& InInput, std::vector<std::string>& InFrames) : Input(InInput), Frames(InFrames) {}
+
+	void OnUpdate(FScene&, double) override
+	{
+		std::string Frame = Input.IsKeyDown(EKey::Left) ? "down" : "up";
+		Frame += Input.WasKeyPressed(EKey::Left) ? " pressed" : "";
+		Frame += Input.WasKeyReleased(EKey::Left) ? " released" : "";
+		Frame += Input.IsMouseButtonDown(EMouseButton::Right) ? " right" : "";
+		Frames.push_back(Frame);
+	}
+
+private:
+	const FInputState& Input;
+	std::vector<std::string>& Frames;
+};
+} // namespace
+
+TEST_CASE("Agents hold keys for the game, which sees each press and release in one frame")
+{
+	FAgentFixture Fixture;
+	std::vector<std::string> Frames;
+	Fixture.PlaySystems = [&Fixture, &Frames](FScene&, FEngineLoop& Loop)
+	{ Loop.AddSystem(std::make_unique<FRecordInput>(Fixture.Editor->GetGameInput(), Frames)); };
+	REQUIRE_AGENT_FIXTURE(Fixture);
+
+	CHECK(Fixture.Ok("SetInput", FJson{{"Keys", {"Left", "Space"}}, {"MouseButtons", {"Right"}}})["Keys"] ==
+		  FJson{"Space", "Left"});
+	Fixture.Ok("Play");
+	Fixture.Ok("Step", FJson{{"Frames", 2}});
+	Fixture.Ok("SetInput", FJson{{"Keys", FJson::array()}, {"MousePosition", {10, 20}}});
+	Fixture.Ok("Step", FJson{{"Frames", 2}});
+	CHECK(Frames == std::vector<std::string>{"down pressed right", "down right", "up released", "up"});
+	CHECK(Fixture.Editor->GetGameInput().GetCursorPosition() == glm::dvec2(10.0, 20.0));
+
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"Keys", {"Jump"}}}), "\"Jump\" is not one of the names"));
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"Keys", "Left"}}), "must be an array"));
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"MousePosition", {1}}}), "[x, y]"));
+	Fixture.Ok("Stop");
 }

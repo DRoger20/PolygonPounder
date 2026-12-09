@@ -1,6 +1,6 @@
 ---
 name: polygon-editor-agent
-description: How an AI agent builds and checks a game scene by driving the Polygon Pounder editor through its JSON agent API (Editor --agent-commands / --agent), and how to add commands to that API.
+description: How an AI agent builds and checks a game scene by driving the Polygon Pounder editor through its JSON agent API (Editor --mcp as an MCP server, --agent-commands or --agent), and how to add commands to that API.
 ---
 
 # Driving the editor as an agent
@@ -9,6 +9,16 @@ The editor's agent API (`Engine/Source/Editor/AgentApi.h`) runs JSON commands on
 functions the panels use, so everything is undoable and saved as ordinary scene files.
 
 ## Running it
+
+As an MCP server, so an MCP client (Claude Code, an IDE agent) gets every command as a tool:
+
+```
+claude mcp add polygon-editor -- <build>/Engine/Editor --project <MyGame> --mcp
+```
+
+`--mcp` speaks JSON-RPC 2.0 over standard input and output (`Editor/McpServer.h`). Each tool's input schema is the
+command's argument schema, its result is the command's response as JSON text (`isError` when it failed), and a
+`Screenshot` also returns the picture, so the agent sees it without opening the file.
 
 Batch, for one-shot work (exit code 1 if a command failed; later commands are then skipped):
 
@@ -49,6 +59,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   camera, `"Focus": "Board/Ball"` frames an entity. Look at the image.
 - `Play`, `Step { "Frames": 90 }`, then `GetEntity` or `Screenshot`, then `Stop`, which restores the scene. Physics,
   audio and C# scripts run as in the game.
+- Playing it: `SetInput { "Keys": ["Left", "Space"] }` holds those keys (and releases all others) from the next
+  `Step` on, as C#'s `Input` reads them: a key that goes down is "pressed" in exactly one frame. Hold a key for one
+  `Step { "Frames": 1 }` and release it with `SetInput { "Keys": [] }` to tap it. `MouseButtons` and
+  `MousePosition` work the same way.
 - Scripts: write C# under the project's script project, `BuildScripts` (its `Output` has the compiler's errors),
   `ListScriptClasses`, `DescribeScript` (fields in the format a Script component stores them).
 - `GetLog { "Since": N }` returns new log lines (script exceptions, warnings) and `Next` for the following call.
@@ -59,4 +73,5 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
    edits the scene (then it runs as one undo step), and the handler. Read arguments with `ReadString`, `ReadEntity`,
    and so on, which set the error; put skipped details in `Call.Warnings`.
 2. Change the scene only through `FEditorSession` (or `FEditor` for play, builds and scripts).
-3. Test it in `Tests/Editor/TestAgentApi.cpp` with `FAgentFixture` (`Ok`, `Error`, `Run`), failures included.
+3. Test it in `Tests/Editor/TestAgentApi.cpp` with `FAgentFixture` (`Tests/Editor/AgentFixture.h`: `Ok`, `Error`,
+   `Run`), failures included. The MCP server lists it as a tool by itself.

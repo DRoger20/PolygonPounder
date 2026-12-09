@@ -1,5 +1,61 @@
 #include "Platform/Input.h"
 
+#include <iterator>
+
+namespace
+{
+// In enumerator order; Count is checked against the enum.
+constexpr const char* KeyNames[] = {
+	"Unknown", "A",		  "B",	   "C",	   "D",		"E",		 "F",		   "G",			  "H",
+	"I",	   "J",		  "K",	   "L",	   "M",		"N",		 "O",		   "P",			  "Q",
+	"R",	   "S",		  "T",	   "U",	   "V",		"W",		 "X",		   "Y",			  "Z",
+	"Num0",	   "Num1",	  "Num2",  "Num3", "Num4",	"Num5",		 "Num6",	   "Num7",		  "Num8",
+	"Num9",	   "F1",	  "F2",	   "F3",   "F4",	"F5",		 "F6",		   "F7",		  "F8",
+	"F9",	   "F10",	  "F11",   "F12",  "Space", "Escape",	 "Enter",	   "Tab",		  "Backspace",
+	"Delete",  "Left",	  "Right", "Up",   "Down",	"LeftShift", "RightShift", "LeftControl", "RightControl",
+	"LeftAlt", "RightAlt"};
+static_assert(std::size(KeyNames) == static_cast<size_t>(EKey::Count), "Every key needs a name");
+
+constexpr const char* MouseButtonNames[] = {"Left", "Right", "Middle"};
+static_assert(std::size(MouseButtonNames) == static_cast<size_t>(EMouseButton::Count), "Every button needs a name");
+} // namespace
+
+const char* LexToString(EKey Key)
+{
+	return Key < EKey::Count ? KeyNames[static_cast<size_t>(Key)] : "Unknown";
+}
+
+const char* LexToString(EMouseButton Button)
+{
+	return Button < EMouseButton::Count ? MouseButtonNames[static_cast<size_t>(Button)] : "Unknown";
+}
+
+bool LexFromString(std::string_view Text, EKey& OutKey)
+{
+	for (size_t Index = 1; Index < std::size(KeyNames); ++Index)
+	{
+		if (Text == KeyNames[Index])
+		{
+			OutKey = static_cast<EKey>(Index);
+			return true;
+		}
+	}
+	return false;
+}
+
+bool LexFromString(std::string_view Text, EMouseButton& OutButton)
+{
+	for (size_t Index = 0; Index < std::size(MouseButtonNames); ++Index)
+	{
+		if (Text == MouseButtonNames[Index])
+		{
+			OutButton = static_cast<EMouseButton>(Index);
+			return true;
+		}
+	}
+	return false;
+}
+
 template <size_t N>
 void FInputState::FButtonSet<N>::Set(size_t Index, bool bIsDown)
 {

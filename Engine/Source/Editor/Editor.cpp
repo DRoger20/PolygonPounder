@@ -328,6 +328,7 @@ bool FEditor::RunPlayFrames(uint32 NumFrames, double DeltaSeconds)
 	for (uint32 Frame = 0; Frame < NumFrames; ++Frame)
 	{
 		PlayLoop->Tick(Session->GetScene(), DeltaSeconds);
+		GameInput.BeginFrame();
 	}
 	return true;
 }

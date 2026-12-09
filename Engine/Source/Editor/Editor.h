@@ -9,6 +9,7 @@
 #include "Editor/ScriptBuild.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
+#include "Platform/Input.h"
 #include "Ui/FileDialog.h"
 #include "Ui/UiContext.h"
 
@@ -126,6 +127,13 @@ public:
 	 */
 	bool RunPlayFrames(uint32 NumFrames, double DeltaSeconds);
 
+	/**
+	 * The keyboard and mouse the game (its scripts) reads. A windowed application makes it Follow the window while
+	 * WantsGameInput; the agent API sets it directly. RunPlayFrames starts a new input frame after each frame it runs,
+	 * so a key set down shows as pressed in exactly one frame.
+	 */
+	FInputState& GetGameInput() { return GameInput; }
+
 	/** The time step of the play systems' fixed updates, in seconds. */
 	static constexpr double PlayFixedDeltaSeconds = 1.0 / 60.0;
 
@@ -236,6 +244,7 @@ private:
 	bool bPaused = false;
 	bool bStepRequested = false;
 	IEditorScripting* Scripting = nullptr;
+	FInputState GameInput;
 	double SecondsSinceScriptWatch = 0.0;
 	FProcessDesc ScriptBuildCommand;
 	std::unique_ptr<FScriptBuild> ScriptBuild;

@@ -9,6 +9,8 @@
 //   ... --agent                             serves the agent API (Editor/AgentApi.h) without a window: one JSON
 //                                           request per line on standard input, one response per line on standard
 //                                           output (log messages go to standard error)
+//   ... --mcp                               serves the agent API as a Model Context Protocol server (JSON-RPC over
+//                                           standard input and output) without a window, for AI agents to use as tools
 //   ... --agent-commands FILE [--agent-output OUT]
 //                                           runs a JSON array of agent requests without a window, writes the responses
 //                                           to OUT (or standard output) and exits with 1 if one failed
@@ -24,6 +26,7 @@
 #include "Core/Project.h"
 #include "Editor/AgentApi.h"
 #include "Editor/Editor.h"
+#include "Editor/McpServer.h"
 #include "Graphics/RenderDevice.h"
 #include "Platform/Input.h"
 #include "Platform/Window.h"
@@ -68,6 +71,7 @@ struct FArguments
 	uint64 MaxFrames = 0;
 	bool bPlay = false;
 	bool bAgent = false;
+	bool bMcp = false;
 	std::string AgentCommands;
 	std::string AgentOutput;
 };
@@ -197,7 +201,10 @@ public:
 	const std::string& GetStartScene() const { return StartScene; }
 
 	/** Passes the window's input on to scripts while the game has the viewport, and nothing otherwise. Every frame. */
-	void UpdateGameInput(const FInputState& WindowInput) { GameInput.Follow(WindowInput, Editor->WantsGameInput()); }
+	void UpdateGameInput(const FInputState& WindowInput)
+	{
+		Editor->GetGameInput().Follow(WindowInput, Editor->WantsGameInput());
+	}
 
 private:
 	/** Play mode's systems, in the order they run: physics, audio, then scripts (which use both). */
@@ -210,8 +217,6 @@ private:
 	std::unique_ptr<FScriptHost> Scripts;
 	std::unique_ptr<FHostScripting> EditorScripting;
 #endif
-	/** What scripts read: the window's input while the game has the viewport. */
-	FInputState GameInput;
 	std::string StartScene;
 	/** Declared last, so it is destroyed before the modules. */
 	std::unique_ptr<FEditor> Editor;
@@ -275,7 +280,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* W
 	ScriptDesc.EngineAssemblyDirectory = GetExecutablePath().parent_path() / "Managed";
 	ScriptDesc.Types = &Editor->GetTypes();
 	ScriptDesc.Assets = &Editor->GetAssets();
-	ScriptDesc.Input = &GameInput;
+	ScriptDesc.Input = &Editor->GetGameInput();
 	Scripts = FScriptHost::Create(ScriptDesc);
 	if (Scripts)
 	{
@@ -408,6 +413,10 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			Out.bAgent = true;
 		}
+		else if (std::strcmp(Argument, "--mcp") == 0)
+		{
+			Out.bMcp = true;
+		}
 		else if (std::strcmp(Argument, "--agent-commands") == 0 && bHasValue)
 		{
 			Out.AgentCommands = Argv[++Index];
@@ -420,7 +429,7 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			std::fprintf(stderr,
 						 "Usage: Editor [--project DIR] [--scene FILE] [--select NAME] [--play] [--screenshot OUT.png "
-						 "[--size WxH]] [--frames N] [--agent] [--agent-commands FILE [--agent-output OUT]]\n");
+						 "[--size WxH]] [--frames N] [--agent | --mcp | --agent-commands FILE [--agent-output OUT]]\n");
 			return false;
 		}
 	}
@@ -460,7 +469,10 @@ bool OpenStartScene(FEditorInstance& Instance, const FArguments& Arguments)
 	return true;
 }
 
-/** The agent modes: a file of requests (--agent-commands) or a session over standard input and output (--agent). */
+/**
+ * The agent modes: a file of requests (--agent-commands), or a session over standard input and output, in the agent
+ * API's own format (--agent) or as an MCP server (--mcp).
+ */
 int RunAgent(const FArguments& Arguments)
 {
 	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(FRenderDeviceDesc{});
@@ -479,6 +491,12 @@ int RunAgent(const FArguments& Arguments)
 	if (Arguments.bAgent)
 	{
 		Api.Serve(std::cin, std::cout);
+		return EXIT_SUCCESS;
+	}
+	if (Arguments.bMcp)
+	{
+		FMcpServer Server(Api, PP_VERSION);
+		Server.Serve(std::cin, std::cout);
 		return EXIT_SUCCESS;
 	}
 
@@ -608,7 +626,7 @@ int main(int Argc, char** Argv)
 	{
 		return EXIT_FAILURE;
 	}
-	if (Arguments.bAgent || !Arguments.AgentCommands.empty())
+	if (Arguments.bAgent || Arguments.bMcp || !Arguments.AgentCommands.empty())
 	{
 		return RunAgent(Arguments);
 	}

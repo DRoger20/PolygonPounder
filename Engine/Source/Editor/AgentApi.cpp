@@ -1063,6 +1063,90 @@ void FAgentApi::AddFileAndPlayCommands()
 			return true;
 		});
 
+	Add("SetInput",
+		"Sets the keyboard and mouse the game reads from the next Step on: the keys and buttons listed are held, all "
+		"others are released. A key that goes down reads as pressed in one frame, then as held",
+		Arguments(
+			{{"Keys",
+			  FJson{
+				  {"type", "array"},
+				  {"items", {{"type", "string"}}},
+				  {"description",
+				   "The keys to hold, named as the C# Key enum names them: A to Z, Num0 to Num9, F1 to F12, Space, "
+				   "Escape, Enter, Tab, Backspace, Delete, Left, Right, Up, Down, LeftShift, RightShift, LeftControl, "
+				   "RightControl, LeftAlt, RightAlt"}}},
+			 {"MouseButtons",
+			  FJson{{"type", "array"},
+					{"items", {{"type", "string"}}},
+					{"description", "The mouse buttons to hold: Left, Right, Middle"}}},
+			 {"MousePosition",
+			  FJson{{"type", "array"},
+					{"items", {{"type", "number"}}},
+					{"description", "The cursor position [x, y] in pixels from the top left (default: unchanged)"}}}}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			const auto ReadNames = [&Call](const char* Name, auto& OutHeld) -> bool
+			{
+				const FJson* Value = FindArgument(Call.Args, Name);
+				if (Value == nullptr)
+				{
+					return true;
+				}
+				if (!Value->is_array())
+				{
+					return Call.Fail(std::string("\"") + Name + "\" must be an array of names");
+				}
+				for (const FJson& Item : *Value)
+				{
+					typename std::decay_t<decltype(OutHeld)>::value_type Parsed{};
+					if (!Item.is_string() || !LexFromString(Item.get_ref<const std::string&>(), Parsed))
+					{
+						return Call.Fail(std::string("\"") + Name + "\": " + WriteJson(Item, false) +
+										 " is not one of the names the description lists");
+					}
+					OutHeld.push_back(Parsed);
+				}
+				return true;
+			};
+			std::vector<EKey> Keys;
+			std::vector<EMouseButton> Buttons;
+			if (!ReadNames("Keys", Keys) || !ReadNames("MouseButtons", Buttons))
+			{
+				return false;
+			}
+			const FJson* Position = FindArgument(Call.Args, "MousePosition");
+			if (Position != nullptr && (!Position->is_array() || Position->size() != 2 || !(*Position)[0].is_number() ||
+										!(*Position)[1].is_number()))
+			{
+				return Call.Fail("\"MousePosition\" must be [x, y]");
+			}
+
+			FInputState& Input = Editor.GetGameInput();
+			FJson Held = FJson::array();
+			for (uint8 Index = 1; Index < static_cast<uint8>(EKey::Count); ++Index)
+			{
+				const EKey Key = static_cast<EKey>(Index);
+				const bool bDown = std::find(Keys.begin(), Keys.end(), Key) != Keys.end();
+				Input.SetKey(Key, bDown);
+				if (bDown)
+				{
+					Held.push_back(LexToString(Key));
+				}
+			}
+			for (uint8 Index = 0; Index < static_cast<uint8>(EMouseButton::Count); ++Index)
+			{
+				const EMouseButton Button = static_cast<EMouseButton>(Index);
+				Input.SetMouseButton(Button, std::find(Buttons.begin(), Buttons.end(), Button) != Buttons.end());
+			}
+			if (Position != nullptr)
+			{
+				Input.SetCursorPosition(glm::dvec2((*Position)[0].get<double>(), (*Position)[1].get<double>()));
+			}
+			Call.Result["Keys"] = std::move(Held);
+			return true;
+		});
+
 	Add("Screenshot",
 		"Renders the scene to a PNG file, as the editor camera sees it (optionally framing an entity) or as the game "
 		"sees it through the scene's camera",
