@@ -19,7 +19,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | Path | Purpose |
 | --- | --- |
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
-| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path |
+| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path, child processes with collected output (`FProcess`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -33,7 +33,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless) |
 | `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers) |
-| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/BindGen` is the test game's binding generator |
+| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/BindGen` is the test game's binding generator |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
 
@@ -333,6 +333,13 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   values, the class's own (dimmed), and stale saved values (`GetScriptFieldRows`). Scripts reload on Ctrl+R and when
   an `FFileWatcher` sees an assembly settle after a change (polled once a second); while playing, the running
   scripts are replaced, otherwise an empty scene is passed so nothing in the edited scene starts.
+- Building scripts: `Project.json`'s `ScriptProject` names the game's C# project; the app gives the editor
+  `dotnet msbuild <project> -restore -nologo -verbosity:minimal -clp:NoSummary` as its build command (`SetScriptBuild`;
+  `dotnet build` repeats every diagnostic in a summary whatever the logger parameters say). Ctrl+B runs it in the
+  background (`FScriptBuild` over `FProcess`), logs each output line under Build at the verbosity
+  `ClassifyBuildLine` gives it, and reloads the scripts when it exits with 0. A reload resets the app's file watcher,
+  so the build's new assemblies are not reloaded twice. The inspector's "..." button picks a script class from
+  `FScriptHost::GetScriptClasses` (`ListScriptClasses` in the managed table, version 5).
 - Game input: scripts read an `FInputState` that `Follow`s the window only while `FEditor::WantsGameInput()` (playing,
   viewport focused); the viewport's own keys are off while playing.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,

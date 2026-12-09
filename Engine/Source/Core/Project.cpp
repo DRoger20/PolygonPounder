@@ -77,6 +77,13 @@ FProjectLoadResult LoadProject(const FJson& Document)
 				Project.StartScene = std::move(*Path);
 			}
 		}
+		else if (Key == "ScriptProject")
+		{
+			if (std::optional<std::string> Path = ReadPath(Value, "ScriptProject", Result.Warnings))
+			{
+				Project.ScriptProject = std::move(*Path);
+			}
+		}
 		else if (Key == "ScriptAssemblies")
 		{
 			if (!Value.is_array())
@@ -123,6 +130,10 @@ FJson SaveProject(const FProject& Project)
 	if (!Project.StartScene.empty())
 	{
 		Document["StartScene"] = Project.StartScene;
+	}
+	if (!Project.ScriptProject.empty())
+	{
+		Document["ScriptProject"] = Project.ScriptProject;
 	}
 	FJson Assemblies = FJson::array();
 	for (const std::string& Assembly : Project.ScriptAssemblies)

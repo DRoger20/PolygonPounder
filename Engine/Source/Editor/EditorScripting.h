@@ -3,6 +3,7 @@
 #include "Core/Components.h"
 #include "Core/Scene.h"
 
+#include <string>
 #include <string_view>
 #include <vector>
 
@@ -21,6 +22,9 @@ public:
 	 * until the next ReloadScripts.
 	 */
 	virtual const std::vector<FScriptField>* DescribeScript(std::string_view ClassName) = 0;
+
+	/** The script classes there are (FScriptHost::GetScriptClasses), in order; cached like DescribeScript. */
+	virtual const std::vector<std::string>& GetScriptClasses() = 0;
 
 	/**
 	 * Loads the script assemblies again (hot reload). PlayScene is the scene being played, whose running scripts are

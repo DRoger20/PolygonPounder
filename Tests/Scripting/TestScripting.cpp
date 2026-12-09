@@ -388,6 +388,25 @@ TEST_CASE("Script classes are found once their assembly is loaded")
 	CHECK(Fixture.PositionOf(Entity) == glm::vec3(1.0f, 0.0f, 1.0f));
 }
 
+TEST_CASE("The host lists the script classes of its loaded assemblies, in order")
+{
+	FScriptFixture Fixture(false);
+	CHECK(Fixture.Host->GetScriptClasses().empty());
+
+	REQUIRE(Fixture.Host->LoadAssembly(PP_TEST_SCRIPTS_ASSEMBLY));
+	const std::vector<std::string> Classes = Fixture.Host->GetScriptClasses();
+	REQUIRE_FALSE(Classes.empty());
+	CHECK(std::is_sorted(Classes.begin(), Classes.end()));
+	const auto Has = [&Classes](const char* Name)
+	{ return std::find(Classes.begin(), Classes.end(), Name) != Classes.end(); };
+	CHECK(Has("TestScripts.Counter"));
+	CHECK(Has("TestScripts.FieldHolderChild"));
+	// Only what CreateScript accepts: no abstract classes, nothing that is not a script.
+	CHECK_FALSE(Has("TestScripts.AbstractScript"));
+	CHECK_FALSE(Has("TestScripts.NotAScript"));
+	CHECK(Fixture.CountErrors() == 0);
+}
+
 TEST_CASE("Only one script host may exist at a time, but hosts can be created again")
 {
 	FTypeRegistry Types;

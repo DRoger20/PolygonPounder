@@ -155,9 +155,12 @@ enum class EScriptEvent : int32
 using FScriptAddField = void (*)(
 	void* Context, const uint8* Name, int32 NameLength, int32 Type, int32 AssetType, const void* Value, int32 Size);
 
+/** Receives one name from FScriptManagedApi::ListScriptClasses. */
+using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLength);
+
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 4;
+	static constexpr uint32 CurrentVersion = 5;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;
@@ -212,6 +215,11 @@ struct FScriptManagedApi
 	 * something references their types (0 when unloading released everything).
 	 */
 	int32 (*GetUnloadingContextCount)() = nullptr;
+	/**
+	 * Calls AddName with the full name of every script class the loaded assemblies define (the classes CreateScript
+	 * accepts), in ordinal order. Returns 0 on success, negative if listing failed (logged).
+	 */
+	int32 (*ListScriptClasses)(void* Context, FScriptAddName AddName) = nullptr;
 };
 
 /** Signature of PolygonPounder.Internal.Bridge.Initialize. */

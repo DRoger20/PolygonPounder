@@ -12,6 +12,7 @@
  *
  *     { "Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
  *       "StartScene": "Scenes/Main.scene.json",
+ *       "ScriptProject": "Scripts/Pong.Scripts.csproj",
  *       "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"] }
  *
  * Paths are relative to the project folder, with forward slashes, and may not lead out of it (see
@@ -26,6 +27,9 @@ struct FProject
 	std::string Name;
 	/** The scene a game and the editor open first, or empty for none. */
 	std::string StartScene;
+	/** The C# project that builds the script assemblies (the editor's Build Scripts builds it with dotnet), or empty.
+	 */
+	std::string ScriptProject;
 	/** The game's C# script assemblies, loaded in this order. */
 	std::vector<std::string> ScriptAssemblies;
 

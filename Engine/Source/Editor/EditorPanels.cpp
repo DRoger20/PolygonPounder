@@ -367,6 +367,13 @@ bool EditDynamicValue(const FEditorSession& Session, FAssetManager* Assets, FDyn
 		Value);
 }
 
+/** The width a small button takes on a line, with the spacing before it. */
+float SmallButtonWidth(const char* Label)
+{
+	const ImGuiStyle& Style = ImGui::GetStyle();
+	return ImGui::CalcTextSize(Label).x + Style.FramePadding.x * 2.0f + Style.ItemSpacing.x;
+}
+
 /** A small button at the end of a row, with a tooltip. */
 bool RowButton(const char* Label, const char* Tooltip)
 {
@@ -395,10 +402,20 @@ bool EditScripts(const FEditorSession& Session,
 	{
 		FScriptEntry& Entry = Scripts[Index];
 		ImGui::PushID(static_cast<int>(Index));
-		ImGui::SetNextItemWidth(-ImGui::GetFrameHeightWithSpacing());
+		const float Buttons = SmallButtonWidth("X") + (Scripting != nullptr ? SmallButtonWidth("...") : 0.0f);
+		ImGui::SetNextItemWidth(-Buttons);
 		bChanged |= InputString("##Class", Entry.ClassName);
 		// Not while the name is being typed: every partial name would be looked up (and reported unknown).
 		const bool bTypingName = ImGui::IsItemActive();
+		if (Scripting != nullptr && RowButton("...", "Choose a script class"))
+		{
+			ImGui::OpenPopup("##Classes");
+		}
+		if (Scripting != nullptr && ImGui::BeginPopup("##Classes"))
+		{
+			bChanged |= DrawScriptClassPicker(*Scripting, Entry.ClassName);
+			ImGui::EndPopup();
+		}
 		if (RowButton("X", "Remove this script"))
 		{
 			Removed = Index;
@@ -592,6 +609,34 @@ void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets)
 	}
 	ImGui::End();
 	ApplyHierarchyActions(Session, Assets, Actions);
+}
+
+bool DrawScriptClassPicker(IEditorScripting& Scripting, std::string& ClassName)
+{
+	static ImGuiTextFilter Filter;
+	if (ImGui::IsWindowAppearing())
+	{
+		Filter.Clear();
+		ImGui::SetKeyboardFocusHere();
+	}
+	ImGui::SetNextItemWidth(240.0f);
+	Filter.Draw("##Filter");
+	const std::vector<std::string>& Classes = Scripting.GetScriptClasses();
+	if (Classes.empty())
+	{
+		ImGui::TextDisabled("No script classes are loaded");
+	}
+	bool bPicked = false;
+	for (const std::string& Class : Classes)
+	{
+		if (Filter.PassFilter(Class.c_str()) && ImGui::Selectable(Class.c_str(), Class == ClassName))
+		{
+			bPicked = Class != ClassName;
+			ClassName = Class;
+			ImGui::CloseCurrentPopup();
+		}
+	}
+	return bPicked;
 }
 
 std::vector<FScriptFieldRow> GetScriptFieldRows(const FScriptEntry& Entry, const std::vector<FScriptField>* Described)

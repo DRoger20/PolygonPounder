@@ -72,6 +72,8 @@ FEditor::~FEditor()
 
 void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 {
+	UpdateScriptBuild();
+
 	// A build that finished writing the script assemblies is picked up by itself.
 	SecondsSinceScriptWatch += DeltaSeconds;
 	if (Scripting != nullptr && SecondsSinceScriptWatch >= ScriptWatchSeconds)
@@ -123,6 +125,11 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, ImGuiInputFlags_RouteGlobal) && Scripting != nullptr)
 	{
 		ReloadScripts();
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && CanBuildScripts() &&
+		!IsBuildingScripts())
+	{
+		BuildScripts();
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal))
 	{
@@ -205,6 +212,54 @@ bool FEditor::ReloadScripts()
 		PP_LOG(Editor, Log, "Reloaded the scripts");
 	}
 	return bReloaded;
+}
+
+bool FEditor::BuildScripts()
+{
+	if (!CanBuildScripts() || IsBuildingScripts())
+	{
+		return false;
+	}
+	ScriptBuild = FScriptBuild::Start(ScriptBuildCommand);
+	if (!ScriptBuild)
+	{
+		return false;
+	}
+	PP_LOG(Editor, Log, "Building the scripts");
+	return true;
+}
+
+void FEditor::CancelScriptBuild()
+{
+	if (ScriptBuild)
+	{
+		ScriptBuild->Cancel();
+		ScriptBuild->Poll();
+		ScriptBuild.reset();
+		PP_LOG(Editor, Warning, "Cancelled the script build");
+	}
+}
+
+void FEditor::UpdateScriptBuild()
+{
+	if (!ScriptBuild)
+	{
+		return;
+	}
+	const std::optional<int32> ExitCode = ScriptBuild->Poll();
+	if (!ExitCode)
+	{
+		return;
+	}
+	ScriptBuild.reset();
+	if (*ExitCode != 0)
+	{
+		PP_LOG(
+			Editor, Error, "The script build failed (exit code %d): the scripts keep running as they were", *ExitCode);
+		return;
+	}
+	PP_LOG(Editor, Log, "The script build succeeded");
+	ReloadScripts();
 }
 
 bool FEditor::Play()
@@ -359,7 +414,26 @@ void FEditor::DrawMenuBar()
 		{
 			ImGui::SetTooltip("This editor runs without C# scripting");
 		}
+		if (!IsBuildingScripts())
+		{
+			if (ImGui::MenuItem("Build Scripts", "Ctrl+B", false, CanBuildScripts()))
+			{
+				BuildScripts();
+			}
+			if (!CanBuildScripts() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+			{
+				ImGui::SetTooltip("The project names no script project (\"ScriptProject\" in Project.json)");
+			}
+		}
+		else if (ImGui::MenuItem("Cancel Build"))
+		{
+			CancelScriptBuild();
+		}
 		ImGui::EndMenu();
+	}
+	if (IsBuildingScripts())
+	{
+		ImGui::TextDisabled("Building scripts...");
 	}
 	DrawPlayControls();
 	// The scene's file and whether it has unsaved changes, at the right end of the bar.

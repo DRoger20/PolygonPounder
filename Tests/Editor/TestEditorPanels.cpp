@@ -11,6 +11,7 @@
 #include <doctest/doctest.h>
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 namespace
 {
@@ -234,4 +235,59 @@ TEST_CASE("The inspector asks scripting for a script's fields, but not while its
 	CHECK(Scripting.NumDescribes == 6);
 	CHECK(Session.GetScene().GetRegistry().GetComponent<FScriptComponent>(Entity).Scripts == Before.Scripts);
 	CHECK_FALSE(Session.HasUncommittedChanges());
+}
+
+TEST_CASE("The script class picker lists the classes under a filter and picks the one clicked")
+{
+	FFakeEditorScripting Scripting;
+	FHeadlessImGui Ui;
+	std::string ClassName = "Game.Player";
+	bool bOpen = true;
+	bool bPicked = false;
+	const auto Draw = [&]
+	{
+		ImGui::Begin("Host");
+		if (bOpen)
+		{
+			ImGui::OpenPopup("Picker");
+			bOpen = false;
+		}
+		if (ImGui::BeginPopup("Picker"))
+		{
+			bPicked |= DrawScriptClassPicker(Scripting, ClassName);
+			ImGui::EndPopup();
+		}
+		ImGui::End();
+	};
+	Ui.Frame(Draw);
+	Ui.Frame(Draw);
+	ImGuiContext& Context = *ImGui::GetCurrentContext();
+	REQUIRE(Context.OpenPopupStack.Size == 1);
+	CHECK_FALSE(bPicked);
+
+	// The filter comes first, then one line per class: click the first class, Game.Enemy.
+	const ImGuiWindow* Popup = Context.OpenPopupStack[0].Window;
+	REQUIRE(Popup != nullptr);
+	const ImGuiStyle& Style = ImGui::GetStyle();
+	const ImVec2 First(Popup->DC.CursorStartPos.x + 20.0f,
+					   Popup->DC.CursorStartPos.y + ImGui::GetFrameHeight() + Style.ItemSpacing.y +
+						   ImGui::GetTextLineHeight() * 0.5f);
+	ImGui::GetIO().AddMousePosEvent(First.x, First.y);
+	Ui.Frame(Draw);
+	ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+	Ui.Frame(Draw);
+	ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+	Ui.Frame(Draw);
+	CHECK(bPicked);
+	CHECK(ClassName == "Game.Enemy");
+	CHECK(Context.OpenPopupStack.Size == 0);
+
+	// With nothing loaded the picker says so, and nothing can be picked.
+	Scripting.Classes.clear();
+	bOpen = true;
+	bPicked = false;
+	Ui.Frame(Draw);
+	Ui.Frame(Draw);
+	CHECK(Context.OpenPopupStack.Size == 1);
+	CHECK_FALSE(bPicked);
 }

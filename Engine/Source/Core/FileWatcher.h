@@ -17,6 +17,9 @@ public:
 	/** True once for each settled change of any watched file since the last change reported. */
 	bool Poll();
 
+	/** Takes the files as they are now as seen, so changes made before (and already dealt with) are not reported. */
+	void Reset();
+
 	const std::vector<std::filesystem::path>& GetFiles() const { return Files; }
 
 private:

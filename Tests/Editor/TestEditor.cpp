@@ -4,13 +4,16 @@
 #include "Core/Json.h"
 #include "Editor/Editor.h"
 
+#include "../TestChildProcess.h"
 #include "FakeEditorScripting.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <chrono>
 #include <cmath>
 #include <fstream>
+#include <thread>
 #include <vector>
 
 namespace
@@ -742,4 +745,81 @@ TEST_CASE("While playing, the game gets the input when the viewport has focus, a
 	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Rotate);
 	CHECK_FALSE(Editor.WantsGameInput());
 	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+namespace
+{
+/** Draws editor frames until the script build has finished, for at most 30 seconds. */
+bool FinishScriptBuild(FEditorFixture& Fixture)
+{
+	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+	while (Fixture.Editor->IsBuildingScripts() && std::chrono::steady_clock::now() < Deadline)
+	{
+		Fixture.Frames(1);
+		std::this_thread::sleep_for(std::chrono::milliseconds(2));
+	}
+	return !Fixture.Editor->IsBuildingScripts();
+}
+
+/** The log panel's lines of a verbosity that contain Text. */
+int32 CountLogLines(FEditor& Editor, ELogVerbosity Verbosity, std::string_view Text)
+{
+	int32 Count = 0;
+	Editor.GetLog().ForEach(
+		[&](const FEditorLogLine& Line)
+		{ Count += Line.Verbosity == Verbosity && Line.Message.find(Text) != std::string::npos ? 1 : 0; });
+	return Count;
+}
+} // namespace
+
+TEST_CASE("Ctrl+B builds the scripts in the background and reloads them when the build succeeds")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FFakeEditorScripting Scripting;
+	FEditor& Editor = *Fixture.Editor;
+	Editor.SetScripting(&Scripting);
+	Fixture.Frames(1);
+	CHECK_FALSE(Editor.CanBuildScripts());
+	CHECK_FALSE(Editor.BuildScripts());
+
+	Editor.SetScriptBuild(MakeTestChild(0, {"Game -> Game.dll", "Game.cs(1,1): warning CS0168: unused"}));
+	CHECK(Editor.CanBuildScripts());
+	Fixture.PressCtrlShortcut(ImGuiKey_B);
+	REQUIRE(FinishScriptBuild(Fixture));
+	CHECK(Scripting.NumReloads == 1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Game -> Game.dll") == 1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Warning, "warning CS0168") == 1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "The script build succeeded") == 1);
+
+	// A failed build reloads nothing: the scripts keep running as they were.
+	Editor.SetScriptBuild(MakeTestChild(1, {"Game.cs(2,3): error CS1002: ; expected"}));
+	REQUIRE(Editor.BuildScripts());
+	CHECK_FALSE(Editor.BuildScripts());
+	REQUIRE(FinishScriptBuild(Fixture));
+	CHECK(Scripting.NumReloads == 1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "error CS1002") == 1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "The script build failed (exit code 1)") == 1);
+
+	// A build can be cancelled, and the editor lets go of a running one.
+	Editor.SetScriptBuild(MakeTestChild(0, {"sleep"}));
+	REQUIRE(Editor.BuildScripts());
+	Fixture.Frames(2);
+	CHECK(Editor.IsBuildingScripts());
+	Editor.CancelScriptBuild();
+	CHECK_FALSE(Editor.IsBuildingScripts());
+	CHECK(Scripting.NumReloads == 1);
+	REQUIRE(Editor.BuildScripts());
+	Editor.SetScripting(nullptr);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A build command that cannot start is reported and leaves no build running")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FProcessDesc Missing;
+	Missing.Program = "pp_there_is_no_such_build_tool";
+	Fixture.Editor->SetScriptBuild(Missing);
+	CHECK_FALSE(Fixture.Editor->BuildScripts());
+	CHECK_FALSE(Fixture.Editor->IsBuildingScripts());
+	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Error, "pp_there_is_no_such_build_tool") == 1);
 }

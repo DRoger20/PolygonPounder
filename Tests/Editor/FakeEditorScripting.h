@@ -18,6 +18,8 @@ public:
 		return ClassName == "Game.Player" ? &PlayerFields : nullptr;
 	}
 
+	const std::vector<std::string>& GetScriptClasses() override { return Classes; }
+
 	bool ReloadScripts(FScene* PlayScene) override
 	{
 		++NumReloads;
@@ -35,6 +37,7 @@ public:
 
 	std::vector<FScriptField> PlayerFields{{"Speed", FDynamicValue(2.0f)},
 										   {"Title", FDynamicValue(std::string("Hero"))}};
+	std::vector<std::string> Classes{"Game.Enemy", "Game.Player"};
 	bool bChanged = false;
 	int32 NumDescribes = 0;
 	int32 NumReloads = 0;

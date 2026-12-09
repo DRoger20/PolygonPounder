@@ -127,6 +127,12 @@ public:
 	 */
 	std::optional<std::vector<FScriptField>> DescribeScript(std::string_view ClassName);
 
+	/**
+	 * The full names of the script classes the loaded assemblies define (non-abstract classes deriving from Script), in
+	 * ordinal order: what an editor offers for a Script component's entries.
+	 */
+	std::vector<std::string> GetScriptClasses() const;
+
 	/** Converts between entities and the 64-bit handles C# uses (generation high, index plus one low; 0 is null). */
 	static uint64 ToHandle(FEntity Entity);
 	static FEntity FromHandle(uint64 Handle);

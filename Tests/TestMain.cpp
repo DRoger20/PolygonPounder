@@ -3,7 +3,13 @@
 
 #include "Core/Assert.h"
 
+#include <chrono>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
 #include <stdexcept>
+#include <thread>
 
 namespace
 {
@@ -29,8 +35,44 @@ extern "C" const char* __lsan_default_suppressions()
 }
 #endif
 
+namespace
+{
+/**
+ * The test program doubles as the child process the process tests start: "--pp-child EXIT_CODE [WORDS...]" writes each
+ * word on a line of its own to standard output, then "done" to standard error, and exits with EXIT_CODE. The word
+ * "sleep" waits 30 seconds instead (for tests that kill the child), and "cwd" writes the working directory.
+ */
+int RunAsChild(int Argc, char** Argv)
+{
+	for (int Index = 3; Index < Argc; ++Index)
+	{
+		if (std::strcmp(Argv[Index], "sleep") == 0)
+		{
+			std::this_thread::sleep_for(std::chrono::seconds(30));
+			continue;
+		}
+		if (std::strcmp(Argv[Index], "cwd") == 0)
+		{
+			const std::u8string Directory = std::filesystem::current_path().u8string();
+			std::printf("%s\n", std::string(Directory.begin(), Directory.end()).c_str());
+			std::fflush(stdout);
+			continue;
+		}
+		std::fputs(Argv[Index], stdout);
+		std::fputs("\n", stdout);
+		std::fflush(stdout);
+	}
+	std::fputs("done\n", stderr);
+	return std::atoi(Argv[2]);
+}
+} // namespace
+
 int main(int Argc, char** Argv)
 {
+	if (Argc >= 3 && std::strcmp(Argv[1], "--pp-child") == 0)
+	{
+		return RunAsChild(Argc, Argv);
+	}
 	SetAssertHandler(&ThrowingAssertHandler);
 
 	doctest::Context Context(Argc, Argv);

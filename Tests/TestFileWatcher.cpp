@@ -62,6 +62,22 @@ TEST_CASE("A file watcher reports a change once the file has settled")
 	std::filesystem::remove_all(Dir);
 }
 
+TEST_CASE("A reset file watcher forgets the changes made before")
+{
+	const std::filesystem::path File = std::filesystem::temp_directory_path() / "pp_test_file_watcher_reset.dll";
+	Touch(File, 0);
+	FFileWatcher Watcher({File});
+	Touch(File, 10);
+	CHECK_FALSE(Watcher.Poll());
+	Watcher.Reset();
+	CHECK_FALSE(Watcher.Poll());
+	CHECK_FALSE(Watcher.Poll());
+	Touch(File, 20);
+	CHECK_FALSE(Watcher.Poll());
+	CHECK(Watcher.Poll());
+	std::filesystem::remove(File);
+}
+
 TEST_CASE("A file watcher over files that never exist reports nothing")
 {
 	FFileWatcher Watcher({std::filesystem::temp_directory_path() / "pp_never_there.dll"});

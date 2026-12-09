@@ -107,9 +107,21 @@ public:
 		return Found->second ? &*Found->second : nullptr;
 	}
 
+	const std::vector<std::string>& GetScriptClasses() override
+	{
+		if (!Classes)
+		{
+			Classes = Host.GetScriptClasses();
+		}
+		return *Classes;
+	}
+
 	bool ReloadScripts(FScene* PlayScene) override
 	{
 		Descriptions.clear();
+		Classes.reset();
+		// The files as they are now are the ones loaded, so their change is not reported again.
+		Watcher.Reset();
 		// Without a scene playing, an empty one: the edited scene's scripts must not start.
 		FScene Empty;
 		return Host.ReloadAssemblies(PlayScene != nullptr ? *PlayScene : Empty);
@@ -121,6 +133,7 @@ private:
 	FScriptHost& Host;
 	FFileWatcher Watcher;
 	std::map<std::string, std::optional<std::vector<FScriptField>>, std::less<>> Descriptions;
+	std::optional<std::vector<std::string>> Classes;
 };
 #endif
 
@@ -245,6 +258,17 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* W
 		}
 		EditorScripting = std::make_unique<FHostScripting>(*Scripts, std::move(Assemblies));
 		Editor->SetScripting(EditorScripting.get());
+		if (!Project.ScriptProject.empty())
+		{
+			// dotnet on the PATH, as the .NET SDK installs it. "dotnet msbuild -restore" rather than "dotnet build",
+			// which repeats every error and warning in a summary whatever the logger parameters say.
+			FProcessDesc Build;
+			Build.Program = "dotnet";
+			Build.Arguments = {
+				"msbuild", Project.ScriptProject, "-restore", "-nologo", "-verbosity:minimal", "-clp:NoSummary"};
+			Build.WorkingDirectory = Desc.ProjectRoot;
+			Editor->SetScriptBuild(std::move(Build));
+		}
 	}
 #else
 	if (!Project.ScriptAssemblies.empty())

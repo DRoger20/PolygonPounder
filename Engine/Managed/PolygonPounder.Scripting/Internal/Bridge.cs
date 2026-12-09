@@ -13,7 +13,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ManagedApi
 {
-	public const uint CurrentVersion = 4;
+	public const uint CurrentVersion = 5;
 
 	public uint StructSize;
 	public uint Version;
@@ -31,6 +31,7 @@ internal unsafe struct ManagedApi
 		CaptureScriptFields;
 	public delegate* unmanaged[Cdecl]<void> UnloadScripts;
 	public delegate* unmanaged[Cdecl]<int> GetUnloadingContextCount;
+	public delegate* unmanaged[Cdecl]<void*, delegate* unmanaged[Cdecl]<void*, byte*, int, void>, int> ListScriptClasses;
 }
 
 /// <summary>
@@ -87,6 +88,7 @@ internal static unsafe class Bridge
 			managed->CaptureScriptFields = &CaptureScriptFields;
 			managed->UnloadScripts = &UnloadScripts;
 			managed->GetUnloadingContextCount = &GetUnloadingContextCount;
+			managed->ListScriptClasses = &ListScriptClasses;
 			return StatusOk;
 		}
 		catch
@@ -246,6 +248,31 @@ internal static unsafe class Bridge
 		catch (Exception exception)
 		{
 			ReportFailure("Cannot unload the script assemblies", exception);
+		}
+	}
+
+	/// <summary>Reports the full name of every script class the loaded assemblies define, in ordinal order.</summary>
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int ListScriptClasses(void* context, delegate* unmanaged[Cdecl]<void*, byte*, int, void> addName)
+	{
+		try
+		{
+			var names = new List<string>(s_ScriptTypes.Keys);
+			names.Sort(StringComparer.Ordinal);
+			foreach (string name in names)
+			{
+				byte[] bytes = Utf8.Encode(name);
+				fixed (byte* data = bytes)
+				{
+					addName(context, data, bytes.Length);
+				}
+			}
+			return StatusOk;
+		}
+		catch (Exception exception)
+		{
+			ReportFailure("Cannot list the script classes", exception);
+			return StatusFailed;
 		}
 	}
 

@@ -26,6 +26,12 @@ bool FFileWatcher::Poll()
 	return true;
 }
 
+void FFileWatcher::Reset()
+{
+	Reported = ReadStamps();
+	Pending.clear();
+}
+
 FFileWatcher::FStamps FFileWatcher::ReadStamps() const
 {
 	FStamps Stamps;

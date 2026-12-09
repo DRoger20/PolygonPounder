@@ -6,6 +6,7 @@
 #include "Editor/EditorLog.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
+#include "Editor/ScriptBuild.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
 #include "Ui/UiContext.h"
@@ -45,6 +46,9 @@ struct FEditorDesc
  * go to its log panel (warnings and errors are also written to stderr).
  *
  * Scene files are chosen by typing a project relative path; changes are confirmed before they would be lost.
+ *
+ * With a build command (SetScriptBuild), Ctrl+B builds the scripts in the background, logging the output, and reloads
+ * them when the build succeeds.
  *
  * With scripting (SetScripting), the inspector lists each script's fields, and scripts reload when their assemblies
  * change on disk or on Ctrl+R (Scripts menu), also while playing.
@@ -124,6 +128,22 @@ public:
 	/** How often the editor asks scripting whether the assemblies changed on disk, in seconds. */
 	static constexpr double ScriptWatchSeconds = 1.0;
 
+	/**
+	 * The command that builds the game's script assemblies, such as dotnet build on the project's script project
+	 * (FProject::ScriptProject). An empty Program means there is none, which is the default.
+	 */
+	void SetScriptBuild(FProcessDesc InCommand) { ScriptBuildCommand = std::move(InCommand); }
+	bool CanBuildScripts() const { return !ScriptBuildCommand.Program.empty(); }
+
+	/**
+	 * Starts building the scripts in the background (Ctrl+B); later frames log its output, and when it succeeds the
+	 * scripts reload (while playing, the running ones too). False if there is no build command, a build is running
+	 * already, or the command cannot be started (logged).
+	 */
+	bool BuildScripts();
+	bool IsBuildingScripts() const { return ScriptBuild != nullptr; }
+	void CancelScriptBuild();
+
 	FEditorSession& GetSession() { return *Session; }
 	FEditorLog& GetLog() { return Log; }
 	FRenderer& GetRenderer() { return *Renderer; }
@@ -146,6 +166,8 @@ private:
 	FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc);
 
 	void DrawMenuBar();
+	/** Logs what the running build wrote; reloads the scripts once it has succeeded. */
+	void UpdateScriptBuild();
 	void DrawPlayControls();
 	void DrawDockSpace();
 	void DrawPopups();
@@ -176,6 +198,8 @@ private:
 	bool bStepRequested = false;
 	IEditorScripting* Scripting = nullptr;
 	double SecondsSinceScriptWatch = 0.0;
+	FProcessDesc ScriptBuildCommand;
+	std::unique_ptr<FScriptBuild> ScriptBuild;
 
 	EPendingAction PendingAction = EPendingAction::None;
 	/** Popups to open this frame (ImGui opens popups from the same ID stack that draws them). */

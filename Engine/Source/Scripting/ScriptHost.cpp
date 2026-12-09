@@ -1826,6 +1826,18 @@ uint32 FScriptHost::GetNumScripts(FEntity Entity) const
 											 [](const FScriptInstance& Instance) { return Instance.Handle != 0; }));
 }
 
+std::vector<std::string> FScriptHost::GetScriptClasses() const
+{
+	std::vector<std::string> Names;
+	const FScriptAddName AddName = [](void* Context, const uint8* Name, int32 NameLength)
+	{ static_cast<std::vector<std::string>*>(Context)->emplace_back(ToView(Name, NameLength)); };
+	if (Impl->ManagedApi.ListScriptClasses(&Names, AddName) != 0)
+	{
+		Names.clear();
+	}
+	return Names;
+}
+
 std::optional<std::vector<FScriptField>> FScriptHost::DescribeScript(std::string_view ClassName)
 {
 	FDescribedFields Described;

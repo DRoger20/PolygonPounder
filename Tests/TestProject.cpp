@@ -31,12 +31,13 @@ TEST_CASE("A project file names the start scene and the script assemblies")
 {
 	const FProjectLoadResult Result = LoadProject(Parse(R"({
 		"Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
-		"StartScene": "Scenes/Main.scene.json",
+		"StartScene": "Scenes/Main.scene.json", "ScriptProject": "Scripts\\Pong.Scripts.csproj",
 		"ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll", "./Plugins\\Extra.dll"] })"));
 	REQUIRE(Result.bSuccess);
 	CHECK(Result.Warnings.empty());
 	CHECK(Result.Project.Name == "Pong");
 	CHECK(Result.Project.StartScene == "Scenes/Main.scene.json");
+	CHECK(Result.Project.ScriptProject == "Scripts/Pong.Scripts.csproj");
 	// Paths are stored normalised.
 	CHECK(Result.Project.ScriptAssemblies ==
 		  std::vector<std::string>{"Scripts/bin/Pong.Scripts.dll", "Plugins/Extra.dll"});
@@ -93,6 +94,7 @@ TEST_CASE("Projects save and load back, and project files are read from disk")
 	FProject Project;
 	Project.Name = "Saved";
 	Project.StartScene = "Main.scene.json";
+	Project.ScriptProject = "Scripts/Game.csproj";
 	Project.ScriptAssemblies = {"A.dll", "Sub/B.dll"};
 	const FProjectLoadResult Loaded = LoadProject(SaveProject(Project));
 	REQUIRE(Loaded.bSuccess);

@@ -77,6 +77,12 @@ struct FScriptFieldRow
  */
 std::vector<FScriptFieldRow> GetScriptFieldRows(const FScriptEntry& Entry, const std::vector<FScriptField>* Described);
 
+/**
+ * The script classes there are, under a filter, for the inside of an open popup. Picking one sets ClassName and closes
+ * the popup. True when a different class was picked.
+ */
+bool DrawScriptClassPicker(IEditorScripting& Scripting, std::string& ClassName);
+
 /** Saves a value for one of the entry's fields, replacing a value saved before. */
 void SetScriptFieldValue(FScriptEntry& Entry, const std::string& Name, const FDynamicValue& Value);
 
