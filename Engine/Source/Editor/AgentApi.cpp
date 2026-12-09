@@ -1,0 +1,1244 @@
+#include "Editor/AgentApi.h"
+
+#include "Core/Components.h"
+#include "Core/ImageIO.h"
+#include "Core/SceneSerializer.h"
+#include "Editor/Editor.h"
+
+#include <algorithm>
+#include <charconv>
+#include <exception>
+#include <istream>
+#include <limits>
+#include <ostream>
+#include <system_error>
+
+namespace
+{
+std::string ToUtf8(const std::filesystem::path& Path)
+{
+	const std::u8string Text = Path.generic_u8string();
+	return std::string(Text.begin(), Text.end());
+}
+
+std::filesystem::path FromUtf8(const std::string& Text)
+{
+	return std::filesystem::path(std::u8string(Text.begin(), Text.end()));
+}
+
+// ---- Arguments ----
+
+/** The argument, or null when it is absent or null. */
+const FJson* FindArgument(const FJson& Args, const char* Name)
+{
+	const auto Found = Args.find(Name);
+	return Found == Args.end() || Found->is_null() ? nullptr : &*Found;
+}
+
+bool ReadString(FAgentCall& Call, const char* Name, std::string& Out, bool bRequired)
+{
+	const FJson* Value = FindArgument(Call.Args, Name);
+	if (Value == nullptr)
+	{
+		return !bRequired || Call.Fail(std::string("\"") + Name + "\" is required");
+	}
+	if (!Value->is_string())
+	{
+		return Call.Fail(std::string("\"") + Name + "\" must be a string");
+	}
+	Out = Value->get<std::string>();
+	return true;
+}
+
+bool ReadBool(FAgentCall& Call, const char* Name, bool& Out)
+{
+	const FJson* Value = FindArgument(Call.Args, Name);
+	if (Value == nullptr)
+	{
+		return true;
+	}
+	if (!Value->is_boolean())
+	{
+		return Call.Fail(std::string("\"") + Name + "\" must be true or false");
+	}
+	Out = Value->get<bool>();
+	return true;
+}
+
+bool ReadInteger(FAgentCall& Call, const char* Name, int64 Min, int64 Max, int64& Out)
+{
+	const FJson* Value = FindArgument(Call.Args, Name);
+	if (Value == nullptr)
+	{
+		return true;
+	}
+	if (!Value->is_number_integer() || Value->get<int64>() < Min || Value->get<int64>() > Max)
+	{
+		return Call.Fail(std::string("\"") + Name + "\" must be a whole number from " + std::to_string(Min) + " to " +
+						 std::to_string(Max));
+	}
+	Out = Value->get<int64>();
+	return true;
+}
+
+bool ReadNumber(FAgentCall& Call, const char* Name, double Min, double Max, double& Out)
+{
+	const FJson* Value = FindArgument(Call.Args, Name);
+	if (Value == nullptr)
+	{
+		return true;
+	}
+	const double Number = Value->is_number() ? Value->get<double>() : -1.0;
+	if (!Value->is_number() || !(Number >= Min && Number <= Max))
+	{
+		return Call.Fail(std::string("\"") + Name + "\" must be a number from " + std::to_string(Min) + " to " +
+						 std::to_string(Max));
+	}
+	Out = Number;
+	return true;
+}
+
+// ---- Schemas ----
+
+FJson Property(const char* Type, const char* Description)
+{
+	return FJson{{"type", Type}, {"description", Description}};
+}
+
+FJson EntityProperty(const char* Description)
+{
+	return Property("string",
+					(std::string(Description) +
+					 ". An entity reference: \"#<index>.<generation>\" as responses give it, "
+					 "or a path of names from a root such as \"Board/Cell\"")
+						.c_str());
+}
+
+FJson ComponentsProperty(const char* Description)
+{
+	return FJson{{"type", "object"},
+				 {"description",
+				  std::string(Description) +
+					  ". Component name to an object of property values, in the scene file format "
+					  "(ListComponentTypes lists them); entity values are entity references"}};
+}
+
+/** An object schema with the given properties, of which those in Required must be given. */
+FJson Arguments(std::vector<std::pair<const char*, FJson>> Properties = {}, std::vector<const char*> Required = {})
+{
+	FJson Schema{{"type", "object"}, {"properties", FJson::object()}};
+	for (auto& [Name, Value] : Properties)
+	{
+		Schema["properties"][Name] = std::move(Value);
+	}
+	if (!Required.empty())
+	{
+		FJson List = FJson::array();
+		for (const char* Name : Required)
+		{
+			List.push_back(Name);
+		}
+		Schema["required"] = std::move(List);
+	}
+	return Schema;
+}
+
+// ---- Scene helpers ----
+
+std::vector<FEntity> GetRoots(const FScene& Scene)
+{
+	std::vector<FEntity> Roots;
+	Scene.GetRegistry().ForEach<FHierarchyComponent>(
+		[&Roots](FEntity Entity, const FHierarchyComponent& Hierarchy)
+		{
+			if (Hierarchy.Parent.IsNull())
+			{
+				Roots.push_back(Entity);
+			}
+		});
+	// Creation order, as the hierarchy panel and scene files list them.
+	std::sort(Roots.begin(), Roots.end(), [](FEntity A, FEntity B) { return A.Index < B.Index; });
+	return Roots;
+}
+
+std::string GetName(const FScene& Scene, FEntity Entity)
+{
+	const FNameComponent* Name = Scene.GetRegistry().FindComponent<FNameComponent>(Entity);
+	return Name != nullptr ? Name->Name : std::string();
+}
+
+std::vector<FEntity> CollectSubtree(const FScene& Scene, FEntity Root)
+{
+	std::vector<FEntity> Entities{Root};
+	for (size_t Index = 0; Index < Entities.size(); ++Index)
+	{
+		const std::vector<FEntity>& Children = Scene.GetChildren(Entities[Index]);
+		Entities.insert(Entities.end(), Children.begin(), Children.end());
+	}
+	return Entities;
+}
+
+std::optional<ELogVerbosity> ParseVerbosity(const std::string& Text)
+{
+	for (const ELogVerbosity Verbosity : {ELogVerbosity::Fatal,
+										  ELogVerbosity::Error,
+										  ELogVerbosity::Warning,
+										  ELogVerbosity::Log,
+										  ELogVerbosity::Verbose})
+	{
+		if (Text == LexToString(Verbosity))
+		{
+			return Verbosity;
+		}
+	}
+	return std::nullopt;
+}
+
+/** The log lines from absolute index Since on (the log's first line has index 0 until the log is cleared). */
+FJson ReadLog(const FEditorLog& Log, size_t Since, ELogVerbosity MaxVerbosity, const char* Category, size_t& OutNext)
+{
+	FJson Lines = FJson::array();
+	size_t Index = Log.GetNumDropped();
+	Log.ForEach(
+		[&](const FEditorLogLine& Line)
+		{
+			if (Index++ >= Since && Line.Verbosity <= MaxVerbosity &&
+				(Category == nullptr || Line.Category == Category))
+			{
+				Lines.push_back(FJson{{"Verbosity", LexToString(Line.Verbosity)},
+									  {"Category", Line.Category},
+									  {"Message", Line.Message}});
+			}
+		});
+	OutNext = Index;
+	return Lines;
+}
+} // namespace
+
+// ---- Entity references ----
+
+std::string FAgentApi::MakeEntityReference(FEntity Entity)
+{
+	return "#" + std::to_string(Entity.Index) + "." + std::to_string(Entity.Generation);
+}
+
+std::string FAgentApi::GetEntityPath(const FScene& Scene, FEntity Entity)
+{
+	std::string Path = GetName(Scene, Entity);
+	for (FEntity Parent = Scene.GetParent(Entity); !Parent.IsNull(); Parent = Scene.GetParent(Parent))
+	{
+		Path = GetName(Scene, Parent) + "/" + Path;
+	}
+	return Path;
+}
+
+std::optional<FEntity> FAgentApi::FindEntity(const FScene& Scene, const FJson& Reference, std::string& OutError)
+{
+	if (!Reference.is_string())
+	{
+		OutError = "an entity reference must be a string";
+		return std::nullopt;
+	}
+	const std::string& Text = Reference.get_ref<const std::string&>();
+	if (!Text.empty() && Text[0] == '#')
+	{
+		const size_t Dot = Text.find('.');
+		FEntity Entity;
+		const char* End = Text.data() + Text.size();
+		const auto [IndexEnd, IndexError] =
+			std::from_chars(Text.data() + 1, Text.data() + std::min(Dot, Text.size()), Entity.Index);
+		const bool bParsed = Dot != std::string::npos && IndexError == std::errc() && IndexEnd == Text.data() + Dot &&
+							 std::from_chars(Text.data() + Dot + 1, End, Entity.Generation).ptr == End &&
+							 Dot + 1 < Text.size();
+		if (!bParsed)
+		{
+			OutError = "\"" + Text + "\" is not an entity reference: use \"#<index>.<generation>\" or a path of names";
+			return std::nullopt;
+		}
+		if (!Scene.GetRegistry().IsValid(Entity))
+		{
+			OutError = "no entity is " + Text +
+					   " (handles change when the scene is rebuilt by undo, redo, opening it or stopping play; a "
+					   "path of names does not)";
+			return std::nullopt;
+		}
+		return Entity;
+	}
+
+	std::vector<FEntity> Candidates = GetRoots(Scene);
+	FEntity Found = NullEntity;
+	std::string Walked;
+	size_t Start = 0;
+	for (;;)
+	{
+		const size_t Slash = Text.find('/', Start);
+		const std::string Name = Text.substr(Start, Slash == std::string::npos ? std::string::npos : Slash - Start);
+		if (Name.empty())
+		{
+			OutError = "\"" + Text + "\" is not an entity reference: a path of names has no empty names";
+			return std::nullopt;
+		}
+		const auto Match =
+			std::find_if(Candidates.begin(),
+						 Candidates.end(),
+						 [&Scene, &Name](FEntity Candidate) { return GetName(Scene, Candidate) == Name; });
+		if (Match == Candidates.end())
+		{
+			OutError = "no entity is called \"" + Name + "\"" +
+					   (Walked.empty() ? std::string(" at the root") : " under \"" + Walked + "\"");
+			return std::nullopt;
+		}
+		Found = *Match;
+		Walked += (Walked.empty() ? "" : "/") + Name;
+		if (Slash == std::string::npos)
+		{
+			return Found;
+		}
+		Candidates = Scene.GetChildren(Found);
+		Start = Slash + 1;
+	}
+}
+
+// ---- Running commands ----
+
+FAgentApi::FAgentApi(FEditor& InEditor) : Editor(InEditor)
+{
+	AddSceneCommands();
+	AddEditCommands();
+	AddFileAndPlayCommands();
+	AddScriptCommands();
+}
+
+void FAgentApi::Add(
+	std::string Name, std::string Description, FJson InArguments, bool bEdits, std::function<bool(FAgentCall&)> Run)
+{
+	Commands.push_back({std::move(Name), std::move(Description), std::move(InArguments), bEdits, std::move(Run)});
+}
+
+FJson FAgentApi::Execute(const FJson& Request)
+{
+	FJson Response = FJson::object();
+	const auto Fail = [&Response](std::string Error)
+	{
+		Response["Ok"] = false;
+		Response["Error"] = std::move(Error);
+		return Response;
+	};
+	if (!Request.is_object())
+	{
+		return Fail("A request must be a JSON object with a \"Command\"");
+	}
+	const auto Id = Request.find("Id");
+	if (Id != Request.end())
+	{
+		Response["Id"] = *Id;
+	}
+	const auto CommandName = Request.find("Command");
+	if (CommandName == Request.end() || !CommandName->is_string())
+	{
+		return Fail("A request needs a \"Command\" string; Help lists the commands");
+	}
+	const std::string& Name = CommandName->get_ref<const std::string&>();
+	Response["Command"] = Name;
+	const auto Command = std::find_if(
+		Commands.begin(), Commands.end(), [&Name](const FCommand& Candidate) { return Candidate.Name == Name; });
+	if (Command == Commands.end())
+	{
+		return Fail("Unknown command \"" + Name + "\"; Help lists the commands");
+	}
+	static const FJson NoArgs = FJson::object();
+	const auto ArgsIt = Request.find("Args");
+	const bool bHasArgs = ArgsIt != Request.end() && !ArgsIt->is_null();
+	if (bHasArgs && !ArgsIt->is_object())
+	{
+		return Fail("\"Args\" must be an object");
+	}
+
+	FAgentCall Call{bHasArgs ? *ArgsIt : NoArgs};
+	const auto Known = Command->Arguments.find("properties");
+	for (const auto& [ArgName, Value] : Call.Args.items())
+	{
+		if (Known == Command->Arguments.end() || !Known->contains(ArgName))
+		{
+			Call.Warnings.push_back("Unknown argument \"" + ArgName + "\" was ignored");
+		}
+	}
+
+	FEditorSession& Session = Editor.GetSession();
+	bool bOk = false;
+	if (Command->bEdits)
+	{
+		Session.BeginEditGroup(Name);
+	}
+	try
+	{
+		bOk = Command->Run(Call);
+	}
+	catch (const std::exception& Exception)
+	{
+		bOk = Call.Fail(std::string("Internal error: ") + Exception.what());
+	}
+	if (Command->bEdits)
+	{
+		Session.EndEditGroup();
+	}
+
+	Response["Ok"] = bOk;
+	if (!bOk)
+	{
+		Response["Error"] = Call.Error;
+	}
+	if (bOk || !Call.Result.empty())
+	{
+		Response["Result"] = std::move(Call.Result);
+	}
+	if (!Call.Warnings.empty())
+	{
+		Response["Warnings"] = Call.Warnings;
+	}
+	return Response;
+}
+
+FJson FAgentApi::ExecuteAll(const FJson& Requests)
+{
+	FJson Responses = FJson::array();
+	if (!Requests.is_array())
+	{
+		Responses.push_back(FJson{{"Ok", false}, {"Error", "A list of requests must be a JSON array"}});
+		return Responses;
+	}
+	bool bFailed = false;
+	for (const FJson& Request : Requests)
+	{
+		if (bFailed)
+		{
+			FJson Skipped{{"Ok", false}, {"Error", "Skipped after an earlier request failed"}};
+			const auto Command = Request.is_object() ? Request.find("Command") : Request.end();
+			if (Request.is_object() && Command != Request.end())
+			{
+				Skipped["Command"] = *Command;
+			}
+			Responses.push_back(std::move(Skipped));
+			continue;
+		}
+		FJson Response = Execute(Request);
+		bFailed = !Response["Ok"].get<bool>();
+		Responses.push_back(std::move(Response));
+	}
+	return Responses;
+}
+
+void FAgentApi::Serve(std::istream& In, std::ostream& Out)
+{
+	std::string Line;
+	while (std::getline(In, Line))
+	{
+		if (!Line.empty() && Line.back() == '\r')
+		{
+			Line.pop_back();
+		}
+		if (Line.find_first_not_of(" \t") == std::string::npos)
+		{
+			continue;
+		}
+		std::string Error;
+		const std::optional<FJson> Request = ParseJson(Line, &Error);
+		FJson Response;
+		if (!Request)
+		{
+			Response = FJson{{"Ok", false}, {"Error", "The line is not JSON: " + Error}};
+		}
+		else
+		{
+			Response = Request->is_array() ? ExecuteAll(*Request) : Execute(*Request);
+		}
+		Out << WriteJson(Response, false) << '\n';
+		Out.flush();
+	}
+}
+
+bool FAgentApi::ReadEntity(FAgentCall& Call, const char* Name, FEntity& OutEntity, bool bAllowNone)
+{
+	const FJson* Value = FindArgument(Call.Args, Name);
+	if (Value == nullptr)
+	{
+		OutEntity = NullEntity;
+		return bAllowNone || Call.Fail(std::string("\"") + Name + "\" is required");
+	}
+	std::string Error;
+	const std::optional<FEntity> Entity = FindEntity(Editor.GetSession().GetScene(), *Value, Error);
+	if (!Entity)
+	{
+		return Call.Fail(std::string("\"") + Name + "\": " + Error);
+	}
+	OutEntity = *Entity;
+	return true;
+}
+
+FJson FAgentApi::DescribeEntity(FEntity Entity)
+{
+	const FScene& Scene = Editor.GetSession().GetScene();
+	const FEntity Parent = Scene.GetParent(Entity);
+	FJson Children = FJson::array();
+	for (FEntity Child : Scene.GetChildren(Entity))
+	{
+		Children.push_back(MakeEntityReference(Child));
+	}
+	const FSceneSerializer Serializer(Editor.GetTypes(), &Editor.GetAssets());
+	return FJson{
+		{"Entity", MakeEntityReference(Entity)},
+		{"Name", GetName(Scene, Entity)},
+		{"Path", GetEntityPath(Scene, Entity)},
+		{"Parent", Parent.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Parent))},
+		{"Children", std::move(Children)},
+		{"Components",
+		 Serializer.SaveComponents(Scene, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); })}};
+}
+
+std::filesystem::path FAgentApi::ResolvePath(const std::string& Path) const
+{
+	const std::filesystem::path File = FromUtf8(Path);
+	return File.is_absolute() ? File : Editor.GetAssets().GetProjectRoot() / File;
+}
+
+// ---- Commands: reading the scene ----
+
+void FAgentApi::AddSceneCommands()
+{
+	Add("Help",
+		"Lists the commands with their arguments (JSON schemas), and how entities and component values are written",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call)
+		{
+			FJson List = FJson::array();
+			for (const FCommand& Command : Commands)
+			{
+				List.push_back(FJson{
+					{"Name", Command.Name}, {"Description", Command.Description}, {"Arguments", Command.Arguments}});
+			}
+			Call.Result["Commands"] = std::move(List);
+			Call.Result["EntityReferences"] =
+				"\"#<index>.<generation>\" as responses give them (they change when undo, redo, opening a scene or "
+				"stopping play rebuilds the scene), or a path of names from a root such as \"Board/Row 2/Cell\" (the "
+				"first entity of each name)";
+			Call.Result["ComponentValues"] =
+				"The scene file format: numbers, true/false, strings, [x, y, z] vectors, [x, y, z, w] rotations, enum "
+				"names, asset paths (\"builtin:Cube\", or project relative), entity references or null; scripts as "
+				"{ \"Scripts\": [ { \"Class\": ..., \"Fields\": { \"Speed\": { \"Type\": \"Float\", \"Value\": 2 } } } "
+				"] }";
+			return true;
+		});
+
+	Add("ListComponentTypes",
+		"Every component type with its properties: name, type, description, asset type, enum values",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call)
+		{
+			FJson List = FJson::array();
+			for (const std::unique_ptr<FComponentTypeInfo>& Type : Editor.GetTypes().GetComponentTypes())
+			{
+				FJson Properties = FJson::array();
+				for (const FPropertyInfo& Info : Type->Properties)
+				{
+					FJson Entry{{"Name", Info.Name}, {"Type", LexToString(Info.Type)}};
+					if (!Info.Description.empty())
+					{
+						Entry["Description"] = Info.Description;
+					}
+					if (Info.Type == EPropertyType::Asset)
+					{
+						Entry["AssetType"] = LexToString(Info.AssetType);
+					}
+					if (Info.Type == EPropertyType::Enum)
+					{
+						FJson Values = FJson::array();
+						for (const FEnumEntry& Value : Info.Enum->Entries)
+						{
+							Values.push_back(Value.Name);
+						}
+						Entry["Values"] = std::move(Values);
+					}
+					if (Info.HasFlag(EPropertyFlags::Color))
+					{
+						Entry["Color"] = true;
+					}
+					if (Info.HasFlag(EPropertyFlags::Transient))
+					{
+						Entry["ReadOnly"] = true;
+					}
+					Properties.push_back(std::move(Entry));
+				}
+				List.push_back(FJson{
+					{"Name", Type->Name}, {"Description", Type->Description}, {"Properties", std::move(Properties)}});
+			}
+			Call.Result["ComponentTypes"] = std::move(List);
+			return true;
+		});
+
+	Add("GetScene",
+		"The scene's file, state and entity tree (each entity's reference, name, component names and children)",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call)
+		{
+			const FEditorSession& Session = Editor.GetSession();
+			const FScene& Scene = Session.GetScene();
+			const FTypeRegistry& Types = Editor.GetTypes();
+			const std::function<FJson(FEntity)> Describe = [&](FEntity Entity)
+			{
+				FJson Components = FJson::array();
+				for (const std::unique_ptr<FComponentTypeInfo>& Type : Types.GetComponentTypes())
+				{
+					if (Type->Has(Scene.GetRegistry(), Entity))
+					{
+						Components.push_back(Type->Name);
+					}
+				}
+				FJson Node{{"Entity", MakeEntityReference(Entity)},
+						   {"Name", GetName(Scene, Entity)},
+						   {"Components", std::move(Components)}};
+				const std::vector<FEntity>& Children = Scene.GetChildren(Entity);
+				if (!Children.empty())
+				{
+					FJson ChildNodes = FJson::array();
+					for (FEntity Child : Children)
+					{
+						ChildNodes.push_back(Describe(Child));
+					}
+					Node["Children"] = std::move(ChildNodes);
+				}
+				return Node;
+			};
+			FJson Roots = FJson::array();
+			for (FEntity Root : GetRoots(Scene))
+			{
+				Roots.push_back(Describe(Root));
+			}
+			const FEntity Selection = Session.GetSelection();
+			Call.Result["File"] =
+				Session.GetScenePath().empty() ? FJson(nullptr) : FJson(ToUtf8(Session.GetScenePath()));
+			Call.Result["Modified"] = Session.IsModified();
+			Call.Result["Playing"] = Editor.IsPlaying();
+			Call.Result["Selection"] = Selection.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Selection));
+			Call.Result["Entities"] = std::move(Roots);
+			return true;
+		});
+
+	Add("GetEntity",
+		"One entity: its reference, name, path, parent, children and every component with its property values",
+		Arguments({{"Entity", EntityProperty("The entity")}}, {"Entity"}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			if (!ReadEntity(Call, "Entity", Entity))
+			{
+				return false;
+			}
+			Call.Result = DescribeEntity(Entity);
+			return true;
+		});
+
+	Add("GetLog",
+		"The editor's log lines from index Since on (pass the last response's Next to get only new lines)",
+		Arguments({{"Since", Property("integer", "The first line to return; 0 (the default) for all")},
+				   {"MaxVerbosity",
+					Property("string",
+							 "Only lines at least this severe: Fatal, Error, Warning, Log (the default) or Verbose")},
+				   {"Category", Property("string", "Only lines of this category, such as Build, Script or Editor")}}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			int64 Since = 0;
+			std::string MaxVerbosity = "Log";
+			std::string Category;
+			if (!ReadInteger(Call, "Since", 0, std::numeric_limits<int64>::max(), Since) ||
+				!ReadString(Call, "MaxVerbosity", MaxVerbosity, false) ||
+				!ReadString(Call, "Category", Category, false))
+			{
+				return false;
+			}
+			const std::optional<ELogVerbosity> Verbosity = ParseVerbosity(MaxVerbosity);
+			if (!Verbosity)
+			{
+				return Call.Fail("\"MaxVerbosity\" must be Fatal, Error, Warning, Log or Verbose");
+			}
+			size_t Next = 0;
+			Call.Result["Lines"] = ReadLog(Editor.GetLog(),
+										   static_cast<size_t>(Since),
+										   *Verbosity,
+										   Category.empty() ? nullptr : Category.c_str(),
+										   Next);
+			Call.Result["Next"] = Next;
+			return true;
+		});
+}
+
+// ---- Commands: editing ----
+
+void FAgentApi::AddEditCommands()
+{
+	const auto ReadEntityValue = [this](FAgentCall& Call)
+	{
+		return [this, &Call](const FJson& Value) -> std::optional<FEntity>
+		{
+			std::string Error;
+			std::optional<FEntity> Entity = FindEntity(Editor.GetSession().GetScene(), Value, Error);
+			if (!Entity)
+			{
+				Call.Warnings.push_back(Error);
+			}
+			return Entity;
+		};
+	};
+
+	Add("CreateEntity",
+		"Creates an entity (under Parent, or at the root) with the given components, and selects it",
+		Arguments({{"Name", Property("string", "Its name (default \"Entity\")")},
+				   {"Parent", EntityProperty("The entity to create it under (default: none, at the root)")},
+				   {"Components", ComponentsProperty("Its components (every entity has a Transform)")}}),
+		true,
+		[this, ReadEntityValue](FAgentCall& Call)
+		{
+			std::string Name = "Entity";
+			FEntity Parent;
+			if (!ReadString(Call, "Name", Name, false) || !ReadEntity(Call, "Parent", Parent, true))
+			{
+				return false;
+			}
+			FEditorSession& Session = Editor.GetSession();
+			const FEntity Entity = Session.CreateEntity(Name, Parent);
+			if (const FJson* Components = FindArgument(Call.Args, "Components"))
+			{
+				const FSceneSerializer Serializer(Editor.GetTypes(), &Editor.GetAssets());
+				const std::vector<std::string> Warnings =
+					Serializer.LoadComponents(Session.GetScene(), Entity, *Components, ReadEntityValue(Call), Name);
+				Call.Warnings.insert(Call.Warnings.end(), Warnings.begin(), Warnings.end());
+				Session.MarkModified("Set Components");
+			}
+			Call.Result["Entity"] = MakeEntityReference(Entity);
+			Call.Result["Path"] = GetEntityPath(Session.GetScene(), Entity);
+			return true;
+		});
+
+	Add("SetComponents",
+		"Sets component property values on an entity, adding components it lacks; properties not given keep their "
+		"values",
+		Arguments({{"Entity", EntityProperty("The entity")}, {"Components", ComponentsProperty("The values to set")}},
+				  {"Entity", "Components"}),
+		true,
+		[this, ReadEntityValue](FAgentCall& Call)
+		{
+			FEntity Entity;
+			if (!ReadEntity(Call, "Entity", Entity))
+			{
+				return false;
+			}
+			const FJson* Components = FindArgument(Call.Args, "Components");
+			if (Components == nullptr || !Components->is_object())
+			{
+				return Call.Fail("\"Components\" must be an object");
+			}
+			FEditorSession& Session = Editor.GetSession();
+			const FSceneSerializer Serializer(Editor.GetTypes(), &Editor.GetAssets());
+			const std::vector<std::string> Warnings =
+				Serializer.LoadComponents(Session.GetScene(),
+										  Entity,
+										  *Components,
+										  ReadEntityValue(Call),
+										  GetEntityPath(Session.GetScene(), Entity));
+			Call.Warnings.insert(Call.Warnings.end(), Warnings.begin(), Warnings.end());
+			Session.MarkModified("Set Components");
+			Call.Result["Entity"] = MakeEntityReference(Entity);
+			return true;
+		});
+
+	Add("RemoveComponent",
+		"Removes a component from an entity (every entity keeps its Transform)",
+		Arguments({{"Entity", EntityProperty("The entity")}, {"Component", Property("string", "The component type")}},
+				  {"Entity", "Component"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			std::string Component;
+			if (!ReadEntity(Call, "Entity", Entity) || !ReadString(Call, "Component", Component, true))
+			{
+				return false;
+			}
+			const FComponentTypeInfo* Type = Editor.GetTypes().FindComponentType(Component);
+			if (Type == nullptr)
+			{
+				return Call.Fail("No component type is called \"" + Component + "\"; ListComponentTypes lists them");
+			}
+			if (Type->ComponentTypeId == GetComponentTypeId<FTransformComponent>())
+			{
+				return Call.Fail("Every entity keeps its Transform");
+			}
+			if (!Type->Has(Editor.GetSession().GetScene().GetRegistry(), Entity))
+			{
+				Call.Warnings.push_back("The entity had no " + Component);
+			}
+			Editor.GetSession().RemoveComponent(Entity, *Type);
+			return true;
+		});
+
+	Add("DestroyEntity",
+		"Destroys an entity and its descendants",
+		Arguments({{"Entity", EntityProperty("The entity")}}, {"Entity"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			if (!ReadEntity(Call, "Entity", Entity))
+			{
+				return false;
+			}
+			Editor.GetSession().DestroyEntity(Entity);
+			return true;
+		});
+
+	Add("RenameEntity",
+		"Renames an entity",
+		Arguments({{"Entity", EntityProperty("The entity")}, {"Name", Property("string", "The new name")}},
+				  {"Entity", "Name"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			std::string Name;
+			if (!ReadEntity(Call, "Entity", Entity) || !ReadString(Call, "Name", Name, true))
+			{
+				return false;
+			}
+			Editor.GetSession().RenameEntity(Entity, Name);
+			Call.Result["Path"] = GetEntityPath(Editor.GetSession().GetScene(), Entity);
+			return true;
+		});
+
+	Add("SetParent",
+		"Moves an entity under another, keeping its local transform (Parent null or left out: to the root)",
+		Arguments({{"Entity", EntityProperty("The entity")}, {"Parent", EntityProperty("The new parent, or null")}},
+				  {"Entity"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			FEntity Parent;
+			if (!ReadEntity(Call, "Entity", Entity) || !ReadEntity(Call, "Parent", Parent, true))
+			{
+				return false;
+			}
+			if (!Editor.GetSession().SetParent(Entity, Parent))
+			{
+				return Call.Fail("An entity cannot be moved under itself or its own descendant");
+			}
+			Call.Result["Path"] = GetEntityPath(Editor.GetSession().GetScene(), Entity);
+			return true;
+		});
+
+	Add("DuplicateEntity",
+		"Copies an entity with its descendants next to it, and selects the copy",
+		Arguments({{"Entity", EntityProperty("The entity")}}, {"Entity"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			if (!ReadEntity(Call, "Entity", Entity))
+			{
+				return false;
+			}
+			const FEntity Copy = Editor.GetSession().DuplicateEntity(Entity);
+			Call.Result["Entity"] = MakeEntityReference(Copy);
+			Call.Result["Path"] = GetEntityPath(Editor.GetSession().GetScene(), Copy);
+			return true;
+		});
+
+	Add("InstantiatePrefab",
+		"Adds a copy of a prefab (or scene) file's entities under Parent, or at the root, and selects the first",
+		Arguments({{"Path", Property("string", "The file, relative to the project folder or absolute")},
+				   {"Parent", EntityProperty("The entity to add it under (default: none, at the root)")}},
+				  {"Path"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			std::string Path;
+			FEntity Parent;
+			if (!ReadString(Call, "Path", Path, true) || !ReadEntity(Call, "Parent", Parent, true))
+			{
+				return false;
+			}
+			std::string Error;
+			std::vector<std::string> Warnings;
+			const FEntity Root = Editor.GetSession().InstantiatePrefab(ResolvePath(Path), Parent, Error, Warnings);
+			Call.Warnings.insert(Call.Warnings.end(), Warnings.begin(), Warnings.end());
+			if (!Error.empty())
+			{
+				return Call.Fail("Cannot instantiate \"" + Path + "\": " + Error);
+			}
+			Call.Result["Entity"] = Root.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Root));
+			return true;
+		});
+
+	Add("Select",
+		"Selects an entity (null: none), as clicking it would",
+		Arguments({{"Entity", EntityProperty("The entity, or null")}}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			if (!ReadEntity(Call, "Entity", Entity, true))
+			{
+				return false;
+			}
+			Editor.GetSession().Select(Entity);
+			return true;
+		});
+
+	Add("Undo",
+		"Undoes the last edit (each editing command is one)",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call)
+		{
+			FEditorSession& Session = Editor.GetSession();
+			const std::string Description = Session.GetUndoDescription();
+			if (!Session.CanUndo() || !Session.Undo())
+			{
+				return Call.Fail(Editor.IsPlaying() ? "Nothing can be undone while playing"
+													: "There is nothing to undo");
+			}
+			Call.Result["Undone"] = Description;
+			return true;
+		});
+
+	Add("Redo",
+		"Applies the last undone edit again",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call)
+		{
+			FEditorSession& Session = Editor.GetSession();
+			const std::string Description = Session.GetRedoDescription();
+			if (!Session.CanRedo() || !Session.Redo())
+			{
+				return Call.Fail("There is nothing to redo");
+			}
+			Call.Result["Redone"] = Description;
+			return true;
+		});
+}
+
+// ---- Commands: files, play mode and screenshots ----
+
+void FAgentApi::AddFileAndPlayCommands()
+{
+	const auto CheckDiscard = [this](FAgentCall& Call)
+	{
+		bool bDiscard = false;
+		if (!ReadBool(Call, "Discard", bDiscard))
+		{
+			return false;
+		}
+		if (Editor.IsPlaying())
+		{
+			return Call.Fail("Stop playing first");
+		}
+		if (Editor.GetSession().IsModified() && !bDiscard)
+		{
+			return Call.Fail("The scene has unsaved changes: save it first, or pass \"Discard\": true");
+		}
+		return true;
+	};
+	const FJson DiscardProperty = Property("boolean", "Lose unsaved changes (otherwise they stop the command)");
+
+	Add("NewScene",
+		"Replaces the scene with an empty one that has no file",
+		Arguments({{"Discard", DiscardProperty}}),
+		false,
+		[this, CheckDiscard](FAgentCall& Call)
+		{
+			if (!CheckDiscard(Call))
+			{
+				return false;
+			}
+			Editor.GetSession().NewScene();
+			return true;
+		});
+
+	Add("OpenScene",
+		"Opens a scene file",
+		Arguments({{"Path", Property("string", "The file, relative to the project folder or absolute")},
+				   {"Discard", DiscardProperty}},
+				  {"Path"}),
+		false,
+		[this, CheckDiscard](FAgentCall& Call)
+		{
+			std::string Path;
+			if (!ReadString(Call, "Path", Path, true) || !CheckDiscard(Call))
+			{
+				return false;
+			}
+			std::string Error;
+			std::vector<std::string> Warnings;
+			const bool bOpened = Editor.GetSession().OpenScene(ResolvePath(Path), Error, Warnings);
+			Call.Warnings.insert(Call.Warnings.end(), Warnings.begin(), Warnings.end());
+			if (!bOpened)
+			{
+				return Call.Fail("Cannot open \"" + Path + "\": " + Error);
+			}
+			Call.Result["File"] = ToUtf8(Editor.GetSession().GetScenePath());
+			return true;
+		});
+
+	Add("SaveScene",
+		"Saves the scene to its file, or to Path (folders are created), which becomes its file",
+		Arguments({{"Path", Property("string", "Where to save, relative to the project folder or absolute")}}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			std::string Path;
+			if (!ReadString(Call, "Path", Path, false))
+			{
+				return false;
+			}
+			if (Editor.IsPlaying())
+			{
+				return Call.Fail("Stop playing first: the scene being played is not the one being edited");
+			}
+			FEditorSession& Session = Editor.GetSession();
+			if (Path.empty() && Session.GetScenePath().empty())
+			{
+				return Call.Fail("The scene has no file yet: give a \"Path\"");
+			}
+			const std::filesystem::path File = Path.empty() ? Session.GetScenePath() : ResolvePath(Path);
+			std::error_code Error;
+			if (File.has_parent_path())
+			{
+				std::filesystem::create_directories(File.parent_path(), Error);
+			}
+			if (!Session.SaveSceneAs(File))
+			{
+				return Call.Fail("Cannot write \"" + ToUtf8(File) + "\"");
+			}
+			Editor.GetContentBrowser().Refresh();
+			Call.Result["File"] = ToUtf8(File);
+			return true;
+		});
+
+	Add("Play",
+		"Starts play mode: the scene's systems (physics, audio, scripts) run as the game would; Stop restores the "
+		"scene",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call) { return Editor.Play() || Call.Fail("Already playing"); });
+
+	Add("Stop",
+		"Stops play mode and brings the scene back as it was when Play started",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call) { return Editor.Stop() || Call.Fail("Not playing"); });
+
+	Add("Step",
+		"While playing: runs the game for Frames frames of DeltaSeconds each (fixed updates at 60 per second)",
+		Arguments({{"Frames", Property("integer", "How many frames (default 1)")},
+				   {"DeltaSeconds", Property("number", "The length of a frame (default 1/60)")}}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			int64 Frames = 1;
+			double DeltaSeconds = FEditor::PlayFixedDeltaSeconds;
+			if (!ReadInteger(Call, "Frames", 1, 100000, Frames) ||
+				!ReadNumber(Call, "DeltaSeconds", 1e-4, 1.0, DeltaSeconds))
+			{
+				return false;
+			}
+			if (!Editor.RunPlayFrames(static_cast<uint32>(Frames), DeltaSeconds))
+			{
+				return Call.Fail("Not playing: Play first");
+			}
+			Call.Result["Frame"] = Editor.GetPlayFrameCount();
+			return true;
+		});
+
+	Add("Screenshot",
+		"Renders the scene to a PNG file, as the editor camera sees it (optionally framing an entity) or as the game "
+		"sees it through the scene's camera",
+		Arguments({{"Path", Property("string", "The PNG file to write, relative to the project folder or absolute")},
+				   {"Width", Property("integer", "Width in pixels (default 800)")},
+				   {"Height", Property("integer", "Height in pixels (default 450)")},
+				   {"Camera", Property("string", "\"Editor\" (the default) or \"Scene\" (the scene's first camera)")},
+				   {"Focus", EntityProperty("Editor camera only: an entity to frame, with its descendants")}},
+				  {"Path"}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			std::string Path;
+			int64 Width = 800;
+			int64 Height = 450;
+			std::string CameraName = "Editor";
+			FEntity Focus;
+			if (!ReadString(Call, "Path", Path, true) || !ReadInteger(Call, "Width", 1, 4096, Width) ||
+				!ReadInteger(Call, "Height", 1, 4096, Height) || !ReadString(Call, "Camera", CameraName, false) ||
+				!ReadEntity(Call, "Focus", Focus, true))
+			{
+				return false;
+			}
+			if (CameraName != "Editor" && CameraName != "Scene")
+			{
+				return Call.Fail("\"Camera\" must be \"Editor\" or \"Scene\"");
+			}
+			const FScene& Scene = Editor.GetSession().GetScene();
+			FEditorCamera Camera = Editor.GetViewport().GetCamera();
+			if (!Focus.IsNull())
+			{
+				const std::vector<FEntity> Subtree = CollectSubtree(Scene, Focus);
+				if (const std::optional<FBounds> Bounds = Editor.GetRenderer().GetWorldBounds(Scene, Subtree))
+				{
+					Camera.Frame(Bounds->GetCenter(), glm::length(Bounds->GetExtent()) * 0.5f);
+				}
+				else
+				{
+					Camera.Frame(glm::vec3(Scene.GetWorldMatrix(Focus)[3]), 1.0f);
+				}
+			}
+
+			FRenderDevice& Device = Editor.GetDevice();
+			const uint32 TargetWidth = static_cast<uint32>(Width);
+			const uint32 TargetHeight = static_cast<uint32>(Height);
+			nvrhi::TextureHandle Target =
+				Device.CreateRenderTarget(TargetWidth, TargetHeight, nvrhi::Format::RGBA8_UNORM, "Agent Screenshot");
+			if (!Target)
+			{
+				return Call.Fail("Cannot create a render target of that size");
+			}
+			const FRenderView View = Camera.GetView();
+			const bool bRendered = Editor.GetRenderer().Render(Scene, Target, CameraName == "Scene" ? nullptr : &View);
+			FImageData Image;
+			Image.Width = TargetWidth;
+			Image.Height = TargetHeight;
+			const bool bRead = Device.ReadbackTexture(Target, Image.Pixels);
+			Device.EndOffscreenFrame();
+			if (!bRendered)
+			{
+				return Call.Fail(CameraName == "Scene" ? "The scene has no camera"
+													   : "Rendering failed; GetLog says why");
+			}
+			const std::filesystem::path File = ResolvePath(Path);
+			std::error_code Error;
+			if (File.has_parent_path())
+			{
+				std::filesystem::create_directories(File.parent_path(), Error);
+			}
+			if (!bRead || !SavePng(ToUtf8(File), Image))
+			{
+				return Call.Fail("Cannot write \"" + ToUtf8(File) + "\"");
+			}
+			Call.Result["File"] = ToUtf8(File);
+			return true;
+		});
+}
+
+// ---- Commands: scripts ----
+
+void FAgentApi::AddScriptCommands()
+{
+	const auto RequireScripting = [this](FAgentCall& Call) -> IEditorScripting*
+	{
+		IEditorScripting* Scripting = Editor.GetScripting();
+		if (Scripting == nullptr)
+		{
+			Call.Fail("This editor runs without C# scripting");
+		}
+		return Scripting;
+	};
+
+	Add("ListScriptClasses",
+		"The C# script classes of the project's loaded script assemblies",
+		Arguments(),
+		false,
+		[RequireScripting](FAgentCall& Call)
+		{
+			IEditorScripting* Scripting = RequireScripting(Call);
+			if (Scripting == nullptr)
+			{
+				return false;
+			}
+			Call.Result["Classes"] = Scripting->GetScriptClasses();
+			return true;
+		});
+
+	Add("DescribeScript",
+		"A script class's fields with the values new instances start with, in the format Script components store them",
+		Arguments({{"Class", Property("string", "The full class name, such as \"Game.Player\"")}}, {"Class"}),
+		false,
+		[this, RequireScripting](FAgentCall& Call)
+		{
+			std::string Class;
+			if (!ReadString(Call, "Class", Class, true))
+			{
+				return false;
+			}
+			IEditorScripting* Scripting = RequireScripting(Call);
+			if (Scripting == nullptr)
+			{
+				return false;
+			}
+			const std::vector<FScriptField>* Fields = Scripting->DescribeScript(Class);
+			if (Fields == nullptr)
+			{
+				return Call.Fail("No script class is called \"" + Class + "\"; ListScriptClasses lists them");
+			}
+			// Written the way scene files store a script's fields, so they can be passed back to SetComponents.
+			FScene Scratch;
+			const FEntity Entity = Scratch.CreateEntity("Scratch");
+			Scratch.GetRegistry().AddComponent<FScriptComponent>(Entity).Scripts.push_back(
+				FScriptEntry{Class, *Fields});
+			const FSceneSerializer Serializer(Editor.GetTypes(), &Editor.GetAssets());
+			FJson Components = Serializer.SaveComponents(
+				Scratch, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); });
+			Call.Result["Class"] = Class;
+			Call.Result["Fields"] = Components["Script"]["Scripts"][0]["Fields"];
+			return true;
+		});
+
+	Add("ReloadScripts",
+		"Loads the script assemblies again (the running scripts too, while playing)",
+		Arguments(),
+		false,
+		[this, RequireScripting](FAgentCall& Call)
+		{
+			if (RequireScripting(Call) == nullptr)
+			{
+				return false;
+			}
+			return Editor.ReloadScripts() || Call.Fail("Reloading failed; GetLog says why");
+		});
+
+	Add("BuildScripts",
+		"Builds the project's script project, waits for it, and reloads the scripts when it succeeds; the result has "
+		"the build's output",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call)
+		{
+			if (!Editor.CanBuildScripts())
+			{
+				return Call.Fail("The project names no script project (\"ScriptProject\" in Project.json)");
+			}
+			const FEditorLog& Log = Editor.GetLog();
+			const size_t Since = Log.GetNumDropped() + Log.GetNumLines();
+			if (!Editor.BuildScripts())
+			{
+				return Call.Fail(Editor.IsBuildingScripts() ? "A build is already running"
+															: "The build could not be started; GetLog says why");
+			}
+			const bool bSucceeded = Editor.WaitForScriptBuild();
+			size_t Next = 0;
+			Call.Result["Succeeded"] = bSucceeded;
+			Call.Result["Output"] = ReadLog(Log, Since, ELogVerbosity::Verbose, "Build", Next);
+			return bSucceeded || Call.Fail("The build failed; Output has the compiler's messages");
+		});
+}

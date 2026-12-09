@@ -26,8 +26,8 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
-| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels |
-| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
+| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, and the JSON agent API (`FAgentApi`) |
+| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
@@ -354,6 +354,15 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
   editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
   paste, duplicate) are global shortcuts unless a text field is typed in; Delete works in the hierarchy and viewport.
+- Agent API (`Editor/AgentApi.h`, playbook in the `polygon-editor-agent` skill): JSON requests
+  `{ "Command", "Args", "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the
+  scene (`GetScene`, `GetEntity`, `ListComponentTypes`, `GetLog`), edit it through the session (each editing command
+  runs in an `FEditorSession` edit group, so it is one undo step), open and save files, play and `Step`, take
+  screenshots, and build and describe scripts. Component values are the scene file format, read and written by
+  `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings: `"#index.generation"`
+  handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The Editor app serves
+  it with `--agent` (one request per line on standard input, responses on standard output, logs on standard error)
+  or `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`.
 - Tests: session, camera, log and content browser tests need no GPU; panels and the gizmo are driven headless through
   an ImGui context without a renderer (`Tests/Editor/HeadlessImGui.h`), with mouse events queued one per frame;
   `TestEditor.cpp` renders real editor frames and clicks and drags in them (picking, gizmo, camera), checking layout,
@@ -365,3 +374,4 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 - `polygon-testing` - how to write and run tests
 - `polygon-add-component` - adding an ECS component end to end
 - `polygon-scripting` - extending the C# scripting API and writing script tests
+- `polygon-editor-agent` - building and checking scenes through the editor's agent API, and adding commands

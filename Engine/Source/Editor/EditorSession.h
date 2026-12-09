@@ -127,6 +127,14 @@ public:
 	 */
 	void Commit();
 
+	/**
+	 * Makes every edit until the matching EndEditGroup one undo step named Description, such as a command of the agent
+	 * API that creates an entity and sets its components. Groups nest (the outermost one names the step). Inside a
+	 * group nothing is committed, and Undo and Redo refuse.
+	 */
+	void BeginEditGroup(std::string_view Description);
+	void EndEditGroup();
+
 	bool HasUncommittedChanges() const { return bUncommitted; }
 
 	/** True if there is something to undo (uncommitted changes count: Undo commits them first). */
@@ -221,5 +229,7 @@ private:
 	uint64 SavedVersion = 0;
 	bool bUncommitted = false;
 	bool bPlaying = false;
+	int32 EditGroupDepth = 0;
+	std::string EditGroupDescription;
 	std::string PendingDescription;
 };

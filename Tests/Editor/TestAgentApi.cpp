@@ -1,0 +1,454 @@
+#include "../Graphics/GraphicsTestUtils.h"
+#include "../TestChildProcess.h"
+
+#include "Core/Components.h"
+#include "Core/ImageIO.h"
+#include "Editor/AgentApi.h"
+#include "Editor/Editor.h"
+
+#include "FakeEditorScripting.h"
+
+#include <algorithm>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+
+namespace
+{
+/** A headless editor on a temporary project folder, and the agent API over it. */
+struct FAgentFixture
+{
+	std::unique_ptr<FRenderDevice> Device;
+	std::unique_ptr<FEditor> Editor;
+	std::unique_ptr<FAgentApi> Api;
+	std::filesystem::path Project = std::filesystem::temp_directory_path() / "pp_agent_project";
+	/** Set before Init to give the editor play systems. */
+	FPlaySystemsFactory PlaySystems;
+
+	bool Init()
+	{
+		Device = CreateTestDevice();
+		if (!Device)
+		{
+			return false;
+		}
+		std::filesystem::remove_all(Project);
+		std::filesystem::create_directories(Project / "Prefabs");
+		std::ofstream(Project / "Prefabs" / "Crate.prefab.json")
+			<< R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+				{ "Id": 0, "Name": "Crate", "Components": { "MeshRenderer": { "Mesh": "builtin:Cube" } } },
+				{ "Id": 1, "Name": "Lid", "Parent": 0, "Components": { "NoSuchThing": {} } } ] })";
+		FEditorDesc Desc;
+		Desc.ProjectRoot = Project;
+		Desc.PlaySystems = PlaySystems;
+		Editor = FEditor::Create(*Device, nullptr, Desc);
+		REQUIRE(Editor != nullptr);
+		Api = std::make_unique<FAgentApi>(*Editor);
+		return true;
+	}
+
+	~FAgentFixture()
+	{
+		Api.reset();
+		Editor.reset();
+		std::error_code Error;
+		std::filesystem::remove_all(Project, Error);
+	}
+
+	FAgentFixture() = default;
+	FAgentFixture(const FAgentFixture&) = delete;
+	FAgentFixture& operator=(const FAgentFixture&) = delete;
+
+	/** Runs a command and returns its response. */
+	FJson Run(const char* Command, FJson Args = FJson::object())
+	{
+		return Api->Execute(FJson{{"Command", Command}, {"Args", std::move(Args)}});
+	}
+
+	/** Runs a command that must succeed and returns its result. */
+	FJson Ok(const char* Command, FJson Args = FJson::object())
+	{
+		const FJson Response = Run(Command, std::move(Args));
+		INFO(WriteJson(Response));
+		REQUIRE(Response["Ok"] == true);
+		return Response["Result"];
+	}
+
+	/** Runs a command that must fail and returns its error. */
+	std::string Error(const char* Command, FJson Args = FJson::object())
+	{
+		const FJson Response = Run(Command, std::move(Args));
+		INFO(WriteJson(Response));
+		REQUIRE(Response["Ok"] == false);
+		return Response["Error"].get<std::string>();
+	}
+
+	FScene& Scene() { return Editor->GetSession().GetScene(); }
+};
+
+#define REQUIRE_AGENT_FIXTURE(Name)                                                                                    \
+	if (!Name.Init())                                                                                                  \
+	{                                                                                                                  \
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());                                   \
+		return;                                                                                                        \
+	}
+
+bool Contains(const std::string& Text, const char* Part)
+{
+	return Text.find(Part) != std::string::npos;
+}
+
+/** Moves every mesh 1 m/s along +X, as physics would move a falling body. */
+class FMoveMeshes final : public FSystem
+{
+public:
+	void OnFixedUpdate(FScene& Scene, double FixedDeltaSeconds) override
+	{
+		Scene.GetRegistry().ForEach<FMeshRendererComponent, FTransformComponent>(
+			[FixedDeltaSeconds](FEntity, const FMeshRendererComponent&, FTransformComponent& Transform)
+			{ Transform.Position.x += static_cast<float>(FixedDeltaSeconds); });
+	}
+};
+} // namespace
+
+TEST_CASE("Entity references name entities by handle or by a path of names")
+{
+	FScene Scene;
+	const FEntity Board = Scene.CreateEntity("Board");
+	const FEntity Row = Scene.CreateEntity("Row 2");
+	const FEntity Cell = Scene.CreateEntity("Cell");
+	const FEntity SecondBoard = Scene.CreateEntity("Board");
+	Scene.SetParent(Row, Board);
+	Scene.SetParent(Cell, Row);
+	std::string Error;
+
+	CHECK(FAgentApi::MakeEntityReference(Cell) == "#2.0");
+	CHECK(FAgentApi::GetEntityPath(Scene, Cell) == "Board/Row 2/Cell");
+	CHECK(FAgentApi::FindEntity(Scene, FJson("#2.0"), Error) == Cell);
+	CHECK(FAgentApi::FindEntity(Scene, FJson("Board/Row 2/Cell"), Error) == Cell);
+	// The first entity of each name: the first Board, created first.
+	CHECK(FAgentApi::FindEntity(Scene, FJson("Board"), Error) == Board);
+	CHECK(FAgentApi::FindEntity(Scene, FJson(FAgentApi::MakeEntityReference(SecondBoard)), Error) == SecondBoard);
+
+	CHECK_FALSE(FAgentApi::FindEntity(Scene, FJson("Board/Row 3"), Error).has_value());
+	CHECK(Error == "no entity is called \"Row 3\" under \"Board\"");
+	CHECK_FALSE(FAgentApi::FindEntity(Scene, FJson("Cell"), Error).has_value());
+	CHECK(Error == "no entity is called \"Cell\" at the root");
+	CHECK_FALSE(FAgentApi::FindEntity(Scene, FJson("Board//Cell"), Error).has_value());
+	CHECK(Contains(Error, "no empty names"));
+	CHECK_FALSE(FAgentApi::FindEntity(Scene, FJson(""), Error).has_value());
+	for (const char* Bad : {"#", "#2", "#2.", "#.0", "#x.0", "#2.0.1", "#-1.0"})
+	{
+		CHECK_FALSE(FAgentApi::FindEntity(Scene, FJson(Bad), Error).has_value());
+		CHECK(Contains(Error, "is not an entity reference"));
+	}
+	Scene.DestroyEntity(Cell);
+	CHECK_FALSE(FAgentApi::FindEntity(Scene, FJson("#2.0"), Error).has_value());
+	CHECK(Contains(Error, "no entity is #2.0"));
+	CHECK_FALSE(FAgentApi::FindEntity(Scene, FJson(5), Error).has_value());
+}
+
+TEST_CASE("Agent requests are checked, answered with their Id, and Help lists every command")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	FAgentApi& Api = *Fixture.Api;
+
+	CHECK(Api.Execute(FJson::array())["Error"] == "A request must be a JSON object with a \"Command\"");
+	CHECK(Contains(Api.Execute(FJson{{"Args", FJson::object()}})["Error"].get<std::string>(), "needs a \"Command\""));
+	const FJson Unknown = Api.Execute(FJson{{"Command", "Fly"}, {"Id", 7}});
+	CHECK(Unknown["Ok"] == false);
+	CHECK(Unknown["Id"] == 7);
+	CHECK(Unknown["Error"] == "Unknown command \"Fly\"; Help lists the commands");
+	CHECK(Api.Execute(FJson{{"Command", "GetScene"}, {"Args", 3}})["Error"] == "\"Args\" must be an object");
+
+	// Args may be left out; unknown arguments are reported, not fatal.
+	const FJson Scene = Api.Execute(FJson{{"Command", "GetScene"}, {"Id", "first"}});
+	CHECK(Scene["Ok"] == true);
+	CHECK(Scene["Id"] == "first");
+	CHECK(Scene["Command"] == "GetScene");
+	const FJson Extra = Fixture.Run("GetScene", FJson{{"Colour", "Blue"}});
+	CHECK(Extra["Ok"] == true);
+	CHECK(Extra["Warnings"][0] == "Unknown argument \"Colour\" was ignored");
+
+	const FJson Help = Fixture.Ok("Help");
+	CHECK(Help["Commands"].size() == Api.GetCommands().size());
+	for (const FJson& Command : Help["Commands"])
+	{
+		CHECK(Command["Arguments"]["type"] == "object");
+		CHECK_FALSE(Command["Description"].get<std::string>().empty());
+	}
+	CHECK(Help.contains("EntityReferences"));
+
+	const FJson Types = Fixture.Ok("ListComponentTypes")["ComponentTypes"];
+	const auto Collider =
+		std::find_if(Types.begin(), Types.end(), [](const FJson& Type) { return Type["Name"] == "Collider"; });
+	REQUIRE(Collider != Types.end());
+	CHECK((*Collider)["Properties"][0]["Name"] == "Shape");
+	CHECK((*Collider)["Properties"][0]["Type"] == "Enum");
+	CHECK((*Collider)["Properties"][0]["Values"].size() >= 3);
+}
+
+TEST_CASE("Agents build and edit a scene, each edit one undo step")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+
+	const FJson Board = Fixture.Ok("CreateEntity", FJson{{"Name", "Board"}});
+	CHECK(Board["Path"] == "Board");
+	const FJson Ball =
+		Fixture.Ok("CreateEntity",
+				   FJson{{"Name", "Ball"},
+						 {"Parent", "Board"},
+						 {"Components",
+						  {{"Transform", {{"Position", {1, 2, 3}}}},
+						   {"MeshRenderer", {{"Mesh", "builtin:Sphere"}, {"BaseColor", {1, 0, 0, 1}}}},
+						   {"Script",
+							{{"Scripts",
+							  {{{"Class", "Game.Follow"},
+								{"Fields", {{"Target", {{"Type", "Entity"}, {"Value", "Board"}}}}}}}}}}}}});
+	CHECK(Ball["Path"] == "Board/Ball");
+	const std::string BallRef = Ball["Entity"].get<std::string>();
+
+	const FJson Described = Fixture.Ok("GetEntity", FJson{{"Entity", "Board/Ball"}});
+	CHECK(Described["Entity"] == BallRef);
+	CHECK(Described["Parent"] == Board["Entity"]);
+	CHECK(Described["Components"]["Transform"]["Position"] == FJson{1, 2, 3});
+	CHECK(Described["Components"]["MeshRenderer"]["Mesh"] == "builtin:Sphere");
+	// Entity values come back as handles.
+	CHECK(Described["Components"]["Script"]["Scripts"][0]["Fields"]["Target"]["Value"] == Board["Entity"]);
+
+	const FJson Tree = Fixture.Ok("GetScene");
+	REQUIRE(Tree["Entities"].size() == 1);
+	CHECK(Tree["Entities"][0]["Children"][0]["Name"] == "Ball");
+	CHECK(Tree["Entities"][0]["Children"][0]["Components"] == FJson{"Transform", "MeshRenderer", "Script"});
+	CHECK(Tree["Modified"] == true);
+	CHECK(Tree["Selection"] == BallRef);
+
+	// Values that cannot be used are skipped with warnings; the rest is set.
+	const FJson Set = Fixture.Run(
+		"SetComponents",
+		FJson{{"Entity", BallRef},
+			  {"Components",
+			   {{"MeshRenderer", {{"Metallic", 0.5}, {"Roughness", "shiny"}}}, {"Collider", {{"Shape", "Sphere"}}}}}});
+	CHECK(Set["Ok"] == true);
+	REQUIRE(Set["Warnings"].size() == 1);
+	CHECK(Contains(Set["Warnings"][0].get<std::string>(), "MeshRenderer.Roughness"));
+	FRegistry& Registry = Fixture.Scene().GetRegistry();
+	const FEntity BallEntity = Fixture.Scene().FindEntityByName("Ball");
+	CHECK(Registry.GetComponent<FMeshRendererComponent>(BallEntity).Metallic == 0.5f);
+	CHECK(Registry.HasComponent<FColliderComponent>(BallEntity));
+	const FJson BadRef =
+		Fixture.Run("SetComponents",
+					FJson{{"Entity", BallRef},
+						  {"Components",
+						   {{"Script",
+							 {{"Scripts",
+							   {{{"Class", "Game.Follow"},
+								 {"Fields", {{"Target", {{"Type", "Entity"}, {"Value", "Nowhere"}}}}}}}}}}}}});
+	CHECK(Contains(WriteJson(BadRef["Warnings"]), "no entity is called \\\"Nowhere\\\""));
+
+	CHECK(Contains(Fixture.Error("RemoveComponent", FJson{{"Entity", BallRef}, {"Component", "Transform"}}), "keeps"));
+	CHECK(Contains(Fixture.Error("RemoveComponent", FJson{{"Entity", BallRef}, {"Component", "Wings"}}), "Wings"));
+	Fixture.Ok("RemoveComponent", FJson{{"Entity", BallRef}, {"Component", "Collider"}});
+	CHECK_FALSE(Registry.HasComponent<FColliderComponent>(BallEntity));
+	CHECK(Fixture.Ok("RenameEntity", FJson{{"Entity", BallRef}, {"Name", "Puck"}})["Path"] == "Board/Puck");
+	CHECK(Contains(Fixture.Error("SetParent", FJson{{"Entity", "Board"}, {"Parent", "Board/Puck"}}), "descendant"));
+	CHECK(Fixture.Ok("SetParent", FJson{{"Entity", "Board/Puck"}})["Path"] == "Puck");
+	const FJson Copy = Fixture.Ok("DuplicateEntity", FJson{{"Entity", "Puck"}});
+	CHECK(Copy["Entity"] != BallRef);
+	Fixture.Ok("DestroyEntity", FJson{{"Entity", Copy["Entity"]}});
+	Fixture.Ok("Select", FJson{{"Entity", nullptr}});
+	CHECK(Fixture.Editor->GetSession().GetSelection().IsNull());
+	CHECK(Contains(Fixture.Error("GetEntity", FJson{{"Entity", "Nobody"}}), "\"Entity\": no entity is called"));
+	CHECK(Contains(Fixture.Error("RenameEntity", FJson{{"Entity", "Puck"}}), "\"Name\" is required"));
+
+	const FJson Prefab =
+		Fixture.Run("InstantiatePrefab", FJson{{"Path", "Prefabs/Crate.prefab.json"}, {"Parent", "Board"}});
+	CHECK(Prefab["Ok"] == true);
+	CHECK(Contains(WriteJson(Prefab["Warnings"]), "NoSuchThing"));
+	CHECK(Contains(Fixture.Error("InstantiatePrefab", FJson{{"Path", "Prefabs/None.json"}}), "Cannot instantiate"));
+
+	// Every editing command was one step: undo them back to the empty scene.
+	CHECK(Fixture.Ok("Undo")["Undone"] == "InstantiatePrefab");
+	CHECK(Fixture.Ok("Undo")["Undone"] == "DestroyEntity");
+	int32 Undone = 2;
+	while (Fixture.Run("Undo")["Ok"] == true)
+	{
+		++Undone;
+	}
+	CHECK(Undone == 10);
+	CHECK(Fixture.Scene().GetRegistry().Num() == 0);
+	CHECK(Fixture.Ok("Redo")["Redone"] == "CreateEntity");
+}
+
+TEST_CASE("Agents save, open and replace scenes, and unsaved changes are not lost by accident")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Keep"}});
+	CHECK(Contains(Fixture.Error("SaveScene"), "no file yet"));
+	CHECK(Contains(Fixture.Error("NewScene"), "unsaved changes"));
+	CHECK(Contains(Fixture.Error("OpenScene", FJson{{"Path", "Level.scene.json"}}), "unsaved changes"));
+
+	const FJson Saved = Fixture.Ok("SaveScene", FJson{{"Path", "Scenes/Level.scene.json"}});
+	CHECK(std::filesystem::exists(Fixture.Project / "Scenes" / "Level.scene.json"));
+	CHECK(Contains(Saved["File"].get<std::string>(), "Level.scene.json"));
+	Fixture.Ok("SaveScene");
+	Fixture.Ok("NewScene");
+	CHECK(Fixture.Scene().GetRegistry().Num() == 0);
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Lost"}});
+	Fixture.Ok("OpenScene", FJson{{"Path", Saved["File"]}, {"Discard", true}});
+	CHECK_FALSE(Fixture.Scene().FindEntityByName("Keep").IsNull());
+	CHECK(Contains(Fixture.Error("OpenScene", FJson{{"Path", "Missing.scene.json"}}), "Cannot open"));
+	CHECK(Contains(Fixture.Error("NewScene", FJson{{"Discard", "yes"}}), "true or false"));
+}
+
+TEST_CASE("Agents play, step and stop the game, and the scene comes back")
+{
+	FAgentFixture Fixture;
+	Fixture.PlaySystems = [](FScene&, FEngineLoop& Loop) { Loop.AddSystem(std::make_unique<FMoveMeshes>()); };
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	Fixture.Ok("CreateEntity",
+			   FJson{{"Name", "Ball"}, {"Components", {{"MeshRenderer", {{"Mesh", "builtin:Sphere"}}}}}});
+	CHECK(Contains(Fixture.Error("Step"), "Play first"));
+	CHECK(Contains(Fixture.Error("Stop"), "Not playing"));
+
+	Fixture.Ok("Play");
+	CHECK(Contains(Fixture.Error("Play"), "Already playing"));
+	CHECK(Fixture.Ok("GetScene")["Playing"] == true);
+	CHECK(Fixture.Ok("Step", FJson{{"Frames", 30}})["Frame"] == 30);
+	CHECK(Fixture.Ok("GetEntity", FJson{{"Entity", "Ball"}})["Components"]["Transform"]["Position"][0].get<float>() ==
+		  doctest::Approx(0.5f).epsilon(0.05));
+	CHECK(Contains(Fixture.Error("SaveScene", FJson{{"Path", "Played.scene.json"}}), "Stop playing first"));
+	CHECK(Contains(Fixture.Error("NewScene", FJson{{"Discard", true}}), "Stop playing first"));
+	CHECK(Contains(Fixture.Error("Undo"), "while playing"));
+	CHECK(Contains(Fixture.Error("Step", FJson{{"Frames", 0}}), "\"Frames\" must be a whole number from 1"));
+
+	Fixture.Ok("Stop");
+	CHECK(Fixture.Ok("GetEntity", FJson{{"Entity", "Ball"}})["Components"]["Transform"]["Position"][0] == 0);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Agents take screenshots through the editor camera or the scene's camera")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Sun"}, {"Components", {{"DirectionalLight", FJson::object()}}}});
+	const FJson BoxComponents{{"Transform", {{"Position", {5, 0, 0}}}},
+							  {"MeshRenderer", {{"Mesh", "builtin:Cube"}, {"BaseColor", {1, 0, 0, 1}}}}};
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Box"}, {"Components", BoxComponents}});
+
+	const FJson Shot =
+		Fixture.Ok("Screenshot", FJson{{"Path", "Shots/Box.png"}, {"Width", 64}, {"Height", 48}, {"Focus", "Box"}});
+	const std::optional<FImageData> Image = LoadImageFromFile((Fixture.Project / "Shots" / "Box.png").string());
+	REQUIRE(Image.has_value());
+	CHECK(Image->Width == 64);
+	CHECK(Image->Height == 48);
+	// Framed on the box, its red fills the middle.
+	const FColor8 Middle = Image->GetPixel(32, 24);
+	CHECK(Middle.R > 100);
+	CHECK(Middle.G < 60);
+
+	CHECK(Fixture.Error("Screenshot", FJson{{"Path", "NoCamera.png"}, {"Camera", "Scene"}}) ==
+		  "The scene has no camera");
+	CHECK(Contains(Fixture.Error("Screenshot", FJson{{"Path", "X.png"}, {"Camera", "Top"}}), "\"Camera\" must be"));
+	CHECK(Contains(Fixture.Error("Screenshot", FJson{{"Path", "X.png"}, {"Width", 0}}), "\"Width\""));
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Camera"}, {"Components", {{"Camera", FJson::object()}}}});
+	Fixture.Ok("Screenshot", FJson{{"Path", "Game.png"}, {"Camera", "Scene"}, {"Width", 32}, {"Height", 32}});
+	CHECK(std::filesystem::exists(Fixture.Project / "Game.png"));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Agents list and describe scripts, reload and build them")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	CHECK(Fixture.Error("ListScriptClasses") == "This editor runs without C# scripting");
+	CHECK(Contains(Fixture.Error("BuildScripts"), "names no script project"));
+
+	FFakeEditorScripting Scripting;
+	Fixture.Editor->SetScripting(&Scripting);
+	CHECK(Fixture.Ok("ListScriptClasses")["Classes"] == FJson{"Game.Enemy", "Game.Player"});
+	const FJson Player = Fixture.Ok("DescribeScript", FJson{{"Class", "Game.Player"}});
+	CHECK(Player["Fields"]["Speed"] == FJson{{"Type", "Float"}, {"Value", 2}});
+	CHECK(Player["Fields"]["Title"] == FJson{{"Type", "String"}, {"Value", "Hero"}});
+	CHECK(Contains(Fixture.Error("DescribeScript", FJson{{"Class", "Game.Nobody"}}), "ListScriptClasses"));
+	Fixture.Ok("ReloadScripts");
+	CHECK(Scripting.NumReloads == 1);
+
+	Fixture.Editor->SetScriptBuild(MakeTestChild(0, {"Game -> Game.dll"}));
+	const FJson Built = Fixture.Ok("BuildScripts");
+	CHECK(Built["Succeeded"] == true);
+	CHECK(Built["Output"][0]["Message"] == "Game -> Game.dll");
+	CHECK(Scripting.NumReloads == 2);
+
+	Fixture.Editor->SetScriptBuild(MakeTestChild(1, {"Game.cs(1,1): error CS1002: ; expected"}));
+	const FJson Failed = Fixture.Run("BuildScripts");
+	CHECK(Failed["Ok"] == false);
+	CHECK(Failed["Result"]["Succeeded"] == false);
+	CHECK(Failed["Result"]["Output"][0]["Verbosity"] == "Error");
+	CHECK(Scripting.NumReloads == 2);
+	Fixture.Editor->SetScripting(nullptr);
+}
+
+TEST_CASE("Agents read the log from where they left off, and lists of requests stop at the first failure")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	const FJson First = Fixture.Ok("GetLog");
+	const size_t Next = First["Next"].get<size_t>();
+	PP_LOG(Editor, Warning, "Something to read");
+	PP_LOG(Build, Log, "Compiling");
+	const FJson New = Fixture.Ok("GetLog", FJson{{"Since", Next}});
+	REQUIRE(New["Lines"].size() == 2);
+	CHECK(New["Lines"][0] == FJson{{"Verbosity", "Warning"}, {"Category", "Editor"}, {"Message", "Something to read"}});
+	CHECK(New["Next"] == Next + 2);
+	CHECK(Fixture.Ok("GetLog", FJson{{"Since", Next}, {"MaxVerbosity", "Warning"}})["Lines"].size() == 1);
+	CHECK(Fixture.Ok("GetLog", FJson{{"Since", Next}, {"Category", "Build"}})["Lines"][0]["Message"] == "Compiling");
+	CHECK(Contains(Fixture.Error("GetLog", FJson{{"MaxVerbosity", "Loud"}}), "MaxVerbosity"));
+
+	const FJson Responses =
+		Fixture.Api->ExecuteAll(FJson{FJson{{"Command", "CreateEntity"}, {"Args", {{"Name", "A"}}}},
+									  FJson{{"Command", "GetEntity"}, {"Args", {{"Entity", "B"}}}},
+									  FJson{{"Command", "CreateEntity"}, {"Args", {{"Name", "C"}}}}});
+	REQUIRE(Responses.size() == 3);
+	CHECK(Responses[0]["Ok"] == true);
+	CHECK(Responses[1]["Ok"] == false);
+	CHECK(Responses[2] ==
+		  FJson{{"Ok", false}, {"Error", "Skipped after an earlier request failed"}, {"Command", "CreateEntity"}});
+	CHECK(Fixture.Scene().FindEntityByName("C").IsNull());
+	CHECK(Fixture.Api->ExecuteAll(FJson::object())[0]["Ok"] == false);
+}
+
+TEST_CASE("Served over a stream, each line is a request and gets a line back")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	std::istringstream In("{\"Command\": \"CreateEntity\", \"Args\": {\"Name\": \"A\"}, \"Id\": 1}\r\n"
+						  "\n"
+						  "   \n"
+						  "not json\n"
+						  "[{\"Command\": \"GetEntity\", \"Args\": {\"Entity\": \"A\"}}, {\"Command\": \"Fly\"}]\n"
+						  "{\"Command\": \"GetScene\"}");
+	std::ostringstream Out;
+	Fixture.Api->Serve(In, Out);
+
+	std::istringstream Lines(Out.str());
+	std::vector<FJson> Responses;
+	for (std::string Line; std::getline(Lines, Line);)
+	{
+		std::optional<FJson> Response = ParseJson(Line);
+		REQUIRE(Response.has_value());
+		Responses.push_back(std::move(*Response));
+	}
+	REQUIRE(Responses.size() == 4);
+	CHECK(Responses[0]["Ok"] == true);
+	CHECK(Responses[0]["Id"] == 1);
+	CHECK(Responses[1]["Ok"] == false);
+	CHECK(Contains(Responses[1]["Error"].get<std::string>(), "The line is not JSON"));
+	REQUIRE(Responses[2].is_array());
+	CHECK(Responses[2][0]["Result"]["Name"] == "A");
+	CHECK(Responses[2][1]["Ok"] == false);
+	CHECK(Responses[3]["Result"]["Entities"].size() == 1);
+}

@@ -8,7 +8,9 @@
 #include <imgui_internal.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
+#include <thread>
 
 namespace
 {
@@ -240,6 +242,7 @@ void FEditor::CancelScriptBuild()
 		ScriptBuild->Cancel();
 		ScriptBuild->Poll();
 		ScriptBuild.reset();
+		bLastScriptBuildSucceeded = false;
 		PP_LOG(Editor, Warning, "Cancelled the script build");
 	}
 }
@@ -256,6 +259,7 @@ void FEditor::UpdateScriptBuild()
 		return;
 	}
 	ScriptBuild.reset();
+	bLastScriptBuildSucceeded = *ExitCode == 0;
 	if (*ExitCode != 0)
 	{
 		PP_LOG(
@@ -300,6 +304,32 @@ bool FEditor::Stop()
 void FEditor::SetPaused(bool bInPaused)
 {
 	bPaused = IsPlaying() && bInPaused;
+}
+
+bool FEditor::WaitForScriptBuild()
+{
+	while (ScriptBuild)
+	{
+		UpdateScriptBuild();
+		if (ScriptBuild)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+	}
+	return bLastScriptBuildSucceeded.value_or(false);
+}
+
+bool FEditor::RunPlayFrames(uint32 NumFrames, double DeltaSeconds)
+{
+	if (!PlayLoop)
+	{
+		return false;
+	}
+	for (uint32 Frame = 0; Frame < NumFrames; ++Frame)
+	{
+		PlayLoop->Tick(Session->GetScene(), DeltaSeconds);
+	}
+	return true;
 }
 
 void FEditor::StepFrame()

@@ -6,6 +6,12 @@
 //   ... --frames N                          closes the window after N frames (smoke tests)
 //   ... --select NAME                       selects the first entity called NAME (its gizmo shows in screenshots)
 //   ... --play                              starts in play mode (screenshots then show the scene N frames in)
+//   ... --agent                             serves the agent API (Editor/AgentApi.h) without a window: one JSON
+//                                           request per line on standard input, one response per line on standard
+//                                           output (log messages go to standard error)
+//   ... --agent-commands FILE [--agent-output OUT]
+//                                           runs a JSON array of agent requests without a window, writes the responses
+//                                           to OUT (or standard output) and exits with 1 if one failed
 //
 // FILE is relative to the project folder; without one, the project's start scene opens. The project's Project.json
 // (see Core/Project.h) names its script assemblies. Play mode runs physics, audio and C# scripts, as far as the build
@@ -16,6 +22,7 @@
 #include "Core/ImageIO.h"
 #include "Core/Log.h"
 #include "Core/Project.h"
+#include "Editor/AgentApi.h"
 #include "Editor/Editor.h"
 #include "Graphics/RenderDevice.h"
 #include "Platform/Input.h"
@@ -34,12 +41,14 @@
 #include "Scripting/ScriptHost.h"
 #endif
 
+#include <algorithm>
 #include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <iostream>
 #include <map>
 #include <optional>
 #include <string>
@@ -58,6 +67,9 @@ struct FArguments
 	uint32 Height = 720;
 	uint64 MaxFrames = 0;
 	bool bPlay = false;
+	bool bAgent = false;
+	std::string AgentCommands;
+	std::string AgentOutput;
 };
 
 std::filesystem::path FromUtf8(const std::string& Text)
@@ -392,11 +404,23 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			Out.bPlay = true;
 		}
+		else if (std::strcmp(Argument, "--agent") == 0)
+		{
+			Out.bAgent = true;
+		}
+		else if (std::strcmp(Argument, "--agent-commands") == 0 && bHasValue)
+		{
+			Out.AgentCommands = Argv[++Index];
+		}
+		else if (std::strcmp(Argument, "--agent-output") == 0 && bHasValue)
+		{
+			Out.AgentOutput = Argv[++Index];
+		}
 		else
 		{
 			std::fprintf(stderr,
 						 "Usage: Editor [--project DIR] [--scene FILE] [--select NAME] [--play] [--screenshot OUT.png "
-						 "[--size WxH]] [--frames N]\n");
+						 "[--size WxH]] [--frames N] [--agent] [--agent-commands FILE [--agent-output OUT]]\n");
 			return false;
 		}
 	}
@@ -434,6 +458,50 @@ bool OpenStartScene(FEditorInstance& Instance, const FArguments& Arguments)
 		Editor.Play();
 	}
 	return true;
+}
+
+/** The agent modes: a file of requests (--agent-commands) or a session over standard input and output (--agent). */
+int RunAgent(const FArguments& Arguments)
+{
+	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(FRenderDeviceDesc{});
+	if (!Device)
+	{
+		return EXIT_FAILURE;
+	}
+	FEditorDesc Desc;
+	Desc.ProjectRoot = Arguments.Project;
+	FEditorInstance Instance;
+	if (!Instance.Create(*Device, Desc, nullptr, false) || !OpenStartScene(Instance, Arguments))
+	{
+		return EXIT_FAILURE;
+	}
+	FAgentApi Api(Instance.Get());
+	if (Arguments.bAgent)
+	{
+		Api.Serve(std::cin, std::cout);
+		return EXIT_SUCCESS;
+	}
+
+	std::string Error;
+	const std::optional<FJson> Requests = LoadJsonFile(FromUtf8(Arguments.AgentCommands), &Error);
+	if (!Requests)
+	{
+		PP_LOG(Editor, Error, "Cannot read %s: %s", Arguments.AgentCommands.c_str(), Error.c_str());
+		return EXIT_FAILURE;
+	}
+	const FJson Responses = Api.ExecuteAll(*Requests);
+	if (Arguments.AgentOutput.empty())
+	{
+		std::cout << WriteJson(Responses) << std::endl;
+	}
+	else if (!SaveJsonFile(FromUtf8(Arguments.AgentOutput), Responses))
+	{
+		PP_LOG(Editor, Error, "Cannot write %s", Arguments.AgentOutput.c_str());
+		return EXIT_FAILURE;
+	}
+	const bool bAllOk = std::all_of(
+		Responses.begin(), Responses.end(), [](const FJson& Response) { return Response.value("Ok", false); });
+	return bAllOk ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 int RunScreenshot(const FArguments& Arguments)
@@ -539,6 +607,10 @@ int main(int Argc, char** Argv)
 	if (!ParseArguments(Argc, Argv, Arguments))
 	{
 		return EXIT_FAILURE;
+	}
+	if (Arguments.bAgent || !Arguments.AgentCommands.empty())
+	{
+		return RunAgent(Arguments);
 	}
 	return Arguments.ScreenshotPath.empty() ? RunWindowed(Arguments) : RunScreenshot(Arguments);
 }

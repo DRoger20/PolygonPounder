@@ -245,9 +245,33 @@ bool FEditorSession::IsModified() const
 
 void FEditorSession::Commit()
 {
-	if (bUncommitted)
+	if (bUncommitted && EditGroupDepth == 0)
 	{
 		Record(PendingDescription);
+	}
+}
+
+void FEditorSession::BeginEditGroup(std::string_view Description)
+{
+	if (EditGroupDepth == 0)
+	{
+		Commit();
+		if (!bPlaying)
+		{
+			Current.Selection = FindSelectionIndex();
+		}
+		EditGroupDescription = Description;
+	}
+	++EditGroupDepth;
+}
+
+void FEditorSession::EndEditGroup()
+{
+	PP_CHECKF(EditGroupDepth > 0, "EndEditGroup without BeginEditGroup");
+	if (--EditGroupDepth == 0 && bUncommitted)
+	{
+		PendingDescription = EditGroupDescription;
+		Commit();
 	}
 }
 
@@ -267,7 +291,7 @@ std::string FEditorSession::GetRedoDescription() const
 
 bool FEditorSession::Undo()
 {
-	if (bPlaying)
+	if (bPlaying || EditGroupDepth > 0)
 	{
 		return false;
 	}
@@ -287,7 +311,7 @@ bool FEditorSession::Undo()
 
 bool FEditorSession::Redo()
 {
-	if (bPlaying)
+	if (bPlaying || EditGroupDepth > 0)
 	{
 		return false;
 	}
@@ -348,8 +372,9 @@ void FEditorSession::ResetHistory()
 void FEditorSession::BeginEdit()
 {
 	Commit();
-	// While playing, Current keeps the selection from before play for EndPlay.
-	if (!bPlaying)
+	// While playing, Current keeps the selection from before play for EndPlay; in an edit group, the selection from
+	// before the group (Current no longer describes the scene after the group's first edit).
+	if (!bPlaying && !bUncommitted)
 	{
 		Current.Selection = FindSelectionIndex();
 	}
@@ -361,6 +386,12 @@ void FEditorSession::Record(std::string_view Description)
 	{
 		bUncommitted = false;
 		PendingDescription.clear();
+		return;
+	}
+	// Inside an edit group the change waits for the group's end, which records it all as one step.
+	if (EditGroupDepth > 0)
+	{
+		bUncommitted = true;
 		return;
 	}
 	// Copied first: Description may view PendingDescription, which is cleared next.

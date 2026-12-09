@@ -34,6 +34,8 @@ struct FWriteContext
 {
 	const std::unordered_map<FEntity, int64>& Ids;
 	IAssetResolver* Assets = nullptr;
+	/** Writes entity references in place of Ids when set. */
+	const FSceneSerializer::FEntityWriter* WriteEntity = nullptr;
 };
 
 /** Writes the value of any type except Enum and Scripts stored at Address (asset ids for Asset). */
@@ -65,7 +67,12 @@ FJson WriteValue(EPropertyType Type, EAssetType AssetType, const void* Address, 
 			return *static_cast<const std::string*>(Address);
 		case EPropertyType::Entity:
 		{
-			const auto Target = Context.Ids.find(*static_cast<const FEntity*>(Address));
+			const FEntity Entity = *static_cast<const FEntity*>(Address);
+			if (Context.WriteEntity != nullptr)
+			{
+				return Entity.IsNull() ? FJson(nullptr) : (*Context.WriteEntity)(Entity);
+			}
+			const auto Target = Context.Ids.find(Entity);
 			return Target != Context.Ids.end() ? FJson(Target->second) : FJson(nullptr);
 		}
 		case EPropertyType::Asset:
@@ -260,6 +267,8 @@ struct FReadContext
 	const std::vector<FEntity>& Entities;
 	IAssetResolver* Assets = nullptr;
 	std::vector<std::string>& Warnings;
+	/** Reads entity references in place of document ids when set. */
+	const FSceneSerializer::FEntityReader* ReadEntity = nullptr;
 };
 
 /**
@@ -336,6 +345,16 @@ bool ReadValue(EPropertyType Type,
 			if (Json.is_null())
 			{
 				*static_cast<FEntity*>(Address) = NullEntity;
+				return true;
+			}
+			if (Context.ReadEntity != nullptr)
+			{
+				const std::optional<FEntity> Entity = (*Context.ReadEntity)(Json);
+				if (!Entity)
+				{
+					return false;
+				}
+				*static_cast<FEntity*>(Address) = *Entity;
 				return true;
 			}
 			if (!ReadInteger(Json, std::numeric_limits<int64>::min(), std::numeric_limits<int64>::max(), Integer))
@@ -532,6 +551,129 @@ FJson MigrateScriptsFromVersion1(const FJson& EntitiesJson)
 	return Migrated;
 }
 
+/** An entity's reflected components as a "Components" object: every property but transient ones. */
+FJson WriteComponents(const FTypeRegistry& Types,
+					  const FRegistry& Registry,
+					  FEntity Entity,
+					  const FWriteContext& Context)
+{
+	FJson ComponentsJson = FJson::object();
+	for (const std::unique_ptr<FComponentTypeInfo>& Type : Types.GetComponentTypes())
+	{
+		const void* Component = Type->Find(Registry, Entity);
+		if (Component == nullptr)
+		{
+			continue;
+		}
+		FJson PropertiesJson = FJson::object();
+		for (const FPropertyInfo& Property : Type->Properties)
+		{
+			if (Property.HasFlag(EPropertyFlags::Transient))
+			{
+				continue;
+			}
+			FJson& Value = PropertiesJson[Property.Name];
+			if (Property.Type == EPropertyType::Enum)
+			{
+				const int64 Raw = Property.GetEnumValue(Component);
+				const FEnumEntry* Entry = Property.Enum->FindByValue(Raw);
+				Value = Entry != nullptr ? FJson(Entry->Name) : FJson(Raw);
+			}
+			else if (Property.Type == EPropertyType::Scripts)
+			{
+				Value = WriteScripts(Property.GetRef<std::vector<FScriptEntry>>(Component), Context);
+			}
+			else
+			{
+				Value = WriteValue(
+					Property.Type, Property.AssetType, Property.Access(const_cast<void*>(Component)), Context);
+			}
+		}
+		ComponentsJson[Type->Name] = std::move(PropertiesJson);
+	}
+	return ComponentsJson;
+}
+
+/**
+ * Reads a "Components" object (an object of component objects; the caller checks) into an entity, adding the
+ * components it lacks. Unknown components and properties and bad values become warnings that start with Where.
+ */
+void ReadComponents(const FTypeRegistry& Types,
+					FRegistry& Registry,
+					FEntity Entity,
+					const FJson& ComponentsJson,
+					FReadContext& Context,
+					const std::string& Where)
+{
+	for (const auto& [TypeName, PropertiesJson] : ComponentsJson.items())
+	{
+		const FComponentTypeInfo* Type = Types.FindComponentType(TypeName);
+		if (Type == nullptr)
+		{
+			Context.Warnings.push_back(Where + ": unknown component \"" + TypeName + "\"");
+			continue;
+		}
+		if (!PropertiesJson.is_object())
+		{
+			Context.Warnings.push_back(Where + ": component \"" + TypeName + "\" must be an object");
+			continue;
+		}
+		void* Component = Type->FindOrAdd(Registry, Entity);
+
+		for (const auto& [PropertyName, Value] : PropertiesJson.items())
+		{
+			const std::string PropertyWhere = Where + ": " + TypeName + "." + PropertyName;
+			const FPropertyInfo* Property = Type->FindProperty(PropertyName);
+			if (Property == nullptr)
+			{
+				Context.Warnings.push_back(PropertyWhere + " is not a property");
+				continue;
+			}
+			if (Property->HasFlag(EPropertyFlags::Transient))
+			{
+				Context.Warnings.push_back(PropertyWhere + " is runtime state and is not loaded");
+				continue;
+			}
+
+			bool bValid = false;
+			if (Property->Type == EPropertyType::Enum)
+			{
+				const FEnumEntry* Entry = nullptr;
+				int64 Integer = 0;
+				if (Value.is_string())
+				{
+					Entry = Property->Enum->FindByName(Value.get_ref<const std::string&>());
+				}
+				else if (ReadInteger(
+							 Value, std::numeric_limits<int64>::min(), std::numeric_limits<int64>::max(), Integer))
+				{
+					Entry = Property->Enum->FindByValue(Integer);
+				}
+				if (Entry != nullptr)
+				{
+					Property->SetEnumValue(Component, Entry->Value);
+					bValid = true;
+				}
+			}
+			else if (Property->Type == EPropertyType::Scripts)
+			{
+				bValid =
+					ReadScripts(Value, Property->GetRef<std::vector<FScriptEntry>>(Component), Context, PropertyWhere);
+			}
+			else
+			{
+				bValid = ReadValue(
+					Property->Type, Property->AssetType, Value, Property->Access(Component), Context, PropertyWhere);
+			}
+			if (!bValid)
+			{
+				Context.Warnings.push_back(PropertyWhere + " must be " + DescribeExpected(Property->Type) +
+										   "; kept its previous value");
+			}
+		}
+	}
+}
+
 std::string DescribeEntity(const FJson& EntityJson, size_t Index)
 {
 	std::string Description = "Entity #" + std::to_string(Index);
@@ -638,40 +780,7 @@ FJson FSceneSerializer::SaveEntities(const FScene& Scene,
 			EntityJson["Parent"] = ParentId->second;
 		}
 
-		FJson ComponentsJson = FJson::object();
-		for (const std::unique_ptr<FComponentTypeInfo>& Type : Types.GetComponentTypes())
-		{
-			const void* Component = Type->Find(Registry, Entity);
-			if (Component == nullptr)
-			{
-				continue;
-			}
-			FJson PropertiesJson = FJson::object();
-			for (const FPropertyInfo& Property : Type->Properties)
-			{
-				if (Property.HasFlag(EPropertyFlags::Transient))
-				{
-					continue;
-				}
-				FJson& Value = PropertiesJson[Property.Name];
-				if (Property.Type == EPropertyType::Enum)
-				{
-					const int64 Raw = Property.GetEnumValue(Component);
-					const FEnumEntry* Entry = Property.Enum->FindByValue(Raw);
-					Value = Entry != nullptr ? FJson(Entry->Name) : FJson(Raw);
-				}
-				else if (Property.Type == EPropertyType::Scripts)
-				{
-					Value = WriteScripts(Property.GetRef<std::vector<FScriptEntry>>(Component), Context);
-				}
-				else
-				{
-					Value = WriteValue(
-						Property.Type, Property.AssetType, Property.Access(const_cast<void*>(Component)), Context);
-				}
-			}
-			ComponentsJson[Type->Name] = std::move(PropertiesJson);
-		}
+		FJson ComponentsJson = WriteComponents(Types, Registry, Entity, Context);
 		EntityJson["Components"] = std::move(ComponentsJson);
 		EntitiesJson.push_back(std::move(EntityJson));
 	}
@@ -839,79 +948,40 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 			continue;
 		}
 
-		for (const auto& [TypeName, PropertiesJson] : ComponentsIt->items())
-		{
-			const FComponentTypeInfo* Type = Types.FindComponentType(TypeName);
-			if (Type == nullptr)
-			{
-				Result.Warnings.push_back(Where + ": unknown component \"" + TypeName + "\"");
-				continue;
-			}
-			if (!PropertiesJson.is_object())
-			{
-				Result.Warnings.push_back(Where + ": component \"" + TypeName + "\" must be an object");
-				continue;
-			}
-			void* Component = Type->FindOrAdd(Registry, Result.Entities[Index]);
-
-			for (const auto& [PropertyName, Value] : PropertiesJson.items())
-			{
-				const std::string PropertyWhere = Where + ": " + TypeName + "." + PropertyName;
-				const FPropertyInfo* Property = Type->FindProperty(PropertyName);
-				if (Property == nullptr)
-				{
-					Result.Warnings.push_back(PropertyWhere + " is not a property");
-					continue;
-				}
-				if (Property->HasFlag(EPropertyFlags::Transient))
-				{
-					Result.Warnings.push_back(PropertyWhere + " is runtime state and is not loaded");
-					continue;
-				}
-
-				bool bValid = false;
-				if (Property->Type == EPropertyType::Enum)
-				{
-					const FEnumEntry* Entry = nullptr;
-					int64 Integer = 0;
-					if (Value.is_string())
-					{
-						Entry = Property->Enum->FindByName(Value.get_ref<const std::string&>());
-					}
-					else if (ReadInteger(
-								 Value, std::numeric_limits<int64>::min(), std::numeric_limits<int64>::max(), Integer))
-					{
-						Entry = Property->Enum->FindByValue(Integer);
-					}
-					if (Entry != nullptr)
-					{
-						Property->SetEnumValue(Component, Entry->Value);
-						bValid = true;
-					}
-				}
-				else if (Property->Type == EPropertyType::Scripts)
-				{
-					bValid = ReadScripts(
-						Value, Property->GetRef<std::vector<FScriptEntry>>(Component), Context, PropertyWhere);
-				}
-				else
-				{
-					bValid = ReadValue(Property->Type,
-									   Property->AssetType,
-									   Value,
-									   Property->Access(Component),
-									   Context,
-									   PropertyWhere);
-				}
-				if (!bValid)
-				{
-					Result.Warnings.push_back(PropertyWhere + " must be " + DescribeExpected(Property->Type) +
-											  "; kept its previous value");
-				}
-			}
-		}
+		ReadComponents(Types, Registry, Result.Entities[Index], *ComponentsIt, Context, Where);
 	}
 	return Result;
+}
+
+FJson FSceneSerializer::SaveComponents(const FScene& Scene, FEntity Entity, const FEntityWriter& WriteEntity) const
+{
+	const std::unordered_map<FEntity, int64> NoIds;
+	FWriteContext Context{NoIds, Assets, &WriteEntity};
+	return WriteComponents(Types, Scene.GetRegistry(), Entity, Context);
+}
+
+std::vector<std::string> FSceneSerializer::LoadComponents(FScene& Scene,
+														  FEntity Entity,
+														  const FJson& Components,
+														  const FEntityReader& ReadEntity,
+														  const std::string& Where) const
+{
+	std::vector<std::string> Warnings;
+	if (!Scene.GetRegistry().IsValid(Entity))
+	{
+		Warnings.push_back(Where + ": not an entity of the scene");
+		return Warnings;
+	}
+	if (!Components.is_object())
+	{
+		Warnings.push_back(Where + ": \"Components\" must be an object");
+		return Warnings;
+	}
+	const std::unordered_map<int64, size_t> NoIds;
+	const std::vector<FEntity> NoEntities;
+	FReadContext Context{NoIds, NoEntities, Assets, Warnings, &ReadEntity};
+	ReadComponents(Types, Scene.GetRegistry(), Entity, Components, Context, Where);
+	return Warnings;
 }
 
 bool FSceneSerializer::SaveSceneToFile(const FScene& Scene, const std::filesystem::path& Path) const

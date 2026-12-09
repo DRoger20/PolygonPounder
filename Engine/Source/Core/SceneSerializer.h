@@ -5,6 +5,8 @@
 #include "Core/Scene.h"
 
 #include <filesystem>
+#include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -83,6 +85,11 @@ public:
 	static constexpr const char* FormatName = "PolygonPounderScene";
 	static constexpr int32 FormatVersion = 2;
 
+	/** Turns an entity reference value into an entity; nullopt if the value is not a reference to one. */
+	using FEntityReader = std::function<std::optional<FEntity>(const FJson& Value)>;
+	/** Writes a reference to a (never null) entity. */
+	using FEntityWriter = std::function<FJson(FEntity Entity)>;
+
 	/** Assets may be null: asset ids are then saved and loaded as raw numbers. */
 	explicit FSceneSerializer(const FTypeRegistry& InTypes, IAssetResolver* InAssets = nullptr);
 
@@ -103,6 +110,25 @@ public:
 
 	/** Adds the document's entities to Scene. Its root entities are attached to Parent unless that is NullEntity. */
 	FSceneLoadResult Load(FScene& Scene, const FJson& Document, FEntity Parent = NullEntity) const;
+
+	/**
+	 * One entity's components as a "Components" object of the document format (transient properties left out), with
+	 * entity references written by WriteEntity (null ones as null) instead of document ids. For tools that show or
+	 * edit one entity at a time, such as the agent API.
+	 */
+	FJson SaveComponents(const FScene& Scene, FEntity Entity, const FEntityWriter& WriteEntity) const;
+
+	/**
+	 * Sets an existing entity's components from a "Components" object of the document format, adding those it lacks
+	 * and leaving properties the object does not name alone, as Load does for the entities it creates. Entity
+	 * reference values are read by ReadEntity. Returns the warnings (each starting with Where); like Load, nothing in
+	 * the object is fatal.
+	 */
+	std::vector<std::string> LoadComponents(FScene& Scene,
+											FEntity Entity,
+											const FJson& Components,
+											const FEntityReader& ReadEntity,
+											const std::string& Where) const;
 
 	/** SaveScene followed by SaveJsonFile. */
 	bool SaveSceneToFile(const FScene& Scene, const std::filesystem::path& Path) const;

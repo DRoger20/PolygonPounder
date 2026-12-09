@@ -120,6 +120,12 @@ public:
 	/** Frames the play systems have run since Play (0 when not playing). */
 	uint64 GetPlayFrameCount() const { return PlayLoop != nullptr ? PlayLoop->GetFrameCount() : 0; }
 
+	/**
+	 * Runs the play systems for NumFrames frames of DeltaSeconds each, paused or not, without drawing anything (the
+	 * agent API steps play this way). False if not playing.
+	 */
+	bool RunPlayFrames(uint32 NumFrames, double DeltaSeconds);
+
 	/** The time step of the play systems' fixed updates, in seconds. */
 	static constexpr double PlayFixedDeltaSeconds = 1.0 / 60.0;
 
@@ -164,9 +170,16 @@ public:
 	bool IsBuildingScripts() const { return ScriptBuild != nullptr; }
 	void CancelScriptBuild();
 
+	/**
+	 * Waits for the running script build to finish (logging its output and reloading the scripts as frames would),
+	 * and returns whether the last build succeeded; false if no build ever ran.
+	 */
+	bool WaitForScriptBuild();
+
 	FEditorSession& GetSession() { return *Session; }
 	FEditorLog& GetLog() { return Log; }
 	FRenderer& GetRenderer() { return *Renderer; }
+	FRenderDevice& GetDevice() { return Device; }
 	FAssetManager& GetAssets() { return Assets; }
 	const FTypeRegistry& GetTypes() const { return Types; }
 	FViewportPanel& GetViewport() { return Viewport; }
@@ -226,6 +239,7 @@ private:
 	double SecondsSinceScriptWatch = 0.0;
 	FProcessDesc ScriptBuildCommand;
 	std::unique_ptr<FScriptBuild> ScriptBuild;
+	std::optional<bool> bLastScriptBuildSucceeded;
 
 	EPendingAction PendingAction = EPendingAction::None;
 	/** Popups to open this frame (ImGui opens popups from the same ID stack that draws them). */

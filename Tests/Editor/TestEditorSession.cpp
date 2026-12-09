@@ -570,6 +570,50 @@ TEST_CASE("The modified flag follows the history: undoing back to the saved stat
 	CHECK_FALSE(Session.IsModified());
 }
 
+TEST_CASE("Edits inside an edit group are one undo step named after the group")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	Session.CreateEntity("Before");
+
+	Session.BeginEditGroup("Build Board");
+	const FEntity Board = Session.CreateEntity("Board");
+	Session.BeginEditGroup("Inner, not used");
+	Session.CreateEntity("Cell", Board);
+	Session.RenameEntity(Board, "Grid");
+	Session.EndEditGroup();
+	Session.MarkModified("Edit Transform");
+	Session.Commit();
+	// Nothing is recorded, and nothing can be undone, until the group ends.
+	CHECK(Session.HasUncommittedChanges());
+	CHECK_FALSE(Session.Undo());
+	CHECK_FALSE(Session.Redo());
+	Session.EndEditGroup();
+	CHECK_FALSE(Session.HasUncommittedChanges());
+	CHECK(Session.GetUndoDescription() == "Build Board");
+
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 1);
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Before");
+	REQUIRE(Session.Redo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 3);
+	CHECK_FALSE(Session.GetScene().FindEntityByName("Grid").IsNull());
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetUndoDescription() == "Create Entity");
+
+	// A group without edits records nothing; one entered with pending changes commits them first.
+	Session.BeginEditGroup("Empty");
+	Session.EndEditGroup();
+	CHECK(Session.GetUndoDescription() == "Create Entity");
+	Session.RenameEntity(Session.GetScene().FindEntityByName("Before"), "Pending");
+	Session.BeginEditGroup("Group");
+	Session.CreateEntity("In Group");
+	Session.EndEditGroup();
+	CHECK(Session.GetUndoDescription() == "Group");
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetUndoDescription() == "Rename");
+}
+
 TEST_CASE("The undo history keeps the most recent steps")
 {
 	const FTypeRegistry Types = MakeTypes();

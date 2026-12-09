@@ -11,6 +11,7 @@
 #include <filesystem>
 #include <fstream>
 #include <limits>
+#include <optional>
 #include <tuple>
 
 namespace
@@ -899,4 +900,68 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Version 1 documents load their single scr
 	const FJson Saved = Serializer().SaveScene(Loaded);
 	CHECK(Saved["Version"] == FSceneSerializer::FormatVersion);
 	CHECK(Saved["Entities"][1]["Components"]["Script"]["Scripts"][0]["Class"] == "Game.Turret");
+}
+TEST_CASE_FIXTURE(FSerializerFixture,
+				  "One entity's components save and load with entity references written by the caller")
+{
+	const FEntity Leader = Scene.CreateEntity("Leader");
+	const FEntity Follower = Scene.CreateEntity("Follower");
+	FFollowerComponent& Follow = Add<FFollowerComponent>(Follower);
+	Follow.Target = Leader;
+	Follow.Note = "Stay close";
+	Follow.Debug = glm::vec4(1.0f);
+	const auto WriteName = [this](FEntity Entity) { return FJson(Get<FNameComponent>(Scene, Entity).Name); };
+	const auto ReadName = [this](const FJson& Value) -> std::optional<FEntity>
+	{
+		if (!Value.is_string())
+		{
+			return std::nullopt;
+		}
+		const FEntity Found = Scene.FindEntityByName(Value.get_ref<const std::string&>());
+		return Found.IsNull() ? std::nullopt : std::optional<FEntity>(Found);
+	};
+
+	const FJson Saved = Serializer().SaveComponents(Scene, Follower, WriteName);
+	CHECK(Saved["Follower"]["Target"] == "Leader");
+	CHECK(Saved["Follower"]["Note"] == "Stay close");
+	CHECK_FALSE(Saved["Follower"].contains("Debug"));
+	CHECK(Saved.contains("Transform"));
+	Follow.Target = NullEntity;
+	CHECK(Serializer().SaveComponents(Scene, Follower, WriteName)["Follower"]["Target"].is_null());
+
+	// Loading sets what the object names, adds missing components, and leaves the rest alone.
+	const std::vector<std::string> Warnings = Serializer().LoadComponents(
+		Scene,
+		Follower,
+		FJson{{"Follower", {{"Target", "Leader"}, {"Priority", 7}}}, {"MeshRenderer", {{"Metallic", 0.5}}}},
+		ReadName,
+		"Follower");
+	CHECK(Warnings.empty());
+	CHECK(Follow.Target == Leader);
+	CHECK(Follow.Priority == 7);
+	CHECK(Follow.Note == "Stay close");
+	CHECK(Get<FMeshRendererComponent>(Scene, Follower).Metallic == 0.5f);
+}
+
+TEST_CASE_FIXTURE(FSerializerFixture, "Loading one entity's components reports what it skipped")
+{
+	const FEntity Entity = Scene.CreateEntity("Entity");
+	Add<FFollowerComponent>(Entity).Note = "Kept";
+	const auto ReadNothing = [](const FJson&) -> std::optional<FEntity> { return std::nullopt; };
+
+	const std::vector<std::string> Warnings = Serializer().LoadComponents(
+		Scene,
+		Entity,
+		FJson{{"Follower", {{"Target", "Nobody"}, {"Note", 5}}}, {"Unknown", FJson::object()}},
+		ReadNothing,
+		"Here");
+	REQUIRE(Warnings.size() == 3);
+	CHECK(Warnings[0].find("Here: Follower.Target must be") == 0);
+	CHECK(Warnings[1].find("Here: Follower.Note must be") == 0);
+	CHECK(Warnings[2] == "Here: unknown component \"Unknown\"");
+	CHECK(Get<FFollowerComponent>(Scene, Entity).Note == "Kept");
+
+	CHECK(Serializer().LoadComponents(Scene, Entity, FJson::array(), ReadNothing, "Here") ==
+		  std::vector<std::string>{"Here: \"Components\" must be an object"});
+	CHECK(Serializer().LoadComponents(Scene, FEntity{500, 0}, FJson::object(), ReadNothing, "Gone").size() == 1);
 }
