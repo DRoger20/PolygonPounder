@@ -2,10 +2,15 @@
 
 #include "Core/HdrImage.h"
 #include "Core/ImageIO.h"
+#include "Core/Log.h"
+#include "Core/Scene.h"
 #include "Graphics/RendererAssets.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <string>
+#include <string_view>
 
 namespace
 {
@@ -19,6 +24,7 @@ struct FTempProject
 		std::filesystem::remove_all(Root);
 		std::filesystem::create_directories(Root / "Textures");
 		std::filesystem::create_directories(Root / "Hdr");
+		std::filesystem::create_directories(Root / "Models");
 	}
 
 	~FTempProject() { std::filesystem::remove_all(Root); }
@@ -32,7 +38,24 @@ struct FTempProject
 		REQUIRE(File);
 		File.write(reinterpret_cast<const char*>(Bytes.data()), static_cast<std::streamsize>(Bytes.size()));
 	}
+
+	void WriteText(const std::filesystem::path& Relative, std::string_view Text) const
+	{
+		WriteBytes(Relative, std::vector<uint8>(Text.begin(), Text.end()));
+	}
 };
+
+// A 1 m quad in the XY plane facing +Z, its texture coordinates counted from the bottom as model files do.
+constexpr std::string_view FacingQuadObj = R"(v -0.5 -0.5 0
+v 0.5 -0.5 0
+v 0.5 0.5 0
+v -0.5 0.5 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+f 1/1 2/2 3/3 4/4
+)";
 } // namespace
 
 TEST_CASE("Renderer assets provide built-in meshes and load texture and environment files")
@@ -50,7 +73,7 @@ TEST_CASE("Renderer assets provide built-in meshes and load texture and environm
 	RegisterRendererAssets(Assets, *Renderer);
 	CHECK(Assets.HasLoader(EAssetType::Texture));
 	CHECK(Assets.HasLoader(EAssetType::Environment));
-	CHECK_FALSE(Assets.HasLoader(EAssetType::Mesh));
+	CHECK(Assets.HasLoader(EAssetType::Mesh));
 
 	CHECK(Renderer->GetNumMeshes() == 3);
 	for (const char* Name : {"builtin:Cube", "builtin:Sphere", "builtin:Plane"})
@@ -75,6 +98,72 @@ TEST_CASE("Renderer assets provide built-in meshes and load texture and environm
 
 	// 8-bit panoramas work as environments too.
 	CHECK(Renderer->IsValidEnvironment(Assets.Load(EAssetType::Environment, "Textures/Red.png")));
+
+	Renderer.reset();
+	CHECK(Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Model files load as meshes, and ones that cannot be drawn are refused with the reason logged")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	std::unique_ptr<FRenderer> Renderer = FRenderer::Create(*Device);
+	REQUIRE(Renderer != nullptr);
+	FTempProject Project;
+	Project.WriteText("Models/Quad.obj", FacingQuadObj);
+	Project.WriteText("Models/Lines.obj", "v 0 0 0\nv 1 0 0\nl 1 2\n");
+	Project.WriteText("Models/Broken.fbx", "Not a model");
+
+	FAssetManager Assets(Project.Root);
+	RegisterRendererAssets(Assets, *Renderer);
+	const FMeshId Quad = Assets.Load(EAssetType::Mesh, "Models/Quad.obj");
+	CHECK(Renderer->IsValidMesh(Quad));
+	CHECK(Assets.Load(EAssetType::Mesh, "Models/Quad.obj") == Quad);
+
+	std::vector<std::string> Logged;
+	FLog::SetSink([&Logged](ELogVerbosity, const char*, const std::string& Message) { Logged.push_back(Message); });
+	CHECK(Assets.Load(EAssetType::Mesh, "Models/Lines.obj") == InvalidMeshId);
+	CHECK(Assets.Load(EAssetType::Mesh, "Models/Broken.fbx") == InvalidMeshId);
+	CHECK(Assets.Load(EAssetType::Mesh, "Models/Missing.obj") == InvalidMeshId);
+	FLog::SetSink(nullptr);
+	const auto WasLogged = [&Logged](std::string_view Text)
+	{
+		return std::any_of(Logged.begin(),
+						   Logged.end(),
+						   [Text](const std::string& Line) { return Line.find(Text) != std::string::npos; });
+	};
+	CHECK(WasLogged("Lines.obj: skipped 1 points and lines"));
+	CHECK(WasLogged("'Lines.obj' has no triangles to draw"));
+	CHECK(WasLogged("Cannot read 'Broken.fbx': "));
+	CHECK(Renderer->GetNumMeshes() == 4);
+
+	// Drawn facing the camera with a 2x2 checker whose top left is red, the texture is upright and unmirrored.
+	const FImageData Checker =
+		FImageData::CreateCheckerboard(2, 2, 1, FColor8{255, 0, 0, 255}, FColor8{0, 0, 255, 255});
+	const FTextureId Texture = Renderer->CreateTexture(Checker, /*bGenerateMips*/ false);
+	FScene Scene;
+	const FEntity Camera = Scene.CreateEntity("Camera");
+	Scene.GetRegistry().AddComponent<FCameraComponent>(Camera);
+	Scene.GetRegistry().GetComponent<FTransformComponent>(Camera).Position = glm::vec3(0.0f, 0.0f, 1.2f);
+	Scene.GetRegistry().AddComponent<FDirectionalLightComponent>(Scene.CreateEntity("Light"));
+	FMeshRendererComponent Drawn;
+	Drawn.MeshId = Quad;
+	Drawn.TextureId = Texture;
+	Scene.GetRegistry().AddComponent<FMeshRendererComponent>(Scene.CreateEntity("Quad"), Drawn);
+	nvrhi::TextureHandle Target = Device->CreateRenderTarget(64, 64, nvrhi::Format::RGBA8_UNORM, "Imported");
+	REQUIRE(Renderer->Render(Scene, Target));
+	std::vector<uint8> Pixels;
+	REQUIRE(Device->ReadbackTexture(Target, Pixels));
+	const FPixel TopLeft = GetPixel(Pixels, 64, 20, 20);
+	const FPixel TopRight = GetPixel(Pixels, 64, 44, 20);
+	const FPixel BottomLeft = GetPixel(Pixels, 64, 20, 44);
+	const FPixel BottomRight = GetPixel(Pixels, 64, 44, 44);
+	// Red or blue clearly dominates each quarter (the light adds a little specular white).
+	const auto IsRed = [](const FPixel& Pixel) { return Pixel.R > 150 && Pixel.R > Pixel.B + 100; };
+	const auto IsBlue = [](const FPixel& Pixel) { return Pixel.B > 150 && Pixel.B > Pixel.R + 100; };
+	CHECK(IsRed(TopLeft));
+	CHECK(IsBlue(TopRight));
+	CHECK(IsBlue(BottomLeft));
+	CHECK(IsRed(BottomRight));
 
 	Renderer.reset();
 	CHECK(Device->GetErrorCount() == 0);

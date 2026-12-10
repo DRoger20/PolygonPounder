@@ -7,6 +7,14 @@ add_library(PolygonPounder::Core ALIAS PolygonPounderCore)
 target_include_directories(PolygonPounderCore PUBLIC Source)
 target_link_libraries(PolygonPounderCore PUBLIC glm::glm nlohmann_json::nlohmann_json)
 target_include_directories(PolygonPounderCore SYSTEM PRIVATE ${stb_SOURCE_DIR})
+# ufbx is third party C code: compiled on its own, with its header marked as a system header so the engine's strict
+# warning flags do not apply to it. Only Core/MeshImport.cpp uses it.
+add_library(PolygonPounderUfbx STATIC ${ufbx_SOURCE_DIR}/ufbx.c)
+target_include_directories(PolygonPounderUfbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
+if (UNIX)
+	target_link_libraries(PolygonPounderUfbx PRIVATE m)
+endif()
+target_link_libraries(PolygonPounderCore PRIVATE PolygonPounderUfbx)
 target_compile_definitions(PolygonPounderCore PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 PP_ApplyCompileOptions(PolygonPounderCore)
 

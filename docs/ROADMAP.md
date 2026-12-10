@@ -29,7 +29,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] Material maps (normal, metal-rough, AO, emissive)
 
 ## Phase 3 - Renderer features
-- [ ] FBX import with materials and textures
+- [~] FBX import with materials and textures. Done: ufbx v0.24.0 reads FBX and OBJ files into one mesh asset (`ImportMeshFromMemory`; node transforms, axes and units converted to metres with +Y up, triangulation, missing normals computed, texture rows flipped, mirrored parts kept outward), loaded by the renderer as `EAssetType::Mesh`. Next: materials and textures, a file's nodes as an entity hierarchy (prefab), tangents for normal maps
 - [ ] PBR materials
 - [x] IBL: Radiance .hdr loading (Poly Haven), SH9 diffuse irradiance, GGX prefiltered specular, analytic split-sum BRDF, sky background (`--hdr file.hdr` in the Showcase)
 - [x] Soft shadow maps: directional light shadow map with PCSS contact-hardening penumbrae (cascades still to do)
@@ -65,7 +65,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] Agent API, later: file commands (write a script, list the project's files) if an MCP client without its own file tools needs them
 - [x] Scene/prefab serialization: `FSceneSerializer` JSON documents (format v1) for scenes and prefab subtrees; hierarchy and child order, entity reference remapping, asset references through `IAssetResolver` (raw ids without one), forgiving loads with entity/property specific warnings, file helpers
 - [x] Asset manager (`FAssetManager`): project relative references with path escape protection, load once on demand, per type loaders installed by the renderer (sRGB textures, HDR or LDR environments, built-in cube/sphere/plane) and the audio engine (sounds)
-- [ ] Asset manager: unloading/reference counting, hot reload, mesh file loader (with FBX import)
+- [ ] Asset manager: unloading/reference counting, hot reload (mesh files load through ufbx, see Phase 3)
 - [ ] Prefab instances that keep a link to their prefab and store only overrides
 - [x] Game export (runtime-only executable). Done: the runtime library (`FGame`: a project's start scene with physics, audio, C# scripts and the renderer; `AddGameSessionSystems`, shared with the editor's play mode), the `Player` app (plays a project, or the game in its own folder; offscreen screenshots for tests), and `ExportGame` (`Core/GameExport.h`: the player renamed after the project with its libraries and Managed folder, Project.json, the content and built script assemblies; a manifest so exporting again replaces only the earlier export's files) from File > Export Game... (a folder dialog), the agent API (`ExportGame`) and `Editor --export OUT`; FallingBlocks exported and run is pixel identical to the Player on its project. Exported games open no console window on Windows (the Player is a windowed application that attaches the terminal it is started from), end with C#'s `Application.Quit` (`FEngineLoop::RequestQuit`; in the editor it stops play mode), and open the window Project.json's `Window` describes (title, size, fullscreen at the monitor's resolution, resizable)
 - [ ] Game export, later: a self-contained .NET runtime so players need no .NET install, an export ignore list, release builds of the player, window control from C# (fullscreen toggle, title, size), an icon for the executable

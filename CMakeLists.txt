@@ -71,7 +71,15 @@ FetchContent_Declare(nlohmann_json
 	SYSTEM)
 set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
 set(JSON_Install OFF CACHE BOOL "" FORCE)
-FetchContent_MakeAvailable(glm glfw stb nlohmann_json)
+# ufbx: reads FBX and OBJ model files (mesh assets). One C file; the engine compiles it itself
+# (PolygonPounderUfbx), so only the sources are fetched.
+FetchContent_Declare(ufbx
+	GIT_REPOSITORY https://github.com/ufbx/ufbx.git
+	GIT_TAG v0.24.0
+	GIT_SHALLOW TRUE
+	SOURCE_SUBDIR DoNotAddSubdirectory
+	SYSTEM)
+FetchContent_MakeAvailable(glm glfw stb nlohmann_json ufbx)
 
 # NVRHI publishes no release tags, so it is pinned to an exact commit. Its Vulkan-Headers dependency is fetched
 # by NVRHI itself at the tag it was tested with.

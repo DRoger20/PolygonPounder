@@ -2,7 +2,10 @@
 
 #include "Core/HdrImage.h"
 #include "Core/ImageIO.h"
+#include "Core/Log.h"
 #include "Core/MeshData.h"
+#include "Core/MeshImport.h"
+#include "Core/PathUtf8.h"
 
 #include <fstream>
 #include <iterator>
@@ -60,6 +63,28 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 							 return InvalidAssetId;
 						 }
 						 return Renderer.CreateEnvironment(*Image);
+					 });
+
+	Assets.SetLoader(EAssetType::Mesh,
+					 [&Renderer](const std::filesystem::path& File) -> uint32
+					 {
+						 const std::optional<std::vector<uint8>> Bytes = ReadFile(File);
+						 if (!Bytes)
+						 {
+							 return InvalidAssetId;
+						 }
+						 const FMeshImportResult Import =
+							 ImportMeshFromMemory(Bytes->data(), Bytes->size(), PathToUtf8(File.filename()));
+						 for (const std::string& Warning : Import.Warnings)
+						 {
+							 PP_LOG(Assets, Warning, "%s", Warning.c_str());
+						 }
+						 if (!Import.Mesh)
+						 {
+							 PP_LOG(Assets, Warning, "%s", Import.Error.c_str());
+							 return InvalidAssetId;
+						 }
+						 return Renderer.CreateMesh(*Import.Mesh);
 					 });
 
 	Assets.Register(EAssetType::Mesh, "builtin:Cube", Renderer.CreateMesh(FMeshPrimitives::CreateBox(glm::vec3(1.0f))));
