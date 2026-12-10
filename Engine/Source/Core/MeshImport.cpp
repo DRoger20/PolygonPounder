@@ -273,11 +273,42 @@ float ToUnit(ufbx_real Value, float Default)
 	return std::isfinite(Value) ? std::clamp(static_cast<float>(Value), 0.0f, 1.0f) : Default;
 }
 
-FModelMaterial ToModelMaterial(const ufbx_material& Material)
+/** The file of a map's texture as the model names it (forward slashes), or empty when it has none. */
+std::string GetTextureFile(const ufbx_material_map& Map)
+{
+	if (Map.texture == nullptr || !Map.texture_enabled)
+	{
+		return std::string();
+	}
+	const ufbx_texture& Texture = *Map.texture;
+	std::string File = ToString(Texture.relative_filename.length > 0 ? Texture.relative_filename : Texture.filename);
+	std::replace(File.begin(), File.end(), '\\', '/');
+	return File;
+}
+
+/**
+ * A map's value, as a factor its texture multiplies. A texture replaces an FBX value (FBX files keep the value from
+ * before the texture was connected), and multiplies an OBJ value (as the MTL format says), or 1 if there is none.
+ */
+float GetMapFactor(const ufbx_material_map& Map, bool bTexturesReplaceValues, float Default)
+{
+	const bool bTextured = !GetTextureFile(Map).empty();
+	if (bTextured && (bTexturesReplaceValues || !Map.has_value))
+	{
+		return 1.0f;
+	}
+	return Map.has_value ? ToUnit(Map.value_real, Default) : Default;
+}
+
+FModelMaterial ToModelMaterial(const ufbx_material& Material,
+							   bool bTexturesReplaceValues,
+							   const std::string& FileName,
+							   std::vector<std::string>& OutWarnings)
 {
 	FModelMaterial Result;
 	Result.Name = ToString(Material.name);
 	const ufbx_material_pbr_maps& Pbr = Material.pbr;
+	Result.BaseColorTexture = GetTextureFile(Pbr.base_color);
 	if (Pbr.base_color.has_value)
 	{
 		const ufbx_vec4& Color = Pbr.base_color.value_vec4;
@@ -286,22 +317,62 @@ FModelMaterial ToModelMaterial(const ufbx_material& Material)
 									 ToUnit(Color.y, 1.0f) * Factor,
 									 ToUnit(Color.z, 1.0f) * Factor,
 									 Pbr.base_color.value_components >= 4 ? ToUnit(Color.w, 1.0f) : 1.0f);
+		if (!Result.BaseColorTexture.empty() && bTexturesReplaceValues)
+		{
+			Result.BaseColor = glm::vec4(glm::vec3(1.0f), Result.BaseColor.a);
+		}
 	}
-	if (Pbr.metalness.has_value)
+
+	Result.MetallicTexture = GetTextureFile(Pbr.metalness);
+	Result.Metallic = GetMapFactor(Pbr.metalness, bTexturesReplaceValues, 0.0f);
+	if (Material.features.roughness_as_glossiness.enabled)
 	{
-		Result.Metallic = ToUnit(Pbr.metalness.value_real, 0.0f);
+		// The file stores glossiness; ufbx turns its value into roughness, but a texture of it cannot be.
+		if (!GetTextureFile(Pbr.roughness).empty() || !GetTextureFile(Pbr.glossiness).empty())
+		{
+			OutWarnings.push_back(FileName + ": material '" + Result.Name +
+								  "' has a glossiness map, which is not read (meshes take roughness maps)");
+		}
+		Result.Roughness = Pbr.roughness.has_value ? ToUnit(Pbr.roughness.value_real, 1.0f) : 1.0f;
 	}
-	if (Pbr.roughness.has_value)
+	else
 	{
-		Result.Roughness = ToUnit(Pbr.roughness.value_real, 1.0f);
+		Result.RoughnessTexture = GetTextureFile(Pbr.roughness);
+		Result.Roughness = GetMapFactor(Pbr.roughness, bTexturesReplaceValues, 1.0f);
 	}
-	if (const ufbx_texture* Texture = Pbr.base_color.texture; Texture != nullptr && Pbr.base_color.texture_enabled)
+	Result.NormalTexture = GetTextureFile(Pbr.normal_map);
+	Result.OcclusionTexture = GetTextureFile(Pbr.ambient_occlusion);
+
+	Result.EmissiveTexture = GetTextureFile(Pbr.emission_color);
+	glm::vec3 Emissive(0.0f);
+	if (!Result.EmissiveTexture.empty() && (bTexturesReplaceValues || !Pbr.emission_color.has_value))
 	{
-		std::string File =
-			ToString(Texture->relative_filename.length > 0 ? Texture->relative_filename : Texture->filename);
-		std::replace(File.begin(), File.end(), '\\', '/');
-		Result.BaseColorTexture = std::move(File);
+		Emissive = glm::vec3(1.0f);
 	}
+	else if (Pbr.emission_color.has_value)
+	{
+		const ufbx_vec4& Color = Pbr.emission_color.value_vec4;
+		Emissive = glm::vec3(static_cast<float>(Color.x), static_cast<float>(Color.y), static_cast<float>(Color.z));
+	}
+	float Intensity = 1.0f;
+	if (Pbr.emission_factor.has_value && std::isfinite(Pbr.emission_factor.value_real))
+	{
+		Intensity = std::max(static_cast<float>(Pbr.emission_factor.value_real), 0.0f);
+	}
+	if (!IsFinite(Emissive))
+	{
+		Emissive = glm::vec3(0.0f);
+	}
+	Emissive = glm::max(Emissive, glm::vec3(0.0f));
+	// The colour stays a colour (0 to 1); anything brighter goes into the intensity.
+	const float Brightest = std::max({Emissive.r, Emissive.g, Emissive.b});
+	if (Brightest > 1.0f)
+	{
+		Emissive /= Brightest;
+		Intensity *= Brightest;
+	}
+	Result.EmissiveColor = Emissive;
+	Result.EmissiveIntensity = Emissive == glm::vec3(0.0f) ? 1.0f : Intensity;
 	return Result;
 }
 
@@ -347,7 +418,15 @@ std::string FindMaterialLibrary(const uint8* Data, size_t Size)
 class FModelBuilder
 {
 public:
-	FModelBuilder(FModelData& InModel, FSkipped& InSkipped) : Model(InModel), Skipped(InSkipped) {}
+	FModelBuilder(FModelData& InModel,
+				  FSkipped& InSkipped,
+				  bool bInTexturesReplaceValues,
+				  const std::string& InFileName,
+				  std::vector<std::string>& InWarnings)
+		: Model(InModel), Skipped(InSkipped), bTexturesReplaceValues(bInTexturesReplaceValues), FileName(InFileName),
+		  Warnings(InWarnings)
+	{
+	}
 
 	void AddNode(const ufbx_node& Node, int32 Parent)
 	{
@@ -428,16 +507,20 @@ private:
 				MaterialIndices.try_emplace(Material, static_cast<int32>(Model.Materials.size()));
 			if (bAdded)
 			{
-				Model.Materials.push_back(ToModelMaterial(*Material));
+				Model.Materials.push_back(ToModelMaterial(*Material, bTexturesReplaceValues, FileName, Warnings));
 			}
 			Part.Material = Found->second;
 		}
+		Builder.Mesh.ComputeTangents();
 		Part.Mesh = std::move(Builder.Mesh);
 		Model.Parts.push_back(std::move(Part));
 	}
 
 	FModelData& Model;
 	FSkipped& Skipped;
+	bool bTexturesReplaceValues;
+	const std::string& FileName;
+	std::vector<std::string>& Warnings;
 	std::unordered_set<std::string> Names;
 	std::unordered_map<const ufbx_material*, int32> MaterialIndices;
 };
@@ -475,6 +558,7 @@ FMeshImportResult ImportMeshFromMemory(const uint8* Data, size_t Size, std::stri
 		Result.Error = "'" + Name + "' has no triangles to draw";
 		return Result;
 	}
+	Builder.Mesh.ComputeTangents();
 	Result.Mesh = std::move(Builder.Mesh);
 	return Result;
 }
@@ -538,7 +622,7 @@ ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName,
 
 	FModelData Model;
 	FSkipped Skipped;
-	FModelBuilder Builder(Model, Skipped);
+	FModelBuilder Builder(Model, Skipped, Scene->metadata.file_format == UFBX_FILE_FORMAT_FBX, Name, Result.Warnings);
 	const ufbx_node& Root = *Scene->root_node;
 	for (size_t Child = 0; Child < Root.children.count; ++Child)
 	{

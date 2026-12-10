@@ -12,7 +12,9 @@
  *   unordered access      binding  48..63
  *
  * A constant buffer in layout slot N is therefore `layout(set = 0, binding = N)` in GLSL, a texture in slot N is
- * `binding = 16 + N`, and so on.
+ * `binding = 16 + N`, and so on. A pipeline with several binding layouts gives each its own register space and
+ * descriptor set (`setRegisterSpaceAndDescriptorSet`): the mesh colour pass has the view in set 0 and the material
+ * in set 1.
  */
 inline nvrhi::BindingLayoutDesc MakeBindingLayoutDesc(nvrhi::ShaderType Visibility)
 {

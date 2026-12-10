@@ -59,7 +59,21 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FMeshRendererComponent::Metallic>("Metallic", "0 dielectric, 1 metal")
 		.Property<&FMeshRendererComponent::Roughness>("Roughness", "0 mirror smooth, 1 fully rough")
 		.Property<&FMeshRendererComponent::bCastShadows>("CastShadows")
-		.Property<&FMeshRendererComponent::bReceiveShadows>("ReceiveShadows");
+		.Property<&FMeshRendererComponent::bReceiveShadows>("ReceiveShadows")
+		.AssetProperty<&FMeshRendererComponent::NormalTextureId>(
+			"NormalTexture", EAssetType::Texture, "Normal map (OpenGL convention: green up)")
+		.Property<&FMeshRendererComponent::NormalScale>("NormalScale", "Normal map strength, 0 flat")
+		.AssetProperty<&FMeshRendererComponent::MetallicTextureId>(
+			"MetallicTexture", EAssetType::Texture, "Multiplies Metallic (red channel)")
+		.AssetProperty<&FMeshRendererComponent::RoughnessTextureId>(
+			"RoughnessTexture", EAssetType::Texture, "Multiplies Roughness (red channel)")
+		.AssetProperty<&FMeshRendererComponent::OcclusionTextureId>(
+			"OcclusionTexture", EAssetType::Texture, "Ambient occlusion (red channel)")
+		.Property<&FMeshRendererComponent::EmissiveColor>(
+			"EmissiveColor", "Light given off; black for none", EPropertyFlags::Color)
+		.Property<&FMeshRendererComponent::EmissiveIntensity>("EmissiveIntensity", "Multiplies EmissiveColor")
+		.AssetProperty<&FMeshRendererComponent::EmissiveTextureId>(
+			"EmissiveTexture", EAssetType::Texture, "Multiplies the emissive colour");
 
 	Types.RegisterComponent<FColliderComponent>("Collider", "Collision shape; needs a RigidBody to simulate")
 		.Property<&FColliderComponent::Shape>("Shape")

@@ -135,7 +135,19 @@
 					"Metallic": 0.0,
 					"Roughness": 0.9,
 					"CastShadows": true,
-					"ReceiveShadows": true
+					"ReceiveShadows": true,
+					"NormalTexture": null,
+					"NormalScale": 1.0,
+					"MetallicTexture": null,
+					"RoughnessTexture": null,
+					"OcclusionTexture": null,
+					"EmissiveColor": [
+						0.0,
+						0.0,
+						0.0
+					],
+					"EmissiveIntensity": 1.0,
+					"EmissiveTexture": null
 				}
 			}
 		},
@@ -178,7 +190,19 @@
 					"Metallic": 0.0,
 					"Roughness": 1.0,
 					"CastShadows": true,
-					"ReceiveShadows": true
+					"ReceiveShadows": true,
+					"NormalTexture": null,
+					"NormalScale": 1.0,
+					"MetallicTexture": null,
+					"RoughnessTexture": null,
+					"OcclusionTexture": null,
+					"EmissiveColor": [
+						0.0,
+						0.0,
+						0.0
+					],
+					"EmissiveIntensity": 1.0,
+					"EmissiveTexture": null
 				}
 			}
 		},
@@ -221,7 +245,19 @@
 					"Metallic": 0.0,
 					"Roughness": 1.0,
 					"CastShadows": true,
-					"ReceiveShadows": true
+					"ReceiveShadows": true,
+					"NormalTexture": null,
+					"NormalScale": 1.0,
+					"MetallicTexture": null,
+					"RoughnessTexture": null,
+					"OcclusionTexture": null,
+					"EmissiveColor": [
+						0.0,
+						0.0,
+						0.0
+					],
+					"EmissiveIntensity": 1.0,
+					"EmissiveTexture": null
 				}
 			}
 		},
@@ -264,7 +300,19 @@
 					"Metallic": 0.0,
 					"Roughness": 1.0,
 					"CastShadows": true,
-					"ReceiveShadows": true
+					"ReceiveShadows": true,
+					"NormalTexture": null,
+					"NormalScale": 1.0,
+					"MetallicTexture": null,
+					"RoughnessTexture": null,
+					"OcclusionTexture": null,
+					"EmissiveColor": [
+						0.0,
+						0.0,
+						0.0
+					],
+					"EmissiveIntensity": 1.0,
+					"EmissiveTexture": null
 				}
 			}
 		},

@@ -10,6 +10,8 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <array>
+#include <map>
 #include <memory>
 #include <optional>
 #include <span>
@@ -163,12 +165,10 @@ private:
 		FBounds Bounds;
 	};
 
-	/** A sampled texture together with the binding set that exposes it (and the view constants) to the shaders. */
-	struct FGpuTexture
-	{
-		nvrhi::TextureHandle Texture;
-		nvrhi::BindingSetHandle BindingSet;
-	};
+	/** How many textures a material reads: base colour, normal, metallic, roughness, occlusion, emissive. */
+	static constexpr size_t NumMaterialTextures = 6;
+	/** The textures one draw's material reads, InvalidTextureId where the default is used. */
+	using FMaterialTextures = std::array<FTextureId, NumMaterialTextures>;
 
 	struct FGpuEnvironment
 	{
@@ -187,10 +187,16 @@ private:
 											  nvrhi::IFramebuffer* Framebuffer,
 											  const char* DebugName);
 	nvrhi::TextureHandle UploadEnvironmentTexture(const std::vector<FHdrImage>& Chain, const char* DebugName);
-	nvrhi::BindingSetHandle CreateMeshBindingSet(nvrhi::ITexture* Albedo, nvrhi::ITexture* Environment);
+	/** Rebuilds the mesh passes' binding set 0 (view constants, environment, shadow map, ambient occlusion). */
 	void RebuildBindingSets(nvrhi::ITexture* Environment);
+	/**
+	 * The mesh colour pass's binding set 1 for a material's textures, made on first use. Colour textures (base
+	 * colour, emissive) are read in their own format, the others as linear data (an RGBA8_UNORM view).
+	 */
+	nvrhi::IBindingSet* GetMaterialBindingSet(const FMaterialTextures& Ids);
 	nvrhi::IGraphicsPipeline* GetSkyPipeline(nvrhi::IFramebuffer* Framebuffer);
-	FGpuTexture UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName);
+	/** Textures are typeless, so that a material can view an sRGB texture as linear data. */
+	nvrhi::TextureHandle UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName);
 	/**
 	 * The colour pass pipeline for a target. Mirrored draws (a world matrix with a negative determinant, from a
 	 * negative scale) turn their triangles clockwise on screen, so their pipeline takes clockwise faces as the front.
@@ -216,10 +222,16 @@ private:
 	nvrhi::ShaderHandle VertexShader;
 	nvrhi::ShaderHandle PixelShader;
 	nvrhi::InputLayoutHandle InputLayout;
-	nvrhi::BindingLayoutHandle BindingLayout;
+	// Mesh passes: set 0 is the view (all of them), set 1 the material (the colour pass only).
+	nvrhi::BindingLayoutHandle ViewBindingLayout;
+	nvrhi::BindingLayoutHandle MaterialBindingLayout;
+	nvrhi::BindingSetHandle ViewBindingSet;
+	std::map<FMaterialTextures, nvrhi::BindingSetHandle> MaterialBindingSets;
 	nvrhi::SamplerHandle Sampler;
-	FGpuTexture WhiteTexture;
-	std::vector<FGpuTexture> Textures;
+	nvrhi::TextureHandle WhiteTexture;
+	/** (0.5, 0.5, 1): the default normal map; bound but not read, since draws without a normal map skip it. */
+	nvrhi::TextureHandle FlatNormalTexture;
+	std::vector<nvrhi::TextureHandle> Textures;
 	nvrhi::BufferHandle ViewConstants;
 	nvrhi::CommandListHandle CommandList;
 	nvrhi::TextureHandle DepthTexture;

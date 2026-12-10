@@ -14,6 +14,7 @@
 #include <fstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -62,7 +63,21 @@ const FJson& FindEntity(const FJson& Document, std::string_view Name)
 	return Document;
 }
 
-/** A ship: a hull with wood and paint, a mast on the hull, and a flag node with nothing to draw. */
+FModelMaterial MakeMaterial(std::string Name, glm::vec4 BaseColor, std::string Texture, float Metallic, float Roughness)
+{
+	FModelMaterial Material;
+	Material.Name = std::move(Name);
+	Material.BaseColor = BaseColor;
+	Material.BaseColorTexture = std::move(Texture);
+	Material.Metallic = Metallic;
+	Material.Roughness = Roughness;
+	return Material;
+}
+
+/**
+ * A ship: a hull with wood (with every map, and glowing) and paint, a mast on the hull, and a flag node with nothing
+ * to draw.
+ */
 FModelData MakeShip()
 {
 	FModelData Ship;
@@ -70,9 +85,19 @@ FModelData MakeShip()
 		{"Hull", -1, glm::vec3(0.0f, 1.0f, 0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(2.0f)},
 		{"Mast", 0, glm::vec3(0.0f, 3.0f, 0.0f), glm::angleAxis(0.5f, glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(1.0f)},
 		{"Flag", -1, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f), glm::vec3(-1.0f, 1.0f, 1.0f)}};
-	Ship.Materials = {{"Wood", glm::vec4(0.5f, 0.25f, 0.0f, 1.0f), "Textures/Wood.png", 0.0f, 0.75f},
-					  {"", glm::vec4(1.0f, 1.0f, 1.0f, 0.5f), "C:/Art/Paint.png", 1.0f, 0.25f},
-					  {"Rope", glm::vec4(1.0f), "Missing/Rope.png", 0.0f, 1.0f}};
+	Ship.Materials = {MakeMaterial("Wood", glm::vec4(0.5f, 0.25f, 0.0f, 1.0f), "Textures/Wood.png", 0.0f, 0.75f),
+					  MakeMaterial("", glm::vec4(1.0f, 1.0f, 1.0f, 0.5f), "C:/Art/Paint.png", 1.0f, 0.25f),
+					  MakeMaterial("Rope", glm::vec4(1.0f), "Missing/Rope.png", 0.0f, 1.0f)};
+	FModelMaterial& Wood = Ship.Materials[0];
+	Wood.MetallicTexture = "Textures/WoodMetal.png";
+	Wood.RoughnessTexture = "Textures/WoodRough.png";
+	Wood.NormalTexture = "Textures/WoodNormal.png";
+	Wood.OcclusionTexture = "Textures/WoodOcclusion.png";
+	Wood.EmissiveColor = glm::vec3(1.0f, 0.5f, 0.0f);
+	Wood.EmissiveIntensity = 4.0f;
+	Wood.EmissiveTexture = "Textures/Wood.png";
+	// Paint's maps are not in the project, so they are pointed at where they would be.
+	Ship.Materials[1].NormalTexture = "C:/Art/PaintNormal.png";
 	Ship.Parts = {{"Hull/0", 0, 0, FMeshData()}, {"Hull/1", 0, 1, FMeshData()}, {"Mast", 1, 2, FMeshData()}};
 	return Ship;
 }
@@ -115,7 +140,7 @@ TEST_CASE("A model's prefab has an entity per node, and its parts' meshes and ma
 						[&Asked](std::string_view Reference)
 						{
 							Asked.emplace_back(Reference);
-							return Reference == "Models/Textures/Wood.png" || Reference == "Models/Paint.png";
+							return Reference.starts_with("Models/Textures/Wood") || Reference == "Models/Paint.png";
 						});
 	CHECK(Document["Format"] == "PolygonPounderScene");
 	CHECK(Document["Version"] == FSceneSerializer::FormatVersion);
@@ -147,11 +172,23 @@ TEST_CASE("A model's prefab has an entity per node, and its parts' meshes and ma
 	CHECK(WoodRenderer["Texture"] == "Models/Textures/Wood.png");
 	CHECK(WoodRenderer["Metallic"] == 0.0f);
 	CHECK(WoodRenderer["Roughness"] == 0.75f);
+	CHECK(WoodRenderer["MetallicTexture"] == "Models/Textures/WoodMetal.png");
+	CHECK(WoodRenderer["RoughnessTexture"] == "Models/Textures/WoodRough.png");
+	CHECK(WoodRenderer["NormalTexture"] == "Models/Textures/WoodNormal.png");
+	CHECK(WoodRenderer["OcclusionTexture"] == "Models/Textures/WoodOcclusion.png");
+	CHECK(WoodRenderer["EmissiveColor"] == FJson::array({1.0f, 0.5f, 0.0f}));
+	CHECK(WoodRenderer["EmissiveIntensity"] == 4.0f);
+	CHECK(WoodRenderer["EmissiveTexture"] == "Models/Textures/Wood.png");
 	CHECK_FALSE(Wood["Components"].contains("Transform"));
 	const FJson& Paint = FindEntity(Document, "Hull/1");
 	// A path from the artist's machine is not in the project: the file of that name beside the model is used.
 	CHECK(Paint["Components"]["MeshRenderer"]["Texture"] == "Models/Paint.png");
 	CHECK(Paint["Components"]["MeshRenderer"]["BaseColor"] == FJson::array({1.0f, 1.0f, 1.0f, 0.5f}));
+	CHECK(Paint["Components"]["MeshRenderer"]["NormalTexture"] == "Models/PaintNormal.png");
+	// Materials that do not glow and have no maps leave the defaults.
+	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("EmissiveColor"));
+	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("EmissiveTexture"));
+	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("MetallicTexture"));
 
 	// A node with one part draws it itself.
 	const FJson& Mast = FindEntity(Document, "Mast");
@@ -206,6 +243,10 @@ TEST_CASE("A model's prefab loads into a scene without warnings, with its parts 
 	CHECK(Assets.GetAssetPath(EAssetType::Mesh, WoodRenderer.MeshId) == "Models/Ship.fbx#Hull/0");
 	CHECK(Assets.GetAssetPath(EAssetType::Texture, WoodRenderer.TextureId) == "Models/Textures/Wood.png");
 	CHECK(WoodRenderer.Roughness == 0.75f);
+	CHECK(Assets.GetAssetPath(EAssetType::Texture, WoodRenderer.NormalTextureId) == "Models/Textures/WoodNormal.png");
+	CHECK(Assets.GetAssetPath(EAssetType::Texture, WoodRenderer.EmissiveTextureId) == "Models/Textures/Wood.png");
+	CHECK(WoodRenderer.EmissiveColor == glm::vec3(1.0f, 0.5f, 0.0f));
+	CHECK(WoodRenderer.EmissiveIntensity == 4.0f);
 	CHECK(Scene.GetRegistry().GetComponent<FTransformComponent>(Hull).Scale == glm::vec3(2.0f));
 }
 

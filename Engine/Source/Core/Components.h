@@ -90,8 +90,12 @@ using FTextureId = uint32;
 inline constexpr FTextureId InvalidTextureId = 0xFFFFFFFFu;
 
 /**
- * Draws a mesh at the entity's world transform. The surface colour is BaseColor multiplied by the base colour
- * texture (a plain white texture when TextureId is invalid). UVScale tiles the texture.
+ * Draws a mesh at the entity's world transform with a PBR material. The surface colour is BaseColor multiplied by
+ * the base colour texture. Every texture is optional (an invalid id reads as white, and a missing normal map leaves
+ * the surface as it is) and multiplies, or for normal maps bends, the value next to it; all use the same texture
+ * coordinates, tiled by UVScale. Base colour and emissive textures are colours (sRGB); the others are data, read as
+ * stored: normal maps in the OpenGL convention (green points up the texture, as Blender and glTF write them), and
+ * metallic, roughness and occlusion maps from their red channel.
  */
 struct FMeshRendererComponent
 {
@@ -105,6 +109,17 @@ struct FMeshRendererComponent
 	float Roughness = 1.0f;
 	bool bCastShadows = true;
 	bool bReceiveShadows = true;
+	FTextureId NormalTextureId = InvalidTextureId;
+	/** How strongly the normal map bends the surface: 0 flat, 1 as the map says. */
+	float NormalScale = 1.0f;
+	FTextureId MetallicTextureId = InvalidTextureId;
+	FTextureId RoughnessTextureId = InvalidTextureId;
+	/** Darkens ambient and environment light, as screen space ambient occlusion does; never direct light. */
+	FTextureId OcclusionTextureId = InvalidTextureId;
+	/** Light the surface gives off, unaffected by lighting: EmissiveColor * EmissiveIntensity * the texture. */
+	glm::vec3 EmissiveColor{0.0f};
+	float EmissiveIntensity = 1.0f;
+	FTextureId EmissiveTextureId = InvalidTextureId;
 };
 
 /** How the physics engine treats a body. */

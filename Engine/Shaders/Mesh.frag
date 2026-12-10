@@ -21,13 +21,20 @@ layout(push_constant) uniform FObject
 	mat4 Model;
 	vec4 BaseColor;
 	vec4 UVTransform; // xy: UV scale
-	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows
+	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows, w: normal scale (0: no normal map)
+	vec4 Emissive;    // rgb: emitted light (colour * intensity)
 } Object;
 
-// Texture slot 0 -> binding 16, sampler slot 0 -> binding 32 (see Graphics/BindingConventions.h).
-layout(set = 0, binding = 16) uniform texture2D BaseColorTexture;
-layout(set = 0, binding = 32) uniform sampler BaseColorSampler;
-// Environment slot 1 -> binding 17, sampler slot 1 -> binding 33. Equirectangular, prefiltered by roughness per mip.
+// Set 1 is the material: texture slots 0-5 -> bindings 16-21, sampler slot 0 -> binding 32 (see
+// Graphics/BindingConventions.h). Base colour and emissive are sRGB colours; the others are read as linear data.
+layout(set = 1, binding = 16) uniform texture2D BaseColorTexture;
+layout(set = 1, binding = 17) uniform texture2D NormalTexture;
+layout(set = 1, binding = 18) uniform texture2D MetallicTexture;
+layout(set = 1, binding = 19) uniform texture2D RoughnessTexture;
+layout(set = 1, binding = 20) uniform texture2D MaterialOcclusionTexture;
+layout(set = 1, binding = 21) uniform texture2D EmissiveTexture;
+layout(set = 1, binding = 32) uniform sampler MaterialSampler;
+// Set 0 is the view. Environment slot 1 -> binding 17, sampler slot 1 -> binding 33. Equirectangular, prefiltered by roughness per mip.
 layout(set = 0, binding = 17) uniform texture2D EnvironmentTexture;
 layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;
 // Shadow map slot 2 -> binding 18 (depth, 0..1 along the light), sampler slot 2 -> binding 34 (nearest, clamped).
@@ -39,6 +46,7 @@ layout(set = 0, binding = 19) uniform texture2D OcclusionTexture;
 layout(location = 0) in vec3 InWorldNormal;
 layout(location = 1) in vec2 InUV;
 layout(location = 2) in vec3 InWorldPosition;
+layout(location = 3) in vec4 InWorldTangent;
 layout(location = 0) out vec4 OutColor;
 
 const float PI = 3.14159265359;
@@ -180,15 +188,39 @@ float ComputeShadow(vec3 WorldPosition, vec3 N, vec3 L)
 	return Lit / 32.0;
 }
 
+// The shading normal: the surface's, bent by the normal map (tangent space, green up the texture) when there is one.
+vec3 GetShadingNormal(vec3 SurfaceNormal)
+{
+	const float NormalScale = Object.Material.w;
+	if (NormalScale <= 0.0)
+	{
+		return SurfaceNormal;
+	}
+	const vec3 Along = InWorldTangent.xyz - SurfaceNormal * dot(SurfaceNormal, InWorldTangent.xyz);
+	if (dot(Along, Along) < 1e-12)
+	{
+		return SurfaceNormal;
+	}
+	const vec3 T = normalize(Along);
+	const vec3 B = cross(SurfaceNormal, T) * (InWorldTangent.w < 0.0 ? -1.0 : 1.0);
+	vec3 Mapped = texture(sampler2D(NormalTexture, MaterialSampler), InUV).xyz * 2.0 - 1.0;
+	Mapped.xy *= NormalScale;
+	const vec3 Bent = mat3(T, B, SurfaceNormal) * Mapped;
+	return dot(Bent, Bent) > 1e-12 ? normalize(Bent) : SurfaceNormal;
+}
+
 void main()
 {
-	const vec3 N = normalize(InWorldNormal);
+	const vec3 SurfaceNormal = normalize(InWorldNormal);
+	const vec3 N = GetShadingNormal(SurfaceNormal);
 	const vec3 V = normalize(View.CameraPosition.xyz - InWorldPosition);
 	const vec3 L = -normalize(View.LightDirection.xyz);
 	const vec3 H = normalize(V + L);
 
-	const float Metallic = clamp(Object.Material.x, 0.0, 1.0);
-	const float Roughness = clamp(Object.Material.y, 0.04, 1.0);
+	const float Metallic =
+		clamp(Object.Material.x * texture(sampler2D(MetallicTexture, MaterialSampler), InUV).r, 0.0, 1.0);
+	const float Roughness =
+		clamp(Object.Material.y * texture(sampler2D(RoughnessTexture, MaterialSampler), InUV).r, 0.04, 1.0);
 	const float Alpha = Roughness * Roughness;
 
 	const float NdotL = max(dot(N, L), 0.0);
@@ -196,7 +228,7 @@ void main()
 	const float NdotH = max(dot(N, H), 0.0);
 	const float VdotH = max(dot(V, H), 0.0);
 
-	const vec4 Albedo = Object.BaseColor * texture(sampler2D(BaseColorTexture, BaseColorSampler), InUV);
+	const vec4 Albedo = Object.BaseColor * texture(sampler2D(BaseColorTexture, MaterialSampler), InUV);
 	const vec3 F0 = mix(vec3(0.04), Albedo.rgb, Metallic);
 	const vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
 
@@ -206,12 +238,13 @@ void main()
 
 	// Diffuse keeps the legacy (un-divided by pi) radiometric scale so that light intensity 1 means "full albedo".
 	const vec3 Diffuse = Albedo.rgb * (1.0 - Metallic) * (1.0 - F);
-	const float Shadow = NdotL > 0.0 ? ComputeShadow(InWorldPosition, N, L) : 1.0;
+	// The shadow map's biases follow the surface itself, not the bumps a normal map adds.
+	const float Shadow = NdotL > 0.0 ? ComputeShadow(InWorldPosition, SurfaceNormal, L) : 1.0;
 	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL * Shadow;
-	float Occlusion = 1.0;
+	float Occlusion = texture(sampler2D(MaterialOcclusionTexture, MaterialSampler), InUV).r;
 	if (View.ScreenParams.z > 0.5)
 	{
-		Occlusion = texture(sampler2D(OcclusionTexture, ShadowSampler), gl_FragCoord.xy * View.ScreenParams.xy).r;
+		Occlusion *= texture(sampler2D(OcclusionTexture, ShadowSampler), gl_FragCoord.xy * View.ScreenParams.xy).r;
 	}
 	// Multi-bounce approximation (Jimenez et al.): light bouncing between nearby surfaces brightens occluded
 	// regions of bright materials, so occlusion darkens them less than a plain multiply.
@@ -236,5 +269,6 @@ void main()
 		const float SpecularOcclusion = clamp(pow(NdotV + Occlusion, exp2(-16.0 * Roughness - 1.0)) - 1.0 + Occlusion, 0.0, 1.0);
 		Ambient += DiffuseColor * Irradiance * DiffuseOcclusion + Prefiltered * (F0 * Brdf.x + Brdf.y) * SpecularOcclusion;
 	}
-	OutColor = vec4(Ambient + Direct, Albedo.a);
+	const vec3 Emitted = Object.Emissive.rgb * texture(sampler2D(EmissiveTexture, MaterialSampler), InUV).rgb;
+	OutColor = vec4(Ambient + Direct + Emitted, Albedo.a);
 }

@@ -85,7 +85,11 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - `InstantiatePrefab { "Path": "Models/Ship.fbx" }` adds a model (.fbx, .obj) as entities: a root named after the
   file, an entity per node (an OBJ's `o` objects), and the meshes as parts, `"Mesh": "Models/Ship.fbx#Hull"`, with
   their materials' colours and textures. For colours, give an .obj a material library: `mtllib Rock.mtl` and
-  `usemtl Moss` in the .obj, `newmtl Moss` / `Kd 0.2 0.5 0.1` / `map_Kd Moss.png` in Rock.mtl, beside it. A node
+  `usemtl Moss` in the .obj, `newmtl Moss` / `Kd 0.2 0.5 0.1` / `map_Kd Moss.png` in Rock.mtl, beside it. Other
+  maps: `norm` (normal map, green up), `map_Pm` / `Pm` (metallic), `map_Pr` / `Pr` (roughness), `map_Ke` / `Ke`
+  (emission; values above 1 brighten it), each a factor its map multiplies. The MeshRenderer properties are
+  `NormalTexture`, `MetallicTexture`, `RoughnessTexture`, `OcclusionTexture`, `EmissiveTexture`, `EmissiveColor` and
+  `EmissiveIntensity`; a glowing sign is `"EmissiveColor": [1, 0.5, 0], "EmissiveIntensity": 3`. A node
   with several materials gets a child entity per material, named after it. Use `GetEntity` on the result to see
   the names.
 

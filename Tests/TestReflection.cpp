@@ -297,6 +297,12 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	CHECK(Mesh.FindProperty("Mesh")->Type == EPropertyType::Asset);
 	CHECK(Mesh.FindProperty("Texture")->AssetType == EAssetType::Texture);
 	CHECK(Mesh.FindProperty("BaseColor")->HasFlag(EPropertyFlags::Color));
+	CHECK(Mesh.FindProperty("EmissiveColor")->HasFlag(EPropertyFlags::Color));
+	for (const char* Map :
+		 {"NormalTexture", "MetallicTexture", "RoughnessTexture", "OcclusionTexture", "EmissiveTexture"})
+	{
+		CHECK(Mesh.FindProperty(Map)->AssetType == EAssetType::Texture);
+	}
 	CHECK(Types.FindComponentType("AudioSource")->FindProperty("Sound")->AssetType == EAssetType::Sound);
 	CHECK(Types.FindComponentType("Environment")->FindProperty("Map")->AssetType == EAssetType::Environment);
 	const FComponentTypeInfo& Script = *Types.FindComponentType("Script");

@@ -17,8 +17,9 @@
  * - below it an entity per node of the model, with the node's name ("Node" if it has none) and transform, in the
  *   model's hierarchy;
  * - a MeshRenderer per part: on its node's entity when the node has one part, otherwise on a child entity per part,
- *   named after its material. Its Mesh is the part ("Models/Ship.fbx#Hull"); BaseColor, Metallic and Roughness are
- *   its material's, and Texture its material's base colour texture: the file the model names, relative to the
+ *   named after its material. Its Mesh is the part ("Models/Ship.fbx#Hull"); BaseColor, Metallic, Roughness and the
+ *   emissive colour (when there is one) are its material's, and so are its textures (base colour, metallic,
+ *   roughness, normal, occlusion and emissive maps). Each texture is the file the model names, relative to the
  *   model's folder, when FileExists says it is there, else the file of that name beside the model when that exists,
  *   else the first of the two that is a path inside the project (so loading the prefab warns that it is missing).
  *

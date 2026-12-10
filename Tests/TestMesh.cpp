@@ -3,6 +3,8 @@
 #include "Core/Components.h"
 #include "Core/MeshData.h"
 
+#include <cmath>
+
 namespace
 {
 /** Every triangle's geometric normal must agree with its vertex normals (counter-clockwise = outward). */
@@ -27,6 +29,44 @@ void CheckUnitNormals(const FMeshData& Mesh)
 	for (const FVertex& Vertex : Mesh.Vertices)
 	{
 		CHECK(glm::length(Vertex.Normal) == doctest::Approx(1.0f).epsilon(1e-4));
+	}
+}
+
+/**
+ * Tangents are unit length, perpendicular to their normal and point where U grows across each triangle, and their
+ * sign makes cross(Normal, Tangent) * w point up the texture (where V shrinks).
+ */
+void CheckTangents(const FMeshData& Mesh)
+{
+	for (const FVertex& Vertex : Mesh.Vertices)
+	{
+		const glm::vec3 Tangent(Vertex.Tangent);
+		CHECK(glm::length(Tangent) == doctest::Approx(1.0f).epsilon(1e-4));
+		CHECK(std::abs(glm::dot(Tangent, Vertex.Normal)) < 1e-4f);
+		CHECK(std::abs(Vertex.Tangent.w) == 1.0f);
+	}
+	for (uint32 Tri = 0; Tri < Mesh.GetNumTriangles(); ++Tri)
+	{
+		const FVertex* Corners[3] = {&Mesh.Vertices[Mesh.Indices[Tri * 3 + 0]],
+									 &Mesh.Vertices[Mesh.Indices[Tri * 3 + 1]],
+									 &Mesh.Vertices[Mesh.Indices[Tri * 3 + 2]]};
+		const glm::vec3 Edge1 = Corners[1]->Position - Corners[0]->Position;
+		const glm::vec3 Edge2 = Corners[2]->Position - Corners[0]->Position;
+		const glm::vec2 Delta1 = Corners[1]->UV - Corners[0]->UV;
+		const glm::vec2 Delta2 = Corners[2]->UV - Corners[0]->UV;
+		const float Determinant = Delta1.x * Delta2.y - Delta2.x * Delta1.y;
+		if (glm::length(glm::cross(Edge1, Edge2)) < 1e-6f || std::abs(Determinant) < 1e-9f)
+		{
+			continue;
+		}
+		const glm::vec3 AlongU = (Edge1 * Delta2.y - Edge2 * Delta1.y) / Determinant;
+		const glm::vec3 AlongV = (Edge2 * Delta1.x - Edge1 * Delta2.x) / Determinant;
+		for (const FVertex* Corner : Corners)
+		{
+			const glm::vec3 Tangent(Corner->Tangent);
+			CHECK(glm::dot(Tangent, AlongU) > 0.0f);
+			CHECK(glm::dot(glm::cross(Corner->Normal, Tangent) * Corner->Tangent.w, -AlongV) > 0.0f);
+		}
 	}
 }
 } // namespace
@@ -85,6 +125,86 @@ TEST_CASE("Sphere clamps degenerate tessellation")
 	const FMeshData Sphere = FMeshPrimitives::CreateSphere(1.0f, 0, 0);
 	CHECK(Sphere.IsValid());
 	CHECK(Sphere.GetNumTriangles() == 3 * 2 * 2);
+}
+
+TEST_CASE("Primitive meshes have tangents along U, and ComputeTangents finds the same ones")
+{
+	const FMeshData Box = FMeshPrimitives::CreateBox(glm::vec3(1.0f, 2.0f, 3.0f));
+	const FMeshData Plane = FMeshPrimitives::CreatePlane(2.0f, 1.0f);
+	const FMeshData Sphere = FMeshPrimitives::CreateSphere(1.0f, 12, 6);
+	CheckTangents(Box);
+	CheckTangents(Plane);
+	CheckTangents(Sphere);
+	// The sphere's texture wraps it seen from inside, so its tangents are mirrored.
+	CHECK(Sphere.Vertices[20].Tangent.w == -1.0f);
+	CHECK(Plane.Vertices[0].Tangent.w == 1.0f);
+
+	// The box's tangents are written by hand; computing them gives the same, with no vertices added.
+	FMeshData Computed = Box;
+	for (FVertex& Vertex : Computed.Vertices)
+	{
+		Vertex.Tangent = glm::vec4(0.0f);
+	}
+	Computed.ComputeTangents();
+	REQUIRE(Computed.Vertices.size() == Box.Vertices.size());
+	for (size_t Index = 0; Index < Box.Vertices.size(); ++Index)
+	{
+		CHECK(glm::length(Computed.Vertices[Index].Tangent - Box.Vertices[Index].Tangent) < 1e-5f);
+	}
+}
+
+TEST_CASE("Tangents split the vertices where mirrored texture coordinates meet")
+{
+	// Two quads side by side facing +Z, the second with its texture mirrored, sharing the middle edge's vertices.
+	FMeshData Mesh;
+	const glm::vec3 Up(0.0f, 0.0f, 1.0f);
+	Mesh.Vertices = {{{0, 0, 0}, Up, {0, 1}, {}},
+					 {{1, 0, 0}, Up, {1, 1}, {}},
+					 {{2, 0, 0}, Up, {0, 1}, {}},
+					 {{0, 1, 0}, Up, {0, 0}, {}},
+					 {{1, 1, 0}, Up, {1, 0}, {}},
+					 {{2, 1, 0}, Up, {0, 0}, {}}};
+	Mesh.Indices = {0, 1, 4, 0, 4, 3, 1, 2, 5, 1, 5, 4};
+	Mesh.ComputeTangents();
+	CHECK(Mesh.IsValid());
+	REQUIRE(Mesh.Vertices.size() == 8);
+	CheckTangents(Mesh);
+	for (uint32 Corner = 0; Corner < 6; ++Corner)
+	{
+		CHECK(Mesh.Vertices[Mesh.Indices[Corner]].Tangent == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+	}
+	for (uint32 Corner = 6; Corner < 12; ++Corner)
+	{
+		CHECK(Mesh.Vertices[Mesh.Indices[Corner]].Tangent == glm::vec4(-1.0f, 0.0f, 0.0f, -1.0f));
+	}
+	// The copies are the shared vertices, with nothing else changed.
+	CHECK(Mesh.Vertices[6].Position == glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(Mesh.Vertices[7].Position == glm::vec3(1.0f, 1.0f, 0.0f));
+	CHECK(Mesh.Vertices[7].UV == glm::vec2(1.0f, 0.0f));
+}
+
+TEST_CASE("Triangles without usable texture coordinates still give tangents perpendicular to the normal")
+{
+	FMeshData Mesh;
+	const glm::vec3 Normal = glm::normalize(glm::vec3(1.0f, 1.0f, 0.0f));
+	Mesh.Vertices = {{{0, 0, 0}, Normal, {0.5f, 0.5f}, {}},
+					 {{0, 0, 1}, Normal, {0.5f, 0.5f}, {}},
+					 {{-1, 1, 0}, Normal, {0.5f, 0.5f}, {}}};
+	Mesh.Indices = {0, 1, 2};
+	Mesh.ComputeTangents();
+	REQUIRE(Mesh.Vertices.size() == 3);
+	for (const FVertex& Vertex : Mesh.Vertices)
+	{
+		CHECK(glm::length(glm::vec3(Vertex.Tangent)) == doctest::Approx(1.0f));
+		CHECK(std::abs(glm::dot(glm::vec3(Vertex.Tangent), Normal)) < 1e-6f);
+		CHECK(Vertex.Tangent.w == 1.0f);
+	}
+
+	// Meshes that are not valid are left alone.
+	FMeshData Broken = Mesh;
+	Broken.Indices.push_back(0);
+	Broken.ComputeTangents();
+	CHECK(Broken.Vertices.size() == 3);
 }
 
 TEST_CASE("Mesh validation rejects broken meshes")

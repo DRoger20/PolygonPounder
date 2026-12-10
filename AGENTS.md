@@ -123,8 +123,19 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   takes clockwise faces as the front (`GetPipeline(Framebuffer, bMirrored)`), chosen per draw.
 - Every draw that uses a binding layout containing push constants must call `setPushConstants` after
   `setGraphicsState`, even if the shader ignores them (NVRHI validation reports it otherwise).
-- Binding slots: view constants 0, push constants 1, base colour texture 0, environment 1, shadow map 2 (GLSL
-  bindings 16/17/18 for textures, 32/33/34 for samplers).
+- Binding slots: the mesh colour pass has two binding sets, each in its own descriptor set
+  (`setRegisterSpaceAndDescriptorSet`), because NVRHI rejects slots repeated across a pipeline's layouts. Set 0 is the
+  view: constants 0, push constants 1, environment 1, shadow map 2, ambient occlusion 3 (GLSL bindings 17/18/19 for
+  textures, 33/34 for samplers). Set 1 is the material: base colour, normal, metallic, roughness, occlusion and
+  emissive textures 0-5 (bindings 16-21) with one sampler 0 (binding 32), cached per combination of texture ids.
+- Materials (`FMeshRendererComponent`): each map multiplies its value (`Metallic`, `Roughness`, `EmissiveColor` times
+  `EmissiveIntensity`) and reads its red channel (the emissive map its colour); occlusion multiplies SSAO. Missing
+  maps are white, so a material without them renders as before; a missing normal map is skipped. Textures are
+  typeless: base colour and emissive maps are read in their own format, the others through an RGBA8_UNORM view, so
+  an sRGB file is still read as data. Normal maps are tangent space with green up the texture (OpenGL).
+- Tangents (`FVertex::Tangent`): xyz points where U grows, and w is the sign that makes cross(Normal, xyz) * w point
+  up the texture. Primitives write them; `FMeshData::ComputeTangents` computes them for imported meshes, splitting
+  vertices where mirrored UVs meet. The vertex shader negates w for mirrored draws.
 - Shadows: one orthographic shadow map fitted to the bounding sphere of everything drawn, PCSS filtering in the mesh
   fragment shader with a receiver plane depth bias. Cascades are not implemented yet.
 - Frame order in `FRenderer::Render`: shadow map, depth pre-pass (same vertex shader as the colour pass so depths are

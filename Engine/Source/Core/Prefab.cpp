@@ -82,18 +82,29 @@ FJson MakeModelPrefab(const FModelData& Model,
 		if (Part.Material >= 0)
 		{
 			const FModelMaterial& Material = Model.Materials[static_cast<size_t>(Part.Material)];
-			MeshRenderer["BaseColor"] =
-				FJson::array({Material.BaseColor.r, Material.BaseColor.g, Material.BaseColor.b, Material.BaseColor.a});
-			if (!Material.BaseColorTexture.empty())
+			const auto AddTexture = [&](const char* Property, const std::string& Named)
 			{
-				const std::string Texture = FindTexture(Folder, Material.BaseColorTexture, FileExists);
+				const std::string Texture = Named.empty() ? Named : FindTexture(Folder, Named, FileExists);
 				if (!Texture.empty())
 				{
-					MeshRenderer["Texture"] = Texture;
+					MeshRenderer[Property] = Texture;
 				}
-			}
+			};
+			MeshRenderer["BaseColor"] =
+				FJson::array({Material.BaseColor.r, Material.BaseColor.g, Material.BaseColor.b, Material.BaseColor.a});
+			AddTexture("Texture", Material.BaseColorTexture);
 			MeshRenderer["Metallic"] = Material.Metallic;
+			AddTexture("MetallicTexture", Material.MetallicTexture);
 			MeshRenderer["Roughness"] = Material.Roughness;
+			AddTexture("RoughnessTexture", Material.RoughnessTexture);
+			AddTexture("NormalTexture", Material.NormalTexture);
+			AddTexture("OcclusionTexture", Material.OcclusionTexture);
+			if (Material.EmissiveColor != glm::vec3(0.0f))
+			{
+				MeshRenderer["EmissiveColor"] = ToJson(Material.EmissiveColor);
+				MeshRenderer["EmissiveIntensity"] = Material.EmissiveIntensity;
+				AddTexture("EmissiveTexture", Material.EmissiveTexture);
+			}
 		}
 		return MeshRenderer;
 	};
@@ -156,11 +167,18 @@ FPrefabDocumentResult LoadPrefabDocument(const std::filesystem::path& ProjectRoo
 		return Result;
 	}
 
-	const std::filesystem::path Relative = std::filesystem::absolute(File).lexically_normal().lexically_relative(
-		std::filesystem::absolute(ProjectRoot).lexically_normal());
-	const std::optional<std::string> Reference = ProjectRoot.empty() || Relative.empty()
-													 ? std::nullopt
-													 : FAssetManager::NormalizeReference(PathToUtf8(Relative));
+	// Never the throwing overloads: absolute() of an empty path throws on some standard libraries.
+	std::error_code FileError;
+	std::error_code RootError;
+	const std::filesystem::path AbsoluteFile = std::filesystem::absolute(File, FileError);
+	const std::filesystem::path AbsoluteRoot =
+		ProjectRoot.empty() ? std::filesystem::path() : std::filesystem::absolute(ProjectRoot, RootError);
+	const std::filesystem::path Relative =
+		AbsoluteRoot.empty() || FileError || RootError
+			? std::filesystem::path()
+			: AbsoluteFile.lexically_normal().lexically_relative(AbsoluteRoot.lexically_normal());
+	const std::optional<std::string> Reference =
+		Relative.empty() ? std::nullopt : FAssetManager::NormalizeReference(PathToUtf8(Relative));
 	if (!Reference)
 	{
 		Result.Error = "Models are instantiated from inside the project, and " + PathToUtf8(File) + " is not";

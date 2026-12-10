@@ -25,6 +25,7 @@
 #include <cmath>
 #include <cstddef>
 #include <cstring>
+#include <iterator>
 #include <limits>
 
 namespace
@@ -52,11 +53,12 @@ struct FObjectConstants
 	glm::mat4 Model;
 	glm::vec4 BaseColor;
 	glm::vec4 UVTransform; // xy: UV scale
-	glm::vec4 Material;	   // x: metallic, y: roughness
+	glm::vec4 Material;	   // x: metallic, y: roughness, z: 1 when receiving shadows, w: normal scale (0: no normal map)
+	glm::vec4 Emissive;	   // rgb: emitted light (colour * intensity)
 };
 
 static_assert(sizeof(FViewConstants) == 464, "FViewConstants must match the std140 layout in the shaders");
-static_assert(sizeof(FObjectConstants) == 112, "FObjectConstants must match the push constant block");
+static_assert(sizeof(FObjectConstants) == 128, "FObjectConstants must match the push constant block");
 static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
 
 constexpr nvrhi::Format DepthFormat = nvrhi::Format::D32;
@@ -135,17 +137,25 @@ bool IsMirrored(const glm::mat4& World)
 	return glm::determinant(glm::mat3(World)) < 0.0f;
 }
 
+/** Material texture slots: binding set 1 of the mesh colour pass (GLSL bindings 16 + slot, sampler 32). */
+enum EMaterialSlot : uint32
+{
+	BaseColorSlot,
+	NormalSlot,
+	MetallicSlot,
+	RoughnessSlot,
+	OcclusionSlot,
+	EmissiveSlot,
+};
+
 struct FDrawItem
 {
 	FEntity Entity;
 	FMeshId MeshId;
-	FTextureId TextureId;
-	glm::vec4 BaseColor;
-	glm::vec2 UVScale;
-	float Metallic;
-	float Roughness;
-	bool bCastShadows;
-	bool bReceiveShadows;
+	const FMeshRendererComponent* MeshRenderer;
+	/** The colour pass's binding set 1. */
+	nvrhi::IBindingSet* MaterialSet = nullptr;
+	bool bHasNormalMap = false;
 };
 } // namespace
 
@@ -197,20 +207,33 @@ bool FRenderer::Initialize()
 			.setFormat(nvrhi::Format::RG32_FLOAT)
 			.setOffset(offsetof(FVertex, UV))
 			.setElementStride(sizeof(FVertex)),
+		nvrhi::VertexAttributeDesc()
+			.setName("TANGENT")
+			.setFormat(nvrhi::Format::RGBA32_FLOAT)
+			.setOffset(offsetof(FVertex, Tangent))
+			.setElementStride(sizeof(FVertex)),
 	};
-	InputLayout = NvDevice->createInputLayout(Attributes, 3, VertexShader);
+	InputLayout = NvDevice->createInputLayout(Attributes, static_cast<uint32>(std::size(Attributes)), VertexShader);
 
 	nvrhi::BindingLayoutDesc LayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(FObjectConstants)));
-	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
-	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(1));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(2));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(2));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(3));
-	BindingLayout = NvDevice->createBindingLayout(LayoutDesc);
+	// Each layout is its own register space and descriptor set, so their slots can repeat.
+	LayoutDesc.setRegisterSpaceAndDescriptorSet(0);
+	ViewBindingLayout = NvDevice->createBindingLayout(LayoutDesc);
+	nvrhi::BindingLayoutDesc MaterialLayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Pixel);
+	MaterialLayoutDesc.setRegisterSpaceAndDescriptorSet(1);
+	for (uint32 Slot = 0; Slot < NumMaterialTextures; ++Slot)
+	{
+		MaterialLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(Slot));
+	}
+	MaterialLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
+	MaterialBindingLayout = NvDevice->createBindingLayout(MaterialLayoutDesc);
 
 	ViewConstants = NvDevice->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
 		static_cast<uint32_t>(sizeof(FViewConstants)), "View Constants", 16));
@@ -281,7 +304,8 @@ bool FRenderer::Initialize()
 	if (!SSAOPixelShader || !SSAOBlurPixelShader || !SSAOBindingLayout || !SSAOBlurBindingLayout ||
 		!CreateAmbientOcclusionTextures(1, 1) || !ShadowSampler || !ShadowVertexShader || !ShadowInputLayout ||
 		!ShadowBindingLayout || !ShadowBindingSet || !CreateShadowResources(ShadowMapSize) || !EnvironmentSampler ||
-		!SkyPixelShader || !InputLayout || !BindingLayout || !ViewConstants || !Sampler || !CommandList)
+		!SkyPixelShader || !InputLayout || !ViewBindingLayout || !MaterialBindingLayout || !ViewConstants || !Sampler ||
+		!CommandList)
 	{
 		return false;
 	}
@@ -290,13 +314,15 @@ bool FRenderer::Initialize()
 	DummyEnvironment = UploadEnvironmentTexture({FHdrImage::CreateSolid(1, 1, glm::vec3(0.0f))}, "Dummy Environment");
 	BoundEnvironment = DummyEnvironment;
 	WhiteTexture = UploadTexture(FImageData::CreateSolid(1, 1, FColor8{255, 255, 255, 255}), false, false, "White");
-	return DummyEnvironment && WhiteTexture.Texture && WhiteTexture.BindingSet;
+	FlatNormalTexture =
+		UploadTexture(FImageData::CreateSolid(1, 1, FColor8{128, 128, 255, 255}), false, false, "Flat Normal");
+	RebuildBindingSets(BoundEnvironment);
+	return DummyEnvironment && WhiteTexture && FlatNormalTexture && ViewBindingSet;
 }
 
-FRenderer::FGpuTexture
+nvrhi::TextureHandle
 FRenderer::UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName)
 {
-	FGpuTexture Result;
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
 
 	std::vector<FImageData> Mips;
@@ -310,42 +336,54 @@ FRenderer::UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB
 	Desc.height = Image.Height;
 	Desc.mipLevels = static_cast<uint32>(Mips.size()) + 1;
 	Desc.format = bSRGB ? nvrhi::Format::SRGBA8_UNORM : nvrhi::Format::RGBA8_UNORM;
+	Desc.isTypeless = true;
 	Desc.debugName = DebugName;
 	Desc.initialState = nvrhi::ResourceStates::ShaderResource;
 	Desc.keepInitialState = true;
-	Result.Texture = NvDevice->createTexture(Desc);
-	if (!Result.Texture)
+	nvrhi::TextureHandle Texture = NvDevice->createTexture(Desc);
+	if (!Texture)
 	{
-		return Result;
+		return nullptr;
 	}
 
 	CommandList->open();
-	CommandList->writeTexture(Result.Texture, 0, 0, Image.Pixels.data(), static_cast<size_t>(Image.Width) * 4);
+	CommandList->writeTexture(Texture, 0, 0, Image.Pixels.data(), static_cast<size_t>(Image.Width) * 4);
 	for (uint32 Level = 0; Level < Mips.size(); ++Level)
 	{
 		CommandList->writeTexture(
-			Result.Texture, 0, Level + 1, Mips[Level].Pixels.data(), static_cast<size_t>(Mips[Level].Width) * 4);
+			Texture, 0, Level + 1, Mips[Level].Pixels.data(), static_cast<size_t>(Mips[Level].Width) * 4);
 	}
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
-
-	Result.BindingSet = CreateMeshBindingSet(Result.Texture, BoundEnvironment);
-	return Result;
+	return Texture;
 }
 
-nvrhi::BindingSetHandle FRenderer::CreateMeshBindingSet(nvrhi::ITexture* Albedo, nvrhi::ITexture* Environment)
+nvrhi::IBindingSet* FRenderer::GetMaterialBindingSet(const FMaterialTextures& Ids)
 {
+	const auto Found = MaterialBindingSets.find(Ids);
+	if (Found != MaterialBindingSets.end())
+	{
+		return Found->second;
+	}
 	nvrhi::BindingSetDesc SetDesc;
-	SetDesc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, ViewConstants));
-	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(1, sizeof(FObjectConstants)));
-	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(0, Albedo));
+	for (uint32 Slot = 0; Slot < NumMaterialTextures; ++Slot)
+	{
+		const FTextureId Id = Ids[Slot];
+		nvrhi::ITexture* Texture = IsValidTexture(Id)
+									   ? Textures[Id].Get()
+									   : (Slot == NormalSlot ? FlatNormalTexture.Get() : WhiteTexture.Get());
+		const bool bColor = Slot == BaseColorSlot || Slot == EmissiveSlot;
+		SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(
+			Slot, Texture, bColor ? nvrhi::Format::UNKNOWN : nvrhi::Format::RGBA8_UNORM));
+	}
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(0, Sampler));
-	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(1, Environment));
-	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(1, EnvironmentSampler));
-	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(2, ShadowMap));
-	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(2, ShadowSampler));
-	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(3, OcclusionTexture));
-	return Device.GetDevice()->createBindingSet(SetDesc, BindingLayout);
+	nvrhi::BindingSetHandle Set = Device.GetDevice()->createBindingSet(SetDesc, MaterialBindingLayout);
+	if (!Set)
+	{
+		PP_LOG(Renderer, Error, "Failed to create a material binding set");
+		return nullptr;
+	}
+	return MaterialBindingSets.emplace(Ids, std::move(Set)).first->second;
 }
 
 bool FRenderer::CreateAmbientOcclusionTextures(uint32 Width, uint32 Height)
@@ -485,11 +523,15 @@ bool FRenderer::SetShadowMapSize(uint32 Size)
 void FRenderer::RebuildBindingSets(nvrhi::ITexture* Environment)
 {
 	BoundEnvironment = Environment;
-	WhiteTexture.BindingSet = CreateMeshBindingSet(WhiteTexture.Texture, Environment);
-	for (FGpuTexture& Texture : Textures)
-	{
-		Texture.BindingSet = CreateMeshBindingSet(Texture.Texture, Environment);
-	}
+	nvrhi::BindingSetDesc SetDesc;
+	SetDesc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, ViewConstants));
+	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(1, sizeof(FObjectConstants)));
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(1, Environment));
+	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(1, EnvironmentSampler));
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(2, ShadowMap));
+	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(2, ShadowSampler));
+	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(3, OcclusionTexture));
+	ViewBindingSet = Device.GetDevice()->createBindingSet(SetDesc, ViewBindingLayout);
 }
 
 nvrhi::TextureHandle FRenderer::UploadEnvironmentTexture(const std::vector<FHdrImage>& Chain, const char* DebugName)
@@ -580,8 +622,8 @@ FTextureId FRenderer::CreateTexture(const FImageData& Image, bool bGenerateMips,
 		PP_LOG(Renderer, Error, "CreateTexture called with an invalid image");
 		return InvalidTextureId;
 	}
-	FGpuTexture Texture = UploadTexture(Image, bGenerateMips, bSRGB, "Texture");
-	if (!Texture.Texture || !Texture.BindingSet)
+	nvrhi::TextureHandle Texture = UploadTexture(Image, bGenerateMips, bSRGB, "Texture");
+	if (!Texture)
 	{
 		return InvalidTextureId;
 	}
@@ -735,7 +777,7 @@ nvrhi::IGraphicsPipeline* FRenderer::GetSkyPipeline(nvrhi::IFramebuffer* Framebu
 	Desc.VS = FullscreenVertexShader;
 	Desc.PS = SkyPixelShader;
 	Desc.primType = nvrhi::PrimitiveType::TriangleList;
-	Desc.bindingLayouts = {BindingLayout};
+	Desc.bindingLayouts = {ViewBindingLayout};
 	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
 	Desc.renderState.depthStencilState.depthTestEnable = false;
 	Desc.renderState.depthStencilState.depthWriteEnable = false;
@@ -764,7 +806,7 @@ nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffe
 	Desc.VS = VertexShader;
 	Desc.PS = PixelShader;
 	Desc.primType = nvrhi::PrimitiveType::TriangleList;
-	Desc.bindingLayouts = {BindingLayout};
+	Desc.bindingLayouts = {ViewBindingLayout, MaterialBindingLayout};
 	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
 	Desc.renderState.rasterState.frontCounterClockwise = !bMirrored;
 	Desc.renderState.depthStencilState.depthTestEnable = true;
@@ -883,7 +925,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 				PrepassDesc.inputLayout = InputLayout;
 				PrepassDesc.VS = VertexShader; // the same shader as the colour pass keeps depths bit identical
 				PrepassDesc.primType = nvrhi::PrimitiveType::TriangleList;
-				PrepassDesc.bindingLayouts = {BindingLayout};
+				PrepassDesc.bindingLayouts = {ViewBindingLayout};
 				PrepassDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
 				PrepassDesc.renderState.rasterState.frontCounterClockwise = Mirrored == 0;
 				PrepassDesc.renderState.depthStencilState.depthTestEnable = true;
@@ -974,15 +1016,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		{
 			if (IsValidMesh(MeshRenderer.MeshId))
 			{
-				Draws.push_back({Entity,
-								 MeshRenderer.MeshId,
-								 MeshRenderer.TextureId,
-								 MeshRenderer.BaseColor,
-								 MeshRenderer.UVScale,
-								 MeshRenderer.Metallic,
-								 MeshRenderer.Roughness,
-								 MeshRenderer.bCastShadows,
-								 MeshRenderer.bReceiveShadows});
+				Draws.push_back({Entity, MeshRenderer.MeshId, &MeshRenderer, nullptr, false});
 			}
 		});
 
@@ -1003,7 +1037,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		for (const FDrawItem& Draw : Draws)
 		{
 			AddTransformedBounds(Meshes[Draw.MeshId].Bounds, Scene.GetWorldMatrix(Draw.Entity), BoundsMin, BoundsMax);
-			bAnyCaster = bAnyCaster || Draw.bCastShadows;
+			bAnyCaster = bAnyCaster || Draw.MeshRenderer->bCastShadows;
 		}
 		if (bAnyCaster)
 		{
@@ -1040,6 +1074,29 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		}
 	}
 
+	// ---- Material binding sets, made before recording so that a failure leaves nothing open ----
+	for (FDrawItem& Draw : Draws)
+	{
+		const FMeshRendererComponent& Material = *Draw.MeshRenderer;
+		FMaterialTextures Ids;
+		Ids[BaseColorSlot] = Material.TextureId;
+		Ids[NormalSlot] = Material.NormalTextureId;
+		Ids[MetallicSlot] = Material.MetallicTextureId;
+		Ids[RoughnessSlot] = Material.RoughnessTextureId;
+		Ids[OcclusionSlot] = Material.OcclusionTextureId;
+		Ids[EmissiveSlot] = Material.EmissiveTextureId;
+		for (FTextureId& Id : Ids)
+		{
+			Id = IsValidTexture(Id) ? Id : InvalidTextureId;
+		}
+		Draw.bHasNormalMap = Ids[NormalSlot] != InvalidTextureId;
+		Draw.MaterialSet = GetMaterialBindingSet(Ids);
+		if (Draw.MaterialSet == nullptr)
+		{
+			return false;
+		}
+	}
+
 	// ---- Record ----
 	CommandList->open();
 	CommandList->writeBuffer(ViewConstants, &ViewData, sizeof(ViewData));
@@ -1060,7 +1117,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			nvrhi::Viewport(static_cast<float>(ShadowMapSize), static_cast<float>(ShadowMapSize)));
 		for (const FDrawItem& Draw : Draws)
 		{
-			if (!Draw.bCastShadows)
+			if (!Draw.MeshRenderer->bCastShadows)
 			{
 				continue;
 			}
@@ -1083,7 +1140,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		// Depth pre-pass: fills the depth buffer so the occlusion passes can read it before any shading happens.
 		nvrhi::GraphicsState PrepassState;
 		PrepassState.framebuffer = DepthOnlyFramebuffer;
-		PrepassState.bindings = {WhiteTexture.BindingSet};
+		PrepassState.bindings = {ViewBindingSet};
 		PrepassState.viewport.addViewportAndScissorRect(
 			nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
 		for (const FDrawItem& Draw : Draws)
@@ -1162,7 +1219,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	{
 		nvrhi::GraphicsState SkyState = State;
 		SkyState.pipeline = SkyPipeline;
-		SkyState.bindings = {WhiteTexture.BindingSet};
+		SkyState.bindings = {ViewBindingSet};
 		CommandList->setGraphicsState(SkyState);
 		// The shared binding layout declares push constants, which NVRHI insists are set even though the sky ignores
 		// them.
@@ -1176,8 +1233,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	for (const FDrawItem& Draw : Draws)
 	{
 		const FGpuMesh& Mesh = Meshes[Draw.MeshId];
-		State.bindings = {IsValidTexture(Draw.TextureId) ? Textures[Draw.TextureId].BindingSet
-														 : WhiteTexture.BindingSet};
+		const FMeshRendererComponent& Material = *Draw.MeshRenderer;
+		State.bindings = {ViewBindingSet, Draw.MaterialSet};
 		State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
 		State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
 		FObjectConstants Object{};
@@ -1185,9 +1242,14 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		State.pipeline = ColorPipelines[IsMirrored(Object.Model) ? 1 : 0];
 		CommandList->setGraphicsState(State);
 
-		Object.BaseColor = Draw.BaseColor;
-		Object.UVTransform = glm::vec4(Draw.UVScale, 0.0f, 0.0f);
-		Object.Material = glm::vec4(Draw.Metallic, Draw.Roughness, Draw.bReceiveShadows ? 1.0f : 0.0f, 0.0f);
+		Object.BaseColor = Material.BaseColor;
+		Object.UVTransform = glm::vec4(Material.UVScale, 0.0f, 0.0f);
+		// A normal scale of 0 tells the shader to skip the normal map, so meshes without one shade exactly as before.
+		const float NormalScale = Draw.bHasNormalMap ? std::max(Material.NormalScale, 0.0f) : 0.0f;
+		Object.Material =
+			glm::vec4(Material.Metallic, Material.Roughness, Material.bReceiveShadows ? 1.0f : 0.0f, NormalScale);
+		Object.Emissive = glm::vec4(
+			glm::max(Material.EmissiveColor, glm::vec3(0.0f)) * std::max(Material.EmissiveIntensity, 0.0f), 0.0f);
 		CommandList->setPushConstants(&Object, sizeof(Object));
 
 		nvrhi::DrawArguments Args;

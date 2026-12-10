@@ -234,6 +234,11 @@ public sealed class ApiCoverage : Script
 		Check(mesh.UVScale == new Vector2(4, 0.5f), "Vector2 properties");
 		mesh.BaseColor = new Vector4(0.1f, 0.2f, 0.3f, 0.4f);
 		Check(mesh.BaseColor == new Vector4(0.1f, 0.2f, 0.3f, 0.4f), "Vector4 properties");
+		Check(mesh.EmissiveColor == Vector3.Zero && mesh.EmissiveIntensity == 1, "materials do not glow by default");
+		mesh.EmissiveColor = new Vector3(1, 0.5f, 0);
+		mesh.EmissiveIntensity = 3;
+		Check(mesh.EmissiveColor == new Vector3(1, 0.5f, 0) && mesh.EmissiveIntensity == 3, "emissive light");
+		mesh.EmissiveColor = Vector3.Zero;
 
 		Quaternion rotation = Quaternion.CreateFromAxisAngle(Vector3.UnitY, 1.0f);
 		Transform.Rotation = rotation;
@@ -319,6 +324,8 @@ public sealed class ApiCoverage : Script
 		Check(mesh.Mesh == cube, "asset properties");
 		Check(!mesh.Texture.IsValid, "an unset asset property is no asset");
 		Throws<ArgumentException>(() => mesh.Texture = cube, "an asset of the wrong type is rejected");
+		Throws<ArgumentException>(() => mesh.NormalTexture = cube, "material maps are textures");
+		Check(!mesh.NormalTexture.IsValid && mesh.NormalScale == 1, "no normal map by default, at full strength");
 		mesh.Mesh = default;
 		Check(!mesh.Mesh.IsValid, "assigning no asset clears the property");
 	}

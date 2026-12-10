@@ -26,8 +26,9 @@ struct FMeshImportResult
  * Reads a model file, FBX (binary or ASCII) or Wavefront OBJ, into one triangle mesh in engine space: every mesh in
  * the file, placed by its node's transform, converted to metres with +Y up (FBX files say how they are set up; OBJ
  * files are taken to be in metres with +Y up, as most tools write them). Faces are triangulated, missing normals are
- * computed, texture coordinates are flipped to the engine's top row first convention (missing ones are zero), and
- * mirrored parts keep their faces pointing outwards. Points and lines are skipped with a warning.
+ * computed, texture coordinates are flipped to the engine's top row first convention (missing ones are zero),
+ * tangents are computed from them (FMeshData::ComputeTangents), and mirrored parts keep their faces pointing outwards.
+ * Points and lines are skipped with a warning.
  *
  * FileName names the data in messages and picks the format by its extension (".fbx" or ".obj", in any case). The
  * import fails for other extensions, unreadable data and files without any triangle. Files the model refers to (an
@@ -41,15 +42,27 @@ FMeshImportResult ImportMeshFromFile(const std::filesystem::path& File);
 /** True for the file names ImportMeshFromMemory and ImportModelFromMemory read (".fbx", ".obj", in any case). */
 bool IsModelFileName(std::string_view FileName);
 
-/** A material of a model, as the engine's mesh renderer takes it. */
+/**
+ * A material of a model, as the engine's mesh renderer takes it (see FMeshRendererComponent). Textures are files as
+ * the model names them (forward slashes), or empty for none. Each value is the factor its texture multiplies: a
+ * texture replaces an FBX file's value (so the factor is 1), and multiplies an OBJ file's, as the MTL format says.
+ */
 struct FModelMaterial
 {
 	std::string Name;
 	glm::vec4 BaseColor{1.0f};
-	/** The base colour texture's file as the model names it (forward slashes), or empty for none. */
 	std::string BaseColorTexture;
 	float Metallic = 0.0f;
+	std::string MetallicTexture;
 	float Roughness = 1.0f;
+	/** Empty for glossiness maps, which the engine does not read. */
+	std::string RoughnessTexture;
+	std::string NormalTexture;
+	std::string OcclusionTexture;
+	/** 0 to 1; brighter emission is in EmissiveIntensity. */
+	glm::vec3 EmissiveColor{0.0f};
+	float EmissiveIntensity = 1.0f;
+	std::string EmissiveTexture;
 };
 
 /** A node of a model's hierarchy: a transform, with the parts drawn at it. */

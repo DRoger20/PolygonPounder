@@ -6,6 +6,7 @@
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cmath>
 
 namespace
@@ -495,6 +496,192 @@ TEST_CASE("Lower roughness gives a tighter and brighter specular highlight")
 	CHECK(SmoothCentre > RoughCentre);
 	// The smooth sphere falls off much faster away from the highlight.
 	CHECK(SmoothOff * RoughCentre < RoughOff * SmoothCentre);
+}
+
+namespace
+{
+/** A 1x1 texture of one colour, stored as sRGB or linear. */
+FTextureId CreateSolidTexture(FRenderFixture& Fixture, const FColor8& Color, bool bSRGB = false)
+{
+	const FTextureId Texture = Fixture.Renderer->CreateTexture(FImageData::CreateSolid(1, 1, Color), false, bSRGB);
+	REQUIRE(Fixture.Renderer->IsValidTexture(Texture));
+	return Texture;
+}
+
+FMeshRendererComponent& GetMeshRenderer(FRenderFixture& Fixture, FEntity Entity)
+{
+	return Fixture.Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Entity);
+}
+} // namespace
+
+TEST_CASE("Normal maps bend the shading normal: red along U, green up the texture, mirrored or not")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	const FEntity Box = AddMaterialBox(Fixture, glm::vec4(1.0f), 0.0f, 1.0f);
+	const FEntity Light = Fixture.AddLight();
+	// Taken once every entity exists, so that no component storage moves afterwards.
+	FMeshRendererComponent& Renderer = GetMeshRenderer(Fixture, Box);
+	glm::quat& LightRotation = Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Light).Rotation;
+
+	// Tangent space normals tilted 45 degrees (x along U, y up the texture, z out of the surface).
+	const FTextureId TowardU = CreateSolidTexture(Fixture, FColor8{218, 128, 218, 255});
+	const FTextureId AgainstU = CreateSolidTexture(Fixture, FColor8{37, 128, 218, 255});
+	const FTextureId Up = CreateSolidTexture(Fixture, FColor8{128, 218, 218, 255});
+	const FTextureId Down = CreateSolidTexture(Fixture, FColor8{128, 37, 218, 255});
+	const auto Measure = [&](FTextureId NormalMap)
+	{
+		Renderer.NormalTextureId = NormalMap;
+		REQUIRE(Fixture.RenderAndRead());
+		return static_cast<int32>(Fixture.At(32, 32).R);
+	};
+
+	// Light from the right (+X): bending toward +X (U grows to the right on the front face) faces it.
+	LightRotation = glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	const int32 Flat = Measure(InvalidTextureId);
+	CHECK(Measure(TowardU) > Flat + 30);
+	CHECK(Measure(AgainstU) < Flat - 100);
+	Renderer.NormalScale = 0.0f;
+	CHECK(Measure(AgainstU) == Flat);
+	Renderer.NormalScale = 1.0f;
+
+	// Light from above: green bends the normal up the texture, which is up on screen.
+	LightRotation = glm::angleAxis(glm::radians(-45.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+	CHECK(Measure(InvalidTextureId) == Flat);
+	CHECK(Measure(Up) > Flat + 30);
+	CHECK(Measure(Down) < Flat - 100);
+
+	// A mirrored box shows its texture mirrored left to right, bumps included, but still the right way up.
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Box).Scale = glm::vec3(-2.0f, 2.0f, 2.0f);
+	CHECK(Measure(Up) > Flat + 30);
+	CHECK(Measure(Down) < Flat - 100);
+	LightRotation = glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	CHECK(Measure(TowardU) < Flat - 100);
+	CHECK(Measure(AgainstU) > Flat + 30);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Emitted light adds to the surface's colour, scaled by its texture and intensity")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(2.0f), glm::vec4(0.0f, 0.0f, 0.0f, 1.0f));
+	FMeshRendererComponent& Renderer = GetMeshRenderer(Fixture, Box);
+
+	// Black by default, so nothing glows.
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 0, 0, 0, 1));
+
+	Renderer.EmissiveColor = glm::vec3(0.5f, 0.25f, 0.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 128, 64, 0, 1));
+	Renderer.EmissiveColor = glm::vec3(0.25f, 0.125f, 0.0f);
+	Renderer.EmissiveIntensity = 2.0f;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 128, 64, 0, 1));
+	Renderer.EmissiveIntensity = -1.0f;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 0, 0, 0, 1));
+
+	// The texture is a colour, upright like the base colour's (top left red).
+	Renderer.EmissiveColor = glm::vec3(1.0f);
+	Renderer.EmissiveIntensity = 0.5f;
+	Renderer.EmissiveTextureId =
+		Fixture.Renderer->CreateTexture(FImageData::CreateCheckerboard(2, 2, 1, TexRed, TexBlue), false, true);
+	REQUIRE(Fixture.RenderAndRead());
+	// Filtering blends a little of the neighbouring cell in.
+	CHECK(PixelNear(Fixture.At(25, 25), 128, 0, 0, 12));
+	CHECK(PixelNear(Fixture.At(39, 25), 0, 0, 128, 12));
+
+	// Emitted light is not lit: it shows the same with a light on the other side.
+	Fixture.AddLight(true);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(25, 25), 128, 0, 0, 12));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Metallic and occlusion maps multiply their values, read as data even from sRGB textures")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+	const FEntity Box = AddMaterialBox(Fixture, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f), 1.0f, 0.5f);
+	FMeshRendererComponent& Renderer = GetMeshRenderer(Fixture, Box);
+	const FTextureId Black = CreateSolidTexture(Fixture, FColor8{0, 0, 0, 255});
+	const FTextureId White = CreateSolidTexture(Fixture, FColor8{255, 255, 255, 255});
+	// 128 is 0.502 as data; read as an sRGB colour it would be 0.216.
+	const FTextureId Grey = CreateSolidTexture(Fixture, FColor8{128, 128, 128, 255}, true);
+
+	// Ambient light reaches only the diffuse part, which metals lack (see the metal test above).
+	Renderer.MetallicTextureId = Black;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 128, 128, 128));
+	Renderer.MetallicTextureId = White;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 0, 0, 0));
+	Renderer.MetallicTextureId = Grey;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 64, 64, 64, 2));
+
+	Renderer.Metallic = 0.0f;
+	Renderer.MetallicTextureId = InvalidTextureId;
+	Renderer.OcclusionTextureId = Black;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 0, 0, 0));
+	Renderer.OcclusionTextureId = White;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 128, 128, 128));
+	// 0.502 occluded, brightened by the multi-bounce approximation for a 0.5 albedo to 0.683: 0.5 * 0.683 = 0.341.
+	Renderer.OcclusionTextureId = Grey;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 87, 87, 87, 2));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A roughness map multiplies the roughness, so a grey map matches the same roughness without one")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 6.0f));
+	const FEntity Light = Fixture.AddLight();
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+	const FEntity Sphere = AddMaterialSphere(Fixture, 1.0f, 128.0f / 255.0f);
+	// Dim enough that the highlight does not saturate.
+	Fixture.Scene.GetRegistry().GetComponent<FDirectionalLightComponent>(Light).Intensity = 0.25f;
+	FMeshRendererComponent& Renderer = GetMeshRenderer(Fixture, Sphere);
+	// The highlight's profile, from its centre outwards.
+	const auto Measure = [&]
+	{
+		REQUIRE(Fixture.RenderAndRead());
+		std::array<int32, 4> Profile{};
+		for (uint32 Step = 0; Step < Profile.size(); ++Step)
+		{
+			Profile[Step] = Fixture.At(32, 32 + Step * 4).R;
+		}
+		return Profile;
+	};
+	const auto Near = [](const std::array<int32, 4>& A, const std::array<int32, 4>& B, int32 Tolerance)
+	{
+		for (size_t Step = 0; Step < A.size(); ++Step)
+		{
+			if (std::abs(A[Step] - B[Step]) > Tolerance)
+			{
+				return false;
+			}
+		}
+		return true;
+	};
+	const std::array<int32, 4> Scalar = Measure();
+	Renderer.Roughness = 0.216f;
+	const std::array<int32, 4> AsColour = Measure();
+	CHECK_FALSE(Near(Scalar, AsColour, 10));
+
+	// An sRGB texture of 128 is read as 0.502, not as the colour 0.216.
+	Renderer.Roughness = 1.0f;
+	Renderer.RoughnessTextureId = CreateSolidTexture(Fixture, FColor8{128, 128, 128, 255}, true);
+	CHECK(Near(Measure(), Scalar, 1));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
 namespace

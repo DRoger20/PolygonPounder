@@ -3,6 +3,7 @@
 layout(location = 0) in vec3 InPosition;
 layout(location = 1) in vec3 InNormal;
 layout(location = 2) in vec2 InUV;
+layout(location = 3) in vec4 InTangent; // xyz: along U, w: the sign that makes cross(normal, xyz) * w point up the texture
 
 // Binding conventions (see Graphics/BindingConventions.h): constant buffers start at binding 0.
 layout(set = 0, binding = 0) uniform FView
@@ -26,12 +27,14 @@ layout(push_constant) uniform FObject
 	mat4 Model;
 	vec4 BaseColor;
 	vec4 UVTransform; // xy: UV scale
-	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows
+	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows, w: normal scale (0: no normal map)
+	vec4 Emissive;    // rgb: emitted light (colour * intensity)
 } Object;
 
 layout(location = 0) out vec3 OutWorldNormal;
 layout(location = 1) out vec2 OutUV;
 layout(location = 2) out vec3 OutWorldPosition;
+layout(location = 3) out vec4 OutWorldTangent;
 
 void main()
 {
@@ -41,4 +44,8 @@ void main()
 	// The inverse transpose keeps normals perpendicular under non-uniform scale.
 	OutWorldNormal = transpose(inverse(mat3(Object.Model))) * InNormal;
 	OutUV = InUV * Object.UVTransform.xy;
+	// Tangents follow the surface, so they take the model matrix itself. A mirroring matrix flips the handedness of
+	// the cross product, which the sign undoes.
+	const mat3 Linear = mat3(Object.Model);
+	OutWorldTangent = vec4(Linear * InTangent.xyz, determinant(Linear) < 0.0 ? -InTangent.w : InTangent.w);
 }

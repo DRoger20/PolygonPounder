@@ -26,6 +26,11 @@ bool Near(const glm::vec3& A, const glm::vec3& B, float Tolerance = 1e-4f)
 	return glm::length(A - B) <= Tolerance;
 }
 
+bool Near(const glm::vec4& A, const glm::vec4& B, float Tolerance = 1e-4f)
+{
+	return glm::length(A - B) <= Tolerance;
+}
+
 /** True when a vertex at Position exists, with the given normal. */
 bool HasVertex(const FMeshData& Mesh, const glm::vec3& Position, const glm::vec3& Normal)
 {
@@ -160,6 +165,81 @@ Kd 1 0 0
 newmtl Blue
 Kd 0 0 1
 map_Kd Textures\Blue.png
+)";
+
+// A textured quad facing +Z (texture rows counted from the bottom, as files do) with every map a material can have.
+constexpr std::string_view GlowObj = R"(mtllib Glow.mtl
+o Sign
+v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+vt 0 0
+vt 1 0
+vt 1 1
+vt 0 1
+usemtl Glow
+f 1/1 2/2 3/3 4/4
+)";
+
+constexpr std::string_view GlowMtl = R"(newmtl Glow
+Kd 0.5 0.5 0.5
+map_Kd Glow.png
+Pm 0.5
+map_Pm Maps/Metal.png
+map_Pr Maps/Rough.png
+norm Maps/Bumps.png
+Ke 2 1 0
+map_Ke Glow.png
+)";
+
+/** A Z up FBX triangle whose Phong material has a diffuse colour and a normal map, and shines orange. */
+constexpr std::string_view TexturedFbx = R"(; FBX 7.4.0 project file
+FBXHeaderExtension:  {
+	FBXHeaderVersion: 1003
+	FBXVersion: 7400
+	Creator: "Polygon Pounder tests"
+}
+Objects:  {
+	Geometry: 100, "Geometry::Triangle", "Mesh" {
+		Vertices: *9 {
+			a: 0,0,0,1,0,0,0,1,0
+		}
+		PolygonVertexIndex: *3 {
+			a: 0,1,-3
+		}
+		GeometryVersion: 124
+	}
+	Model: 200, "Model::Shield", "Mesh" {
+		Version: 232
+	}
+	Material: 300, "Material::Paint", "" {
+		Version: 102
+		ShadingModel: "phong"
+		Properties70:  {
+			P: "DiffuseColor", "Color", "", "A",0.8,0.8,0.8
+			P: "EmissiveColor", "Color", "", "A",1,0.5,0
+			P: "EmissiveFactor", "Number", "", "A",3
+		}
+	}
+	Texture: 400, "Texture::Wood", "" {
+		Type: "TextureVideoClip"
+		FileName: "C:\Art\Wood.png"
+		RelativeFilename: "Textures\Wood.png"
+	}
+	Texture: 401, "Texture::Bumps", "" {
+		Type: "TextureVideoClip"
+		FileName: "C:\Art\Bumps.png"
+		RelativeFilename: "Textures\Bumps.png"
+	}
+}
+Connections:  {
+	C: "OO",200,0
+	C: "OO",100,200
+	C: "OO",300,200
+	C: "OP",400,300, "DiffuseColor"
+	C: "OP",401,300, "NormalMap"
+}
 )";
 
 FModelImportResult ImportModel(std::string_view Text, std::string_view FileName, const FModelFileReader& ReadFile = {})
@@ -483,4 +563,54 @@ f 4 5 6
 	CHECK(ImportModel("v 0 0 0\n", "Empty.obj").Error == "'Empty.obj' has no triangles to draw");
 	CHECK(ImportModel(QuadObj, "Quad.txt").Error ==
 		  "'Quad.txt' is not a model file: meshes load from .fbx and .obj files");
+}
+
+TEST_CASE("Materials bring every map, and imported meshes have tangents for normal maps")
+{
+	const FModelFileReader ReadFile = [](std::string_view Path) -> std::optional<std::vector<uint8>>
+	{ return Path == "Glow.mtl" ? std::optional(std::vector<uint8>(GlowMtl.begin(), GlowMtl.end())) : std::nullopt; };
+	const FModelImportResult Result = ImportModel(GlowObj, "Glow.obj", ReadFile);
+	REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+	CHECK(Result.Warnings.empty());
+	REQUIRE(Result.Model->Materials.size() == 1);
+	const FModelMaterial& Glow = Result.Model->Materials[0];
+	// An OBJ's values multiply its textures; without a value, the texture alone counts.
+	CHECK(Glow.BaseColor == glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
+	CHECK(Glow.BaseColorTexture == "Glow.png");
+	CHECK(Glow.Metallic == 0.5f);
+	CHECK(Glow.MetallicTexture == "Maps/Metal.png");
+	CHECK(Glow.Roughness == 1.0f);
+	CHECK(Glow.RoughnessTexture == "Maps/Rough.png");
+	CHECK(Glow.NormalTexture == "Maps/Bumps.png");
+	CHECK(Glow.OcclusionTexture.empty());
+	// Brighter than white: the colour keeps its hue and the intensity its strength.
+	CHECK(Near(glm::vec4(Glow.EmissiveColor, Glow.EmissiveIntensity), glm::vec4(1.0f, 0.5f, 0.0f, 2.0f)));
+	CHECK(Glow.EmissiveTexture == "Glow.png");
+
+	// U grows along +X and the texture's top row is at +Y, so the tangent is +X and right handed.
+	const FMeshData& Sign = Result.Model->Parts[0].Mesh;
+	REQUIRE(Sign.Vertices.size() == 4);
+	for (const FVertex& Vertex : Sign.Vertices)
+	{
+		CHECK(Vertex.Tangent == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+	}
+	const FMeshImportResult Merged =
+		ImportMeshFromMemory(reinterpret_cast<const uint8*>(GlowObj.data()), GlowObj.size(), "Glow.obj");
+	REQUIRE(Merged.Mesh.has_value());
+	CHECK(Merged.Mesh->Vertices[0].Tangent == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+}
+
+TEST_CASE("An FBX texture replaces the value it is connected to")
+{
+	const FModelImportResult Result = ImportModel(TexturedFbx, "Shield.fbx");
+	REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+	REQUIRE(Result.Model->Materials.size() == 1);
+	const FModelMaterial& Paint = Result.Model->Materials[0];
+	CHECK(Paint.Name == "Paint");
+	CHECK(Paint.BaseColorTexture == "Textures/Wood.png");
+	CHECK(Paint.BaseColor == glm::vec4(1.0f));
+	CHECK(Paint.NormalTexture == "Textures/Bumps.png");
+	CHECK(Paint.MetallicTexture.empty());
+	CHECK(Near(glm::vec4(Paint.EmissiveColor, Paint.EmissiveIntensity), glm::vec4(1.0f, 0.5f, 0.0f, 3.0f)));
+	CHECK(Paint.EmissiveTexture.empty());
 }

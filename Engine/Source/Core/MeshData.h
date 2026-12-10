@@ -12,6 +12,12 @@ struct FVertex
 	glm::vec3 Position{0.0f};
 	glm::vec3 Normal{0.0f, 1.0f, 0.0f};
 	glm::vec2 UV{0.0f};
+	/**
+	 * xyz: the direction U grows along the surface, perpendicular to Normal. w: +1 or -1, the sign that makes
+	 * cross(Normal, xyz) * w point up the texture (toward its top row, where V is 0): the direction a normal map's
+	 * green channel points (the OpenGL convention, which Blender and glTF use). Only normal maps read it.
+	 */
+	glm::vec4 Tangent{1.0f, 0.0f, 0.0f, 1.0f};
 };
 
 struct FBounds
@@ -37,9 +43,17 @@ struct FMeshData
 
 	/** Axis aligned bounds of all vertices. Returns zero bounds for an empty mesh. */
 	FBounds ComputeBounds() const;
+
+	/**
+	 * Fills every vertex's Tangent from the texture coordinates of the triangles around it, weighted by their angle
+	 * at the vertex. Where triangles with mirrored texture coordinates share a vertex, the vertex is split, one copy
+	 * for each side, so the mesh can gain vertices. Vertices whose triangles have no usable texture coordinates get
+	 * some tangent perpendicular to their normal. Does nothing unless the mesh IsValid.
+	 */
+	void ComputeTangents();
 };
 
-/** Procedural mesh generators. All meshes are centred on the origin with outward normals. */
+/** Procedural mesh generators. All meshes are centred on the origin with outward normals, and have tangents. */
 class FMeshPrimitives
 {
 public:
