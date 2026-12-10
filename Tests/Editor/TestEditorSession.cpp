@@ -353,20 +353,79 @@ TEST_CASE("Prefabs are instantiated under a parent and their first root is selec
 
 	std::string Error;
 	std::vector<std::string> Warnings;
-	const std::filesystem::path Crate = std::filesystem::path(PP_TEST_DATA_DIR) / "Prefabs" / "Crate.prefab.json";
-	const FEntity Instance = Session.InstantiatePrefab(Crate, Parent, Error, Warnings);
+	const std::optional<FJson> Crate =
+		LoadJsonFile(std::filesystem::path(PP_TEST_DATA_DIR) / "Prefabs" / "Crate.prefab.json");
+	REQUIRE(Crate.has_value());
+	const FEntity Instance = Session.InstantiatePrefab(*Crate, Parent, Error, Warnings);
 	REQUIRE_FALSE(Instance.IsNull());
 	CHECK(Session.GetSelection() == Instance);
 	CHECK(Session.GetScene().GetParent(Instance) == Parent);
 	CHECK(GetName(Session.GetScene(), Instance) == "Crate");
 	CHECK(Session.GetScene().GetChildren(Instance).size() == 1);
 
-	const FEntity AtRoot = Session.InstantiatePrefab(Crate, NullEntity, Error, Warnings);
+	const FEntity AtRoot = Session.InstantiatePrefab(*Crate, NullEntity, Error, Warnings);
 	CHECK(Session.GetScene().GetParent(AtRoot).IsNull());
+	CHECK(Session.GetUndoDescription() == "Instantiate Prefab");
 
-	CHECK(Session.InstantiatePrefab("does/not/exist.prefab.json", NullEntity, Error, Warnings).IsNull());
+	// A document that is not a scene adds nothing and records no step.
+	const size_t NumEntities = Session.GetScene().GetRegistry().Num();
+	CHECK(Session.InstantiatePrefab(FJson{{"Format", "Something else"}}, NullEntity, Error, Warnings).IsNull());
 	CHECK_FALSE(Error.empty());
+	CHECK(Session.GetScene().GetRegistry().Num() == NumEntities);
 	CHECK(Session.GetSelection() == AtRoot);
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetRegistry().Num() == NumEntities - 2);
+}
+
+TEST_CASE("Files are instantiated from prefabs as they are, and from models in the project as a node hierarchy")
+{
+	const FTypeRegistry Types = MakeTypes();
+	const std::filesystem::path Root = std::filesystem::temp_directory_path() / "pp_test_session_models";
+	std::filesystem::remove_all(Root);
+	std::filesystem::create_directories(Root / "Models");
+	std::ofstream(Root / "Models" / "Pair.obj") << "o Left\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
+												   "o Right\nv 2 0 0\nv 3 0 0\nv 2 1 0\nf 4 5 6\nl 4 5\n";
+	FAssetManager Assets(Root);
+	Assets.Register(EAssetType::Mesh, "builtin:Cube", 7);
+	uint32 NextPartId = 100;
+	Assets.SetPartLoader(EAssetType::Mesh,
+						 [&NextPartId](const std::filesystem::path&, std::string_view) { return NextPartId++; });
+	FEditorSession Session(Types, &Assets);
+	const FEntity Shelf = Session.CreateEntity("Shelf");
+
+	std::string Error;
+	std::vector<std::string> Warnings;
+	const FEntity Pair = Session.InstantiateFile(Root, Root / "Models" / "Pair.obj", Shelf, Error, Warnings);
+	REQUIRE_MESSAGE(!Pair.IsNull(), Error);
+	CHECK(Error.empty());
+	// The import's warning comes through.
+	CHECK(Warnings ==
+		  std::vector<std::string>{"Pair.obj: skipped 1 points and lines (faces with fewer than three corners)"});
+	CHECK(Session.GetSelection() == Pair);
+	CHECK(Session.GetScene().GetParent(Pair) == Shelf);
+	CHECK(GetName(Session.GetScene(), Pair) == "Pair");
+	REQUIRE(Session.GetScene().GetChildren(Pair).size() == 2);
+	const FEntity Right = Session.GetScene().GetChildren(Pair)[1];
+	CHECK(GetName(Session.GetScene(), Right) == "Right");
+	const FMeshRendererComponent& Mesh = Session.GetScene().GetRegistry().GetComponent<FMeshRendererComponent>(Right);
+	CHECK(Assets.GetAssetPath(EAssetType::Mesh, Mesh.MeshId) == "Models/Pair.obj#Right");
+	CHECK(Session.GetUndoDescription() == "Instantiate Prefab");
+
+	const FEntity Crate = Session.InstantiateFile(
+		Root, std::filesystem::path(PP_TEST_DATA_DIR) / "Prefabs" / "Crate.prefab.json", NullEntity, Error, Warnings);
+	CHECK(GetName(Session.GetScene(), Crate) == "Crate");
+
+	// Models outside the project and missing files change nothing.
+	const size_t NumEntities = Session.GetScene().GetRegistry().Num();
+	const std::string Description = Session.GetUndoDescription();
+	CHECK(Session.InstantiateFile(Root / "Models" / "Inside", Root / "Models" / "Pair.obj", NullEntity, Error, Warnings)
+			  .IsNull());
+	CHECK(Error.find("inside the project") != std::string::npos);
+	CHECK(Session.InstantiateFile(Root, Root / "Models" / "Missing.obj", NullEntity, Error, Warnings).IsNull());
+	CHECK(Error.find("Cannot read") != std::string::npos);
+	CHECK(Session.GetScene().GetRegistry().Num() == NumEntities);
+	CHECK(Session.GetUndoDescription() == Description);
+	std::filesystem::remove_all(Root);
 }
 
 // ---- Undo ----
@@ -522,8 +581,10 @@ TEST_CASE("Undo restores deleted entities with the references to them, and every
 
 	std::string Error;
 	std::vector<std::string> Warnings;
-	const std::filesystem::path Crate = std::filesystem::path(PP_TEST_DATA_DIR) / "Prefabs" / "Crate.prefab.json";
-	REQUIRE_FALSE(Session.InstantiatePrefab(Crate, NullEntity, Error, Warnings).IsNull());
+	const std::optional<FJson> Crate =
+		LoadJsonFile(std::filesystem::path(PP_TEST_DATA_DIR) / "Prefabs" / "Crate.prefab.json");
+	REQUIRE(Crate.has_value());
+	REQUIRE_FALSE(Session.InstantiatePrefab(*Crate, NullEntity, Error, Warnings).IsNull());
 	CHECK(Session.GetUndoDescription() == "Instantiate Prefab");
 	REQUIRE(Session.Undo());
 	CHECK(Session.GetScene().GetRegistry().Num() == 2);

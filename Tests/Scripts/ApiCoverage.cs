@@ -357,6 +357,15 @@ public sealed class ApiCoverage : Script
 		Entity gone = Scene.CreateEntity("Gone");
 		gone.Destroy();
 		Check(Scene.Instantiate("Prefabs/Crate.prefab.json", gone).IsNull, "a destroyed parent fails");
+
+		Entity sign = Scene.Instantiate("Models/Sign.obj");
+		Check(sign.IsValid && sign.Name == "Sign" && sign.ChildCount == 2, "Instantiate a model");
+		Entity board = sign.GetChild(0);
+		Check(board.Name == "Board" && board.ChildCount == 2 && board.GetChild(1).Name == "Blue", "model nodes and parts");
+		MeshRenderer blue = board.GetChild(1).GetComponent<MeshRenderer>();
+		Check(blue.Mesh.Path == "Models/Sign.obj#Board/1" && blue.BaseColor == new Vector4(0, 0, 1, 1),
+			"model meshes and materials");
+		Check(Scene.Instantiate("Models/Missing.obj").IsNull, "missing models fail");
 	}
 
 	private void CheckInput()

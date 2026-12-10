@@ -11,6 +11,11 @@ void FAssetManager::SetLoader(EAssetType Type, FAssetLoader Loader)
 	GetTable(Type).Loader = std::move(Loader);
 }
 
+void FAssetManager::SetPartLoader(EAssetType Type, FAssetPartLoader Loader)
+{
+	GetTable(Type).PartLoader = std::move(Loader);
+}
+
 bool FAssetManager::HasLoader(EAssetType Type) const
 {
 	return static_cast<bool>(GetTable(Type).Loader);
@@ -52,15 +57,23 @@ uint32 FAssetManager::Load(EAssetType Type, std::string_view Reference)
 		PP_LOG(Assets, Warning, "%s \"%s\" is not a path inside the project", LexToString(Type), ReferenceText.c_str());
 		return InvalidAssetId;
 	}
-	if (!Table.Loader)
+	const size_t PartStart = Normalized->find('#');
+	const std::string_view Path = std::string_view(*Normalized).substr(0, PartStart);
+	const std::string_view Part =
+		PartStart != std::string::npos ? std::string_view(*Normalized).substr(PartStart + 1) : std::string_view();
+	if (Part.empty() ? !Table.Loader : !Table.PartLoader)
 	{
-		PP_LOG(Assets, Warning, "No loader for %s assets, cannot load \"%s\"", LexToString(Type), Normalized->c_str());
+		PP_LOG(Assets,
+			   Warning,
+			   Part.empty() ? "No loader for %s assets, cannot load \"%s\""
+							: "%s assets have no parts, cannot load \"%s\"",
+			   LexToString(Type),
+			   Normalized->c_str());
 		return InvalidAssetId;
 	}
 
-	const std::filesystem::path File =
-		ProjectRoot / std::filesystem::path(std::u8string(Normalized->begin(), Normalized->end()));
-	const uint32 Id = Table.Loader(File);
+	const std::filesystem::path File = ProjectRoot / std::filesystem::path(std::u8string(Path.begin(), Path.end()));
+	const uint32 Id = Part.empty() ? Table.Loader(File) : Table.PartLoader(File, Part);
 	if (Id == InvalidAssetId)
 	{
 		PP_LOG(Assets, Warning, "Cannot load %s \"%s\"", LexToString(Type), Normalized->c_str());
@@ -95,6 +108,16 @@ uint32 FAssetManager::GetNumAssets(EAssetType Type) const
 
 std::optional<std::string> FAssetManager::NormalizeReference(std::string_view Reference)
 {
+	std::string_view Part;
+	if (const size_t PartStart = Reference.find('#'); PartStart != std::string_view::npos)
+	{
+		Part = Reference.substr(PartStart + 1);
+		Reference = Reference.substr(0, PartStart);
+		if (Part.empty() || Part.find('\0') != std::string_view::npos)
+		{
+			return std::nullopt;
+		}
+	}
 	// Colons cover drive letters ("C:"), Windows alternate data streams and URLs; a leading slash is an absolute
 	// path. Neither can be a path inside the project.
 	if (Reference.empty() || Reference.find(':') != std::string_view::npos ||
@@ -140,6 +163,11 @@ std::optional<std::string> FAssetManager::NormalizeReference(std::string_view Re
 			Normalized += '/';
 		}
 		Normalized += Segment;
+	}
+	if (!Part.empty())
+	{
+		Normalized += '#';
+		Normalized += Part;
 	}
 	return Normalized;
 }

@@ -67,13 +67,25 @@ public:
 	FEntity DuplicateEntity(FEntity Entity);
 
 	/**
-	 * Adds a copy of a prefab (or scene) file's entities under Parent (NullEntity: at the root) and selects its first
-	 * root. Returns NullEntity with OutError set if the file cannot be loaded; warnings are returned either way.
+	 * Adds a copy of a prefab (or scene) document's entities under Parent (NullEntity: at the root) and selects its
+	 * first root, as one undo step. Documents come from LoadPrefabDocument (Core/Prefab.h), which also makes them for
+	 * model files. Returns NullEntity with OutError set, changing nothing, if it is not a scene document; warnings
+	 * about its contents are returned either way.
 	 */
-	FEntity InstantiatePrefab(const std::filesystem::path& File,
+	FEntity InstantiatePrefab(const FJson& Document,
 							  FEntity Parent,
 							  std::string& OutError,
 							  std::vector<std::string>& OutWarnings);
+
+	/**
+	 * InstantiatePrefab with the document LoadPrefabDocument reads from File: a prefab or scene file, or a model file
+	 * inside ProjectRoot. OutWarnings has the model import's warnings, then the document's.
+	 */
+	FEntity InstantiateFile(const std::filesystem::path& ProjectRoot,
+							const std::filesystem::path& File,
+							FEntity Parent,
+							std::string& OutError,
+							std::vector<std::string>& OutWarnings);
 
 	/**
 	 * An entity with its descendants as prefab text for the clipboard: a scene document (see FSceneSerializer) with
@@ -214,6 +226,12 @@ private:
 	void BeginEdit();
 	/** Records the change just made as one undo step. */
 	void Record(std::string_view Description);
+	/** Loads a document's entities under Parent and selects the first root, as one undo step named Description. */
+	FEntity AddDocument(const FJson& Document,
+						FEntity Parent,
+						const char* Description,
+						std::string& OutError,
+						std::vector<std::string>& OutWarnings);
 	int64 FindSelectionIndex() const;
 
 	const FTypeRegistry& Types;

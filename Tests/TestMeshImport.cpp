@@ -3,12 +3,16 @@
 #include "Core/MeshImport.h"
 
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace
 {
@@ -65,8 +69,9 @@ f 1/1/1 2/2/1 3/3/1 4/4/1
 )";
 
 /**
- * An ASCII FBX file set up as Z up, in centimetres (UnitScaleFactor 1), with two models of one triangle facing +Z
- * (up): one moved 100 cm up, and one moved 100 cm along X and mirrored along X by a negative scale.
+ * An ASCII FBX file set up as Z up, in centimetres (UnitScaleFactor 1), with three models of one triangle facing +Z
+ * (up): Raised, moved 100 cm up; Mast, a child of Raised moved 100 cm along the file's Y; and Mirrored, moved 100 cm
+ * along X and mirrored along X by a negative scale.
  */
 constexpr std::string_view ZUpCentimetresFbx = R"(; FBX 7.4.0 project file
 FBXHeaderExtension:  {
@@ -105,6 +110,12 @@ Objects:  {
 			P: "Lcl Translation", "Lcl Translation", "", "A",0,0,100
 		}
 	}
+	Model: 250, "Model::Mast", "Mesh" {
+		Version: 232
+		Properties70:  {
+			P: "Lcl Translation", "Lcl Translation", "", "A",0,100,0
+		}
+	}
 	Model: 300, "Model::Mirrored", "Mesh" {
 		Version: 232
 		Properties70:  {
@@ -115,11 +126,70 @@ Objects:  {
 }
 Connections:  {
 	C: "OO",200,0
+	C: "OO",250,200
 	C: "OO",300,0
 	C: "OO",100,200
+	C: "OO",100,250
 	C: "OO",100,300
 }
 )";
+
+// Two objects: a panel whose left half is red and right half blue (textured), and a red plank.
+constexpr std::string_view PaintedObj = R"(mtllib Paints.mtl
+o Panel
+v 0 0 0
+v 1 0 0
+v 1 1 0
+v 0 1 0
+v 2 0 0
+v 2 1 0
+usemtl Red
+f 1 2 3 4
+usemtl Blue
+f 2 5 6 3
+o Plank
+v 0 0 1
+v 1 0 1
+v 1 0 2
+usemtl Red
+f 7 8 9
+)";
+
+constexpr std::string_view PaintsMtl = R"(newmtl Red
+Kd 1 0 0
+newmtl Blue
+Kd 0 0 1
+map_Kd Textures\Blue.png
+)";
+
+FModelImportResult ImportModel(std::string_view Text, std::string_view FileName, const FModelFileReader& ReadFile = {})
+{
+	return ImportModelFromMemory(reinterpret_cast<const uint8*>(Text.data()), Text.size(), FileName, ReadFile);
+}
+
+/** Where a part's corners end up, through its node and the node's ancestors. */
+std::vector<glm::vec3> GetWorldPositions(const FModelData& Model, const FModelPart& Part)
+{
+	glm::mat4 ToWorld(1.0f);
+	for (int32 Node = Part.Node; Node >= 0; Node = Model.Nodes[static_cast<size_t>(Node)].Parent)
+	{
+		const FModelNode& Each = Model.Nodes[static_cast<size_t>(Node)];
+		CHECK(Each.Parent < Node);
+		ToWorld = glm::translate(glm::mat4(1.0f), Each.Position) * glm::mat4_cast(Each.Rotation) *
+				  glm::scale(glm::mat4(1.0f), Each.Scale) * ToWorld;
+	}
+	std::vector<glm::vec3> Positions;
+	for (const FVertex& Vertex : Part.Mesh.Vertices)
+	{
+		Positions.push_back(glm::vec3(ToWorld * glm::vec4(Vertex.Position, 1.0f)));
+	}
+	return Positions;
+}
+
+bool Contains(const std::vector<glm::vec3>& Positions, const glm::vec3& Position)
+{
+	return std::any_of(Positions.begin(), Positions.end(), [&](const glm::vec3& Each) { return Near(Each, Position); });
+}
 } // namespace
 
 TEST_CASE("An OBJ quad imports with its normals, texture rows counted from the top and shared corners")
@@ -182,7 +252,7 @@ TEST_CASE("FBX models are placed by their nodes and converted to metres with +Y 
 	const FMeshImportResult Result = Import(ZUpCentimetresFbx, "Triangles.fbx");
 	REQUIRE_MESSAGE(Result.Mesh.has_value(), Result.Error);
 	const FMeshData& Mesh = *Result.Mesh;
-	CHECK(Mesh.GetNumTriangles() == 2);
+	CHECK(Mesh.GetNumTriangles() == 3);
 	CheckFacesPointOutward(Mesh);
 	// Z up becomes Y up, and the file's -Y (towards the viewer) becomes +Z: (x, y, z) in the file is (x, z, -y).
 	// The raised triangle is 1 m up, its corners 1 m along X and 1 m along the file's Y (-Z here), facing up.
@@ -190,6 +260,8 @@ TEST_CASE("FBX models are placed by their nodes and converted to metres with +Y 
 	CHECK(HasVertex(Mesh, glm::vec3(0.0f, 1.0f, 0.0f), Up));
 	CHECK(HasVertex(Mesh, glm::vec3(1.0f, 1.0f, 0.0f), Up));
 	CHECK(HasVertex(Mesh, glm::vec3(0.0f, 1.0f, -1.0f), Up));
+	// The mast is 1 m further along the file's Y, so 1 m further along -Z.
+	CHECK(HasVertex(Mesh, glm::vec3(0.0f, 1.0f, -2.0f), Up));
 	// The mirrored one points the other way along X from x = 1 m, on the ground, and still faces up.
 	CHECK(HasVertex(Mesh, glm::vec3(1.0f, 0.0f, 0.0f), Up));
 	CHECK(HasVertex(Mesh, glm::vec3(0.0f, 0.0f, 0.0f), Up));
@@ -269,4 +341,146 @@ TEST_CASE("Model files are read from disk, with any characters in their names")
 	CHECK(Missing.Error.rfind("Cannot read ", 0) == 0);
 	CHECK(Missing.Error.find("Missing.obj") != std::string::npos);
 	std::filesystem::remove_all(Folder);
+}
+
+TEST_CASE("A model keeps its objects as nodes, and a part per material with the material library's values")
+{
+	std::vector<std::string> Asked;
+	const FModelFileReader ReadFile = [&Asked](std::string_view Path) -> std::optional<std::vector<uint8>>
+	{
+		Asked.emplace_back(Path);
+		return Path == "Paints.mtl" ? std::optional(std::vector<uint8>(PaintsMtl.begin(), PaintsMtl.end()))
+									: std::nullopt;
+	};
+	const FModelImportResult Result = ImportModel(PaintedObj, "Painted.obj", ReadFile);
+	REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+	CHECK(Result.Warnings.empty());
+	CHECK(Asked == std::vector<std::string>{"Paints.mtl"});
+	const FModelData& Model = *Result.Model;
+	REQUIRE(Model.Nodes.size() == 2);
+	CHECK(Model.Nodes[0].Name == "Panel");
+	CHECK(Model.Nodes[1].Name == "Plank");
+	CHECK(Model.Nodes[0].Parent == -1);
+	CHECK(Model.Nodes[1].Parent == -1);
+
+	REQUIRE(Model.Parts.size() == 3);
+	CHECK(Model.Parts[0].Name == "Panel/0");
+	CHECK(Model.Parts[1].Name == "Panel/1");
+	CHECK(Model.Parts[2].Name == "Plank");
+	CHECK(Model.Parts[0].Node == 0);
+	CHECK(Model.Parts[2].Node == 1);
+	CHECK(Model.Parts[0].Mesh.GetNumTriangles() == 2);
+	CHECK(Model.Parts[1].Mesh.GetNumTriangles() == 2);
+	CHECK(Model.Parts[2].Mesh.GetNumTriangles() == 1);
+	CHECK(Model.FindPart("Panel/1") == &Model.Parts[1]);
+	CHECK(Model.FindPart("Panel") == nullptr);
+
+	// The red material is shared by the panel's left half and the plank.
+	REQUIRE(Model.Materials.size() == 2);
+	CHECK(Model.Parts[0].Material == Model.Parts[2].Material);
+	const FModelMaterial& Red = Model.Materials[static_cast<size_t>(Model.Parts[0].Material)];
+	const FModelMaterial& Blue = Model.Materials[static_cast<size_t>(Model.Parts[1].Material)];
+	CHECK(Red.Name == "Red");
+	CHECK(Red.BaseColor == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+	CHECK(Red.BaseColorTexture.empty());
+	CHECK(Blue.Name == "Blue");
+	CHECK(Blue.BaseColor == glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+	CHECK(Blue.BaseColorTexture == "Textures/Blue.png");
+	const std::vector<glm::vec3> RightHalf = GetWorldPositions(Model, Model.Parts[1]);
+	CHECK(Contains(RightHalf, glm::vec3(2.0f, 1.0f, 0.0f)));
+	CHECK_FALSE(Contains(RightHalf, glm::vec3(0.0f, 0.0f, 0.0f)));
+}
+
+TEST_CASE("Part names do not depend on the material library, which is also found by the model's own name")
+{
+	// Without a reader the materials keep their names but not their values.
+	const FModelImportResult Plain = ImportModel(PaintedObj, "Painted.obj");
+	REQUIRE_MESSAGE(Plain.Model.has_value(), Plain.Error);
+	REQUIRE(Plain.Model->Parts.size() == 3);
+	CHECK(Plain.Model->Parts[1].Name == "Panel/1");
+	CHECK(Plain.Model->Materials[static_cast<size_t>(Plain.Model->Parts[1].Material)].Name == "Blue");
+
+	// A library that cannot be read is a warning.
+	const FModelFileReader Nothing = [](std::string_view) -> std::optional<std::vector<uint8>> { return std::nullopt; };
+	const FModelImportResult Missing = ImportModel(PaintedObj, "Painted.obj", Nothing);
+	REQUIRE(Missing.Model.has_value());
+	CHECK(Missing.Warnings == std::vector<std::string>{"Painted.obj: cannot read its material library 'Paints.mtl'"});
+
+	// Without an mtllib line, the .mtl of the model's name is used.
+	const std::string WithoutLibrary(PaintedObj.substr(PaintedObj.find('\n') + 1));
+	std::vector<std::string> Asked;
+	const FModelFileReader ByName = [&Asked](std::string_view Path) -> std::optional<std::vector<uint8>>
+	{
+		Asked.emplace_back(Path);
+		return std::vector<uint8>(PaintsMtl.begin(), PaintsMtl.end());
+	};
+	const FModelImportResult Found = ImportModel(WithoutLibrary, "Models/Painted.obj", ByName);
+	REQUIRE(Found.Model.has_value());
+	CHECK(Found.Warnings.empty());
+	CHECK(Asked == std::vector<std::string>{"Painted.mtl"});
+	CHECK(Found.Model->Materials[static_cast<size_t>(Found.Model->Parts[1].Material)].BaseColor ==
+		  glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
+}
+
+TEST_CASE("Model nodes keep their hierarchy, and their transforms place the parts as the merged mesh has them")
+{
+	const FModelImportResult Result = ImportModel(ZUpCentimetresFbx, "Triangles.fbx");
+	REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+	const FModelData& Model = *Result.Model;
+	REQUIRE(Model.Nodes.size() == 3);
+	CHECK(Model.Nodes[0].Name == "Raised");
+	CHECK(Model.Nodes[1].Name == "Mast");
+	CHECK(Model.Nodes[1].Parent == 0);
+	CHECK(Model.Nodes[2].Name == "Mirrored");
+	CHECK(Model.Nodes[2].Parent == -1);
+	// Converted to metres with +Y up in the nodes themselves: nothing is left on an outer node.
+	CHECK(Near(Model.Nodes[0].Position, glm::vec3(0.0f, 1.0f, 0.0f)));
+	CHECK(Near(Model.Nodes[2].Position, glm::vec3(1.0f, 0.0f, 0.0f)));
+
+	REQUIRE(Model.Parts.size() == 3);
+	CHECK(Model.Parts[0].Name == "Raised");
+	CHECK(Model.Parts[1].Name == "Mast");
+	CHECK(Model.Parts[2].Name == "Mirrored");
+	CHECK(Model.Materials.empty());
+	CHECK(Model.Parts[0].Material == -1);
+	const std::vector<glm::vec3> Mast = GetWorldPositions(Model, Model.Parts[1]);
+	CHECK(Contains(Mast, glm::vec3(0.0f, 1.0f, -1.0f)));
+	CHECK(Contains(Mast, glm::vec3(1.0f, 1.0f, -1.0f)));
+	CHECK(Contains(Mast, glm::vec3(0.0f, 1.0f, -2.0f)));
+	const std::vector<glm::vec3> Mirrored = GetWorldPositions(Model, Model.Parts[2]);
+	CHECK(Contains(Mirrored, glm::vec3(0.0f, 0.0f, 0.0f)));
+	CHECK(Contains(Mirrored, glm::vec3(1.0f, 0.0f, -1.0f)));
+	// The mirroring is the node's (a negative scale, which the renderer draws inside out correctly), not the mesh's.
+	CHECK(glm::determinant(glm::mat3(glm::mat4_cast(Model.Nodes[2].Rotation)) *
+						   glm::mat3(glm::scale(glm::mat4(1.0f), Model.Nodes[2].Scale))) < 0.0f);
+}
+
+TEST_CASE("Parts of nodes with the same name are told apart, and unnamed nodes are called Node")
+{
+	const FModelImportResult Result = ImportModel(R"(o Board
+v 0 0 0
+v 1 0 0
+v 0 1 0
+f 1 2 3
+o Board
+v 0 0 1
+v 1 0 1
+v 0 1 1
+f 4 5 6
+)",
+												  "Boards.obj");
+	REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+	REQUIRE(Result.Model->Parts.size() == 2);
+	CHECK(Result.Model->Parts[0].Name == "Board");
+	CHECK(Result.Model->Parts[1].Name == "Board (2)");
+
+	const FModelImportResult Unnamed = ImportModel(QuadObj, "Quad.obj");
+	REQUIRE_MESSAGE(Unnamed.Model.has_value(), Unnamed.Error);
+	REQUIRE(Unnamed.Model->Parts.size() == 1);
+	CHECK(Unnamed.Model->Nodes[0].Name.empty());
+	CHECK(Unnamed.Model->Parts[0].Name == "Node");
+
+	CHECK(ImportModel("v 0 0 0\n", "Empty.obj").Error == "'Empty.obj' has no triangles to draw");
+	CHECK(ImportModel(QuadObj, "Quad.txt").Error ==
+		  "'Quad.txt' is not a model file: meshes load from .fbx and .obj files");
 }

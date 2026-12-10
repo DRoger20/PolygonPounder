@@ -30,7 +30,8 @@ public static class Scene
 
 	/// <summary>
 	/// Spawns a prefab: a scene document saved from a subtree, referenced by its project relative path (e.g.
-	/// "Prefabs/Bullet.prefab.json"). Its root is attached under <paramref name="parent"/> unless that is null.
+	/// "Prefabs/Bullet.prefab.json"), or a model file ("Models/Ship.fbx", .fbx or .obj) as an entity per node with
+	/// its meshes and materials. Its root is attached under <paramref name="parent"/> unless that is null.
 	/// Returns the new root, or <see cref="Entity.Null"/> if the prefab could not be loaded (the reason is logged).
 	/// </summary>
 	public static unsafe Entity Instantiate(string prefab, Entity parent = default)

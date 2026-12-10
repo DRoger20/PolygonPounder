@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <sstream>
 
 namespace
@@ -204,6 +205,45 @@ TEST_CASE("Agents build and edit a scene, each edit one undo step")
 	CHECK(Undone == 10);
 	CHECK(Fixture.Scene().GetRegistry().Num() == 0);
 	CHECK(Fixture.Ok("Redo")["Redone"] == "CreateEntity");
+}
+
+TEST_CASE("Agents instantiate model files as an entity per node, with their parts' meshes and materials")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	std::filesystem::create_directories(Fixture.Project / "Models");
+	// A sign: a board painted half red and half blue, on a red post. Its materials are in Sign.mtl.
+	std::ofstream(Fixture.Project / "Models" / "Sign.obj")
+		<< "o Board\nv 0 1 0\nv 1 1 0\nv 1 2 0\nv 2 1 0\nv 2 2 0\n"
+		   "usemtl Red\nf 1 2 3\nusemtl Blue\nf 2 4 5 3\n"
+		   "o Post\nv 0 0 0\nv 0.1 0 0\nv 0 1 0\nusemtl Red\nf 6 7 8\n";
+	std::ofstream(Fixture.Project / "Models" / "Sign.mtl") << "newmtl Red\nKd 1 0 0\nnewmtl Blue\nKd 0 0 1\n";
+
+	const FJson Response = Fixture.Run("InstantiatePrefab", FJson{{"Path", "Models/Sign.obj"}});
+	INFO(WriteJson(Response));
+	REQUIRE(Response["Ok"] == true);
+	CHECK_FALSE(Response.contains("Warnings"));
+	CHECK(Fixture.Ok("GetEntity", FJson{{"Entity", Response["Result"]["Entity"]}})["Path"] == "Sign");
+	const FJson Blue = Fixture.Ok("GetEntity", FJson{{"Entity", "Sign/Board/Blue"}})["Components"]["MeshRenderer"];
+	// The mesh is written as its reference only when it loaded.
+	CHECK(Blue["Mesh"] == "Models/Sign.obj#Board/1");
+	CHECK(Blue["BaseColor"] == FJson::array({0.0f, 0.0f, 1.0f, 1.0f}));
+	const FJson Post = Fixture.Ok("GetEntity", FJson{{"Entity", "Sign/Post"}})["Components"];
+	CHECK(Post["MeshRenderer"]["Mesh"] == "Models/Sign.obj#Post");
+	CHECK(Post["MeshRenderer"]["BaseColor"] == FJson::array({1.0f, 0.0f, 0.0f, 1.0f}));
+	CHECK(Post["Transform"]["Position"] == FJson::array({0.0f, 0.0f, 0.0f}));
+
+	// Scenes keep the parts as references.
+	Fixture.Ok("SaveScene", FJson{{"Path", "Scenes/Sign.scene.json"}});
+	std::ifstream Saved(Fixture.Project / "Scenes" / "Sign.scene.json");
+	const std::string SavedText{std::istreambuf_iterator<char>(Saved), std::istreambuf_iterator<char>()};
+	CHECK(Contains(SavedText, "\"Models/Sign.obj#Board/0\""));
+	CHECK(Contains(SavedText, "\"Models/Sign.obj#Post\""));
+
+	CHECK(Contains(Fixture.Error("InstantiatePrefab", FJson{{"Path", "../Outside.obj"}}), "inside the project"));
+	CHECK(Contains(Fixture.Error("InstantiatePrefab", FJson{{"Path", "Models/None.obj"}}), "Cannot read"));
+	CHECK(Fixture.Ok("Undo")["Undone"] == "InstantiatePrefab");
+	CHECK(Fixture.Run("GetEntity", FJson{{"Entity", "Sign"}})["Ok"] == false);
 }
 
 TEST_CASE("Agents save, open and replace scenes, and unsaved changes are not lost by accident")

@@ -294,6 +294,10 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	const FEntity Entity = AddScripted("ApiCoverage", "TestScripts.ApiCoverage");
 	Registry.AddComponent<FRigidBodyComponent>(Entity);
 	Registry.AddComponent<FMeshRendererComponent>(Entity);
+	// Parts of models (Scene.Instantiate of Models/Sign.obj) get ids of their own.
+	uint32 NextPartId = 100;
+	Assets.SetPartLoader(EAssetType::Mesh,
+						 [&NextPartId](const std::filesystem::path&, std::string_view) { return NextPartId++; });
 	REQUIRE(Scene.SetParent(Scene.CreateEntity("Child A"), Entity));
 	REQUIRE(Scene.SetParent(Scene.CreateEntity("Child B"), Entity));
 	Scene.CreateEntity("Target");

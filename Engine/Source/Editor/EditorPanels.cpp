@@ -162,8 +162,12 @@ void ApplyHierarchyActions(FEditorSession& Session,
 			{
 				std::string Error;
 				std::vector<std::string> Warnings;
-				const std::filesystem::path File = MakeProjectPath(Assets, Action.Path);
-				if (Session.InstantiatePrefab(File, Action.Target, Error, Warnings).IsNull() && !Error.empty())
+				Session.InstantiateFile(Assets != nullptr ? Assets->GetProjectRoot() : std::filesystem::path(),
+										MakeProjectPath(Assets, Action.Path),
+										Action.Target,
+										Error,
+										Warnings);
+				if (!Error.empty())
 				{
 					PP_LOG(Editor, Error, "Cannot instantiate '%s': %s", Action.Path.c_str(), Error.c_str());
 				}

@@ -3,6 +3,7 @@
 #include "Core/Assert.h"
 #include "Core/Components.h"
 #include "Core/Log.h"
+#include "Core/Prefab.h"
 #include "Platform/DynamicLibrary.h"
 #include "Platform/Input.h"
 #include "Scripting/ScriptNativeApi.h"
@@ -737,14 +738,17 @@ uint64 NativeInstantiate(const uint8* Prefab, int32 Length, uint64 ParentHandle)
 	{
 		const std::filesystem::path File = GContext->Assets->GetProjectRoot() /
 										   std::filesystem::path(std::u8string(Normalized->begin(), Normalized->end()));
-		std::string Error;
-		std::optional<FJson> Document = LoadJsonFile(File, &Error);
-		if (!Document)
+		FPrefabDocumentResult Loaded = LoadPrefabDocument(GContext->Assets->GetProjectRoot(), File);
+		for (const std::string& Warning : Loaded.Warnings)
 		{
-			PP_LOG(Script, Error, "Cannot instantiate '%s': %s", Normalized->c_str(), Error.c_str());
+			PP_LOG(Script, Warning, "Prefab '%s': %s", Normalized->c_str(), Warning.c_str());
+		}
+		if (!Loaded.Document)
+		{
+			PP_LOG(Script, Error, "Cannot instantiate '%s': %s", Normalized->c_str(), Loaded.Error.c_str());
 			return 0;
 		}
-		Cached = GContext->Prefabs.emplace(*Normalized, std::move(*Document)).first;
+		Cached = GContext->Prefabs.emplace(*Normalized, std::move(*Loaded.Document)).first;
 	}
 
 	const FSceneSerializer Serializer(*GContext->Types, GContext->Assets);

@@ -1,0 +1,46 @@
+#pragma once
+
+#include "Core/Json.h"
+#include "Core/MeshImport.h"
+
+#include <filesystem>
+#include <functional>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/**
+ * The prefab document (FSceneSerializer's format) a model in the project instantiates as:
+ *
+ * - a root entity named after the file ("Ship" for "Models/Ship.fbx"), at the origin;
+ * - below it an entity per node of the model, with the node's name ("Node" if it has none) and transform, in the
+ *   model's hierarchy;
+ * - a MeshRenderer per part: on its node's entity when the node has one part, otherwise on a child entity per part,
+ *   named after its material. Its Mesh is the part ("Models/Ship.fbx#Hull"); BaseColor, Metallic and Roughness are
+ *   its material's, and Texture its material's base colour texture: the file the model names, relative to the
+ *   model's folder, when FileExists says it is there, else the file of that name beside the model when that exists,
+ *   else the first of the two that is a path inside the project (so loading the prefab warns that it is missing).
+ *
+ * ModelReference is the model's project relative path, as FAssetManager::NormalizeReference writes it.
+ */
+FJson MakeModelPrefab(const FModelData& Model,
+					  std::string_view ModelReference,
+					  const std::function<bool(std::string_view Reference)>& FileExists);
+
+/** What reading a prefab document gave. */
+struct FPrefabDocumentResult
+{
+	std::optional<FJson> Document;
+	/** Why there is no document. */
+	std::string Error;
+	/** Problems that did not stop the model import (see ImportModelFromMemory). */
+	std::vector<std::string> Warnings;
+};
+
+/**
+ * The document instantiating a file adds to a scene: a prefab or scene file's own, or for a model file (see
+ * IsModelFileName) MakeModelPrefab's. Models must be inside the project, since their meshes are referenced by project
+ * paths; they reach their material library and textures only inside the project too.
+ */
+FPrefabDocumentResult LoadPrefabDocument(const std::filesystem::path& ProjectRoot, const std::filesystem::path& File);

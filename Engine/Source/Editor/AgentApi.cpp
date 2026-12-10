@@ -870,7 +870,8 @@ void FAgentApi::AddEditCommands()
 		});
 
 	Add("InstantiatePrefab",
-		"Adds a copy of a prefab (or scene) file's entities under Parent, or at the root, and selects the first",
+		"Adds a copy of a prefab (or scene) file's entities under Parent, or at the root, and selects the first; a "
+		"model file (.fbx, .obj) in the project adds an entity per node, with its parts' meshes and materials",
 		Arguments({{"Path", Property("string", "The file, relative to the project folder or absolute")},
 				   {"Parent", EntityProperty("The entity to add it under (default: none, at the root)")}},
 				  {"Path"}),
@@ -885,7 +886,8 @@ void FAgentApi::AddEditCommands()
 			}
 			std::string Error;
 			std::vector<std::string> Warnings;
-			const FEntity Root = Editor.GetSession().InstantiatePrefab(ResolvePath(Path), Parent, Error, Warnings);
+			const FEntity Root = Editor.GetSession().InstantiateFile(
+				Editor.GetAssets().GetProjectRoot(), ResolvePath(Path), Parent, Error, Warnings);
 			Call.Warnings.insert(Call.Warnings.end(), Warnings.begin(), Warnings.end());
 			if (!Error.empty())
 			{

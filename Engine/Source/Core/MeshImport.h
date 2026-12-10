@@ -2,13 +2,16 @@
 
 #include "Core/MeshData.h"
 
+#include <glm/gtc/quaternion.hpp>
+
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
-/** What reading a model file gave. */
+/** What reading a model file into one mesh gave. */
 struct FMeshImportResult
 {
 	/** The file's meshes as one, when it could be read; empty otherwise. */
@@ -34,3 +37,82 @@ FMeshImportResult ImportMeshFromMemory(const uint8* Data, size_t Size, std::stri
 
 /** Reads a model file from disk (see ImportMeshFromMemory). */
 FMeshImportResult ImportMeshFromFile(const std::filesystem::path& File);
+
+/** True for the file names ImportMeshFromMemory and ImportModelFromMemory read (".fbx", ".obj", in any case). */
+bool IsModelFileName(std::string_view FileName);
+
+/** A material of a model, as the engine's mesh renderer takes it. */
+struct FModelMaterial
+{
+	std::string Name;
+	glm::vec4 BaseColor{1.0f};
+	/** The base colour texture's file as the model names it (forward slashes), or empty for none. */
+	std::string BaseColorTexture;
+	float Metallic = 0.0f;
+	float Roughness = 1.0f;
+};
+
+/** A node of a model's hierarchy: a transform, with the parts drawn at it. */
+struct FModelNode
+{
+	std::string Name;
+	/** Index of the parent in FModelData::Nodes, always smaller than the node's own; -1 at the top. */
+	int32 Parent = -1;
+	glm::vec3 Position{0.0f};
+	glm::quat Rotation{1.0f, 0.0f, 0.0f, 0.0f};
+	glm::vec3 Scale{1.0f};
+};
+
+/** The triangles of one node drawn with one material. */
+struct FModelPart
+{
+	/**
+	 * Unique within the model, the part of a mesh reference ("Models/Ship.fbx#Hull"): the node's name, followed by
+	 * "/" and the material slot ("Hull/1") when the node's mesh has several materials. Repeated names get " (2)",
+	 * " (3)" and so on, in node order. Unnamed nodes are "Node".
+	 */
+	std::string Name;
+	/** Index in FModelData::Nodes. */
+	int32 Node = 0;
+	/** Index in FModelData::Materials, or -1 when the mesh has none. */
+	int32 Material = -1;
+	/** In the node's space. */
+	FMeshData Mesh;
+};
+
+/** A model file's hierarchy, meshes and materials, in metres with +Y up. */
+struct FModelData
+{
+	/** Parents before their children, children in the file's order. */
+	std::vector<FModelNode> Nodes;
+	std::vector<FModelPart> Parts;
+	std::vector<FModelMaterial> Materials;
+
+	/** The part with this name, or nullptr. */
+	const FModelPart* FindPart(std::string_view Name) const;
+};
+
+/** What reading a model file's parts gave. */
+struct FModelImportResult
+{
+	std::optional<FModelData> Model;
+	std::string Error;
+	std::vector<std::string> Warnings;
+};
+
+/**
+ * Reads a file the model refers to, by its path relative to the model's folder (forward slashes), or returns
+ * nullopt. Whoever reads decides which files a model may reach.
+ */
+using FModelFileReader = std::function<std::optional<std::vector<uint8>>(std::string_view Path)>;
+
+/**
+ * Reads a model file (see ImportMeshFromMemory for formats, conversions and failures) keeping its structure: every
+ * node below the file's root with its transform, the parts drawn at each node (one per material the node's mesh
+ * uses), and their materials. Part names do not depend on ReadFile, so they always match between imports.
+ *
+ * An OBJ file's materials come from its material library (its "mtllib" file, else the .mtl file of the same name),
+ * read through ReadFile; without one, materials are named but keep the default values.
+ */
+FModelImportResult
+ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName, const FModelFileReader& ReadFile = {});

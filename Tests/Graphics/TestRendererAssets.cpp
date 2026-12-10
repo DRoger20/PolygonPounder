@@ -7,6 +7,7 @@
 #include "Graphics/RendererAssets.h"
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <string>
@@ -164,6 +165,47 @@ TEST_CASE("Model files load as meshes, and ones that cannot be drawn are refused
 	CHECK(IsBlue(TopRight));
 	CHECK(IsBlue(BottomLeft));
 	CHECK(IsRed(BottomRight));
+
+	Renderer.reset();
+	CHECK(Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Parts of models load as meshes, rereading a model only when it changed")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	std::unique_ptr<FRenderer> Renderer = FRenderer::Create(*Device);
+	REQUIRE(Renderer != nullptr);
+	FTempProject Project;
+	Project.WriteText("Models/Pair.obj",
+					  "o Left\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n"
+					  "o Right\nv 2 0 0\nv 3 0 0\nv 2 1 0\nf 4 5 6\n");
+	FAssetManager Assets(Project.Root);
+	RegisterRendererAssets(Assets, *Renderer);
+
+	const FMeshId Left = Assets.Load(EAssetType::Mesh, "Models/Pair.obj#Left");
+	const FMeshId Right = Assets.Load(EAssetType::Mesh, "Models/Pair.obj#Right");
+	CHECK(Renderer->IsValidMesh(Left));
+	CHECK(Renderer->IsValidMesh(Right));
+	CHECK(Left != Right);
+	CHECK(Assets.Load(EAssetType::Mesh, "Models/Pair.obj#Left") == Left);
+	CHECK(Assets.GetAssetPath(EAssetType::Mesh, Right) == "Models/Pair.obj#Right");
+
+	std::vector<std::string> Logged;
+	FLog::SetSink([&Logged](ELogVerbosity, const char*, const std::string& Message) { Logged.push_back(Message); });
+	CHECK(Assets.Load(EAssetType::Mesh, "Models/Pair.obj#Middle") == InvalidMeshId);
+	CHECK(Assets.Load(EAssetType::Mesh, "Models/Gone.obj#Left") == InvalidMeshId);
+
+	// A part that only the new version of the file has loads once the file changed.
+	Project.WriteText("Models/Pair.obj", "o Middle\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n");
+	const std::filesystem::path File = Project.Root / "Models" / "Pair.obj";
+	std::filesystem::last_write_time(File, std::filesystem::last_write_time(File) + std::chrono::hours(1));
+	const FMeshId Middle = Assets.Load(EAssetType::Mesh, "Models/Pair.obj#Middle");
+	FLog::SetSink(nullptr);
+	CHECK(Renderer->IsValidMesh(Middle));
+	REQUIRE(Logged.size() >= 3);
+	CHECK(Logged[0] == "'Pair.obj' has no part 'Middle'; its parts are 'Left', 'Right'");
+	CHECK(std::find(Logged.begin(), Logged.end(), "Cannot load Mesh \"Models/Gone.obj#Left\"") != Logged.end());
+	CHECK(Renderer->GetNumMeshes() == 3 + 3);
 
 	Renderer.reset();
 	CHECK(Device->GetErrorCount() == 0);

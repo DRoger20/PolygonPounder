@@ -4,12 +4,15 @@
 
 #include <ufbx.h>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
 #include <fstream>
 #include <iterator>
+#include <memory>
 #include <unordered_map>
+#include <unordered_set>
 
 namespace
 {
@@ -54,6 +57,19 @@ private:
 	std::unordered_map<FVertexBits, uint32, FVertexBitsHash> IndexByVertex;
 };
 
+struct FSceneDeleter
+{
+	void operator()(ufbx_scene* Scene) const { ufbx_free_scene(Scene); }
+};
+using FScenePtr = std::unique_ptr<ufbx_scene, FSceneDeleter>;
+
+/** What an import left out. */
+struct FSkipped
+{
+	size_t Faces = 0;
+	size_t Triangles = 0;
+};
+
 glm::vec3 ToVec3(const ufbx_vec3& Value)
 {
 	return glm::vec3(static_cast<float>(Value.x), static_cast<float>(Value.y), static_cast<float>(Value.z));
@@ -96,22 +112,105 @@ ufbx_file_format GetFileFormat(std::string_view FileName)
 	return UFBX_FILE_FORMAT_UNKNOWN;
 }
 
-/** Adds one node's mesh, placed in the file's world space, counting the faces and triangles it leaves out. */
-void AddNodeMesh(const ufbx_node& Node, FMeshBuilder& Builder, size_t& OutSkippedFaces, size_t& OutBadTriangles)
+/**
+ * Loads a model with the engine's settings: metres, +Y up, the conversion applied to the geometry and the transforms
+ * (so no node carries it), and FBX's unusual scale inheritance turned into ordinary transforms.
+ */
+FScenePtr LoadScene(const uint8* Data,
+					size_t Size,
+					std::string_view FileName,
+					const std::vector<uint8>* MaterialLibrary,
+					std::string& OutError)
 {
-	const ufbx_mesh& Mesh = *Node.mesh;
-	const ufbx_matrix& ToWorld = Node.geometry_to_world;
-	const ufbx_matrix ForNormals = ufbx_matrix_for_normals(&ToWorld);
+	const std::string Name(FileName);
+	ufbx_load_opts Options{};
+	Options.file_format = GetFileFormat(FileName);
+	if (Options.file_format == UFBX_FILE_FORMAT_UNKNOWN)
+	{
+		OutError = "'" + Name + "' is not a model file: meshes load from .fbx and .obj files";
+		return nullptr;
+	}
+	Options.no_format_from_content = true;
+	Options.no_format_from_extension = true;
+	Options.ignore_animation = true;
+	Options.ignore_embedded = true;
+	Options.load_external_files = false;
+	Options.generate_missing_normals = true;
+	Options.target_axes = ufbx_axes_right_handed_y_up;
+	Options.target_unit_meters = 1.0;
+	Options.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
+	Options.inherit_mode_handling = UFBX_INHERIT_MODE_HANDLING_COMPENSATE;
+	Options.obj_axes = ufbx_axes_right_handed_y_up;
+	Options.obj_unit_meters = 1.0;
+	if (MaterialLibrary != nullptr)
+	{
+		Options.obj_mtl_data.data = MaterialLibrary->data();
+		Options.obj_mtl_data.size = MaterialLibrary->size();
+	}
+
+	ufbx_error Error{};
+	FScenePtr Scene(ufbx_load_memory(Data, Size, &Options, &Error));
+	if (!Scene)
+	{
+		OutError = "Cannot read '" + Name + "': " + ToString(Error.description);
+		if (Error.info_length > 0)
+		{
+			OutError += " (" + std::string(Error.info, Error.info_length) + ")";
+		}
+	}
+	return Scene;
+}
+
+void AddSceneWarnings(const ufbx_scene& Scene, const std::string& Name, std::vector<std::string>& OutWarnings)
+{
+	for (size_t Index = 0; Index < Scene.metadata.warnings.count; ++Index)
+	{
+		const ufbx_warning& Warning = Scene.metadata.warnings.data[Index];
+		std::string Text = Name + ": " + ToString(Warning.description);
+		if (Warning.count > 1)
+		{
+			Text += " (" + std::to_string(Warning.count) + " times)";
+		}
+		OutWarnings.push_back(std::move(Text));
+	}
+}
+
+void AddSkippedWarnings(const FSkipped& Skipped, const std::string& Name, std::vector<std::string>& OutWarnings)
+{
+	if (Skipped.Faces > 0)
+	{
+		OutWarnings.push_back(Name + ": skipped " + std::to_string(Skipped.Faces) +
+							  " points and lines (faces with fewer than three corners)");
+	}
+	if (Skipped.Triangles > 0)
+	{
+		OutWarnings.push_back(Name + ": skipped " + std::to_string(Skipped.Triangles) +
+							  " triangles with positions that are not finite numbers");
+	}
+}
+
+/**
+ * Adds a mesh's faces (all of them, or the listed ones), placed by Transform, counting the faces and triangles it
+ * leaves out.
+ */
+void AddFaces(const ufbx_mesh& Mesh,
+			  const ufbx_matrix& Transform,
+			  const ufbx_uint32_list* FaceIndices,
+			  FMeshBuilder& Builder,
+			  FSkipped& OutSkipped)
+{
+	const ufbx_matrix ForNormals = ufbx_matrix_for_normals(&Transform);
 	// A mirroring transform turns the faces inside out: their corners go the other way round to keep them outward.
-	const bool bMirrored = ufbx_matrix_determinant(&ToWorld) < 0.0;
+	const bool bMirrored = ufbx_matrix_determinant(&Transform) < 0.0;
 
 	std::vector<uint32> Corners(Mesh.max_face_triangles * 3);
-	for (size_t FaceIndex = 0; FaceIndex < Mesh.faces.count; ++FaceIndex)
+	const size_t NumFaces = FaceIndices != nullptr ? FaceIndices->count : Mesh.faces.count;
+	for (size_t Listed = 0; Listed < NumFaces; ++Listed)
 	{
-		const ufbx_face Face = Mesh.faces.data[FaceIndex];
+		const ufbx_face Face = Mesh.faces.data[FaceIndices != nullptr ? FaceIndices->data[Listed] : Listed];
 		if (Face.num_indices < 3)
 		{
-			++OutSkippedFaces;
+			++OutSkipped.Faces;
 			continue;
 		}
 		const uint32 NumTriangles = ufbx_triangulate_face(Corners.data(), Corners.size(), &Mesh, Face);
@@ -123,7 +222,7 @@ void AddNodeMesh(const ufbx_node& Node, FMeshBuilder& Builder, size_t& OutSkippe
 				const uint32 Index = Corners[Triangle * 3 + Corner];
 				FVertex& Vertex = Vertices[bMirrored && Corner > 0 ? 3 - Corner : Corner];
 				Vertex.Position =
-					ToVec3(ufbx_transform_position(&ToWorld, ufbx_get_vertex_vec3(&Mesh.vertex_position, Index)));
+					ToVec3(ufbx_transform_position(&Transform, ufbx_get_vertex_vec3(&Mesh.vertex_position, Index)));
 				Vertex.Normal = Mesh.vertex_normal.exists
 									? ToVec3(ufbx_transform_direction(&ForNormals,
 																	  ufbx_get_vertex_vec3(&Mesh.vertex_normal, Index)))
@@ -137,7 +236,7 @@ void AddNodeMesh(const ufbx_node& Node, FMeshBuilder& Builder, size_t& OutSkippe
 			}
 			if (!IsFinite(Vertices[0].Position) || !IsFinite(Vertices[1].Position) || !IsFinite(Vertices[2].Position))
 			{
-				++OutBadTriangles;
+				++OutSkipped.Triangles;
 				continue;
 			}
 			// Normals the file leaves out or gets wrong (zero, not finite) face the way the triangle does.
@@ -168,76 +267,209 @@ void AddNodeMesh(const ufbx_node& Node, FMeshBuilder& Builder, size_t& OutSkippe
 		}
 	}
 }
+
+float ToUnit(ufbx_real Value, float Default)
+{
+	return std::isfinite(Value) ? std::clamp(static_cast<float>(Value), 0.0f, 1.0f) : Default;
+}
+
+FModelMaterial ToModelMaterial(const ufbx_material& Material)
+{
+	FModelMaterial Result;
+	Result.Name = ToString(Material.name);
+	const ufbx_material_pbr_maps& Pbr = Material.pbr;
+	if (Pbr.base_color.has_value)
+	{
+		const ufbx_vec4& Color = Pbr.base_color.value_vec4;
+		const float Factor = Pbr.base_factor.has_value ? ToUnit(Pbr.base_factor.value_real, 1.0f) : 1.0f;
+		Result.BaseColor = glm::vec4(ToUnit(Color.x, 1.0f) * Factor,
+									 ToUnit(Color.y, 1.0f) * Factor,
+									 ToUnit(Color.z, 1.0f) * Factor,
+									 Pbr.base_color.value_components >= 4 ? ToUnit(Color.w, 1.0f) : 1.0f);
+	}
+	if (Pbr.metalness.has_value)
+	{
+		Result.Metallic = ToUnit(Pbr.metalness.value_real, 0.0f);
+	}
+	if (Pbr.roughness.has_value)
+	{
+		Result.Roughness = ToUnit(Pbr.roughness.value_real, 1.0f);
+	}
+	if (const ufbx_texture* Texture = Pbr.base_color.texture; Texture != nullptr && Pbr.base_color.texture_enabled)
+	{
+		std::string File =
+			ToString(Texture->relative_filename.length > 0 ? Texture->relative_filename : Texture->filename);
+		std::replace(File.begin(), File.end(), '\\', '/');
+		Result.BaseColorTexture = std::move(File);
+	}
+	return Result;
+}
+
+/** The file an OBJ names on its first "mtllib" line, or empty. */
+std::string FindMaterialLibrary(const uint8* Data, size_t Size)
+{
+	const std::string_view Text(reinterpret_cast<const char*>(Data), Size);
+	size_t Start = 0;
+	while (Start < Text.size())
+	{
+		size_t End = Text.find('\n', Start);
+		if (End == std::string_view::npos)
+		{
+			End = Text.size();
+		}
+		std::string_view Line = Text.substr(Start, End - Start);
+		Start = End + 1;
+		while (!Line.empty() && (Line.front() == ' ' || Line.front() == '\t'))
+		{
+			Line.remove_prefix(1);
+		}
+		if (Line.substr(0, 7) != "mtllib " && Line.substr(0, 7) != "mtllib\t")
+		{
+			continue;
+		}
+		Line.remove_prefix(7);
+		while (!Line.empty() && (Line.front() == ' ' || Line.front() == '\t'))
+		{
+			Line.remove_prefix(1);
+		}
+		while (!Line.empty() && (Line.back() == ' ' || Line.back() == '\t' || Line.back() == '\r'))
+		{
+			Line.remove_suffix(1);
+		}
+		std::string Name(Line);
+		std::replace(Name.begin(), Name.end(), '\\', '/');
+		return Name;
+	}
+	return std::string();
+}
+
+/** Visits a node's subtree, parents first, adding the nodes and the parts drawn at them. */
+class FModelBuilder
+{
+public:
+	FModelBuilder(FModelData& InModel, FSkipped& InSkipped) : Model(InModel), Skipped(InSkipped) {}
+
+	void AddNode(const ufbx_node& Node, int32 Parent)
+	{
+		FModelNode Added;
+		Added.Name = ToString(Node.name);
+		Added.Parent = Parent;
+		// The transform relative to the parent node (at the top, to the file's root, which the conversion to metres
+		// and +Y up leaves as it is).
+		const ufbx_transform Transform =
+			ufbx_matrix_to_transform(Parent < 0 ? &Node.node_to_world : &Node.node_to_parent);
+		Added.Position = ToVec3(Transform.translation);
+		Added.Rotation = glm::normalize(glm::quat(static_cast<float>(Transform.rotation.w),
+												  static_cast<float>(Transform.rotation.x),
+												  static_cast<float>(Transform.rotation.y),
+												  static_cast<float>(Transform.rotation.z)));
+		Added.Scale = ToVec3(Transform.scale);
+		const int32 Index = static_cast<int32>(Model.Nodes.size());
+		Model.Nodes.push_back(Added);
+
+		if (Node.mesh != nullptr)
+		{
+			AddParts(Node, Index);
+		}
+		for (size_t Child = 0; Child < Node.children.count; ++Child)
+		{
+			AddNode(*Node.children.data[Child], Index);
+		}
+	}
+
+private:
+	void AddParts(const ufbx_node& Node, int32 NodeIndex)
+	{
+		const ufbx_mesh& Mesh = *Node.mesh;
+		const std::string NodeName = Model.Nodes[static_cast<size_t>(NodeIndex)].Name.empty()
+										 ? std::string("Node")
+										 : Model.Nodes[static_cast<size_t>(NodeIndex)].Name;
+		if (Mesh.material_parts.count <= 1)
+		{
+			AddPart(Node, NodeIndex, NodeName, 0, nullptr);
+			return;
+		}
+		for (size_t Index = 0; Index < Mesh.material_parts.count; ++Index)
+		{
+			const ufbx_mesh_part& Part = Mesh.material_parts.data[Index];
+			if (Part.num_faces > 0)
+			{
+				AddPart(Node, NodeIndex, NodeName + "/" + std::to_string(Part.index), Part.index, &Part.face_indices);
+			}
+		}
+	}
+
+	void AddPart(const ufbx_node& Node,
+				 int32 NodeIndex,
+				 const std::string& BaseName,
+				 uint32 Slot,
+				 const ufbx_uint32_list* FaceIndices)
+	{
+		FMeshBuilder Builder;
+		AddFaces(*Node.mesh, Node.geometry_to_node, FaceIndices, Builder, Skipped);
+		if (Builder.Mesh.Indices.empty())
+		{
+			return;
+		}
+		FModelPart Part;
+		Part.Name = BaseName;
+		for (int32 Repeat = 2; !Names.insert(Part.Name).second; ++Repeat)
+		{
+			Part.Name = BaseName + " (" + std::to_string(Repeat) + ")";
+		}
+		Part.Node = NodeIndex;
+		// The node's own material list can differ from the mesh's when one mesh is shared by several nodes.
+		const ufbx_material* Material = Slot < Node.materials.count			? Node.materials.data[Slot]
+										: Slot < Node.mesh->materials.count ? Node.mesh->materials.data[Slot]
+																			: nullptr;
+		if (Material != nullptr)
+		{
+			const auto [Found, bAdded] =
+				MaterialIndices.try_emplace(Material, static_cast<int32>(Model.Materials.size()));
+			if (bAdded)
+			{
+				Model.Materials.push_back(ToModelMaterial(*Material));
+			}
+			Part.Material = Found->second;
+		}
+		Part.Mesh = std::move(Builder.Mesh);
+		Model.Parts.push_back(std::move(Part));
+	}
+
+	FModelData& Model;
+	FSkipped& Skipped;
+	std::unordered_set<std::string> Names;
+	std::unordered_map<const ufbx_material*, int32> MaterialIndices;
+};
 } // namespace
+
+bool IsModelFileName(std::string_view FileName)
+{
+	return GetFileFormat(FileName) != UFBX_FILE_FORMAT_UNKNOWN;
+}
 
 FMeshImportResult ImportMeshFromMemory(const uint8* Data, size_t Size, std::string_view FileName)
 {
 	FMeshImportResult Result;
 	const std::string Name(FileName);
-	ufbx_load_opts Options{};
-	Options.file_format = GetFileFormat(FileName);
-	if (Options.file_format == UFBX_FILE_FORMAT_UNKNOWN)
+	const FScenePtr Scene = LoadScene(Data, Size, FileName, nullptr, Result.Error);
+	if (!Scene)
 	{
-		Result.Error = "'" + Name + "' is not a model file: meshes load from .fbx and .obj files";
 		return Result;
 	}
-	Options.no_format_from_content = true;
-	Options.no_format_from_extension = true;
-	Options.ignore_animation = true;
-	Options.ignore_embedded = true;
-	Options.load_external_files = false;
-	Options.generate_missing_normals = true;
-	Options.target_axes = ufbx_axes_right_handed_y_up;
-	Options.target_unit_meters = 1.0;
-	Options.obj_axes = ufbx_axes_right_handed_y_up;
-	Options.obj_unit_meters = 1.0;
-
-	ufbx_error Error{};
-	ufbx_scene* Scene = ufbx_load_memory(Data, Size, &Options, &Error);
-	if (Scene == nullptr)
-	{
-		Result.Error = "Cannot read '" + Name + "': " + ToString(Error.description);
-		if (Error.info_length > 0)
-		{
-			Result.Error += " (" + std::string(Error.info, Error.info_length) + ")";
-		}
-		return Result;
-	}
-
-	for (size_t Index = 0; Index < Scene->metadata.warnings.count; ++Index)
-	{
-		const ufbx_warning& Warning = Scene->metadata.warnings.data[Index];
-		std::string Text = Name + ": " + ToString(Warning.description);
-		if (Warning.count > 1)
-		{
-			Text += " (" + std::to_string(Warning.count) + " times)";
-		}
-		Result.Warnings.push_back(std::move(Text));
-	}
+	AddSceneWarnings(*Scene, Name, Result.Warnings);
 
 	FMeshBuilder Builder;
-	size_t SkippedFaces = 0;
-	size_t BadTriangles = 0;
+	FSkipped Skipped;
 	for (size_t Index = 0; Index < Scene->nodes.count; ++Index)
 	{
 		const ufbx_node* Node = Scene->nodes.data[Index];
 		if (Node->mesh != nullptr)
 		{
-			AddNodeMesh(*Node, Builder, SkippedFaces, BadTriangles);
+			AddFaces(*Node->mesh, Node->geometry_to_world, nullptr, Builder, Skipped);
 		}
 	}
-	ufbx_free_scene(Scene);
-
-	if (SkippedFaces > 0)
-	{
-		Result.Warnings.push_back(Name + ": skipped " + std::to_string(SkippedFaces) +
-								  " points and lines (faces with fewer than three corners)");
-	}
-	if (BadTriangles > 0)
-	{
-		Result.Warnings.push_back(Name + ": skipped " + std::to_string(BadTriangles) +
-								  " triangles with positions that are not finite numbers");
-	}
+	AddSkippedWarnings(Skipped, Name, Result.Warnings);
 	if (Builder.Mesh.Indices.empty())
 	{
 		Result.Error = "'" + Name + "' has no triangles to draw";
@@ -262,4 +494,62 @@ FMeshImportResult ImportMeshFromFile(const std::filesystem::path& File)
 		return Result;
 	}
 	return ImportMeshFromMemory(Bytes.data(), Bytes.size(), PathToUtf8(File.filename()));
+}
+
+const FModelPart* FModelData::FindPart(std::string_view Name) const
+{
+	const auto Found =
+		std::find_if(Parts.begin(), Parts.end(), [Name](const FModelPart& Part) { return Part.Name == Name; });
+	return Found != Parts.end() ? &*Found : nullptr;
+}
+
+FModelImportResult
+ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName, const FModelFileReader& ReadFile)
+{
+	FModelImportResult Result;
+	const std::string Name(FileName);
+
+	std::optional<std::vector<uint8>> MaterialLibrary;
+	if (ReadFile && GetFileFormat(FileName) == UFBX_FILE_FORMAT_OBJ)
+	{
+		const std::string Named = FindMaterialLibrary(Data, Size);
+		if (!Named.empty())
+		{
+			MaterialLibrary = ReadFile(Named);
+		}
+		if (!MaterialLibrary)
+		{
+			const std::string_view Base = FileName.substr(FileName.find_last_of("/\\") + 1);
+			MaterialLibrary = ReadFile(std::string(Base.substr(0, Base.find_last_of('.'))) + ".mtl");
+		}
+		if (!MaterialLibrary && !Named.empty())
+		{
+			Result.Warnings.push_back(Name + ": cannot read its material library '" + Named + "'");
+		}
+	}
+
+	const FScenePtr Scene =
+		LoadScene(Data, Size, FileName, MaterialLibrary ? &*MaterialLibrary : nullptr, Result.Error);
+	if (!Scene)
+	{
+		return Result;
+	}
+	AddSceneWarnings(*Scene, Name, Result.Warnings);
+
+	FModelData Model;
+	FSkipped Skipped;
+	FModelBuilder Builder(Model, Skipped);
+	const ufbx_node& Root = *Scene->root_node;
+	for (size_t Child = 0; Child < Root.children.count; ++Child)
+	{
+		Builder.AddNode(*Root.children.data[Child], -1);
+	}
+	AddSkippedWarnings(Skipped, Name, Result.Warnings);
+	if (Model.Parts.empty())
+	{
+		Result.Error = "'" + Name + "' has no triangles to draw";
+		return Result;
+	}
+	Result.Model = std::move(Model);
+	return Result;
 }

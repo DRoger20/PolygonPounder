@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
@@ -186,7 +186,11 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 
 - `FSceneSerializer` (Core/SceneSerializer.h documents the format) saves whole scenes (`SaveScene`) or subtrees as
   prefabs (`SaveEntities`), and `Load` adds a document's entities to a scene, optionally under a parent. Spawning a
-  prefab is loading its document again.
+  prefab is loading its document again. `LoadPrefabDocument` (`Core/Prefab.h`) is how instantiating gets the
+  document, from a prefab or scene file, or from a model file in the project (`MakeModelPrefab`): a root named after
+  the file, an entity per node with its transform, and a MeshRenderer per part with its material's colour,
+  metalness, roughness and texture. The editor's hierarchy, the agent API's `InstantiatePrefab` and C#
+  `Scene.Instantiate` all use it, so a model instantiates alike in each.
 - Documents are written by hand and by AI agents too, so loading only fails for structural problems (wrong format or
   version, malformed entity list, duplicate ids) and creates nothing in that case. Everything else (unknown
   components or properties, bad values, missing assets, parent cycles) becomes a warning that names the entity and
@@ -199,7 +203,11 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   code registered names with a `builtin:` prefix. It refuses anything that could leave the project (absolute paths,
   drive letters, colons, escaping `..`). Each module installs its own loaders (`RegisterRendererAssets`,
   `RegisterAudioAssets`) so Core never depends on graphics or audio. Model files (.fbx, .obj) load as meshes: all of a
-  file's meshes merged, in metres with +Y up, never opening files the model refers to. Built-in meshes: `builtin:Cube` (1 m),
+  file's meshes merged, in metres with +Y up, never opening files the model refers to. A reference may name a part of
+  its file after a `#` (`SetPartLoader`): `Models/Ship.fbx#Hull` is one part of a model, the faces of one node with
+  one material, in that node's space; parts are named after their node, `Node/<slot>` when a node has several
+  materials, with ` (2)` added to repeated names. The renderer keeps the last model it read for the next part, and
+  reads it again once the file changes. Built-in meshes: `builtin:Cube` (1 m),
   `builtin:Sphere` (0.5 m radius), `builtin:Plane` (1 m), sized to match the default collider.
 
 ## Scripting

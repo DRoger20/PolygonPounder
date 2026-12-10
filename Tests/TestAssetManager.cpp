@@ -6,6 +6,8 @@
 #include "Core/Log.h"
 
 #include <string>
+#include <string_view>
+#include <utility>
 #include <vector>
 
 namespace
@@ -83,6 +85,56 @@ TEST_CASE("Asset references that could leave the project are refused")
 		CAPTURE(Reference);
 		CHECK_FALSE(FAssetManager::NormalizeReference(Reference).has_value());
 	}
+}
+
+TEST_CASE("A reference can name a part of its file after a #, kept as it is")
+{
+	CHECK(FAssetManager::NormalizeReference("Models/Ship.fbx#Hull") == "Models/Ship.fbx#Hull");
+	CHECK(FAssetManager::NormalizeReference("Models\\./Ship.fbx#Hull/1") == "Models/Ship.fbx#Hull/1");
+	// The part is a name, not a path: slashes, dots and colons in it are left alone.
+	CHECK(FAssetManager::NormalizeReference("Ship.fbx#Deck/../Mast: top") == "Ship.fbx#Deck/../Mast: top");
+	CHECK(FAssetManager::NormalizeReference("Ship.fbx#A#B") == "Ship.fbx#A#B");
+	CHECK_FALSE(FAssetManager::NormalizeReference("Models/Ship.fbx#").has_value());
+	CHECK_FALSE(FAssetManager::NormalizeReference("#Hull").has_value());
+	CHECK_FALSE(FAssetManager::NormalizeReference("../Ship.fbx#Hull").has_value());
+	CHECK_FALSE(FAssetManager::NormalizeReference("C:/Ship.fbx#Hull").has_value());
+}
+
+TEST_CASE("Parts load through the part loader, once each, and types without one refuse them")
+{
+	FAssetManager Assets("Project");
+	FFakeLoader Files;
+	Assets.SetLoader(EAssetType::Mesh, Files.Make());
+	std::vector<std::pair<std::filesystem::path, std::string>> PartRequests;
+	uint32 NextPartId = 500;
+	Assets.SetPartLoader(EAssetType::Mesh,
+						 [&](const std::filesystem::path& File, std::string_view Part) -> uint32
+						 {
+							 PartRequests.emplace_back(File, std::string(Part));
+							 return NextPartId++;
+						 });
+
+	const uint32 Hull = Assets.Load(EAssetType::Mesh, "Models/Ship.fbx#Hull");
+	CHECK(Hull == 500);
+	CHECK(Assets.Load(EAssetType::Mesh, "Models\\Ship.fbx#Hull") == Hull);
+	CHECK(Assets.Load(EAssetType::Mesh, "Models/Ship.fbx#Mast") == 501);
+	const uint32 Whole = Assets.Load(EAssetType::Mesh, "Models/Ship.fbx");
+	CHECK(Whole == 100);
+	REQUIRE(PartRequests.size() == 2);
+	CHECK(PartRequests[0].first == std::filesystem::path("Project") / "Models" / "Ship.fbx");
+	CHECK(PartRequests[0].second == "Hull");
+	CHECK(PartRequests[1].second == "Mast");
+	REQUIRE(Files.Requests.size() == 1);
+	CHECK(Files.Requests[0] == std::filesystem::path("Project") / "Models" / "Ship.fbx");
+	CHECK(Assets.GetAssetPath(EAssetType::Mesh, Hull) == "Models/Ship.fbx#Hull");
+	CHECK(Assets.Find(EAssetType::Mesh, "Models/./Ship.fbx#Hull") == Hull);
+
+	FFakeLoader Textures;
+	Assets.SetLoader(EAssetType::Texture, Textures.Make());
+	FWarningCounter Warnings;
+	CHECK(Assets.Load(EAssetType::Texture, "Textures/Atlas.png#Leaf") == InvalidTextureId);
+	CHECK(Warnings.Count == 1);
+	CHECK(Textures.Requests.empty());
 }
 
 TEST_CASE("Assets load once per reference and map back to their reference")
