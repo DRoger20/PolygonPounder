@@ -60,6 +60,9 @@ public:
 	/** True if the game's C# scripts run: the build has scripting, and the project's assemblies loaded. */
 	bool HasScripting() const;
 
+	/** True once the game asked to end (a script called Application.Quit); whoever runs it then closes it. */
+	bool IsQuitRequested() const;
+
 private:
 	FGame();
 

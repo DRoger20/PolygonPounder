@@ -10,6 +10,7 @@
 #include "Core/System.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -116,6 +117,12 @@ public:
 	/** Swaps the audio engine scripts use; nullptr makes the Audio class throw. */
 	void SetAudio(IAudioEngine* Audio);
 
+	/**
+	 * What Application.Quit does: called when a script asks to end the game, such as FEngineLoop::RequestQuit on the
+	 * session's loop. Without one (empty, the default), Application.Quit only logs a warning.
+	 */
+	void SetQuitHandler(std::function<void()> Handler);
+
 	/** Script instances currently alive, as counted by the managed side. */
 	uint32 GetNumScripts() const;
 
@@ -173,14 +180,16 @@ private:
 
 /**
  * Runs the scripts of one session of a scene, such as a run of the editor's play mode, with a host that outlives the
- * session. It connects the host to the session's physics world and audio engine (either may be null), and when
- * destroyed it runs every script's OnDestroy, then disconnects them, so the host is ready for the next session.
- * Add it after the physics and audio systems: the loop destroys it first, while scripts can still use them.
+ * session. It connects the host to the session's physics world and audio engine (either may be null), and to the loop
+ * it runs in, if given, so Application.Quit requests that loop to quit (FEngineLoop::RequestQuit). When destroyed it
+ * runs every script's OnDestroy, then disconnects them, so the host is ready for the next session. Add it after the
+ * physics and audio systems: the loop destroys it first, while scripts can still use them.
  */
 class FScriptSessionSystem final : public FScriptSystem
 {
 public:
-	FScriptSessionSystem(FScriptHost& InHost, FScene& InScene, IPhysicsWorld* Physics, IAudioEngine* Audio);
+	FScriptSessionSystem(
+		FScriptHost& InHost, FScene& InScene, IPhysicsWorld* Physics, IAudioEngine* Audio, FEngineLoop* Loop = nullptr);
 	~FScriptSessionSystem() override;
 
 	FScriptSessionSystem(const FScriptSessionSystem&) = delete;

@@ -18,6 +18,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <vector>
 
 // Games as exported games run them: FGame in this process, and the Player executable as a child process.
 
@@ -114,6 +115,13 @@ TEST_CASE("A game plays its start scene with its scripts, reading the input it i
 	Input.SetKey(EKey::Space, false);
 	Game->Update(FrameSeconds);
 	CHECK(CountDrawnCells(Scene, 0) > 0);
+
+	// Escape quits: the game asks whoever runs it to close it.
+	CHECK_FALSE(Game->IsQuitRequested());
+	Input.BeginFrame();
+	Input.SetKey(EKey::Escape, true);
+	Game->Update(FrameSeconds);
+	CHECK(Game->IsQuitRequested());
 
 	// Drawn through the scene's camera: the well and the pieces are not the clear colour everywhere.
 	nvrhi::TextureHandle Target = Device->CreateRenderTarget(160, 120, nvrhi::Format::RGBA8_UNORM, "Game");
@@ -246,4 +254,31 @@ TEST_CASE("The player runs a project's game offscreen and saves what it shows, a
 	CHECK(Contains(Output, "Cannot read"));
 	CHECK(RunPlayer({"--size", "wide"}, Output) != 0);
 	CHECK(Contains(Output, "--size expects"));
+
+	// Without --size the screenshot, like the window, has the size Project.json's Window asks for.
+	FTempProject Sized;
+	Sized.Write("Scenes/Main.scene.json",
+				R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+					{ "Id": 0, "Name": "Camera", "Components": { "Camera": {} } },
+					{ "Id": 1, "Name": "Cube", "Components": { "MeshRenderer": { "Mesh": "builtin:Cube" } } } ] })");
+	Sized.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "Scenes/Main.scene.json", "Window": { "Width": 96, "Height": 64, "Fullscreen": true } })");
+	const std::u8string SizedRoot = Sized.Root.generic_u8string();
+	const std::u8string SizedShot = (Sized.Root / "Sized.png").generic_u8string();
+	const std::vector<std::string> SizedArguments = {std::string("--project"),
+													 std::string(SizedRoot.begin(), SizedRoot.end()),
+													 std::string("--screenshot"),
+													 std::string(SizedShot.begin(), SizedShot.end())};
+	CHECK_MESSAGE(RunPlayer(SizedArguments, Output) == 0, Output);
+	std::optional<FImageData> SizedImage = LoadImageFromFile((Sized.Root / "Sized.png").string());
+	REQUIRE(SizedImage.has_value());
+	CHECK(SizedImage->Width == 96);
+	CHECK(SizedImage->Height == 64);
+	std::vector<std::string> Resized = SizedArguments;
+	Resized.insert(Resized.end(), {"--size", "32x24", "--windowed"});
+	CHECK_MESSAGE(RunPlayer(Resized, Output) == 0, Output);
+	SizedImage = LoadImageFromFile((Sized.Root / "Sized.png").string());
+	REQUIRE(SizedImage.has_value());
+	CHECK(SizedImage->Width == 32);
+	CHECK(SizedImage->Height == 24);
 }

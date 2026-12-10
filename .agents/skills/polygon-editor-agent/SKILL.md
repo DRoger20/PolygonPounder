@@ -65,7 +65,8 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - `Play`, `Step { "Frames": 90 }`, then `GetEntity` or `Screenshot`, then `Stop`, which restores the scene. Physics,
   audio and C# scripts run as in the game. While playing, `GetEntity`'s `RunningScripts` lists what the entity's
   scripts hold now (class and current field values), so keep game state (score, lives, game over) in public fields
-  where an agent can read it.
+  where an agent can read it. A script calling `Application.Quit()` ends play: `Step` stops there and its result has
+  `"Quit": true`.
 - Playing it: `SetInput { "Keys": ["Left", "Space"] }` holds those keys (and releases all others) from the next
   `Step` on, as C#'s `Input` reads them: a key that goes down is "pressed" in exactly one frame. Hold a key for one
   `Step { "Frames": 1 }` and release it with `SetInput { "Keys": [] }` to tap it. `MouseButtons` and
@@ -76,7 +77,8 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - Shipping it: `SaveScene`, `BuildScripts`, then `ExportGame { "Path": "Export" }` makes a folder (relative to the
   project; the project template's .gitignore ignores `Export/`) that runs the game without the editor; its `Executable`
   is named after the project. It exports the files on disk, so it warns about unsaved changes, and it fails, writing
-  nothing, if the scripts are not built or the start scene is missing.
+  nothing, if the scripts are not built or the start scene is missing. Project.json's `"Window": { "Title", "Width",
+  "Height", "Fullscreen", "Resizable" }` sets up the game's window (edit the file with file tools).
 
 ## A whole game, as an example
 

@@ -55,6 +55,30 @@ TEST_CASE("Window opens, reports its size and closes on request")
 	CHECK_FALSE(Window->ShouldClose());
 }
 
+TEST_CASE("A window fills the monitor when fullscreen, and goes back to its size afterwards")
+{
+	FWindowDesc Desc;
+	Desc.Width = 320;
+	Desc.Height = 200;
+	Desc.bVisible = false;
+	Desc.bFullscreen = true;
+	std::unique_ptr<FWindow> Window = TryCreateWindow(Desc);
+	if (!Window)
+	{
+		MESSAGE("No windowing system available - skipped");
+		return;
+	}
+	REQUIRE(Window->IsFullscreen());
+	CHECK(Window->GetSize() != glm::ivec2(320, 200));
+	CHECK(Window->SetFullscreen(true));
+
+	CHECK(Window->SetFullscreen(false));
+	CHECK_FALSE(Window->IsFullscreen());
+	CHECK(Window->GetSize() == glm::ivec2(320, 200));
+	CHECK(Window->SetFullscreen(true));
+	CHECK(Window->IsFullscreen());
+}
+
 TEST_CASE("Windows can be created again after all were destroyed")
 {
 	FWindowDesc Desc;

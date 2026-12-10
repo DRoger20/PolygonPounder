@@ -13,7 +13,8 @@ Editor --project Samples/FallingBlocks
 Build the scripts (Ctrl+B), press Play and click the viewport. Left and Right move the falling piece, Up turns it,
 Down makes it fall faster and Space drops it at once. Full rows clear and score (100, 400, 900 or 1600 points for one
 to four rows at once); every 10 rows the pieces fall faster. When a new piece has no room the game is over, and Enter
-starts a new one. The Board entity's script fields set the well's size, the speed and the seed of the piece order.
+starts a new one. Escape quits (in the editor, it stops playing). The Board entity's script fields set the well's
+size, the speed and the seed of the piece order.
 
 To play it without the editor, export it (File > Export Game..., or from the command line) and run the
 `FallingBlocks` executable in the folder it makes (the machine needs Vulkan and the .NET 10 runtime):

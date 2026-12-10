@@ -151,6 +151,11 @@ FScene& FGame::GetScene()
 	return Impl->Scene;
 }
 
+bool FGame::IsQuitRequested() const
+{
+	return Impl->Loop.IsQuitRequested();
+}
+
 bool FGame::HasScripting() const
 {
 	return Impl->bScripting;

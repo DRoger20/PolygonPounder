@@ -128,7 +128,7 @@ public:
 
 	/**
 	 * Runs the play systems for NumFrames frames of DeltaSeconds each, paused or not, without drawing anything (the
-	 * agent API steps play this way). False if not playing.
+	 * agent API steps play this way). False if not playing. If the game quits, play stops and no more frames run.
 	 */
 	bool RunPlayFrames(uint32 NumFrames, double DeltaSeconds);
 
@@ -227,6 +227,8 @@ private:
 	FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc);
 
 	void DrawMenuBar();
+	/** Runs one frame of the play systems; when the game asks to quit (FEngineLoop::RequestQuit), play stops. */
+	void TickPlay(double DeltaSeconds);
 	/** Logs what the running build wrote; reloads the scripts once it has succeeded. */
 	void UpdateScriptBuild();
 	void DrawPlayControls();

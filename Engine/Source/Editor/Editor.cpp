@@ -88,7 +88,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	// The systems run before the panels are built, so they show this frame's state.
 	if (PlayLoop != nullptr && (!bPaused || bStepRequested))
 	{
-		PlayLoop->Tick(Session->GetScene(), bStepRequested ? PlayFixedDeltaSeconds : DeltaSeconds);
+		TickPlay(bStepRequested ? PlayFixedDeltaSeconds : DeltaSeconds);
 		bStepRequested = false;
 	}
 
@@ -322,12 +322,22 @@ bool FEditor::RunPlayFrames(uint32 NumFrames, double DeltaSeconds)
 	{
 		return false;
 	}
-	for (uint32 Frame = 0; Frame < NumFrames; ++Frame)
+	for (uint32 Frame = 0; Frame < NumFrames && PlayLoop != nullptr; ++Frame)
 	{
-		PlayLoop->Tick(Session->GetScene(), DeltaSeconds);
+		TickPlay(DeltaSeconds);
 		GameInput.BeginFrame();
 	}
 	return true;
+}
+
+void FEditor::TickPlay(double DeltaSeconds)
+{
+	PlayLoop->Tick(Session->GetScene(), DeltaSeconds);
+	if (PlayLoop->IsQuitRequested())
+	{
+		PP_LOG(Editor, Log, "The game quit (Application.Quit), so play stopped");
+		Stop();
+	}
 }
 
 void FEditor::StepFrame()

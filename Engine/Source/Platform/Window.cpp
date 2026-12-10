@@ -62,7 +62,8 @@ std::unique_ptr<FWindow> FWindow::Create(const FWindowDesc& Desc)
 	glfwDefaultWindowHints();
 	glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
 	glfwWindowHint(GLFW_RESIZABLE, Desc.bResizable ? GLFW_TRUE : GLFW_FALSE);
-	glfwWindowHint(GLFW_VISIBLE, Desc.bVisible ? GLFW_TRUE : GLFW_FALSE);
+	// Shown once it is the right size, so a fullscreen window does not first appear as a window.
+	glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
 
 	GLFWwindow* Native = glfwCreateWindow(Desc.Width, Desc.Height, Desc.Title.c_str(), nullptr, nullptr);
 	if (Native == nullptr)
@@ -80,7 +81,46 @@ std::unique_ptr<FWindow> FWindow::Create(const FWindowDesc& Desc)
 	glfwSetCursorPosCallback(Native, &FWindow::OnCursorPosition);
 	glfwSetScrollCallback(Native, &FWindow::OnScroll);
 	glfwSetWindowFocusCallback(Native, &FWindow::OnFocus);
+	if (Desc.bFullscreen)
+	{
+		Window->SetFullscreen(true);
+	}
+	if (Desc.bVisible)
+	{
+		glfwShowWindow(Native);
+	}
 	return Window;
+}
+
+bool FWindow::SetFullscreen(bool bFullscreen)
+{
+	if (bFullscreen == IsFullscreen())
+	{
+		return true;
+	}
+	if (!bFullscreen)
+	{
+		glfwSetWindowMonitor(
+			Handle, nullptr, WindowedPosition.x, WindowedPosition.y, WindowedSize.x, WindowedSize.y, 0);
+		return true;
+	}
+	GLFWmonitor* Monitor = glfwGetPrimaryMonitor();
+	const GLFWvidmode* Mode = Monitor != nullptr ? glfwGetVideoMode(Monitor) : nullptr;
+	if (Mode == nullptr)
+	{
+		PP_LOG(Window, Warning, "There is no monitor to fill, so the game stays in a window");
+		return false;
+	}
+	glfwGetWindowPos(Handle, &WindowedPosition.x, &WindowedPosition.y);
+	glfwGetWindowSize(Handle, &WindowedSize.x, &WindowedSize.y);
+	// The monitor's current mode, so its resolution does not change: GLFW then covers it with a borderless window.
+	glfwSetWindowMonitor(Handle, Monitor, 0, 0, Mode->width, Mode->height, Mode->refreshRate);
+	return true;
+}
+
+bool FWindow::IsFullscreen() const
+{
+	return glfwGetWindowMonitor(Handle) != nullptr;
 }
 
 FWindow::~FWindow()

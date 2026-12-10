@@ -1029,3 +1029,53 @@ TEST_CASE("Export Game asks for a folder in the folder dialog, or for a typed on
 	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "Cannot export the game") == 1);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+namespace
+{
+/** Asks its loop to quit in its Nth update, as a game's script calling Application.Quit does. */
+class FQuitSystem : public FSystem
+{
+public:
+	FQuitSystem(FEngineLoop& InLoop, int32 InUpdates) : Loop(InLoop), Updates(InUpdates) {}
+
+	void OnUpdate(FScene&, double) override
+	{
+		if (--Updates == 0)
+		{
+			Loop.RequestQuit();
+		}
+	}
+
+private:
+	FEngineLoop& Loop;
+	int32 Updates;
+};
+} // namespace
+
+TEST_CASE("When the game quits, play stops and the scene comes back as it was")
+{
+	FEditorFixture Fixture;
+	Fixture.PlaySystems = [](FScene&, FEngineLoop& Loop) { Loop.AddSystem(std::make_unique<FQuitSystem>(Loop, 3)); };
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditor& Editor = *Fixture.Editor;
+	REQUIRE(Editor.OpenScene("Level.scene.json"));
+	REQUIRE(Editor.Play());
+	Fixture.Frames(2);
+	CHECK(Editor.IsPlaying());
+	Fixture.Frames(1);
+	CHECK_FALSE(Editor.IsPlaying());
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "The game quit") == 1);
+	CHECK_FALSE(Fixture.Find("Box").IsNull());
+
+	// Running frames without drawing stops there too.
+	REQUIRE(Editor.Play());
+	CHECK(Editor.RunPlayFrames(10, FEditor::PlayFixedDeltaSeconds));
+	CHECK_FALSE(Editor.IsPlaying());
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "The game quit") == 2);
+	CHECK_FALSE(Editor.RunPlayFrames(1, FEditor::PlayFixedDeltaSeconds));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

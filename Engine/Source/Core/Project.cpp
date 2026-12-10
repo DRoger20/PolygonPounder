@@ -24,6 +24,58 @@ std::optional<std::string> ReadPath(const FJson& Value, const std::string& Setti
 }
 } // namespace
 
+/** Reads the "Window" setting into Out, keeping the default of each value that is missing or wrong. */
+void ReadWindow(const FJson& Value, FProjectWindow& Out, std::vector<std::string>& Warnings)
+{
+	if (!Value.is_object())
+	{
+		Warnings.push_back("Window must be an object");
+		return;
+	}
+	for (const auto& [Key, Setting] : Value.items())
+	{
+		if (Key == "Title")
+		{
+			if (Setting.is_string())
+			{
+				Out.Title = Setting.get<std::string>();
+			}
+			else
+			{
+				Warnings.push_back("Window.Title must be a string");
+			}
+		}
+		else if (Key == "Width" || Key == "Height")
+		{
+			if (Setting.is_number_integer() && Setting.get<int64>() >= 1 &&
+				Setting.get<int64>() <= FProjectWindow::MaxSize)
+			{
+				(Key == "Width" ? Out.Width : Out.Height) = static_cast<int32>(Setting.get<int64>());
+			}
+			else
+			{
+				Warnings.push_back("Window." + Key + " must be a whole number from 1 to " +
+								   std::to_string(FProjectWindow::MaxSize));
+			}
+		}
+		else if (Key == "Fullscreen" || Key == "Resizable")
+		{
+			if (Setting.is_boolean())
+			{
+				(Key == "Fullscreen" ? Out.bFullscreen : Out.bResizable) = Setting.get<bool>();
+			}
+			else
+			{
+				Warnings.push_back("Window." + Key + " must be true or false");
+			}
+		}
+		else
+		{
+			Warnings.push_back("Unknown setting 'Window." + Key + "'");
+		}
+	}
+}
+
 FProjectLoadResult LoadProject(const FJson& Document)
 {
 	FProjectLoadResult Result;
@@ -100,6 +152,10 @@ FProjectLoadResult LoadProject(const FJson& Document)
 				}
 			}
 		}
+		else if (Key == "Window")
+		{
+			ReadWindow(Value, Project.Window, Result.Warnings);
+		}
 		else
 		{
 			Result.Warnings.push_back("Unknown setting '" + Key + "'");
@@ -141,5 +197,19 @@ FJson SaveProject(const FProject& Project)
 		Assemblies.push_back(Assembly);
 	}
 	Document["ScriptAssemblies"] = std::move(Assemblies);
+	if (Project.Window != FProjectWindow{})
+	{
+		const FProjectWindow& Window = Project.Window;
+		FJson WindowDocument = FJson::object();
+		if (!Window.Title.empty())
+		{
+			WindowDocument["Title"] = Window.Title;
+		}
+		WindowDocument["Width"] = Window.Width;
+		WindowDocument["Height"] = Window.Height;
+		WindowDocument["Fullscreen"] = Window.bFullscreen;
+		WindowDocument["Resizable"] = Window.bResizable;
+		Document["Window"] = std::move(WindowDocument);
+	}
 	return Document;
 }

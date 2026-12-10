@@ -1055,7 +1055,8 @@ void FAgentApi::AddFileAndPlayCommands()
 		[this](FAgentCall& Call) { return Editor.Stop() || Call.Fail("Not playing"); });
 
 	Add("Step",
-		"While playing: runs the game for Frames frames of DeltaSeconds each (fixed updates at 60 per second)",
+		"While playing: runs the game for Frames frames of DeltaSeconds each (fixed updates at 60 per second). If the "
+		"game quits (Application.Quit), play stops there and the result has Quit set",
 		Arguments({{"Frames", Property("integer", "How many frames (default 1)")},
 				   {"DeltaSeconds", Property("number", "The length of a frame (default 1/60)")}}),
 		false,
@@ -1071,6 +1072,13 @@ void FAgentApi::AddFileAndPlayCommands()
 			if (!Editor.RunPlayFrames(static_cast<uint32>(Frames), DeltaSeconds))
 			{
 				return Call.Fail("Not playing: Play first");
+			}
+			if (!Editor.IsPlaying())
+			{
+				Call.Result["Quit"] = true;
+				Call.Warnings.push_back(
+					"The game quit (Application.Quit): play stopped and the scene is back as it was");
+				return true;
 			}
 			Call.Result["Frame"] = Editor.GetPlayFrameCount();
 			return true;

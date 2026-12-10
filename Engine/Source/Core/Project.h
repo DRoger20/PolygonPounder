@@ -7,16 +7,36 @@
 #include <string>
 #include <vector>
 
+/** How the game's window opens (Project.json's "Window"). The editor does not use it. */
+struct FProjectWindow
+{
+	static constexpr int32 MaxSize = 16384;
+
+	/** The window's title; empty for the project's Name. */
+	std::string Title;
+	/** The window's size in screen coordinates, from 1 to MaxSize; also the size of offscreen screenshots. */
+	int32 Width = 1280;
+	int32 Height = 720;
+	/** Fills the primary monitor at its current resolution instead of opening a window of the size above. */
+	bool bFullscreen = false;
+	/** Whether the player can resize the window. */
+	bool bResizable = true;
+
+	bool operator==(const FProjectWindow&) const = default;
+};
+
 /**
  * A game project's settings, kept in Project.json at the project's root folder:
  *
  *     { "Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
  *       "StartScene": "Scenes/Main.scene.json",
  *       "ScriptProject": "Scripts/Pong.Scripts.csproj",
- *       "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"] }
+ *       "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"],
+ *       "Window": { "Title": "Pong!", "Width": 1280, "Height": 720, "Fullscreen": false, "Resizable": true } }
  *
  * Paths are relative to the project folder, with forward slashes, and may not lead out of it (see
- * FAssetManager::NormalizeReference); they are stored normalised. Every setting is optional.
+ * FAssetManager::NormalizeReference); they are stored normalised. Every setting is optional, and so is each of the
+ * window's.
  */
 struct FProject
 {
@@ -32,6 +52,7 @@ struct FProject
 	std::string ScriptProject;
 	/** The game's C# script assemblies, loaded in this order. */
 	std::vector<std::string> ScriptAssemblies;
+	FProjectWindow Window;
 
 	bool operator==(const FProject&) const = default;
 };

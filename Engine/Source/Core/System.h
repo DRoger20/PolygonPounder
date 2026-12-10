@@ -58,6 +58,13 @@ public:
 
 	uint64 GetFrameCount() const { return FrameCount; }
 
+	/**
+	 * Asks whoever drives the loop to end the session, as a game's Application.Quit does: a game then exits and the
+	 * editor stops playing. The loop itself keeps ticking; its owner checks IsQuitRequested after each Tick.
+	 */
+	void RequestQuit() { bQuitRequested = true; }
+	bool IsQuitRequested() const { return bQuitRequested; }
+
 	uint32 GetNumSystems() const { return static_cast<uint32>(Systems.size()); }
 
 	double GetFixedAlpha() const { return Clock.GetAlpha(); }
@@ -66,4 +73,5 @@ private:
 	FFixedTimestepClock Clock;
 	std::vector<std::unique_ptr<FSystem>> Systems;
 	uint64 FrameCount = 0;
+	bool bQuitRequested = false;
 };

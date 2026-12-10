@@ -42,6 +42,8 @@ TEST_CASE("A project file names the start scene and the script assemblies")
 	CHECK(Result.Project.ScriptAssemblies ==
 		  std::vector<std::string>{"Scripts/bin/Pong.Scripts.dll", "Plugins/Extra.dll"});
 
+	CHECK(Result.Project.Window == FProjectWindow{});
+
 	// Every setting is optional.
 	const FProjectLoadResult Minimal = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1 })"));
 	REQUIRE(Minimal.bSuccess);
@@ -89,6 +91,43 @@ TEST_CASE("Wrong project settings are skipped with a warning that names them")
 	CHECK(HasWarningContaining(NotAList, "ScriptAssemblies must be a list of paths"));
 }
 
+TEST_CASE("A project file sets up the game's window, and wrong window settings keep their defaults")
+{
+	const FProjectLoadResult Result = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Window": { "Title": "Pong!", "Width": 800, "Height": 600, "Fullscreen": true, "Resizable": false } })"));
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings.empty());
+	CHECK(Result.Project.Window.Title == "Pong!");
+	CHECK(Result.Project.Window.Width == 800);
+	CHECK(Result.Project.Window.Height == 600);
+	CHECK(Result.Project.Window.bFullscreen);
+	CHECK_FALSE(Result.Project.Window.bResizable);
+
+	// Each window setting is optional.
+	const FProjectLoadResult Partial =
+		LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1, "Window": { "Fullscreen": true } })"));
+	REQUIRE(Partial.bSuccess);
+	CHECK(Partial.Project.Window.Width == 1280);
+	CHECK(Partial.Project.Window.bFullscreen);
+
+	const FProjectLoadResult Wrong = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Window": { "Title": 3, "Width": 0, "Height": 99999, "Fullscreen": "yes", "Resizable": 1, "Vsync": true } })"));
+	REQUIRE(Wrong.bSuccess);
+	CHECK(Wrong.Project.Window == FProjectWindow{});
+	CHECK(Wrong.Warnings.size() == 6);
+	CHECK(HasWarningContaining(Wrong, "Window.Title must be a string"));
+	CHECK(HasWarningContaining(Wrong, "Window.Width must be a whole number from 1 to 16384"));
+	CHECK(HasWarningContaining(Wrong, "Window.Height must be a whole number"));
+	CHECK(HasWarningContaining(Wrong, "Window.Fullscreen must be true or false"));
+	CHECK(HasWarningContaining(Wrong, "Window.Resizable must be true or false"));
+	CHECK(HasWarningContaining(Wrong, "Unknown setting 'Window.Vsync'"));
+
+	const FProjectLoadResult NotAnObject =
+		LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1, "Window": [800, 600] })"));
+	REQUIRE(NotAnObject.bSuccess);
+	CHECK(HasWarningContaining(NotAnObject, "Window must be an object"));
+}
+
 TEST_CASE("Projects save and load back, and project files are read from disk")
 {
 	FProject Project;
@@ -96,6 +135,11 @@ TEST_CASE("Projects save and load back, and project files are read from disk")
 	Project.StartScene = "Main.scene.json";
 	Project.ScriptProject = "Scripts/Game.csproj";
 	Project.ScriptAssemblies = {"A.dll", "Sub/B.dll"};
+	// The default window is left out of the file.
+	CHECK_FALSE(SaveProject(Project).contains("Window"));
+	Project.Window.Title = "Saved Game";
+	Project.Window.Width = 640;
+	Project.Window.bFullscreen = true;
 	const FProjectLoadResult Loaded = LoadProject(SaveProject(Project));
 	REQUIRE(Loaded.bSuccess);
 	CHECK(Loaded.Warnings.empty());

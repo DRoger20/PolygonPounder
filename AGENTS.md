@@ -19,16 +19,16 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | Path | Purpose |
 | --- | --- |
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
-| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path, child processes with collected output (`FProcess`) |
+| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
-| `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
+| `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, and the JSON agent API (`FAgentApi`) |
 | `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it |
-| `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game) |
+| `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host), as the Editor app runs it and the end to end tests use it |
 | `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` builds the scripts and exports the game without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
@@ -251,7 +251,10 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   both entities. Add the script system after the physics system so events arrive in the same fixed update.
 - A host outlives play sessions (the runtime starts once): `FScriptSessionSystem` runs one session's scripts, connects
   the host to that session's physics and audio, and when destroyed runs every OnDestroy and disconnects them. Add it
-  after the physics and audio systems so `FEngineLoop` destroys it first.
+  after the physics and audio systems so `FEngineLoop` destroys it first. Given the loop it runs in, it also makes C#'s
+  `Application.Quit` call `FEngineLoop::RequestQuit` (`FScriptHost::SetQuitHandler`); whoever drives the loop checks
+  `IsQuitRequested` after each tick: `FGame` reports it to the Player, which exits, and the editor stops playing (`Step`
+  then answers with `Quit`). Without a handler Quit returns false and logs a warning.
 - Programs that ship scripting call `PP_CopyEngineAssembly` (cmake/PPDotNet.cmake): it copies the engine's managed
   assembly into a `Managed` folder next to the executable, found at run time through `GetExecutablePath()`
   (Platform/ExecutablePath.h), never through a build path. Only tests use `PP_MANAGED_DIR`.
@@ -339,13 +342,16 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   assets load through it, and each session resets it. Files cannot be saved, opened or created while
   playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then.
 - Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene and the game's script
-  assemblies, as project relative paths; it loads forgivingly, like scene files. The editor app opens the start scene
-  when no `--scene` is given, starts one script host for its whole run (`FEditorInstance`, `EditorHost/`, tears play,
-  host, editor and audio down in that order), loads the assemblies, and adds an `FScriptSessionSystem` to play mode.
-  `FEditorInstance` hides the optional modules behind a pimpl: their `PP_EDITOR_WITH_*` definitions are private to
-  the library, so nothing that includes its header can see a different class layout.
-  An assembly that does not exist yet is loaded by the first reload after it appears (`FScriptHost::IsAssemblyLoaded`
-  tells the two apart), so a new project's scripts run after their first build.
+  assemblies, as project relative paths, and how the game's window opens (`Window`: Title, Width, Height, Fullscreen,
+  Resizable; `FProjectWindow`, which the editor ignores); it loads forgivingly, like scene files. Fullscreen covers the
+  primary monitor at its current resolution (`FWindow::SetFullscreen`); windows are created hidden and shown once set
+  up, so a fullscreen window never appears as a window first and test windows stay hidden. The editor app opens the
+  start scene when no `--scene` is given, starts one script host for its whole run (`FEditorInstance`, `EditorHost/`,
+  tears play, host, editor and audio down in that order), loads the assemblies, and adds an `FScriptSessionSystem` to
+  play mode. `FEditorInstance` hides the optional modules behind a pimpl: their `PP_EDITOR_WITH_*` definitions are
+  private to the library, so nothing that includes its header can see a different class layout. An assembly that does
+  not exist yet is loaded by the first reload after it appears (`FScriptHost::IsAssemblyLoaded` tells the two apart), so
+  a new project's scripts run after their first build.
 - New projects: `CreateProjectFromTemplate` (`Core/ProjectTemplate.h`) writes Project.json, a start scene (camera, sun,
   ground, a cube running the starter script), a C# script project with `Spin.cs`, and a .gitignore into a new or empty
   folder; the name (`CheckProjectName`, PascalCase) becomes the scripts' namespace and assembly. `Editor --project DIR

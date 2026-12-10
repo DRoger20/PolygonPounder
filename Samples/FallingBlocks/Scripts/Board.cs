@@ -103,6 +103,10 @@ public sealed class Board : Script
 
 	protected override void OnUpdate(float deltaTime)
 	{
+		if (Input.WasKeyPressed(Key.Escape))
+		{
+			Application.Quit();
+		}
 		if (GameOver)
 		{
 			if (Input.WasKeyPressed(Key.Enter))

@@ -319,6 +319,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	Host->SetAudio(Audio.get());
 #endif
 
+	int32 Quits = 0;
+	Host->SetQuitHandler([&Quits] { ++Quits; });
+
 	// One frame to establish the cursor, then a frame in which A and the left button go down.
 	Input.SetCursorPosition(glm::dvec2(97.0, 46.0));
 	Input.BeginFrame();
@@ -339,6 +342,8 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	CHECK(CountLog(ELogVerbosity::Log, "API coverage info") == 1);
 	CHECK(CountLog(ELogVerbosity::Warning, "API coverage warning") == 1);
 	CHECK(CountLog(ELogVerbosity::Error, "API coverage error") == 1);
+	CHECK(Quits == 1);
+	Host->SetQuitHandler(nullptr);
 #if defined(PP_TEST_WITH_PHYSICS)
 	// The world goes away before the fixture's host does.
 	Host->SetPhysics(nullptr);
@@ -741,6 +746,26 @@ TEST_CASE_FIXTURE(FScriptFixture, "A session's script system connects its physic
 	CHECK(NameOf(Scene, Later) == "Cannot read gravity: the game runs without a physics world");
 	CHECK(CountErrors() == 0);
 	(void)Probe;
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Application.Quit asks the session's loop to quit, and only warns without a session")
+{
+	const FEntity Quitter = AddScripted("Quitter", "TestScripts.QuitGame");
+	{
+		FEngineLoop Loop;
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, nullptr, nullptr, &Loop));
+		CHECK_FALSE(Loop.IsQuitRequested());
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK(Loop.IsQuitRequested());
+		CHECK(NameOf(Scene, Quitter) == "Quit");
+	}
+	CHECK(CountLog(ELogVerbosity::Warning, "Application.Quit") == 0);
+
+	// The session is over, so nothing would end the game.
+	Update();
+	CHECK(NameOf(Scene, Quitter) == "Nobody to quit");
+	CHECK(CountLog(ELogVerbosity::Warning, "Application.Quit was called, but nothing runs this session") == 1);
+	CHECK(CountErrors() == 0);
 }
 
 TEST_CASE_FIXTURE(FScriptFixture, "Without a physics world the Physics class throws and no collision callbacks run")

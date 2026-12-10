@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 4;
+	static constexpr uint32 CurrentVersion = 5;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -129,6 +129,12 @@ struct FScriptNativeApi
 	int32 (*GetScriptCount)(uint64 Entity);
 	/** The class of script Index; InvalidArgument for an index out of range. Valid until the next call. */
 	int32 (*GetScriptClass)(uint64 Entity, int32 Index, const uint8** OutData, int32* OutLength);
+
+	/**
+	 * Application.Quit: asks whatever runs the session to end it (FScriptHost::SetQuitHandler). Returns 1 if something
+	 * handles it, or 0 (after logging a warning) if nothing does.
+	 */
+	int32 (*RequestQuit)();
 };
 
 /** Script lifecycle events passed to FScriptManagedApi::CallScript. */

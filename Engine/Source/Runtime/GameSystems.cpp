@@ -59,7 +59,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, FAudioEngine* Audio
 #if PP_RUNTIME_WITH_SCRIPTING
 	if (Scripts != nullptr)
 	{
-		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Scripts, Scene, Physics, AudioEngine));
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Scripts, Scene, Physics, AudioEngine, &Loop));
 	}
 #else
 	(void)Scene;

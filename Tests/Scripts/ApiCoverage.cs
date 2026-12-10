@@ -17,7 +17,8 @@ namespace TestScripts;
 /// world, a static "Ground" box covers x and z from -5 to 5 with its top at y = 0, gravity is the default, and the
 /// world has stepped once so the bodies exist; without one there is no "Ground" entity. With an audio engine (mixed
 /// manually, master volume 1), a root entity "Speaker" has a looping AudioSource playing nothing yet, and the asset
-/// manager loads sounds, among them "Audio/Sine440Stereo.flac"; without one there is no "Speaker" entity.
+/// manager loads sounds, among them "Audio/Sine440Stereo.flac"; without one there is no "Speaker" entity. The host has
+/// a quit handler, which the test expects to be called once.
 /// </remarks>
 public sealed class ApiCoverage : Script
 {
@@ -39,6 +40,7 @@ public sealed class ApiCoverage : Script
 		Run("scene", CheckScene);
 		Run("input", CheckInput);
 		Run("time and log", CheckTimeAndLog);
+		Run("application", CheckApplication);
 
 		if (m_Failures == 0)
 		{
@@ -377,6 +379,11 @@ public sealed class ApiCoverage : Script
 		Log.Info("API coverage info");
 		Log.Warning("API coverage warning");
 		Log.Error("API coverage error");
+	}
+
+	private void CheckApplication()
+	{
+		Check(Application.Quit(), "Application.Quit reaches what runs the game");
 	}
 
 	private void Run(string area, Action checks)

@@ -16,6 +16,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -181,6 +182,8 @@ struct FScriptContext
 	const FInputState* Input = nullptr;
 	IPhysicsWorld* Physics = nullptr;
 	IAudioEngine* Audio = nullptr;
+	/** Ends the session when a script calls Application.Quit; empty when nothing would. */
+	std::function<void()> Quit;
 	/** Keeps strings returned to C# alive until the next call that returns one. */
 	std::string Scratch;
 	/** Keeps entity lists returned to C# alive until the next call that returns one. */
@@ -1043,6 +1046,17 @@ int32 NativeSetMasterVolume(float Volume)
 	return ToStatus(EScriptStatus::Ok);
 }
 
+int32 NativeRequestQuit()
+{
+	if (GContext == nullptr || !GContext->Quit)
+	{
+		PP_LOG(Script, Warning, "Application.Quit was called, but nothing runs this session to end it");
+		return 0;
+	}
+	GContext->Quit();
+	return 1;
+}
+
 FScriptNativeApi MakeNativeApi()
 {
 	FScriptNativeApi Api;
@@ -1088,6 +1102,7 @@ FScriptNativeApi MakeNativeApi()
 	Api.RemoveScript = &NativeRemoveScript;
 	Api.GetScriptCount = &NativeGetScriptCount;
 	Api.GetScriptClass = &NativeGetScriptClass;
+	Api.RequestQuit = &NativeRequestQuit;
 	return Api;
 }
 
@@ -1810,6 +1825,11 @@ void FScriptHost::SetAudio(IAudioEngine* Audio)
 	Impl->Context.Audio = Audio;
 }
 
+void FScriptHost::SetQuitHandler(std::function<void()> Handler)
+{
+	Impl->Context.Quit = std::move(Handler);
+}
+
 uint32 FScriptHost::GetNumScripts() const
 {
 	return static_cast<uint32>(Impl->ManagedApi.GetLiveScriptCount());
@@ -1887,14 +1907,16 @@ std::optional<std::vector<FScriptField>> FScriptHost::DescribeScript(std::string
 	return std::move(Described.Fields);
 }
 
-FScriptSessionSystem::FScriptSessionSystem(FScriptHost& InHost,
-										   FScene& InScene,
-										   IPhysicsWorld* Physics,
-										   IAudioEngine* Audio)
+FScriptSessionSystem::FScriptSessionSystem(
+	FScriptHost& InHost, FScene& InScene, IPhysicsWorld* Physics, IAudioEngine* Audio, FEngineLoop* Loop)
 	: FScriptSystem(InHost), SessionHost(InHost), Scene(InScene)
 {
 	SessionHost.SetPhysics(Physics);
 	SessionHost.SetAudio(Audio);
+	if (Loop != nullptr)
+	{
+		SessionHost.SetQuitHandler([Loop] { Loop->RequestQuit(); });
+	}
 }
 
 FScriptSessionSystem::~FScriptSessionSystem()
@@ -1903,4 +1925,5 @@ FScriptSessionSystem::~FScriptSessionSystem()
 	SessionHost.DestroyAllScripts(Scene);
 	SessionHost.SetPhysics(nullptr);
 	SessionHost.SetAudio(nullptr);
+	SessionHost.SetQuitHandler(nullptr);
 }

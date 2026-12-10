@@ -119,3 +119,9 @@ public sealed class ThrowingConstructor : Script
 {
 	public ThrowingConstructor() => throw new InvalidOperationException("Constructor went wrong");
 }
+
+/// <summary>Quits in every update: names its entity "Quit", or "Nobody to quit" when nothing runs the game.</summary>
+public sealed class QuitGame : Script
+{
+	protected override void OnUpdate(float deltaTime) => Entity.Name = Application.Quit() ? "Quit" : "Nobody to quit";
+}

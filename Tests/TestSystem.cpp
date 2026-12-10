@@ -143,3 +143,15 @@ TEST_CASE("Systems can modify the scene during updates")
 	Loop.Tick(Scene, 0.016);
 	CHECK(Scene.GetRegistry().Num() == 2);
 }
+
+TEST_CASE("A quit request is kept for the loop's owner, and the loop still ticks")
+{
+	FEngineLoop Loop;
+	FScene Scene;
+	CHECK_FALSE(Loop.IsQuitRequested());
+	Loop.RequestQuit();
+	CHECK(Loop.IsQuitRequested());
+	Loop.Tick(Scene, 0.016);
+	CHECK(Loop.GetFrameCount() == 1);
+	CHECK(Loop.IsQuitRequested());
+}

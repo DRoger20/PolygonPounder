@@ -2,14 +2,18 @@
 //
 //   Player                          plays the game in the executable's folder (an exported game: its Project.json)
 //   Player --project DIR            plays the game of a project folder
-//   ... --size WxH                  the window's size (default 1280x720)
+//   ... --size WxH                  the window's size, instead of the project's
+//   ... --windowed                  opens a window even if the project asks for fullscreen
 //   ... --frames N                  closes after N frames (smoke tests)
-//   ... --screenshot OUT.png        plays N frames (default 1) offscreen at 1/60 s each, at the size given, without a
-//                                   window, and saves the last one
+//   ... --screenshot OUT.png        plays N frames (default 1) offscreen at 1/60 s each, at the window's size, without
+//                                   a window, and saves the last one
 //
-// The window is titled with the project's name. The game opens its start scene and runs physics, audio and C#
+// The window is set up as Project.json's "Window" says (Core/Project.h): its title (the project's name by default),
+// size, fullscreen and whether it can be resized. The game opens its start scene and runs physics, audio and C#
 // scripts, as far as the build has those modules (Runtime/Game.h); scripting finds the engine's managed assembly in
-// the Managed folder next to the executable. Scripts read the window's keyboard and mouse.
+// the Managed folder next to the executable. Scripts read the window's keyboard and mouse, and the game ends when the
+// window is closed or a script calls Application.Quit. On Windows it opens no console window; started from a
+// terminal, it writes its log there.
 
 #include "Core/CommandLine.h"
 #include "Core/ImageIO.h"
@@ -17,6 +21,7 @@
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
 #include "Graphics/RenderDevice.h"
+#include "Platform/Console.h"
 #include "Platform/ExecutablePath.h"
 #include "Platform/Input.h"
 #include "Platform/Window.h"
@@ -35,8 +40,10 @@ struct FArguments
 {
 	std::filesystem::path Project;
 	std::string ScreenshotPath;
-	uint32 Width = 1280;
-	uint32 Height = 720;
+	/** From --size; 0 for the project's. */
+	uint32 Width = 0;
+	uint32 Height = 0;
+	bool bWindowed = false;
 	uint64 MaxFrames = 0;
 };
 
@@ -66,9 +73,15 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			Out.MaxFrames = std::strtoull(Argv[++Index], nullptr, 10);
 		}
+		else if (std::strcmp(Argument, "--windowed") == 0)
+		{
+			Out.bWindowed = true;
+		}
 		else
 		{
-			std::fprintf(stderr, "Usage: Player [--project DIR] [--size WxH] [--frames N] [--screenshot OUT.png]\n");
+			std::fprintf(
+				stderr,
+				"Usage: Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot OUT.png]\n");
 			return false;
 		}
 	}
@@ -78,6 +91,30 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		Out.Project = GetExecutablePath().parent_path();
 	}
 	return true;
+}
+
+/**
+ * The window the project asks for (its Project.json is read again by the game, which reports what is wrong with it),
+ * with the command line's changes, and titled with the project's name unless it names a title.
+ */
+FWindowDesc MakeWindowDesc(const FArguments& Arguments)
+{
+	const FProjectLoadResult Loaded = LoadProjectFile(Arguments.Project / FProject::FileName);
+	const FProjectWindow Settings = Loaded.bSuccess ? Loaded.Project.Window : FProjectWindow{};
+	FWindowDesc Desc;
+	if (!Settings.Title.empty())
+	{
+		Desc.Title = Settings.Title;
+	}
+	else if (Loaded.bSuccess && !Loaded.Project.Name.empty())
+	{
+		Desc.Title = Loaded.Project.Name;
+	}
+	Desc.Width = Arguments.Width > 0 ? static_cast<int32>(Arguments.Width) : Settings.Width;
+	Desc.Height = Arguments.Height > 0 ? static_cast<int32>(Arguments.Height) : Settings.Height;
+	Desc.bResizable = Settings.bResizable;
+	Desc.bFullscreen = Settings.bFullscreen && !Arguments.bWindowed;
+	return Desc;
 }
 
 FGameDesc MakeGameDesc(const FArguments& Arguments, const FInputState& Input)
@@ -98,14 +135,18 @@ int RunScreenshot(const FArguments& Arguments)
 	}
 	const FInputState NoInput;
 	std::unique_ptr<FGame> Game = FGame::Create(*Device, MakeGameDesc(Arguments, NoInput));
+	const FWindowDesc Window = MakeWindowDesc(Arguments);
+	const uint32 Width = static_cast<uint32>(Window.Width);
+	const uint32 Height = static_cast<uint32>(Window.Height);
 	nvrhi::TextureHandle Target =
-		Device->CreateRenderTarget(Arguments.Width, Arguments.Height, nvrhi::Format::RGBA8_UNORM, "Player Screenshot");
+		Device->CreateRenderTarget(Width, Height, nvrhi::Format::RGBA8_UNORM, "Player Screenshot");
 	if (!Game || !Target)
 	{
 		return EXIT_FAILURE;
 	}
+	// Up to N frames: a game that quits sooner is shown as it was in its last frame.
 	const uint64 NumFrames = Arguments.MaxFrames > 0 ? Arguments.MaxFrames : 1;
-	for (uint64 Frame = 0; Frame < NumFrames; ++Frame)
+	for (uint64 Frame = 0; Frame < NumFrames && (Frame == 0 || !Game->IsQuitRequested()); ++Frame)
 	{
 		Game->Update(1.0 / 60.0);
 		if (!Game->Render(Target))
@@ -116,8 +157,8 @@ int RunScreenshot(const FArguments& Arguments)
 	}
 
 	FImageData Image;
-	Image.Width = Arguments.Width;
-	Image.Height = Arguments.Height;
+	Image.Width = Width;
+	Image.Height = Height;
 	if (!Device->ReadbackTexture(Target, Image.Pixels) || !SavePng(Arguments.ScreenshotPath, Image))
 	{
 		PP_LOG(Player, Error, "Cannot write %s", Arguments.ScreenshotPath.c_str());
@@ -134,16 +175,7 @@ int RunScreenshot(const FArguments& Arguments)
 
 int RunWindowed(const FArguments& Arguments)
 {
-	// The project is read again by the game, which reports what is wrong with it; here it only names the window.
-	const FProjectLoadResult Project = LoadProjectFile(Arguments.Project / FProject::FileName);
-	FWindowDesc WindowDesc;
-	if (Project.bSuccess && !Project.Project.Name.empty())
-	{
-		WindowDesc.Title = Project.Project.Name;
-	}
-	WindowDesc.Width = static_cast<int32>(Arguments.Width);
-	WindowDesc.Height = static_cast<int32>(Arguments.Height);
-	std::unique_ptr<FWindow> Window = FWindow::Create(WindowDesc);
+	std::unique_ptr<FWindow> Window = FWindow::Create(MakeWindowDesc(Arguments));
 	if (!Window)
 	{
 		return EXIT_FAILURE;
@@ -162,7 +194,9 @@ int RunWindowed(const FArguments& Arguments)
 	}
 
 	double LastTime = FWindow::GetTimeSeconds();
-	for (uint64 Frame = 0; !Window->ShouldClose() && (Arguments.MaxFrames == 0 || Frame < Arguments.MaxFrames); ++Frame)
+	for (uint64 Frame = 0; !Window->ShouldClose() && !Game->IsQuitRequested() &&
+						   (Arguments.MaxFrames == 0 || Frame < Arguments.MaxFrames);
+		 ++Frame)
 	{
 		Window->PollEvents();
 		const double Now = FWindow::GetTimeSeconds();
@@ -181,6 +215,7 @@ int RunWindowed(const FArguments& Arguments)
 
 int main(int Argc, char** Argv)
 {
+	AttachParentConsole();
 	FArguments Arguments;
 	if (!ParseArguments(Argc, Argv, Arguments))
 	{

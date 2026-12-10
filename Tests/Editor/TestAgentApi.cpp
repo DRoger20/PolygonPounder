@@ -316,6 +316,41 @@ TEST_CASE("Agents list and describe scripts, reload and build them")
 	Fixture.Editor->SetScripting(nullptr);
 }
 
+TEST_CASE("When the game quits during a Step, play stops and the agent is told")
+{
+	FAgentFixture Fixture;
+	Fixture.PlaySystems = [](FScene&, FEngineLoop& Loop)
+	{
+		struct FQuitInThirdUpdate final : FSystem
+		{
+			explicit FQuitInThirdUpdate(FEngineLoop& InLoop) : Loop(InLoop) {}
+			void OnUpdate(FScene&, double) override
+			{
+				if (++Updates == 3)
+				{
+					Loop.RequestQuit();
+				}
+			}
+			FEngineLoop& Loop;
+			int32 Updates = 0;
+		};
+		Loop.AddSystem(std::make_unique<FQuitInThirdUpdate>(Loop));
+	};
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	Fixture.Ok("Play");
+	const FJson Stepped = Fixture.Ok("Step", FJson{{"Frames", 2}});
+	CHECK(Stepped["Frame"] == 2);
+	CHECK_FALSE(Stepped.contains("Quit"));
+
+	const FJson Response = Fixture.Run("Step", FJson{{"Frames", 10}});
+	CHECK(Response["Ok"] == true);
+	CHECK(Response["Result"]["Quit"] == true);
+	REQUIRE(Response.contains("Warnings"));
+	CHECK(Contains(Response["Warnings"][0].get<std::string>(), "play stopped"));
+	CHECK_FALSE(Fixture.Editor->IsPlaying());
+	CHECK(Contains(Fixture.Error("Step"), "Not playing"));
+}
+
 TEST_CASE("Agents export the game once the project is ready, and hear when the scene is not saved")
 {
 	{
