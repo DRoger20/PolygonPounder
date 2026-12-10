@@ -118,6 +118,9 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   flip Y: NVRHI already flips the Vulkan viewport (a double flip rendered the scene upside down).
 - Because of that viewport flip, any screen or texture space UV derived from clip space has v = 0.5 - 0.5 * y
   (see the shadow lookup in `Mesh.frag` and `Fullscreen.vert`). Texture rows are stored top row first.
+- Mirrored draws (a world matrix with a negative determinant, from an odd number of negative scales) turn their
+  triangles clockwise on screen, so the colour, depth pre-pass and pick pipelines each have a mirrored variant that
+  takes clockwise faces as the front (`GetPipeline(Framebuffer, bMirrored)`), chosen per draw.
 - Every draw that uses a binding layout containing push constants must call `setPushConstants` after
   `setGraphicsState`, even if the shader ignores them (NVRHI validation reports it otherwise).
 - Binding slots: view constants 0, push constants 1, base colour texture 0, environment 1, shadow map 2 (GLSL

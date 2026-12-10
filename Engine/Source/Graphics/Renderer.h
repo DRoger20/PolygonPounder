@@ -191,7 +191,11 @@ private:
 	void RebuildBindingSets(nvrhi::ITexture* Environment);
 	nvrhi::IGraphicsPipeline* GetSkyPipeline(nvrhi::IFramebuffer* Framebuffer);
 	FGpuTexture UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName);
-	nvrhi::IGraphicsPipeline* GetPipeline(nvrhi::IFramebuffer* Framebuffer);
+	/**
+	 * The colour pass pipeline for a target. Mirrored draws (a world matrix with a negative determinant, from a
+	 * negative scale) turn their triangles clockwise on screen, so their pipeline takes clockwise faces as the front.
+	 */
+	nvrhi::IGraphicsPipeline* GetPipeline(nvrhi::IFramebuffer* Framebuffer, bool bMirrored);
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
 	bool EnsureHdrTexture(uint32 Width, uint32 Height);
 	nvrhi::IGraphicsPipeline* GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer);
@@ -256,9 +260,10 @@ private:
 	nvrhi::BindingSetHandle BlurVerticalBindingSet;
 	nvrhi::GraphicsPipelineHandle SSAOPipeline;
 	nvrhi::GraphicsPipelineHandle SSAOBlurPipeline;
-	nvrhi::GraphicsPipelineHandle PrepassPipeline;
+	// Indexed by whether the draw is mirrored (see GetPipeline).
+	nvrhi::GraphicsPipelineHandle PrepassPipelines[2];
 	nvrhi::ITexture* OcclusionDepthSource = nullptr;
-	// Pipelines depend on the colour format of the target, so cache one per format.
+	// Pipelines depend on the colour format of the target, so cache one per format (and per mirroring, the top bit).
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	std::vector<FGpuMesh> Meshes;
 	glm::vec3 AmbientColor{0.08f};
@@ -271,7 +276,8 @@ private:
 	nvrhi::TextureHandle PickTarget;
 	nvrhi::TextureHandle PickDepth;
 	nvrhi::FramebufferHandle PickFramebuffer;
-	nvrhi::GraphicsPipelineHandle PickPipeline;
+	// Indexed by whether the draw is mirrored (see GetPipeline).
+	nvrhi::GraphicsPipelineHandle PickPipelines[2];
 	// Outlines: the outlined meshes' coverage (drawn with the pick vertex shader), then a fullscreen edge pass.
 	nvrhi::ShaderHandle OutlineMaskPixelShader;
 	nvrhi::ShaderHandle OutlinePixelShader;

@@ -129,6 +129,12 @@ bool IsSRGBFormat(nvrhi::Format Format)
 	return Format == nvrhi::Format::SRGBA8_UNORM || Format == nvrhi::Format::SBGRA8_UNORM;
 }
 
+/** True when a world matrix turns triangles inside out (an odd number of negative scales). */
+bool IsMirrored(const glm::mat4& World)
+{
+	return glm::determinant(glm::mat3(World)) < 0.0f;
+}
+
 struct FDrawItem
 {
 	FEntity Entity;
@@ -743,10 +749,10 @@ nvrhi::IGraphicsPipeline* FRenderer::GetSkyPipeline(nvrhi::IFramebuffer* Framebu
 	return SkyPipelines.emplace(Key, std::move(Pipeline)).first->second;
 }
 
-nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffer)
+nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffer, bool bMirrored)
 {
 	const nvrhi::FramebufferInfoEx& Info = Framebuffer->getFramebufferInfo();
-	const uint32 Key = static_cast<uint32>(Info.colorFormats[0]);
+	const uint32 Key = static_cast<uint32>(Info.colorFormats[0]) | (bMirrored ? 0x80000000u : 0u);
 	const auto Found = Pipelines.find(Key);
 	if (Found != Pipelines.end())
 	{
@@ -760,7 +766,7 @@ nvrhi::IGraphicsPipeline* FRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffe
 	Desc.primType = nvrhi::PrimitiveType::TriangleList;
 	Desc.bindingLayouts = {BindingLayout};
 	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
-	Desc.renderState.rasterState.frontCounterClockwise = true;
+	Desc.renderState.rasterState.frontCounterClockwise = !bMirrored;
 	Desc.renderState.depthStencilState.depthTestEnable = true;
 	Desc.renderState.depthStencilState.depthWriteEnable = true;
 	// LessEqual so the colour pass accepts the depths the depth pre-pass already wrote (the same vertex shader runs
@@ -840,15 +846,16 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	{
 		return false;
 	}
-	nvrhi::IGraphicsPipeline* Pipeline = GetPipeline(Framebuffer);
-	if (Pipeline == nullptr)
+	nvrhi::IGraphicsPipeline* const ColorPipelines[2] = {GetPipeline(Framebuffer, false),
+														 GetPipeline(Framebuffer, true)};
+	if (ColorPipelines[0] == nullptr || ColorPipelines[1] == nullptr)
 	{
 		return false;
 	}
 
 	// ---- Ambient occlusion resources (sized to the target) ----
 	nvrhi::FramebufferHandle DepthOnlyFramebuffer;
-	nvrhi::IGraphicsPipeline* PrepassGraphicsPipeline = nullptr;
+	nvrhi::IGraphicsPipeline* PrepassGraphicsPipelines[2] = {nullptr, nullptr};
 	nvrhi::IGraphicsPipeline* SSAOGraphicsPipeline = nullptr;
 	nvrhi::IGraphicsPipeline* BlurGraphicsPipeline = nullptr;
 	if (AmbientOcclusion.bEnabled)
@@ -868,26 +875,31 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			RebuildAmbientOcclusionBindings();
 		}
 		DepthOnlyFramebuffer = NvDevice->createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(DepthTexture));
-		if (!PrepassPipeline)
+		for (int32 Mirrored = 0; Mirrored < 2; ++Mirrored)
 		{
-			nvrhi::GraphicsPipelineDesc PrepassDesc;
-			PrepassDesc.inputLayout = InputLayout;
-			PrepassDesc.VS = VertexShader; // the same shader as the colour pass keeps depths bit identical
-			PrepassDesc.primType = nvrhi::PrimitiveType::TriangleList;
-			PrepassDesc.bindingLayouts = {BindingLayout};
-			PrepassDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
-			PrepassDesc.renderState.rasterState.frontCounterClockwise = true;
-			PrepassDesc.renderState.depthStencilState.depthTestEnable = true;
-			PrepassDesc.renderState.depthStencilState.depthWriteEnable = true;
-			PrepassDesc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
-			PrepassPipeline = NvDevice->createGraphicsPipeline(PrepassDesc, DepthOnlyFramebuffer->getFramebufferInfo());
+			if (!PrepassPipelines[Mirrored])
+			{
+				nvrhi::GraphicsPipelineDesc PrepassDesc;
+				PrepassDesc.inputLayout = InputLayout;
+				PrepassDesc.VS = VertexShader; // the same shader as the colour pass keeps depths bit identical
+				PrepassDesc.primType = nvrhi::PrimitiveType::TriangleList;
+				PrepassDesc.bindingLayouts = {BindingLayout};
+				PrepassDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
+				PrepassDesc.renderState.rasterState.frontCounterClockwise = Mirrored == 0;
+				PrepassDesc.renderState.depthStencilState.depthTestEnable = true;
+				PrepassDesc.renderState.depthStencilState.depthWriteEnable = true;
+				PrepassDesc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
+				PrepassPipelines[Mirrored] =
+					NvDevice->createGraphicsPipeline(PrepassDesc, DepthOnlyFramebuffer->getFramebufferInfo());
+			}
+			PrepassGraphicsPipelines[Mirrored] = PrepassPipelines[Mirrored];
 		}
-		PrepassGraphicsPipeline = PrepassPipeline;
 		SSAOGraphicsPipeline =
 			GetPostPipeline(SSAOPipeline, SSAOPixelShader, SSAOBindingLayout, OcclusionFramebuffer, "SSAO");
 		BlurGraphicsPipeline = GetPostPipeline(
 			SSAOBlurPipeline, SSAOBlurPixelShader, SSAOBlurBindingLayout, OcclusionFramebuffer, "SSAO blur");
-		if (!PrepassGraphicsPipeline || !SSAOGraphicsPipeline || !BlurGraphicsPipeline || !SSAOBindingSet)
+		if (!PrepassGraphicsPipelines[0] || !PrepassGraphicsPipelines[1] || !SSAOGraphicsPipeline ||
+			!BlurGraphicsPipeline || !SSAOBindingSet)
 		{
 			return false;
 		}
@@ -974,7 +986,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			}
 		});
 
-	const bool bUseAmbientOcclusion = PrepassGraphicsPipeline != nullptr && !Draws.empty();
+	const bool bUseAmbientOcclusion = PrepassGraphicsPipelines[0] != nullptr && !Draws.empty();
 	ViewData.ScreenParams = glm::vec4(1.0f / static_cast<float>(TargetDesc.width),
 									  1.0f / static_cast<float>(TargetDesc.height),
 									  bUseAmbientOcclusion ? 1.0f : 0.0f,
@@ -1070,7 +1082,6 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	{
 		// Depth pre-pass: fills the depth buffer so the occlusion passes can read it before any shading happens.
 		nvrhi::GraphicsState PrepassState;
-		PrepassState.pipeline = PrepassGraphicsPipeline;
 		PrepassState.framebuffer = DepthOnlyFramebuffer;
 		PrepassState.bindings = {WhiteTexture.BindingSet};
 		PrepassState.viewport.addViewportAndScissorRect(
@@ -1082,9 +1093,10 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 				nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
 			PrepassState.indexBuffer =
 				nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
-			CommandList->setGraphicsState(PrepassState);
 			FObjectConstants PrepassObject{};
 			PrepassObject.Model = Scene.GetWorldMatrix(Draw.Entity);
+			PrepassState.pipeline = PrepassGraphicsPipelines[IsMirrored(PrepassObject.Model) ? 1 : 0];
+			CommandList->setGraphicsState(PrepassState);
 			CommandList->setPushConstants(&PrepassObject, sizeof(PrepassObject));
 			nvrhi::DrawArguments PrepassArgs;
 			PrepassArgs.vertexCount = Mesh.IndexCount;
@@ -1142,7 +1154,6 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	}
 
 	nvrhi::GraphicsState State;
-	State.pipeline = Pipeline;
 	State.framebuffer = Framebuffer;
 	State.viewport.addViewportAndScissorRect(
 		nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
@@ -1160,7 +1171,6 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		nvrhi::DrawArguments SkyArgs;
 		SkyArgs.vertexCount = 3;
 		CommandList->draw(SkyArgs);
-		State.pipeline = Pipeline;
 	}
 
 	for (const FDrawItem& Draw : Draws)
@@ -1170,10 +1180,11 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 														 : WhiteTexture.BindingSet};
 		State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
 		State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
-		CommandList->setGraphicsState(State);
-
 		FObjectConstants Object{};
 		Object.Model = Scene.GetWorldMatrix(Draw.Entity);
+		State.pipeline = ColorPipelines[IsMirrored(Object.Model) ? 1 : 0];
+		CommandList->setGraphicsState(State);
+
 		Object.BaseColor = Draw.BaseColor;
 		Object.UVTransform = glm::vec4(Draw.UVScale, 0.0f, 0.0f);
 		Object.Material = glm::vec4(Draw.Metallic, Draw.Roughness, Draw.bReceiveShadows ? 1.0f : 0.0f, 0.0f);
@@ -1234,7 +1245,7 @@ glm::mat4 MakePickMatrix(const glm::uvec2& ViewSize, const glm::uvec2& Pixel)
 
 bool FRenderer::EnsurePickResources()
 {
-	if (PickPipeline)
+	if (PickPipelines[0])
 	{
 		return true;
 	}
@@ -1294,15 +1305,18 @@ bool FRenderer::EnsurePickResources()
 	PipelineDesc.bindingLayouts = {PickBindingLayout};
 	// The same culling and depth test as the colour pass: only what is visible can be picked.
 	PipelineDesc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::Back;
-	PipelineDesc.renderState.rasterState.frontCounterClockwise = true;
 	PipelineDesc.renderState.depthStencilState.depthTestEnable = true;
 	PipelineDesc.renderState.depthStencilState.depthWriteEnable = true;
 	PipelineDesc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Less;
-	PickPipeline = PickFramebuffer
-					   ? NvDevice->createGraphicsPipeline(PipelineDesc, PickFramebuffer->getFramebufferInfo())
-					   : nullptr;
-	if (!PickPipeline)
+	for (int32 Mirrored = 0; Mirrored < 2 && PickFramebuffer; ++Mirrored)
 	{
+		PipelineDesc.renderState.rasterState.frontCounterClockwise = Mirrored == 0;
+		PickPipelines[Mirrored] = NvDevice->createGraphicsPipeline(PipelineDesc, PickFramebuffer->getFramebufferInfo());
+	}
+	if (!PickPipelines[0] || !PickPipelines[1])
+	{
+		PickPipelines[0] = nullptr;
+		PickPipelines[1] = nullptr;
 		PP_LOG(Renderer, Error, "Failed to create the picking pipeline");
 		return false;
 	}
@@ -1346,7 +1360,6 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 	CommandList->clearTextureUInt(PickTarget, nvrhi::AllSubresources, 0);
 	CommandList->clearDepthStencilTexture(PickDepth, nvrhi::AllSubresources, true, 1.0f, false, 0);
 	nvrhi::GraphicsState State;
-	State.pipeline = PickPipeline;
 	State.framebuffer = PickFramebuffer;
 	State.bindings = {PickBindingSet};
 	State.viewport.addViewportAndScissorRect(nvrhi::Viewport(1.0f, 1.0f));
@@ -1355,9 +1368,11 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 		const FGpuMesh& Mesh = Meshes[Draws[Index].MeshId];
 		State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
 		State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
+		const glm::mat4 World = Scene.GetWorldMatrix(Draws[Index].Entity);
+		State.pipeline = PickPipelines[IsMirrored(World) ? 1 : 0];
 		CommandList->setGraphicsState(State);
 		FPickConstants Constants{};
-		Constants.ModelViewProjection = ViewProjection * Scene.GetWorldMatrix(Draws[Index].Entity);
+		Constants.ModelViewProjection = ViewProjection * World;
 		Constants.Id = static_cast<uint32>(Index) + 1;
 		CommandList->setPushConstants(&Constants, sizeof(Constants));
 		nvrhi::DrawArguments Args;

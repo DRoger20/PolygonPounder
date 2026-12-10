@@ -105,6 +105,25 @@ TEST_CASE("Renderer draws a lit box in the centre of the frame")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("Mirrored entities show their outside: a negative scale flips which faces are culled")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.AddLight();
+	// One negative scale mirrors the box; without flipping the culled side the front face would be dropped and the
+	// unlit inside of the back face would show.
+	const FEntity Box =
+		Fixture.AddBox(glm::vec3(0.0f), glm::vec3(-1.0f, 1.0f, 1.0f), glm::vec4(0.5f, 0.25f, 0.1f, 1.0f));
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
+
+	// Two negative scales cancel out, and the box draws as it always did.
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Box).Scale = glm::vec3(-1.0f, -1.0f, 1.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 138, 69, 28));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("Faces turned away from the light only receive ambient light")
 {
 	REQUIRE_RENDER_FIXTURE(Fixture);
@@ -1172,6 +1191,16 @@ TEST_CASE("Picking finds the mesh visible at a pixel, to the pixel")
 	Fixture.Scene.SetParent(Upper, Parent);
 	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 42.0f)) == Upper);
 	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(150.0f, 158.0f)).IsNull());
+
+	// A mirrored quad facing the camera is picked like any other (its triangles turn clockwise on screen).
+	const FMeshId Quad = Renderer.CreateMesh(FMeshPrimitives::CreatePlane(1.0f, 1.0f));
+	const FEntity Mirrored = Fixture.Scene.CreateEntity("Mirrored");
+	FTransformComponent& MirroredTransform = Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Mirrored);
+	MirroredTransform.Position = glm::vec3(-1.5f, 0.0f, 0.0f);
+	MirroredTransform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+	MirroredTransform.Scale = glm::vec3(-1.0f, 1.0f, 1.0f);
+	Fixture.Scene.GetRegistry().AddComponent<FMeshRendererComponent>(Mirrored, FMeshRendererComponent{Quad});
+	CHECK(Renderer.Pick(Scene, View, ViewSize, glm::vec2(92.0f, 100.0f)) == Mirrored);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
