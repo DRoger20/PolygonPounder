@@ -421,3 +421,33 @@ TEST_CASE("Agents hold keys for the game, which sees each press and release in o
 	CHECK(Contains(Fixture.Error("SetInput", FJson{{"MousePosition", {1}}}), "[x, y]"));
 	Fixture.Ok("Stop");
 }
+
+TEST_CASE("While playing, agents read what an entity's running scripts hold")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	FFakeEditorScripting Scripting;
+	Fixture.Editor->SetScripting(&Scripting);
+	Scripting.LiveFrames = 3;
+	FJson Scripts = FJson::array();
+	Scripts.push_back(FJson{{"Class", "Game.Player"}});
+	Scripts.push_back(FJson{{"Class", "Game.Enemy"}});
+	FJson Components = FJson::object();
+	Components["Script"]["Scripts"] = Scripts;
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Hero"}, {"Components", Components}});
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Rock"}});
+
+	// Not playing: saved values only.
+	CHECK_FALSE(Fixture.Ok("GetEntity", FJson{{"Entity", "Hero"}}).contains("RunningScripts"));
+
+	Fixture.Ok("Play");
+	const FJson Hero = Fixture.Ok("GetEntity", FJson{{"Entity", "Hero"}});
+	REQUIRE(Hero.contains("RunningScripts"));
+	REQUIRE(Hero["RunningScripts"].size() == 1);
+	CHECK(Hero["RunningScripts"][0]["Class"] == "Game.Player");
+	CHECK(Hero["RunningScripts"][0]["Fields"]["Speed"] == FJson{{"Type", "Float"}, {"Value", 5}});
+	CHECK(Hero["RunningScripts"][0]["Fields"]["Title"] == FJson{{"Type", "String"}, {"Value", "Hero"}});
+	CHECK_FALSE(Fixture.Ok("GetEntity", FJson{{"Entity", "Rock"}}).contains("RunningScripts"));
+	Fixture.Ok("Stop");
+	Fixture.Editor->SetScripting(nullptr);
+}

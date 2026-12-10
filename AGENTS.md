@@ -27,6 +27,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, and the JSON agent API (`FAgentApi`) |
+| `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host), as the Editor app runs it and the end to end tests use it |
 | `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
@@ -203,6 +204,8 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   instead of OnStart. Private fields start from their initializers. Everything that can hold a script type must let
   go before the unload (`UnloadScriptAssemblies` in `Bridge.cs`: instances, the type table, the field cache);
   `GetNumUnloadingScriptContexts` reports old contexts something still keeps alive, and the tests require 0.
+- `FScriptHost::GetLiveScripts(Scene, Entity)` reads what an entity's running scripts hold now (each live instance's
+  class and current field values, through `CaptureScriptFields`), for tools that watch a game play.
 - Native and managed code meet only through two function tables: `FScriptNativeApi`/`FScriptManagedApi`
   (`Scripting/ScriptNativeApi.h`) and their C# twins `NativeApi` and `ManagedApi`. They must match field for field;
   change both sides and bump both `CurrentVersion`s together. Strings cross as UTF-8 plus length. Entities cross as
@@ -329,8 +332,10 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then.
 - Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene and the game's script
   assemblies, as project relative paths; it loads forgivingly, like scene files. The editor app opens the start scene
-  when no `--scene` is given, starts one script host for its whole run (`FEditorInstance` in the app tears play,
+  when no `--scene` is given, starts one script host for its whole run (`FEditorInstance`, `EditorHost/`, tears play,
   host, editor and audio down in that order), loads the assemblies, and adds an `FScriptSessionSystem` to play mode.
+  `FEditorInstance` hides the optional modules behind a pimpl: their `PP_EDITOR_WITH_*` definitions are private to
+  the library, so nothing that includes its header can see a different class layout.
   An assembly that does not exist yet is loaded by the first reload after it appears (`FScriptHost::IsAssemblyLoaded`
   tells the two apart), so a new project's scripts run after their first build.
 - New projects: `CreateProjectFromTemplate` (`Core/ProjectTemplate.h`) writes Project.json, a start scene (camera, sun,

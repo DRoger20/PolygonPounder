@@ -38,4 +38,10 @@ public:
 	 * loaded. The editor asks about once a second and reloads when it is true.
 	 */
 	virtual bool HaveScriptsChanged() = 0;
+
+	/**
+	 * What the entity's running scripts hold now, while Scene plays: one entry per live instance, with the current
+	 * values of its fields (FScriptHost::GetLiveScripts). Not cached.
+	 */
+	virtual std::vector<FScriptEntry> GetLiveScripts(FScene& Scene, FEntity Entity) = 0;
 };

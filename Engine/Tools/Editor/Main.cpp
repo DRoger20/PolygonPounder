@@ -30,22 +30,11 @@
 #include "Editor/AgentApi.h"
 #include "Editor/Editor.h"
 #include "Editor/McpServer.h"
+#include "EditorHost/EditorInstance.h"
 #include "Graphics/RenderDevice.h"
+#include "Platform/ExecutablePath.h"
 #include "Platform/Input.h"
 #include "Platform/Window.h"
-
-#if PP_EDITOR_WITH_PHYSICS
-#include "Physics/PhysicsWorld.h"
-#endif
-#if PP_EDITOR_WITH_AUDIO
-#include "Audio/AudioAssets.h"
-#include "Audio/AudioEngine.h"
-#endif
-#if PP_EDITOR_WITH_SCRIPTING
-#include "Core/FileWatcher.h"
-#include "Platform/ExecutablePath.h"
-#include "Scripting/ScriptHost.h"
-#endif
 
 #include <algorithm>
 #include <charconv>
@@ -53,9 +42,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
-#include <functional>
 #include <iostream>
-#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -89,298 +76,6 @@ std::string ToUtf8(const std::filesystem::path& Path)
 {
 	const std::u8string Text = Path.generic_u8string();
 	return std::string(Text.begin(), Text.end());
-}
-
-#if PP_EDITOR_WITH_AUDIO
-/**
- * Runs the editor's audio engine while playing. It lives as long as the editor, because sound assets are loaded through
- * it, so play mode only resets it: when play starts, so sources play on start, and when it stops, to silence them.
- */
-class FPlayAudioSystem final : public FSystem
-{
-public:
-	explicit FPlayAudioSystem(FAudioEngine& InEngine) : Engine(InEngine) { Engine.Reset(); }
-	~FPlayAudioSystem() override { Engine.Reset(); }
-
-	FPlayAudioSystem(const FPlayAudioSystem&) = delete;
-	FPlayAudioSystem& operator=(const FPlayAudioSystem&) = delete;
-
-	void OnUpdate(FScene& Scene, double DeltaSeconds) override { Engine.Update(Scene, DeltaSeconds); }
-
-private:
-	FAudioEngine& Engine;
-};
-#endif
-
-#if PP_EDITOR_WITH_SCRIPTING
-/** The editor's use of the script host: field descriptions (cached until a reload), hot reload, watching assemblies. */
-class FHostScripting final : public IEditorScripting
-{
-public:
-	FHostScripting(FScriptHost& InHost, std::vector<std::filesystem::path> InAssemblies)
-		: Host(InHost), Assemblies(std::move(InAssemblies)), Watcher(Assemblies)
-	{
-	}
-
-	const std::vector<FScriptField>* DescribeScript(std::string_view ClassName) override
-	{
-		auto Found = Descriptions.find(ClassName);
-		if (Found == Descriptions.end())
-		{
-			// Unknown classes are remembered too, so they are reported once, not every frame.
-			Found = Descriptions.emplace(std::string(ClassName), Host.DescribeScript(ClassName)).first;
-		}
-		return Found->second ? &*Found->second : nullptr;
-	}
-
-	const std::vector<std::string>& GetScriptClasses() override
-	{
-		if (!Classes)
-		{
-			Classes = Host.GetScriptClasses();
-		}
-		return *Classes;
-	}
-
-	bool ReloadScripts(FScene* PlayScene) override
-	{
-		Descriptions.clear();
-		Classes.reset();
-		// The files as they are now are the ones loaded, so their change is not reported again.
-		Watcher.Reset();
-		// Without a scene playing, an empty one: the edited scene's scripts must not start.
-		FScene Empty;
-		bool bReloaded = Host.ReloadAssemblies(PlayScene != nullptr ? *PlayScene : Empty);
-		// Assemblies that did not exist when the editor started (a new project's, before its first build) load now.
-		for (const std::filesystem::path& Assembly : Assemblies)
-		{
-			std::error_code Error;
-			if (!Host.IsAssemblyLoaded(Assembly) && std::filesystem::exists(Assembly, Error))
-			{
-				bReloaded = Host.LoadAssembly(Assembly) && bReloaded;
-			}
-		}
-		return bReloaded;
-	}
-
-	bool HaveScriptsChanged() override { return Watcher.Poll(); }
-
-private:
-	FScriptHost& Host;
-	std::vector<std::filesystem::path> Assemblies;
-	FFileWatcher Watcher;
-	std::map<std::string, std::optional<std::vector<FScriptField>>, std::less<>> Descriptions;
-	std::optional<std::vector<std::string>> Classes;
-};
-#endif
-
-/** The project's settings from its Project.json, or defaults without one; problems are logged. */
-FProject LoadProjectSettings(const std::filesystem::path& ProjectRoot)
-{
-	const std::filesystem::path File = ProjectRoot / FProject::FileName;
-	std::error_code Error;
-	if (!std::filesystem::exists(File, Error))
-	{
-		return FProject{};
-	}
-	FProjectLoadResult Result = LoadProjectFile(File);
-	for (const std::string& Warning : Result.Warnings)
-	{
-		PP_LOG(Editor, Warning, "%s: %s", FProject::FileName, Warning.c_str());
-	}
-	if (!Result.bSuccess)
-	{
-		PP_LOG(Editor, Error, "Cannot read %s: %s", FProject::FileName, Result.Error.c_str());
-	}
-	return std::move(Result.Project);
-}
-
-/**
- * The editor together with the modules its play mode uses, which live as long as it does: the audio engine (sound
- * assets load through it) and the script host (the .NET runtime starts once). They are torn down in the order they
- * depend on each other: play stops, then the script host goes (it uses the editor's types and assets), then the
- * editor, then the audio engine.
- */
-class FEditorInstance
-{
-public:
-	FEditorInstance() = default;
-	~FEditorInstance();
-
-	FEditorInstance(const FEditorInstance&) = delete;
-	FEditorInstance& operator=(const FEditorInstance&) = delete;
-
-	/**
-	 * Creates the editor and connects the modules to it; false if the editor cannot be created. Sound is audible only
-	 * with bAudible.
-	 */
-	bool Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* Window, bool bAudible);
-
-	FEditor& Get() { return *Editor; }
-
-	/** The scene the project opens with, if it names one. */
-	const std::string& GetStartScene() const { return StartScene; }
-
-	/** Passes the window's input on to scripts while the game has the viewport, and nothing otherwise. Every frame. */
-	void UpdateGameInput(const FInputState& WindowInput)
-	{
-		Editor->GetGameInput().Follow(WindowInput, Editor->WantsGameInput());
-	}
-
-private:
-	/** Play mode's systems, in the order they run: physics, audio, then scripts (which use both). */
-	void AddPlaySystems(FScene& Scene, FEngineLoop& Loop);
-
-#if PP_EDITOR_WITH_AUDIO
-	std::unique_ptr<FAudioEngine> Audio;
-#endif
-#if PP_EDITOR_WITH_SCRIPTING
-	std::unique_ptr<FScriptHost> Scripts;
-	std::unique_ptr<FHostScripting> EditorScripting;
-#endif
-	std::string StartScene;
-	/** Declared last, so it is destroyed before the modules. */
-	std::unique_ptr<FEditor> Editor;
-};
-
-FEditorInstance::~FEditorInstance()
-{
-	if (Editor)
-	{
-		Editor->Stop();
-		Editor->SetScripting(nullptr);
-	}
-#if PP_EDITOR_WITH_SCRIPTING
-	EditorScripting.reset();
-	Scripts.reset();
-#endif
-}
-
-bool FEditorInstance::Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* Window, bool bAudible)
-{
-	Desc.PlaySystems = [this](FScene& Scene, FEngineLoop& Loop) { AddPlaySystems(Scene, Loop); };
-	Editor = FEditor::Create(Device, Window, Desc);
-	if (!Editor)
-	{
-		return false;
-	}
-	// With a window, scene files are chosen in the system's dialogs, in front of it; offscreen, by typed paths.
-	if (Window != nullptr)
-	{
-		FEditorFileDialogs Dialogs;
-		Dialogs.Open = [Window](const FFileDialogDesc& DialogDesc)
-		{
-			FFileDialogDesc InFront = DialogDesc;
-			InFront.Parent = Window;
-			return ShowOpenFileDialog(InFront);
-		};
-		Dialogs.Save = [Window](const FFileDialogDesc& DialogDesc)
-		{
-			FFileDialogDesc InFront = DialogDesc;
-			InFront.Parent = Window;
-			return ShowSaveFileDialog(InFront);
-		};
-		Editor->SetFileDialogs(std::move(Dialogs));
-	}
-	// Created after the editor, so what goes wrong shows in its log panel.
-	const FProject Project = LoadProjectSettings(Desc.ProjectRoot);
-	StartScene = Project.StartScene;
-#if PP_EDITOR_WITH_AUDIO
-	FAudioEngineDesc AudioDesc;
-	AudioDesc.bUseDevice = bAudible;
-	Audio = FAudioEngine::Create(AudioDesc);
-	if (Audio)
-	{
-		RegisterAudioAssets(Editor->GetAssets(), *Audio);
-	}
-#else
-	(void)bAudible;
-#endif
-#if PP_EDITOR_WITH_SCRIPTING
-	FScriptHostDesc ScriptDesc;
-	ScriptDesc.EngineAssemblyDirectory = GetExecutablePath().parent_path() / "Managed";
-	ScriptDesc.Types = &Editor->GetTypes();
-	ScriptDesc.Assets = &Editor->GetAssets();
-	ScriptDesc.Input = &Editor->GetGameInput();
-	Scripts = FScriptHost::Create(ScriptDesc);
-	if (Scripts)
-	{
-		// Failures are logged; the scripts of other assemblies still run, and a rebuilt assembly is picked up. One that
-		// is not built yet loads when it is (FHostScripting::ReloadScripts).
-		std::vector<std::filesystem::path> Assemblies;
-		for (const std::string& Assembly : Project.ScriptAssemblies)
-		{
-			Assemblies.push_back(Desc.ProjectRoot / FromUtf8(Assembly));
-			std::error_code Error;
-			if (std::filesystem::exists(Assemblies.back(), Error))
-			{
-				Scripts->LoadAssembly(Assemblies.back());
-			}
-			else
-			{
-				PP_LOG(Editor, Log, "%s is not built yet: Build Scripts (Ctrl+B) builds it", Assembly.c_str());
-			}
-		}
-		EditorScripting = std::make_unique<FHostScripting>(*Scripts, std::move(Assemblies));
-		Editor->SetScripting(EditorScripting.get());
-		if (!Project.ScriptProject.empty())
-		{
-			// dotnet on the PATH, as the .NET SDK installs it. "dotnet msbuild -restore" rather than "dotnet build",
-			// which repeats every error and warning in a summary whatever the logger parameters say.
-			FProcessDesc Build;
-			Build.Program = "dotnet";
-			// The engine's assembly, for the project to compile against (ScriptEngineAssemblyProperty).
-			Build.Arguments = {"msbuild",
-							   Project.ScriptProject,
-							   "-restore",
-							   "-nologo",
-							   "-verbosity:minimal",
-							   "-clp:NoSummary",
-							   std::string("-p:") + ScriptEngineAssemblyProperty + "=" +
-								   ToUtf8(ScriptDesc.EngineAssemblyDirectory / "PolygonPounder.Scripting.dll")};
-			Build.WorkingDirectory = Desc.ProjectRoot;
-			Editor->SetScriptBuild(std::move(Build));
-		}
-	}
-#else
-	if (!Project.ScriptAssemblies.empty())
-	{
-		PP_LOG(Editor, Warning, "This editor was built without C# scripting: the project's scripts will not run");
-	}
-#endif
-	return true;
-}
-
-void FEditorInstance::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
-{
-	IPhysicsWorld* Physics = nullptr;
-	IAudioEngine* AudioEngine = nullptr;
-#if PP_EDITOR_WITH_PHYSICS
-	if (std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create())
-	{
-		Physics = World.get();
-		Loop.AddSystem(std::make_unique<FPhysicsSystem>(std::move(World)));
-	}
-#endif
-#if PP_EDITOR_WITH_AUDIO
-	if (Audio)
-	{
-		AudioEngine = Audio.get();
-		Loop.AddSystem(std::make_unique<FPlayAudioSystem>(*Audio));
-	}
-#endif
-#if PP_EDITOR_WITH_SCRIPTING
-	if (Scripts)
-	{
-		// Destroyed first when play stops, so OnDestroy still has physics and audio.
-		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Scripts, Scene, Physics, AudioEngine));
-	}
-#else
-	(void)Scene;
-	(void)Physics;
-	(void)AudioEngine;
-	(void)Loop;
-#endif
 }
 
 /** Parses "WIDTHxHEIGHT" with both sizes positive. */
@@ -482,6 +177,16 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 	return true;
 }
 
+/** The editor on the project the arguments name, silent; scripting finds the engine assembly next to the app. */
+FEditorInstanceDesc MakeInstanceDesc(const FArguments& Arguments, FWindow* Window)
+{
+	FEditorInstanceDesc Desc;
+	Desc.Editor.ProjectRoot = Arguments.Project;
+	Desc.Window = Window;
+	Desc.EngineAssemblyDirectory = GetExecutablePath().parent_path() / "Managed";
+	return Desc;
+}
+
 /**
  * Opens the scene (the argument's, or the project's start scene), selects and plays as the arguments ask; false (after
  * logging) if opening or selecting fails.
@@ -551,10 +256,8 @@ int RunAgent(const FArguments& Arguments)
 	{
 		return EXIT_FAILURE;
 	}
-	FEditorDesc Desc;
-	Desc.ProjectRoot = Arguments.Project;
 	FEditorInstance Instance;
-	if (!Instance.Create(*Device, Desc, nullptr, false) || !OpenStartScene(Instance, Arguments))
+	if (!Instance.Create(*Device, MakeInstanceDesc(Arguments, nullptr)) || !OpenStartScene(Instance, Arguments))
 	{
 		return EXIT_FAILURE;
 	}
@@ -600,13 +303,12 @@ int RunScreenshot(const FArguments& Arguments)
 	{
 		return EXIT_FAILURE;
 	}
-	FEditorDesc Desc;
-	Desc.ProjectRoot = Arguments.Project;
-	Desc.TargetFormat = nvrhi::Format::RGBA8_UNORM;
+	FEditorInstanceDesc Desc = MakeInstanceDesc(Arguments, nullptr);
+	Desc.Editor.TargetFormat = nvrhi::Format::RGBA8_UNORM;
 	FEditorInstance Instance;
 	nvrhi::TextureHandle Target =
-		Device->CreateRenderTarget(Arguments.Width, Arguments.Height, Desc.TargetFormat, "Editor Screenshot");
-	if (!Target || !Instance.Create(*Device, Desc, nullptr, false) || !OpenStartScene(Instance, Arguments))
+		Device->CreateRenderTarget(Arguments.Width, Arguments.Height, Desc.Editor.TargetFormat, "Editor Screenshot");
+	if (!Target || !Instance.Create(*Device, Desc) || !OpenStartScene(Instance, Arguments))
 	{
 		return EXIT_FAILURE;
 	}
@@ -652,12 +354,12 @@ int RunWindowed(const FArguments& Arguments)
 	{
 		return EXIT_FAILURE;
 	}
-	FEditorDesc Desc;
-	Desc.ProjectRoot = Arguments.Project;
-	Desc.IniPath = (Arguments.Project / "Editor.ini").string();
-	Desc.TargetFormat = Device->GetBackBufferFormat();
+	FEditorInstanceDesc Desc = MakeInstanceDesc(Arguments, Window.get());
+	Desc.Editor.IniPath = (Arguments.Project / "Editor.ini").string();
+	Desc.Editor.TargetFormat = Device->GetBackBufferFormat();
+	Desc.bAudible = true;
 	FEditorInstance Instance;
-	if (!Instance.Create(*Device, Desc, Window.get(), true))
+	if (!Instance.Create(*Device, Desc))
 	{
 		return EXIT_FAILURE;
 	}

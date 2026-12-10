@@ -535,6 +535,32 @@ const std::string& NameOf(const FScene& Scene, FEntity Entity)
 }
 } // namespace
 
+TEST_CASE_FIXTURE(FScriptFixture, "Live script field values are read from the running instances, in entry order")
+{
+	const FEntity Entity = AddScripted("Clock", "TestScripts.Ticker");
+	ScriptOfComponent(Entity).Scripts.push_back(FScriptEntry{"TestScripts.Missing", {}});
+	ScriptOfComponent(Entity).Scripts.push_back(FScriptEntry{"TestScripts.Mover", {}});
+	ScriptOf(Entity).Fields = {{"Ticks", FDynamicValue(int32(10))}};
+	const FEntity Plain = Scene.CreateEntity("Plain");
+	CHECK(Host->GetLiveScripts(Scene, Entity).empty());
+
+	Update();
+	Update();
+	Update();
+	const std::vector<FScriptEntry> Live = Host->GetLiveScripts(Scene, Entity);
+	// The missing class has no instance, so it is left out.
+	REQUIRE(Live.size() == 2);
+	CHECK(Live[0].ClassName == "TestScripts.Ticker");
+	CHECK(Live[0].Fields == std::vector<FScriptField>{{"Ticks", FDynamicValue(int32(13))},
+													  {"State", FDynamicValue(std::string("Ticking"))}});
+	CHECK(Live[1].ClassName == "TestScripts.Mover");
+	CHECK(Live[1].Fields.empty());
+	// The saved entry is untouched.
+	CHECK(ScriptOf(Entity).Fields == std::vector<FScriptField>{{"Ticks", FDynamicValue(int32(10))}});
+	CHECK(Host->GetLiveScripts(Scene, Plain).empty());
+	CHECK(Host->GetLiveScripts(Scene, FEntity{12345, 0}).empty());
+}
+
 TEST_CASE_FIXTURE(FScriptFixture, "Saved script field values reach a new instance before OnStart")
 {
 	const FEntity Target = Scene.CreateEntity("Target");

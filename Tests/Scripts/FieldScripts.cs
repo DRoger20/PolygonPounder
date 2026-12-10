@@ -83,3 +83,16 @@ public sealed class PickyFields : Script
 
 	protected override void OnStart() => Entity.Name = $"Value {Value}";
 }
+
+/// <summary>Counts its updates in a field and a property, for reading live field values.</summary>
+public sealed class Ticker : Script
+{
+	public int Ticks;
+	public string State { get; set; } = "Idle";
+
+	protected override void OnUpdate(float deltaTime)
+	{
+		Ticks++;
+		State = "Ticking";
+	}
+}

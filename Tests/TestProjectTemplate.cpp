@@ -50,7 +50,7 @@ bool Contains(const std::string& Text, const char* Part)
 
 TEST_CASE("Project names must be PascalCase identifiers that scripts can use as their namespace")
 {
-	CHECK(CheckProjectName("Tetris").empty());
+	CHECK(CheckProjectName("BlockGame").empty());
 	CHECK(CheckProjectName("My_Game2").empty());
 	CHECK(CheckProjectName("A").empty());
 	CHECK(CheckProjectName(std::string(64, 'X')).empty());
@@ -69,11 +69,11 @@ TEST_CASE("Project names must be PascalCase identifiers that scripts can use as 
 TEST_CASE("The project template writes a project whose files load without warnings")
 {
 	FTempFolder Folder("pp_template_project");
-	const FProjectTemplateResult Result = CreateProjectFromTemplate(Folder.Path, "Tetris");
+	const FProjectTemplateResult Result = CreateProjectFromTemplate(Folder.Path, "BlockGame");
 	REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
 	CHECK(Result.Files == std::vector<std::string>{"Project.json",
 												   "Scenes/Main.scene.json",
-												   "Scripts/Tetris.Scripts.csproj",
+												   "Scripts/BlockGame.Scripts.csproj",
 												   "Scripts/Spin.cs",
 												   ".gitignore"});
 	for (const std::string& File : Result.Files)
@@ -88,10 +88,10 @@ TEST_CASE("The project template writes a project whose files load without warnin
 	REQUIRE(Project.bSuccess);
 	CHECK(Project.Warnings.empty());
 	CHECK(Project.Project == Result.Project);
-	CHECK(Project.Project.Name == "Tetris");
+	CHECK(Project.Project.Name == "BlockGame");
 	CHECK(Project.Project.StartScene == "Scenes/Main.scene.json");
-	CHECK(Project.Project.ScriptProject == "Scripts/Tetris.Scripts.csproj");
-	CHECK(Project.Project.ScriptAssemblies == std::vector<std::string>{"Scripts/bin/Tetris.Scripts.dll"});
+	CHECK(Project.Project.ScriptProject == "Scripts/BlockGame.Scripts.csproj");
+	CHECK(Project.Project.ScriptAssemblies == std::vector<std::string>{"Scripts/bin/BlockGame.Scripts.dll"});
 
 	FTypeRegistry Types;
 	RegisterEngineTypes(Types);
@@ -114,7 +114,7 @@ TEST_CASE("The project template writes a project whose files load without warnin
 	CHECK(Registry.GetComponent<FNameComponent>(Cube).Name == "Cube");
 	CHECK(Registry.GetComponent<FMeshRendererComponent>(Cube).MeshId == 12);
 	REQUIRE(Registry.GetComponent<FScriptComponent>(Cube).Scripts.size() == 1);
-	CHECK(Registry.GetComponent<FScriptComponent>(Cube).Scripts[0].ClassName == "Tetris.Spin");
+	CHECK(Registry.GetComponent<FScriptComponent>(Cube).Scripts[0].ClassName == "BlockGame.Spin");
 
 	// The camera looks at the cube.
 	const FTransformComponent& CameraTransform = Registry.GetComponent<FTransformComponent>(Camera);
@@ -124,10 +124,10 @@ TEST_CASE("The project template writes a project whose files load without warnin
 	CHECK(glm::dot(Forward, ToCube) > 0.99f);
 
 	const std::string ScriptProject = ReadText(Folder.Path / Project.Project.ScriptProject);
-	CHECK(Contains(ScriptProject, "<AssemblyName>Tetris.Scripts</AssemblyName>"));
+	CHECK(Contains(ScriptProject, "<AssemblyName>BlockGame.Scripts</AssemblyName>"));
 	CHECK(Contains(ScriptProject, "<HintPath>$(PPEngineAssembly)</HintPath>"));
 	CHECK(Contains(ScriptProject, ScriptEngineAssemblyProperty));
-	CHECK(Contains(ReadText(Folder.Path / "Scripts/Spin.cs"), "namespace Tetris;"));
+	CHECK(Contains(ReadText(Folder.Path / "Scripts/Spin.cs"), "namespace BlockGame;"));
 	CHECK(Contains(ReadText(Folder.Path / ".gitignore"), "Scripts/bin/"));
 }
 

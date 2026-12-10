@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Components.h"
 #include "Core/Entity.h"
 #include "Core/Json.h"
 #include "Core/Scene.h"
@@ -107,6 +108,8 @@ private:
 
 	/** An entity, its name, path and components, as GetEntity returns it. */
 	FJson DescribeEntity(FEntity Entity);
+	/** Script entries as a Script component's "Scripts" list in scene files (typed field values). */
+	FJson FormatScripts(const std::vector<FScriptEntry>& Scripts) const;
 
 	/** A project relative or absolute path argument, resolved against the project folder. */
 	std::filesystem::path ResolvePath(const std::string& Path) const;

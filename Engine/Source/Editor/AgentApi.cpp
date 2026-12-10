@@ -495,6 +495,17 @@ FJson FAgentApi::DescribeEntity(FEntity Entity)
 		 Serializer.SaveComponents(Scene, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); })}};
 }
 
+FJson FAgentApi::FormatScripts(const std::vector<FScriptEntry>& Scripts) const
+{
+	FScene Scratch;
+	const FEntity Entity = Scratch.CreateEntity("Scratch");
+	Scratch.GetRegistry().AddComponent<FScriptComponent>(Entity).Scripts = Scripts;
+	const FSceneSerializer Serializer(Editor.GetTypes(), &Editor.GetAssets());
+	FJson Components =
+		Serializer.SaveComponents(Scratch, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); });
+	return std::move(Components["Script"]["Scripts"]);
+}
+
 std::filesystem::path FAgentApi::ResolvePath(const std::string& Path) const
 {
 	const std::filesystem::path File = FromUtf8(Path);
@@ -627,7 +638,9 @@ void FAgentApi::AddSceneCommands()
 		});
 
 	Add("GetEntity",
-		"One entity: its reference, name, path, parent, children and every component with its property values",
+		"One entity: its reference, name, path, parent, children and every component with its property values. While "
+		"playing, RunningScripts also has what its C# scripts hold now: each running script's class and the current "
+		"values of its fields (such as a score), in the Script component's format",
 		Arguments({{"Entity", EntityProperty("The entity")}}, {"Entity"}),
 		false,
 		[this](FAgentCall& Call)
@@ -638,6 +651,16 @@ void FAgentApi::AddSceneCommands()
 				return false;
 			}
 			Call.Result = DescribeEntity(Entity);
+			IEditorScripting* Scripting = Editor.GetScripting();
+			if (Editor.IsPlaying() && Scripting != nullptr)
+			{
+				const std::vector<FScriptEntry> Live =
+					Scripting->GetLiveScripts(Editor.GetSession().GetScene(), Entity);
+				if (!Live.empty())
+				{
+					Call.Result["RunningScripts"] = FormatScripts(Live);
+				}
+			}
 			return true;
 		});
 
@@ -1276,15 +1299,9 @@ void FAgentApi::AddScriptCommands()
 				return Call.Fail("No script class is called \"" + Class + "\"; ListScriptClasses lists them");
 			}
 			// Written the way scene files store a script's fields, so they can be passed back to SetComponents.
-			FScene Scratch;
-			const FEntity Entity = Scratch.CreateEntity("Scratch");
-			Scratch.GetRegistry().AddComponent<FScriptComponent>(Entity).Scripts.push_back(
-				FScriptEntry{Class, *Fields});
-			const FSceneSerializer Serializer(Editor.GetTypes(), &Editor.GetAssets());
-			FJson Components = Serializer.SaveComponents(
-				Scratch, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); });
+			FJson Scripts = FormatScripts({FScriptEntry{Class, *Fields}});
 			Call.Result["Class"] = Class;
-			Call.Result["Fields"] = Components["Script"]["Scripts"][0]["Fields"];
+			Call.Result["Fields"] = std::move(Scripts[0]["Fields"]);
 			return true;
 		});
 

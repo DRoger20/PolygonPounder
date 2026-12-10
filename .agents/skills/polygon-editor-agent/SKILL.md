@@ -63,7 +63,9 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - `Screenshot { "Path": "Shots/a.png", "Camera": "Scene" }` renders what the game's camera sees; with the editor
   camera, `"Focus": "Board/Ball"` frames an entity. Look at the image.
 - `Play`, `Step { "Frames": 90 }`, then `GetEntity` or `Screenshot`, then `Stop`, which restores the scene. Physics,
-  audio and C# scripts run as in the game.
+  audio and C# scripts run as in the game. While playing, `GetEntity`'s `RunningScripts` lists what the entity's
+  scripts hold now (class and current field values), so keep game state (score, lives, game over) in public fields
+  where an agent can read it.
 - Playing it: `SetInput { "Keys": ["Left", "Space"] }` holds those keys (and releases all others) from the next
   `Step` on, as C#'s `Input` reads them: a key that goes down is "pressed" in exactly one frame. Hold a key for one
   `Step { "Frames": 1 }` and release it with `SetInput { "Keys": [] }` to tap it. `MouseButtons` and

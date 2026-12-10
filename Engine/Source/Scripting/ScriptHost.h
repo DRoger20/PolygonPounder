@@ -126,6 +126,14 @@ public:
 	uint32 GetNumScripts(FEntity Entity) const;
 
 	/**
+	 * What the entity's running scripts hold now: one entry per live instance, in the order of its Script component's
+	 * entries, with the class name and the current values of its script fields (as DescribeScript lists them). For
+	 * tools that watch a game play, such as an agent checking a score. Empty for an entity without live scripts.
+	 * Reading a property runs its getter, so the scene is the one the scripts run in.
+	 */
+	std::vector<FScriptEntry> GetLiveScripts(FScene& Scene, FEntity Entity);
+
+	/**
 	 * The script fields of a class with the values a new instance starts with, fields before properties, each in
 	 * declaration order (base classes first). This is what an editor lists for a Script component. Creates a
 	 * throwaway instance, so the class's constructor runs. Returns nothing (after logging why) if the class is

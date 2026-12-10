@@ -1832,6 +1832,27 @@ uint32 FScriptHost::GetNumScripts(FEntity Entity) const
 											 [](const FScriptInstance& Instance) { return Instance.Handle != 0; }));
 }
 
+std::vector<FScriptEntry> FScriptHost::GetLiveScripts(FScene& Scene, FEntity Entity)
+{
+	std::vector<FScriptEntry> Live;
+	const auto Found = Impl->Instances.find(Entity);
+	if (Found == Impl->Instances.end())
+	{
+		return Live;
+	}
+	const FImpl::FSceneScope Scope(Impl->Context, Scene);
+	// A copy of the handles: a getter may change the scene, and the next Sync the instances.
+	const std::vector<FScriptInstance> Instances = Found->second;
+	for (const FScriptInstance& Instance : Instances)
+	{
+		if (Instance.Handle != 0)
+		{
+			Live.push_back(FScriptEntry{Instance.ClassName, Impl->CaptureFields(Instance.Handle)});
+		}
+	}
+	return Live;
+}
+
 std::vector<std::string> FScriptHost::GetScriptClasses() const
 {
 	std::vector<std::string> Names;
