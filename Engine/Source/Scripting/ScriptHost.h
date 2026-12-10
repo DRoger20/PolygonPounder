@@ -73,6 +73,12 @@ public:
 	bool LoadAssembly(const std::filesystem::path& Path);
 
 	/**
+	 * True once LoadAssembly has loaded the assembly at Path, which ReloadAssemblies then reloads. An assembly that
+	 * did not exist yet (a new project's scripts before their first build) needs LoadAssembly, not a reload.
+	 */
+	bool IsAssemblyLoaded(const std::filesystem::path& Path) const;
+
+	/**
 	 * Hot reload: loads every assembly LoadAssembly loaded again, from the same paths, and replaces every script
 	 * instance with one of the new classes. First it brings the scripts up to date with the scene, as an update would.
 	 * Each new instance receives the old one's script field values (and, for fields the old class did not have, the

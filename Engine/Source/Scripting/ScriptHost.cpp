@@ -1748,6 +1748,12 @@ bool FScriptHost::LoadAssembly(const std::filesystem::path& Path)
 	return bLoaded;
 }
 
+bool FScriptHost::IsAssemblyLoaded(const std::filesystem::path& Path) const
+{
+	const std::string Utf8 = ToUtf8(std::filesystem::absolute(Path));
+	return std::find(Impl->AssemblyPaths.begin(), Impl->AssemblyPaths.end(), Utf8) != Impl->AssemblyPaths.end();
+}
+
 bool FScriptHost::ReloadAssemblies(FScene& Scene)
 {
 	const FImpl::FSceneScope Scope(Impl->Context, Scene);

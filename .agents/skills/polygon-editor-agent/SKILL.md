@@ -13,8 +13,13 @@ functions the panels use, so everything is undoable and saved as ordinary scene 
 As an MCP server, so an MCP client (Claude Code, an IDE agent) gets every command as a tool:
 
 ```
-claude mcp add polygon-editor -- <build>/Engine/Editor --project <MyGame> --mcp
+claude mcp add polygon-editor -- <build>/Engine/Editor --project <MyGame> --new-project MyGame --mcp
 ```
+
+`--new-project MyGame` creates the project from the template the first time (Project.json, `Scenes/Main.scene.json`,
+`Scripts/MyGame.Scripts.csproj`, `Scripts/Spin.cs`) and opens it as it is every time after. The name is PascalCase:
+it is the namespace of the game's scripts, so the starter script's class is `MyGame.Spin`. Run `BuildScripts` before
+anything that needs the scripts; the start scene's cube runs Spin once they are built.
 
 `--mcp` speaks JSON-RPC 2.0 over standard input and output (`Editor/McpServer.h`). Each tool's input schema is the
 command's argument schema, its result is the command's response as JSON text (`isError` when it failed), and a

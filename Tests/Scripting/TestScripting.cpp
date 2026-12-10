@@ -3,8 +3,10 @@
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
+#include "Core/ProjectTemplate.h"
 #include "Core/SceneSerializer.h"
 #include "Platform/Input.h"
+#include "Platform/Process.h"
 #include "Scripting/ScriptHost.h"
 #include "TestGameTypes.h"
 
@@ -20,8 +22,10 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdio>
 #include <filesystem>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -428,6 +432,62 @@ TEST_CASE("Only one script host may exist at a time, but hosts can be created ag
 	Scene.GetRegistry().AddComponent<FScriptComponent>(Entity).Scripts.push_back({"TestScripts.Counter", {}});
 	Second->Update(Scene, 0.1);
 	CHECK(Second->HasScript(Entity));
+}
+
+TEST_CASE("A project made from the template builds, and its start scene runs its script")
+{
+	const std::filesystem::path Root = std::filesystem::temp_directory_path() / "pp_template_scripts";
+	std::filesystem::remove_all(Root);
+	const FProjectTemplateResult Created = CreateProjectFromTemplate(Root, "TemplateGame");
+	REQUIRE_MESSAGE(Created.bSuccess, Created.Error);
+
+	// The editor's build, passing the engine assembly as the editor does. No build servers are left behind.
+	FProcessDesc Build;
+	Build.Program = PP_DOTNET_EXECUTABLE;
+	Build.Arguments = {"msbuild",
+					   Created.Project.ScriptProject,
+					   "-restore",
+					   "-nologo",
+					   "-verbosity:minimal",
+					   "-nodeReuse:false",
+					   "-p:UseSharedCompilation=false",
+					   std::string("-p:") + ScriptEngineAssemblyProperty + "=" + PP_MANAGED_DIR +
+						   "/PolygonPounder.Scripting.dll"};
+	Build.WorkingDirectory = Root;
+	std::string Error;
+	const std::unique_ptr<FProcess> Process = FProcess::Start(Build, &Error);
+	REQUIRE_MESSAGE(Process != nullptr, Error);
+	const int32 ExitCode = Process->Wait();
+	REQUIRE_MESSAGE(ExitCode == 0, Process->ReadOutput());
+
+	{
+		FScriptFixture Fixture(false);
+		Fixture.Assets.Register(EAssetType::Mesh, "builtin:Plane", CubeMeshId + 1);
+		const std::filesystem::path Assembly = Root / Created.Project.ScriptAssemblies[0];
+		CHECK_FALSE(Fixture.Host->IsAssemblyLoaded(Assembly));
+		REQUIRE(Fixture.Host->LoadAssembly(Assembly));
+		CHECK(Fixture.Host->IsAssemblyLoaded(Assembly));
+		CHECK_FALSE(Fixture.Host->IsAssemblyLoaded(Root / "Scripts/bin/Other.dll"));
+		CHECK(Fixture.Host->GetScriptClasses() == std::vector<std::string>{"TemplateGame.Spin"});
+
+		const FSceneLoadResult Loaded = FSceneSerializer(Fixture.Types, &Fixture.Assets)
+											.LoadFromFile(Fixture.Scene, Root / Created.Project.StartScene);
+		REQUIRE(Loaded.bSuccess);
+		CHECK(Loaded.Warnings.empty());
+		const FEntity Cube = Fixture.Scene.FindEntityByName("Cube");
+		REQUIRE(Cube != NullEntity);
+		// Half a second at Spin's 45 degrees per second.
+		for (int32 Frame = 0; Frame < 30; ++Frame)
+		{
+			Fixture.Update();
+		}
+		const glm::quat Rotation = Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Cube).Rotation;
+		CHECK(glm::degrees(glm::angle(Rotation)) == doctest::Approx(22.5f).epsilon(0.01));
+		CHECK(std::abs(glm::axis(Rotation).y) == doctest::Approx(1.0f));
+		CHECK(Fixture.CountErrors() == 0);
+	}
+	std::error_code RemoveError;
+	std::filesystem::remove_all(Root, RemoveError);
 }
 
 TEST_CASE("Creating a host without the engine assembly fails cleanly")

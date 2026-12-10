@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path, child processes with collected output (`FProcess`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open and save dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`) |
@@ -27,7 +27,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, and the JSON agent API (`FAgentApi`) |
-| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
+| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
@@ -331,19 +331,28 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   assemblies, as project relative paths; it loads forgivingly, like scene files. The editor app opens the start scene
   when no `--scene` is given, starts one script host for its whole run (`FEditorInstance` in the app tears play,
   host, editor and audio down in that order), loads the assemblies, and adds an `FScriptSessionSystem` to play mode.
+  An assembly that does not exist yet is loaded by the first reload after it appears (`FScriptHost::IsAssemblyLoaded`
+  tells the two apart), so a new project's scripts run after their first build.
+- New projects: `CreateProjectFromTemplate` (`Core/ProjectTemplate.h`) writes Project.json, a start scene (camera, sun,
+  ground, a cube running the starter script), a C# script project with `Spin.cs`, and a .gitignore into a new or empty
+  folder; the name (`CheckProjectName`, PascalCase) becomes the scripts' namespace and assembly. `Editor --project DIR
+  --new-project NAME` runs it unless DIR already has a Project.json, so an MCP client's command line can always carry
+  it. Script projects find the engine's assembly through the `PPEngineAssembly` MSBuild property
+  (`ScriptEngineAssemblyProperty`), never a path written into the project.
 - Scripting in the editor goes through `IEditorScripting` (`Editor/EditorScripting.h`, set with `SetScripting`), which
   the app implements over its host, so the editor library still depends on no optional module. The inspector lists a
   script's fields from `DescribeScript` (cached until a reload, never asked while the class name is typed): saved
   values, the class's own (dimmed), and stale saved values (`GetScriptFieldRows`). Scripts reload on Ctrl+R and when
   an `FFileWatcher` sees an assembly settle after a change (polled once a second); while playing, the running
   scripts are replaced, otherwise an empty scene is passed so nothing in the edited scene starts.
-- Building scripts: `Project.json`'s `ScriptProject` names the game's C# project; the app gives the editor
-  `dotnet msbuild <project> -restore -nologo -verbosity:minimal -clp:NoSummary` as its build command (`SetScriptBuild`;
-  `dotnet build` repeats every diagnostic in a summary whatever the logger parameters say). Ctrl+B runs it in the
-  background (`FScriptBuild` over `FProcess`), logs each output line under Build at the verbosity
-  `ClassifyBuildLine` gives it, and reloads the scripts when it exits with 0. A reload resets the app's file watcher,
-  so the build's new assemblies are not reloaded twice. The inspector's "..." button picks a script class from
-  `FScriptHost::GetScriptClasses` (`ListScriptClasses` in the managed table, version 5).
+- Building scripts: `Project.json`'s `ScriptProject` names the game's C# project; the app gives the editor `dotnet
+  msbuild <project> -restore -nologo -verbosity:minimal -clp:NoSummary -p:PPEngineAssembly=<Managed folder's
+  PolygonPounder.Scripting.dll>` as its build command (`SetScriptBuild`; `dotnet build` repeats every diagnostic in a
+  summary whatever the logger parameters say). Ctrl+B runs it in the background (`FScriptBuild` over `FProcess`), logs
+  each output line under Build at the verbosity `ClassifyBuildLine` gives it, and reloads the scripts when it exits
+  with 0. A reload resets the app's file watcher, so the build's new assemblies are not reloaded twice. The
+  inspector's "..." button picks a script class from `FScriptHost::GetScriptClasses` (`ListScriptClasses` in the
+  managed table, version 5).
 - File dialogs: `FEditor::SetFileDialogs` takes the dialogs that choose scene files (the app passes
   `Ui/FileDialog.h`'s, with the window as parent; `Ui/FileDialog.cpp` is the only code that talks to
   nativefiledialog-extended). They block, so the editor shows them after the frame is drawn (`RunFileDialog`).

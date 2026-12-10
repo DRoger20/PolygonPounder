@@ -1,6 +1,8 @@
 // The Polygon Pounder scene editor.
 //
 //   Editor [--project DIR] [--scene FILE]   opens a window on the project (default: the working directory)
+//   ... --new-project NAME                  first creates the project in DIR from the template (Core/ProjectTemplate.h)
+//                                           unless DIR already has a Project.json, then carries on as asked
 //   ... --screenshot OUT.png [--size WxH] [--frames N]
 //                                           renders N editor frames offscreen (no window needed) and saves the last
 //   ... --frames N                          closes the window after N frames (smoke tests)
@@ -18,12 +20,13 @@
 // FILE is relative to the project folder; without one, the project's start scene opens. The project's Project.json
 // (see Core/Project.h) names its script assemblies. Play mode runs physics, audio and C# scripts, as far as the build
 // has those modules; scripting finds the engine's managed assembly in the Managed folder next to the executable.
-// Scripts reload when their assemblies change on disk, and read the keyboard and mouse only while the game has the
-// viewport's focus.
+// Scripts reload when their assemblies change on disk (or load once first built), and read the keyboard and mouse only
+// while the game has the viewport's focus. Building them passes the Managed folder's engine assembly to the C# project.
 
 #include "Core/ImageIO.h"
 #include "Core/Log.h"
 #include "Core/Project.h"
+#include "Core/ProjectTemplate.h"
 #include "Editor/AgentApi.h"
 #include "Editor/Editor.h"
 #include "Editor/McpServer.h"
@@ -74,11 +77,18 @@ struct FArguments
 	bool bMcp = false;
 	std::string AgentCommands;
 	std::string AgentOutput;
+	std::string NewProject;
 };
 
 std::filesystem::path FromUtf8(const std::string& Text)
 {
 	return std::filesystem::path(std::u8string(Text.begin(), Text.end()));
+}
+
+std::string ToUtf8(const std::filesystem::path& Path)
+{
+	const std::u8string Text = Path.generic_u8string();
+	return std::string(Text.begin(), Text.end());
 }
 
 #if PP_EDITOR_WITH_AUDIO
@@ -107,8 +117,8 @@ private:
 class FHostScripting final : public IEditorScripting
 {
 public:
-	FHostScripting(FScriptHost& InHost, std::vector<std::filesystem::path> Assemblies)
-		: Host(InHost), Watcher(std::move(Assemblies))
+	FHostScripting(FScriptHost& InHost, std::vector<std::filesystem::path> InAssemblies)
+		: Host(InHost), Assemblies(std::move(InAssemblies)), Watcher(Assemblies)
 	{
 	}
 
@@ -140,13 +150,24 @@ public:
 		Watcher.Reset();
 		// Without a scene playing, an empty one: the edited scene's scripts must not start.
 		FScene Empty;
-		return Host.ReloadAssemblies(PlayScene != nullptr ? *PlayScene : Empty);
+		bool bReloaded = Host.ReloadAssemblies(PlayScene != nullptr ? *PlayScene : Empty);
+		// Assemblies that did not exist when the editor started (a new project's, before its first build) load now.
+		for (const std::filesystem::path& Assembly : Assemblies)
+		{
+			std::error_code Error;
+			if (!Host.IsAssemblyLoaded(Assembly) && std::filesystem::exists(Assembly, Error))
+			{
+				bReloaded = Host.LoadAssembly(Assembly) && bReloaded;
+			}
+		}
+		return bReloaded;
 	}
 
 	bool HaveScriptsChanged() override { return Watcher.Poll(); }
 
 private:
 	FScriptHost& Host;
+	std::vector<std::filesystem::path> Assemblies;
 	FFileWatcher Watcher;
 	std::map<std::string, std::optional<std::vector<FScriptField>>, std::less<>> Descriptions;
 	std::optional<std::vector<std::string>> Classes;
@@ -284,12 +305,21 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* W
 	Scripts = FScriptHost::Create(ScriptDesc);
 	if (Scripts)
 	{
-		// Failures are logged; the scripts of other assemblies still run, and a rebuilt assembly is picked up.
+		// Failures are logged; the scripts of other assemblies still run, and a rebuilt assembly is picked up. One that
+		// is not built yet loads when it is (FHostScripting::ReloadScripts).
 		std::vector<std::filesystem::path> Assemblies;
 		for (const std::string& Assembly : Project.ScriptAssemblies)
 		{
 			Assemblies.push_back(Desc.ProjectRoot / FromUtf8(Assembly));
-			Scripts->LoadAssembly(Assemblies.back());
+			std::error_code Error;
+			if (std::filesystem::exists(Assemblies.back(), Error))
+			{
+				Scripts->LoadAssembly(Assemblies.back());
+			}
+			else
+			{
+				PP_LOG(Editor, Log, "%s is not built yet: Build Scripts (Ctrl+B) builds it", Assembly.c_str());
+			}
 		}
 		EditorScripting = std::make_unique<FHostScripting>(*Scripts, std::move(Assemblies));
 		Editor->SetScripting(EditorScripting.get());
@@ -299,8 +329,15 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorDesc Desc, FWindow* W
 			// which repeats every error and warning in a summary whatever the logger parameters say.
 			FProcessDesc Build;
 			Build.Program = "dotnet";
-			Build.Arguments = {
-				"msbuild", Project.ScriptProject, "-restore", "-nologo", "-verbosity:minimal", "-clp:NoSummary"};
+			// The engine's assembly, for the project to compile against (ScriptEngineAssemblyProperty).
+			Build.Arguments = {"msbuild",
+							   Project.ScriptProject,
+							   "-restore",
+							   "-nologo",
+							   "-verbosity:minimal",
+							   "-clp:NoSummary",
+							   std::string("-p:") + ScriptEngineAssemblyProperty + "=" +
+								   ToUtf8(ScriptDesc.EngineAssemblyDirectory / "PolygonPounder.Scripting.dll")};
 			Build.WorkingDirectory = Desc.ProjectRoot;
 			Editor->SetScriptBuild(std::move(Build));
 		}
@@ -425,11 +462,16 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			Out.AgentOutput = Argv[++Index];
 		}
+		else if (std::strcmp(Argument, "--new-project") == 0 && bHasValue)
+		{
+			Out.NewProject = Argv[++Index];
+		}
 		else
 		{
 			std::fprintf(stderr,
-						 "Usage: Editor [--project DIR] [--scene FILE] [--select NAME] [--play] [--screenshot OUT.png "
-						 "[--size WxH]] [--frames N] [--agent | --mcp | --agent-commands FILE [--agent-output OUT]]\n");
+						 "Usage: Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play] "
+						 "[--screenshot OUT.png [--size WxH]] [--frames N] [--agent | --mcp | --agent-commands FILE "
+						 "[--agent-output OUT]]\n");
 			return false;
 		}
 	}
@@ -466,6 +508,35 @@ bool OpenStartScene(FEditorInstance& Instance, const FArguments& Arguments)
 	{
 		Editor.Play();
 	}
+	return true;
+}
+
+/**
+ * --new-project: creates the project from the template, unless the folder already has one (so the same command line,
+ * an MCP client's for example, works every time). Reports on standard error, which the agent modes leave to logs.
+ */
+bool CreateNewProject(const FArguments& Arguments)
+{
+	if (Arguments.NewProject.empty())
+	{
+		return true;
+	}
+	std::error_code Error;
+	if (std::filesystem::exists(Arguments.Project / FProject::FileName, Error))
+	{
+		std::fprintf(stderr, "%s already has a project; opening it\n", ToUtf8(Arguments.Project).c_str());
+		return true;
+	}
+	const FProjectTemplateResult Result = CreateProjectFromTemplate(Arguments.Project, Arguments.NewProject);
+	if (!Result.bSuccess)
+	{
+		std::fprintf(stderr, "Cannot create the project: %s\n", Result.Error.c_str());
+		return false;
+	}
+	std::fprintf(stderr,
+				 "Created project %s in %s\n",
+				 Result.Project.Name.c_str(),
+				 ToUtf8(std::filesystem::absolute(Arguments.Project, Error)).c_str());
 	return true;
 }
 
@@ -622,7 +693,7 @@ int RunWindowed(const FArguments& Arguments)
 int main(int Argc, char** Argv)
 {
 	FArguments Arguments;
-	if (!ParseArguments(Argc, Argv, Arguments))
+	if (!ParseArguments(Argc, Argv, Arguments) || !CreateNewProject(Arguments))
 	{
 		return EXIT_FAILURE;
 	}
