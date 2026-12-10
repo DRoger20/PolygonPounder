@@ -74,6 +74,16 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   `ListScriptClasses`, `DescribeScript` (fields in the format a Script component stores them).
 - `GetLog { "Since": N }` returns new log lines (script exceptions, warnings) and `Next` for the following call.
 
+## A whole game, as an example
+
+`Samples/FallingBlocks` is an original falling-block puzzle made this way and nothing else: a new project, two C#
+scripts written with file tools (`Scripts/Board.cs` keeps Score, Lines, GameOver and the Grid in public fields and
+draws one cube per cell), and `Build.json`, the commands that build the scripts and set up and save the scene. Its
+README walks through it; `Tests/Scripting/Editor/TestFallingBlocks.cpp` repeats it from an empty folder and plays the
+game with `SetInput` and `Step`, checking cleared rows, score and game over through `RunningScripts`. Set a script's
+fields for a deterministic run the way the test does (`SetComponents` with the Script component, here a fixed piece
+`Sequence`) before `Play`.
+
 ## Adding a command
 
 1. Add it in `FAgentApi::Add...Commands` (`AgentApi.cpp`): name, description, an `Arguments(...)` schema, whether it

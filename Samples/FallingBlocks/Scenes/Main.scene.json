@@ -1,0 +1,304 @@
+{
+	"Format": "PolygonPounderScene",
+	"Version": 2,
+	"Entities": [
+		{
+			"Id": 0,
+			"Name": "Camera",
+			"Components": {
+				"Transform": {
+					"Position": [
+						6.0,
+						13.0,
+						26.0
+					],
+					"Rotation": [
+						-0.06469808,
+						0.11289664,
+						0.00739978,
+						0.9914706
+					],
+					"Scale": [
+						1.0,
+						1.0,
+						1.0
+					]
+				},
+				"Camera": {
+					"FovYDegrees": 60.0,
+					"NearPlane": 0.1,
+					"FarPlane": 1000.0,
+					"ClearColor": [
+						0.006,
+						0.007,
+						0.012,
+						1.0
+					]
+				}
+			}
+		},
+		{
+			"Id": 1,
+			"Name": "Sun",
+			"Components": {
+				"Transform": {
+					"Position": [
+						0.0,
+						0.0,
+						0.0
+					],
+					"Rotation": [
+						-0.38071913,
+						0.25311273,
+						0.109205484,
+						0.88264436
+					],
+					"Scale": [
+						1.0,
+						1.0,
+						1.0
+					]
+				},
+				"DirectionalLight": {
+					"Color": [
+						1.0,
+						1.0,
+						1.0
+					],
+					"Intensity": 1.0,
+					"CastShadows": true,
+					"SourceAngleDegrees": 1.5,
+					"ShadowBias": 0.02
+				}
+			}
+		},
+		{
+			"Id": 2,
+			"Name": "Well",
+			"Components": {
+				"Transform": {
+					"Position": [
+						0.0,
+						10.0,
+						0.0
+					],
+					"Rotation": [
+						0.0,
+						0.0,
+						0.0,
+						1.0
+					],
+					"Scale": [
+						1.0,
+						1.0,
+						1.0
+					]
+				}
+			}
+		},
+		{
+			"Id": 3,
+			"Name": "Back",
+			"Parent": 2,
+			"Components": {
+				"Transform": {
+					"Position": [
+						0.0,
+						0.0,
+						-0.75
+					],
+					"Rotation": [
+						0.0,
+						0.0,
+						0.0,
+						1.0
+					],
+					"Scale": [
+						10.4,
+						20.4,
+						0.5
+					]
+				},
+				"MeshRenderer": {
+					"Mesh": "builtin:Cube",
+					"BaseColor": [
+						0.015,
+						0.017,
+						0.027,
+						1.0
+					],
+					"Texture": null,
+					"UVScale": [
+						1.0,
+						1.0
+					],
+					"Metallic": 0.0,
+					"Roughness": 0.9,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"Id": 4,
+			"Name": "Left Wall",
+			"Parent": 2,
+			"Components": {
+				"Transform": {
+					"Position": [
+						-5.35,
+						-0.25,
+						0.0
+					],
+					"Rotation": [
+						0.0,
+						0.0,
+						0.0,
+						1.0
+					],
+					"Scale": [
+						0.5,
+						20.9,
+						1.2
+					]
+				},
+				"MeshRenderer": {
+					"Mesh": "builtin:Cube",
+					"BaseColor": [
+						0.171,
+						0.187,
+						0.263,
+						1.0
+					],
+					"Texture": null,
+					"UVScale": [
+						1.0,
+						1.0
+					],
+					"Metallic": 0.0,
+					"Roughness": 1.0,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"Id": 5,
+			"Name": "Right Wall",
+			"Parent": 2,
+			"Components": {
+				"Transform": {
+					"Position": [
+						5.35,
+						-0.25,
+						0.0
+					],
+					"Rotation": [
+						0.0,
+						0.0,
+						0.0,
+						1.0
+					],
+					"Scale": [
+						0.5,
+						20.9,
+						1.2
+					]
+				},
+				"MeshRenderer": {
+					"Mesh": "builtin:Cube",
+					"BaseColor": [
+						0.171,
+						0.187,
+						0.263,
+						1.0
+					],
+					"Texture": null,
+					"UVScale": [
+						1.0,
+						1.0
+					],
+					"Metallic": 0.0,
+					"Roughness": 1.0,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"Id": 6,
+			"Name": "Floor",
+			"Parent": 2,
+			"Components": {
+				"Transform": {
+					"Position": [
+						0.0,
+						-10.35,
+						0.0
+					],
+					"Rotation": [
+						0.0,
+						0.0,
+						0.0,
+						1.0
+					],
+					"Scale": [
+						11.2,
+						0.5,
+						1.2
+					]
+				},
+				"MeshRenderer": {
+					"Mesh": "builtin:Cube",
+					"BaseColor": [
+						0.171,
+						0.187,
+						0.263,
+						1.0
+					],
+					"Texture": null,
+					"UVScale": [
+						1.0,
+						1.0
+					],
+					"Metallic": 0.0,
+					"Roughness": 1.0,
+					"CastShadows": true,
+					"ReceiveShadows": true
+				}
+			}
+		},
+		{
+			"Id": 7,
+			"Name": "Board",
+			"Components": {
+				"Transform": {
+					"Position": [
+						-4.5,
+						0.5,
+						0.0
+					],
+					"Rotation": [
+						0.0,
+						0.0,
+						0.0,
+						1.0
+					],
+					"Scale": [
+						1.0,
+						1.0,
+						1.0
+					]
+				},
+				"Script": {
+					"Scripts": [
+						{
+							"Class": "FallingBlocks.Board",
+							"Fields": {}
+						}
+					]
+				}
+			}
+		}
+	]
+}

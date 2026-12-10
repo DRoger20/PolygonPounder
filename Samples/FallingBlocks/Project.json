@@ -1,0 +1,10 @@
+{
+	"Format": "PolygonPounderProject",
+	"Version": 1,
+	"Name": "FallingBlocks",
+	"StartScene": "Scenes/Main.scene.json",
+	"ScriptProject": "Scripts/FallingBlocks.Scripts.csproj",
+	"ScriptAssemblies": [
+		"Scripts/bin/FallingBlocks.Scripts.dll"
+	]
+}

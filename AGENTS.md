@@ -32,9 +32,9 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
-| `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless) |
+| `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless); `Samples/FallingBlocks` is a game project made entirely through the editor's agent API (open it with `Editor --project Samples/FallingBlocks`) |
 | `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers) |
-| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/BindGen` is the test game's binding generator |
+| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable, and `Tests/Scripting/Editor` adds games made end to end through the agent API in the editor the app runs; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/BindGen` is the test game's binding generator |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
 
@@ -376,7 +376,11 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings: `"#index.generation"` handles
   or paths of names. `Help` returns every command with a JSON schema of its arguments. The Editor app serves it with
   `--mcp`, `--agent` (one request per line on standard input, responses on standard output, logs on standard error) or
-  `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`.
+  `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`. The end to end test
+  (`Tests/Scripting/Editor/TestFallingBlocks.cpp`) makes the FallingBlocks sample from an empty folder with the
+  sample's scripts and agent commands (`Build.json`), requires the saved scene to equal the sample's, and plays it;
+  change the sample, its `Build.json` and its scene together. `FEditorInstanceDesc::bKeepBuildServers = false` keeps
+  script builds from leaving MSBuild nodes or the compiler server running after a test.
 - Game input: `FEditor::GetGameInput` is the `FInputState` scripts read. The app makes it follow the window while
   the game has the viewport; `SetInput` sets it directly, and `RunPlayFrames` starts a new input frame after each
   frame, so a key that goes down is pressed in exactly one frame. Key names (`LexToString`/`LexFromString` in

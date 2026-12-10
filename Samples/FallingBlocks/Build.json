@@ -1,0 +1,28 @@
+[
+  { "Command": "BuildScripts" },
+  { "Command": "DestroyEntity", "Args": { "Entity": "Cube" } },
+  { "Command": "DestroyEntity", "Args": { "Entity": "Ground" } },
+  { "Command": "SetComponents", "Args": { "Entity": "Camera", "Components": {
+      "Transform": { "Position": [6, 13, 26], "Rotation": [-0.0647, 0.1129, 0.0074, 0.9915] },
+      "Camera": { "ClearColor": [0.006, 0.007, 0.012, 1] } } } },
+  { "Command": "SetComponents", "Args": { "Entity": "Sun", "Components": {
+      "Transform": { "Rotation": [-0.3807, 0.2531, 0.1092, 0.8826] } } } },
+  { "Command": "CreateEntity", "Args": { "Name": "Well", "Components": {
+      "Transform": { "Position": [0, 10, 0] } } } },
+  { "Command": "CreateEntity", "Args": { "Name": "Back", "Parent": "Well", "Components": {
+      "Transform": { "Position": [0, 0, -0.75], "Scale": [10.4, 20.4, 0.5] },
+      "MeshRenderer": { "Mesh": "builtin:Cube", "BaseColor": [0.015, 0.017, 0.027, 1], "Roughness": 0.9 } } } },
+  { "Command": "CreateEntity", "Args": { "Name": "Left Wall", "Parent": "Well", "Components": {
+      "Transform": { "Position": [-5.35, -0.25, 0], "Scale": [0.5, 20.9, 1.2] },
+      "MeshRenderer": { "Mesh": "builtin:Cube", "BaseColor": [0.171, 0.187, 0.263, 1] } } } },
+  { "Command": "CreateEntity", "Args": { "Name": "Right Wall", "Parent": "Well", "Components": {
+      "Transform": { "Position": [5.35, -0.25, 0], "Scale": [0.5, 20.9, 1.2] },
+      "MeshRenderer": { "Mesh": "builtin:Cube", "BaseColor": [0.171, 0.187, 0.263, 1] } } } },
+  { "Command": "CreateEntity", "Args": { "Name": "Floor", "Parent": "Well", "Components": {
+      "Transform": { "Position": [0, -10.35, 0], "Scale": [11.2, 0.5, 1.2] },
+      "MeshRenderer": { "Mesh": "builtin:Cube", "BaseColor": [0.171, 0.187, 0.263, 1] } } } },
+  { "Command": "CreateEntity", "Args": { "Name": "Board", "Components": {
+      "Transform": { "Position": [-4.5, 0.5, 0] },
+      "Script": { "Scripts": [ { "Class": "FallingBlocks.Board" } ] } } } },
+  { "Command": "SaveScene", "Args": { "Path": "Scenes/Main.scene.json" } }
+]

@@ -19,6 +19,13 @@ struct FEditorInstanceDesc
 	bool bAudible = false;
 	/** The folder of the engine's managed assembly (PolygonPounder.Scripting.dll); the app's is Managed next to it. */
 	std::filesystem::path EngineAssemblyDirectory;
+	/** The dotnet command that builds the project's scripts: a bare name is looked up on the PATH. */
+	std::string DotNet = "dotnet";
+	/**
+	 * Lets script builds leave MSBuild's worker nodes and the C# compiler server running, so the next build is faster.
+	 * Tests turn it off, so that no process outlives them.
+	 */
+	bool bKeepBuildServers = true;
 };
 
 /**

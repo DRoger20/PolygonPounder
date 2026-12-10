@@ -277,13 +277,13 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 		Editor.SetScripting(State.EditorScripting.get());
 		if (!Project.ScriptProject.empty())
 		{
-			// dotnet on the PATH, as the .NET SDK installs it. "dotnet msbuild -restore" rather than "dotnet build",
-			// which repeats every error and warning in a summary whatever the logger parameters say. The project
-			// compiles against the engine's assembly (ScriptEngineAssemblyProperty).
+			// "dotnet msbuild -restore" rather than "dotnet build", which repeats every error and warning in a
+			// summary whatever the logger parameters say. The project compiles against the engine's assembly
+			// (ScriptEngineAssemblyProperty).
 			const std::u8string EngineAssembly =
 				(Desc.EngineAssemblyDirectory / "PolygonPounder.Scripting.dll").generic_u8string();
 			FProcessDesc Build;
-			Build.Program = "dotnet";
+			Build.Program = Desc.DotNet;
 			Build.Arguments = {"msbuild",
 							   Project.ScriptProject,
 							   "-restore",
@@ -292,6 +292,10 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 							   "-clp:NoSummary",
 							   std::string("-p:") + ScriptEngineAssemblyProperty + "=" +
 								   std::string(EngineAssembly.begin(), EngineAssembly.end())};
+			if (!Desc.bKeepBuildServers)
+			{
+				Build.Arguments.insert(Build.Arguments.end(), {"-nodeReuse:false", "-p:UseSharedCompilation=false"});
+			}
 			Build.WorkingDirectory = EditorDesc.ProjectRoot;
 			Editor.SetScriptBuild(std::move(Build));
 		}

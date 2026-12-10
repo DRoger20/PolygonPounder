@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    The game's C# scripts. The editor builds this project (Build Scripts, Ctrl+B) and loads bin/FallingBlocks.Scripts.dll.
+    The engine's PolygonPounder.Scripting.dll is referenced, not copied: the engine provides it at run time. Its path
+    comes from the PPEngineAssembly property, which the editor passes; to build elsewhere, pass
+    -p:PPEngineAssembly=<the editor's folder>/Managed/PolygonPounder.Scripting.dll.
+  -->
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <RootNamespace>FallingBlocks</RootNamespace>
+    <AssemblyName>FallingBlocks.Scripts</AssemblyName>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <EnableDynamicLoading>true</EnableDynamicLoading>
+    <OutputPath>bin</OutputPath>
+    <AppendTargetFrameworkToOutputPath>false</AppendTargetFrameworkToOutputPath>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Reference Include="PolygonPounder.Scripting">
+      <HintPath>$(PPEngineAssembly)</HintPath>
+      <Private>false</Private>
+    </Reference>
+  </ItemGroup>
+
+  <Target Name="PPCheckEngineAssembly" BeforeTargets="ResolveAssemblyReferences">
+    <Error Condition="'$(PPEngineAssembly)' == ''"
+           Text="Build the scripts from the editor, or pass -p:PPEngineAssembly=&lt;the editor's folder&gt;/Managed/PolygonPounder.Scripting.dll." />
+  </Target>
+
+</Project>

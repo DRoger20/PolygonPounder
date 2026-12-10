@@ -1,0 +1,4 @@
+# The scripts' build output, and the editor's window layout.
+Scripts/bin/
+Scripts/obj/
+Editor.ini
