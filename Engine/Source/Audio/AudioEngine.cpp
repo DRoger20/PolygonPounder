@@ -2,6 +2,7 @@
 
 #include "Core/Assert.h"
 #include "Core/Log.h"
+#include "Core/PathUtf8.h"
 
 #include <miniaudio.h>
 
@@ -62,12 +63,6 @@ ma_attenuation_model ToMiniaudio(EAudioAttenuation Attenuation)
 			return ma_attenuation_model_exponential;
 	}
 	return ma_attenuation_model_inverse;
-}
-
-std::string PathToUtf8(const std::filesystem::path& Path)
-{
-	const std::u8string Utf8 = Path.generic_u8string();
-	return std::string(Utf8.begin(), Utf8.end());
 }
 
 glm::vec3 GetWorldPosition(const FScene& Scene, FEntity Entity)

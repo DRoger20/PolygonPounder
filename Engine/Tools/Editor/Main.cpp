@@ -23,8 +23,10 @@
 // Scripts reload when their assemblies change on disk (or load once first built), and read the keyboard and mouse only
 // while the game has the viewport's focus. Building them passes the Managed folder's engine assembly to the C# project.
 
+#include "Core/CommandLine.h"
 #include "Core/ImageIO.h"
 #include "Core/Log.h"
+#include "Core/PathUtf8.h"
 #include "Core/Project.h"
 #include "Core/ProjectTemplate.h"
 #include "Editor/AgentApi.h"
@@ -37,7 +39,6 @@
 #include "Platform/Window.h"
 
 #include <algorithm>
-#include <charconv>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -67,42 +68,6 @@ struct FArguments
 	std::string NewProject;
 };
 
-std::filesystem::path FromUtf8(const std::string& Text)
-{
-	return std::filesystem::path(std::u8string(Text.begin(), Text.end()));
-}
-
-std::string ToUtf8(const std::filesystem::path& Path)
-{
-	const std::u8string Text = Path.generic_u8string();
-	return std::string(Text.begin(), Text.end());
-}
-
-/** Parses "WIDTHxHEIGHT" with both sizes positive. */
-bool ParseSize(std::string_view Text, uint32& OutWidth, uint32& OutHeight)
-{
-	const size_t Separator = Text.find('x');
-	if (Separator == std::string_view::npos)
-	{
-		return false;
-	}
-	uint32 Width = 0;
-	uint32 Height = 0;
-	const std::string_view WidthText = Text.substr(0, Separator);
-	const std::string_view HeightText = Text.substr(Separator + 1);
-	const auto [WidthEnd, WidthError] = std::from_chars(WidthText.data(), WidthText.data() + WidthText.size(), Width);
-	const auto [HeightEnd, HeightError] =
-		std::from_chars(HeightText.data(), HeightText.data() + HeightText.size(), Height);
-	if (WidthError != std::errc() || HeightError != std::errc() || WidthEnd != WidthText.data() + WidthText.size() ||
-		HeightEnd != HeightText.data() + HeightText.size() || Width == 0 || Height == 0)
-	{
-		return false;
-	}
-	OutWidth = Width;
-	OutHeight = Height;
-	return true;
-}
-
 bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 {
 	for (int32 Index = 1; Index < Argc; ++Index)
@@ -111,7 +76,7 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		const bool bHasValue = Index + 1 < Argc;
 		if (std::strcmp(Argument, "--project") == 0 && bHasValue)
 		{
-			Out.Project = FromUtf8(Argv[++Index]);
+			Out.Project = PathFromUtf8(Argv[++Index]);
 		}
 		else if (std::strcmp(Argument, "--scene") == 0 && bHasValue)
 		{
@@ -195,7 +160,7 @@ bool OpenStartScene(FEditorInstance& Instance, const FArguments& Arguments)
 {
 	FEditor& Editor = Instance.Get();
 	const std::string& Scene = Arguments.Scene.empty() ? Instance.GetStartScene() : Arguments.Scene;
-	if (!Scene.empty() && !Editor.OpenScene(FromUtf8(Scene)))
+	if (!Scene.empty() && !Editor.OpenScene(PathFromUtf8(Scene)))
 	{
 		return false;
 	}
@@ -229,7 +194,7 @@ bool CreateNewProject(const FArguments& Arguments)
 	std::error_code Error;
 	if (std::filesystem::exists(Arguments.Project / FProject::FileName, Error))
 	{
-		std::fprintf(stderr, "%s already has a project; opening it\n", ToUtf8(Arguments.Project).c_str());
+		std::fprintf(stderr, "%s already has a project; opening it\n", PathToUtf8(Arguments.Project).c_str());
 		return true;
 	}
 	const FProjectTemplateResult Result = CreateProjectFromTemplate(Arguments.Project, Arguments.NewProject);
@@ -241,7 +206,7 @@ bool CreateNewProject(const FArguments& Arguments)
 	std::fprintf(stderr,
 				 "Created project %s in %s\n",
 				 Result.Project.Name.c_str(),
-				 ToUtf8(std::filesystem::absolute(Arguments.Project, Error)).c_str());
+				 PathToUtf8(std::filesystem::absolute(Arguments.Project, Error)).c_str());
 	return true;
 }
 
@@ -275,7 +240,7 @@ int RunAgent(const FArguments& Arguments)
 	}
 
 	std::string Error;
-	const std::optional<FJson> Requests = LoadJsonFile(FromUtf8(Arguments.AgentCommands), &Error);
+	const std::optional<FJson> Requests = LoadJsonFile(PathFromUtf8(Arguments.AgentCommands), &Error);
 	if (!Requests)
 	{
 		PP_LOG(Editor, Error, "Cannot read %s: %s", Arguments.AgentCommands.c_str(), Error.c_str());
@@ -286,7 +251,7 @@ int RunAgent(const FArguments& Arguments)
 	{
 		std::cout << WriteJson(Responses) << std::endl;
 	}
-	else if (!SaveJsonFile(FromUtf8(Arguments.AgentOutput), Responses))
+	else if (!SaveJsonFile(PathFromUtf8(Arguments.AgentOutput), Responses))
 	{
 		PP_LOG(Editor, Error, "Cannot write %s", Arguments.AgentOutput.c_str());
 		return EXIT_FAILURE;

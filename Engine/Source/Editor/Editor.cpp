@@ -2,6 +2,7 @@
 
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
+#include "Core/PathUtf8.h"
 #include "Graphics/RendererAssets.h"
 
 #include <imgui.h>
@@ -17,11 +18,6 @@ namespace
 constexpr const char* ConfirmPopupName = "Unsaved Changes";
 constexpr const char* PathPopupName = "Scene File";
 
-std::string ToUtf8(const std::filesystem::path& Path)
-{
-	const std::u8string Text = Path.generic_u8string();
-	return std::string(Text.begin(), Text.end());
-}
 } // namespace
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
@@ -346,14 +342,14 @@ bool FEditor::OpenScene(const std::filesystem::path& Path)
 	const bool bOpened = Session->OpenScene(File, Error, Warnings);
 	for (const std::string& Warning : Warnings)
 	{
-		PP_LOG(Editor, Warning, "%s: %s", ToUtf8(File).c_str(), Warning.c_str());
+		PP_LOG(Editor, Warning, "%s: %s", PathToUtf8(File).c_str(), Warning.c_str());
 	}
 	if (!bOpened)
 	{
-		PP_LOG(Editor, Error, "Cannot open %s: %s", ToUtf8(File).c_str(), Error.c_str());
+		PP_LOG(Editor, Error, "Cannot open %s: %s", PathToUtf8(File).c_str(), Error.c_str());
 		return false;
 	}
-	PP_LOG(Editor, Log, "Opened %s", ToUtf8(File).c_str());
+	PP_LOG(Editor, Log, "Opened %s", PathToUtf8(File).c_str());
 	return true;
 }
 
@@ -471,7 +467,7 @@ void FEditor::DrawMenuBar()
 	DrawPlayControls();
 	// The scene's file and whether it has unsaved changes, at the right end of the bar.
 	const std::filesystem::path& ScenePath = Session->GetScenePath();
-	std::string Title = ScenePath.empty() ? std::string("Untitled") : ToUtf8(ScenePath.filename());
+	std::string Title = ScenePath.empty() ? std::string("Untitled") : PathToUtf8(ScenePath.filename());
 	if (Session->IsModified())
 	{
 		Title += " *";
@@ -554,7 +550,8 @@ void FEditor::DrawPopups()
 	if (bOpenPathPrompt)
 	{
 		const std::filesystem::path& ScenePath = Session->GetScenePath();
-		PromptPath = ScenePath.empty() ? std::string() : ToUtf8(ScenePath.lexically_relative(Assets.GetProjectRoot()));
+		PromptPath =
+			ScenePath.empty() ? std::string() : PathToUtf8(ScenePath.lexically_relative(Assets.GetProjectRoot()));
 		ImGui::OpenPopup(PathPopupName);
 		bOpenPathPrompt = false;
 	}
@@ -692,12 +689,12 @@ void FEditor::SaveAs(const std::filesystem::path& File)
 {
 	if (Session->SaveSceneAs(File))
 	{
-		PP_LOG(Editor, Log, "Saved %s", ToUtf8(File).c_str());
+		PP_LOG(Editor, Log, "Saved %s", PathToUtf8(File).c_str());
 		ContentBrowser.Refresh();
 	}
 	else
 	{
-		PP_LOG(Editor, Error, "Cannot save %s", ToUtf8(File).c_str());
+		PP_LOG(Editor, Error, "Cannot save %s", PathToUtf8(File).c_str());
 	}
 }
 
@@ -724,7 +721,7 @@ void FEditor::RunFileDialog()
 	Desc.Filters = {{"Scene", "json"}};
 	const std::filesystem::path& ScenePath = Session->GetScenePath();
 	Desc.DefaultFolder = ScenePath.empty() ? Assets.GetProjectRoot() : ScenePath.parent_path();
-	Desc.DefaultName = ScenePath.empty() ? std::string("Untitled.scene.json") : ToUtf8(ScenePath.filename());
+	Desc.DefaultName = ScenePath.empty() ? std::string("Untitled.scene.json") : PathToUtf8(ScenePath.filename());
 	const FFileDialogChoice Choice = bSave ? FileDialogs.Save(Desc) : FileDialogs.Open(Desc);
 	switch (Choice.Result)
 	{
@@ -763,11 +760,11 @@ void FEditor::Save()
 	}
 	if (Session->SaveScene())
 	{
-		PP_LOG(Editor, Log, "Saved %s", ToUtf8(Session->GetScenePath()).c_str());
+		PP_LOG(Editor, Log, "Saved %s", PathToUtf8(Session->GetScenePath()).c_str());
 	}
 	else
 	{
-		PP_LOG(Editor, Error, "Cannot save %s", ToUtf8(Session->GetScenePath()).c_str());
+		PP_LOG(Editor, Error, "Cannot save %s", PathToUtf8(Session->GetScenePath()).c_str());
 	}
 }
 

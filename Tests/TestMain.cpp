@@ -18,25 +18,7 @@ void ThrowingAssertHandler(const char* Expression, const char*, int32, const cha
 {
 	throw std::runtime_error(Expression);
 }
-} // namespace
 
-#if defined(PP_SANITIZERS_ENABLED)
-// The Vulkan loader unloads the (Mesa) driver when the instance is destroyed, which leaves LeakSanitizer unable to
-// attribute the driver's own small allocations to a module. Keeping libraries mapped lets the suppressions below
-// match them by name, so real leaks in engine code are still reported.
-extern "C" int dlclose(void*)
-{
-	return 0;
-}
-
-extern "C" const char* __lsan_default_suppressions()
-{
-	return "leak:libvulkan_lvp.so\nleak:libLLVM\nleak:libvulkan.so\nleak:libVkLayer_khronos_validation.so\n";
-}
-#endif
-
-namespace
-{
 /**
  * The test program doubles as the child process the process tests start: "--pp-child EXIT_CODE [WORDS...]" writes each
  * word on a line of its own to standard output, then "done" to standard error, and exits with EXIT_CODE. The word

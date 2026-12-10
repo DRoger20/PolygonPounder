@@ -6,8 +6,8 @@
 #include "Core/ProjectTemplate.h"
 #include "Core/SceneSerializer.h"
 #include "Platform/Input.h"
-#include "Platform/Process.h"
 #include "Scripting/ScriptHost.h"
+#include "BuiltSample.h"
 #include "TestGameTypes.h"
 
 #if defined(PP_TEST_WITH_PHYSICS)
@@ -441,24 +441,7 @@ TEST_CASE("A project made from the template builds, and its start scene runs its
 	const FProjectTemplateResult Created = CreateProjectFromTemplate(Root, "TemplateGame");
 	REQUIRE_MESSAGE(Created.bSuccess, Created.Error);
 
-	// The editor's build, passing the engine assembly as the editor does. No build servers are left behind.
-	FProcessDesc Build;
-	Build.Program = PP_DOTNET_EXECUTABLE;
-	Build.Arguments = {"msbuild",
-					   Created.Project.ScriptProject,
-					   "-restore",
-					   "-nologo",
-					   "-verbosity:minimal",
-					   "-nodeReuse:false",
-					   "-p:UseSharedCompilation=false",
-					   std::string("-p:") + ScriptEngineAssemblyProperty + "=" + PP_MANAGED_DIR +
-						   "/PolygonPounder.Scripting.dll"};
-	Build.WorkingDirectory = Root;
-	std::string Error;
-	const std::unique_ptr<FProcess> Process = FProcess::Start(Build, &Error);
-	REQUIRE_MESSAGE(Process != nullptr, Error);
-	const int32 ExitCode = Process->Wait();
-	REQUIRE_MESSAGE(ExitCode == 0, Process->ReadOutput());
+	BuildScriptProject(Root, Created.Project.ScriptProject);
 
 	{
 		FScriptFixture Fixture(false);

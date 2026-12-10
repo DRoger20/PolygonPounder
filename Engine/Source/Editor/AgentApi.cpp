@@ -2,6 +2,7 @@
 
 #include "Core/Components.h"
 #include "Core/ImageIO.h"
+#include "Core/PathUtf8.h"
 #include "Core/SceneSerializer.h"
 #include "Editor/Editor.h"
 
@@ -15,17 +16,6 @@
 
 namespace
 {
-std::string ToUtf8(const std::filesystem::path& Path)
-{
-	const std::u8string Text = Path.generic_u8string();
-	return std::string(Text.begin(), Text.end());
-}
-
-std::filesystem::path FromUtf8(const std::string& Text)
-{
-	return std::filesystem::path(std::u8string(Text.begin(), Text.end()));
-}
-
 // ---- Arguments ----
 
 /** The argument, or null when it is absent or null. */
@@ -508,7 +498,7 @@ FJson FAgentApi::FormatScripts(const std::vector<FScriptEntry>& Scripts) const
 
 std::filesystem::path FAgentApi::ResolvePath(const std::string& Path) const
 {
-	const std::filesystem::path File = FromUtf8(Path);
+	const std::filesystem::path File = PathFromUtf8(Path);
 	return File.is_absolute() ? File : Editor.GetAssets().GetProjectRoot() / File;
 }
 
@@ -629,7 +619,7 @@ void FAgentApi::AddSceneCommands()
 			}
 			const FEntity Selection = Session.GetSelection();
 			Call.Result["File"] =
-				Session.GetScenePath().empty() ? FJson(nullptr) : FJson(ToUtf8(Session.GetScenePath()));
+				Session.GetScenePath().empty() ? FJson(nullptr) : FJson(PathToUtf8(Session.GetScenePath()));
 			Call.Result["Modified"] = Session.IsModified();
 			Call.Result["Playing"] = Editor.IsPlaying();
 			Call.Result["Selection"] = Selection.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Selection));
@@ -1012,7 +1002,7 @@ void FAgentApi::AddFileAndPlayCommands()
 			{
 				return Call.Fail("Cannot open \"" + Path + "\": " + Error);
 			}
-			Call.Result["File"] = ToUtf8(Editor.GetSession().GetScenePath());
+			Call.Result["File"] = PathToUtf8(Editor.GetSession().GetScenePath());
 			return true;
 		});
 
@@ -1044,10 +1034,10 @@ void FAgentApi::AddFileAndPlayCommands()
 			}
 			if (!Session.SaveSceneAs(File))
 			{
-				return Call.Fail("Cannot write \"" + ToUtf8(File) + "\"");
+				return Call.Fail("Cannot write \"" + PathToUtf8(File) + "\"");
 			}
 			Editor.GetContentBrowser().Refresh();
-			Call.Result["File"] = ToUtf8(File);
+			Call.Result["File"] = PathToUtf8(File);
 			return true;
 		});
 
@@ -1239,11 +1229,11 @@ void FAgentApi::AddFileAndPlayCommands()
 			{
 				std::filesystem::create_directories(File.parent_path(), Error);
 			}
-			if (!bRead || !SavePng(ToUtf8(File), Image))
+			if (!bRead || !SavePng(PathToUtf8(File), Image))
 			{
-				return Call.Fail("Cannot write \"" + ToUtf8(File) + "\"");
+				return Call.Fail("Cannot write \"" + PathToUtf8(File) + "\"");
 			}
-			Call.Result["File"] = ToUtf8(File);
+			Call.Result["File"] = PathToUtf8(File);
 			return true;
 		});
 }

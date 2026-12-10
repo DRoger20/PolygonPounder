@@ -217,6 +217,15 @@ function(PP_CopyRuntimeDlls Target)
 	endif()
 endfunction()
 
+# Adds the engine's LeakSanitizer settings (Engine/Tools/SanitizerDefaults.cpp) to a program in sanitizer builds:
+# suppressions for the Vulkan driver and the .NET runtime, which a program cannot free. Every program that creates a
+# render device or starts .NET and runs under the sanitizers (tests, and programs the tests start) needs them.
+function(PP_AddSanitizerDefaults Target)
+	if (PP_ENABLE_SANITIZERS AND NOT MSVC)
+		target_sources(${Target} PRIVATE "${PROJECT_SOURCE_DIR}/Engine/Tools/SanitizerDefaults.cpp")
+	endif()
+endfunction()
+
 add_subdirectory(Engine)
 
 if (PP_WITH_GRAPHICS)

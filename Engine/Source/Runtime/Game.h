@@ -1,0 +1,68 @@
+#pragma once
+
+#include "Core/Project.h"
+#include "Core/Scene.h"
+
+#include <nvrhi/nvrhi.h>
+
+#include <filesystem>
+#include <memory>
+
+class FInputState;
+class FRenderDevice;
+
+struct FGameDesc
+{
+	/** The game's project folder; its Project.json names the start scene and the script assemblies. */
+	std::filesystem::path ProjectRoot;
+	/** The folder of the engine's managed assembly (PolygonPounder.Scripting.dll); the player's is Managed next to it.
+	 */
+	std::filesystem::path EngineAssemblyDirectory;
+	/** The keyboard and mouse scripts read (the window's, for a player); it must outlive the game. Null: no input. */
+	const FInputState* Input = nullptr;
+	/** Plays sound on the audio device; otherwise sounds are mixed silently. */
+	bool bAudible = false;
+};
+
+/**
+ * A project's game as an exported game runs it: the project's start scene playing with every module the build has
+ * (physics, audio, C# scripts), the same session systems as the editor's play mode (AddGameSessionSystems), and a
+ * renderer to draw it through the scene's camera. The caller owns the window or offscreen target and the frame
+ * timing; the Player app is the program around it.
+ *
+ * The .NET runtime starts only when the project lists script assemblies, and only one script host may exist at a time
+ * in a process (see FScriptHost). Teardown runs the scripts' OnDestroy first, then frees the modules.
+ */
+class FGame
+{
+public:
+	/**
+	 * Loads the project and its start scene and starts the modules. Returns nullptr, after logging why, if Project.json
+	 * cannot be read, names no start scene, the start scene cannot be loaded or the renderer cannot be created. Scene
+	 * warnings and script assemblies that fail to load are logged, and the game runs without what they affect.
+	 */
+	static std::unique_ptr<FGame> Create(FRenderDevice& Device, const FGameDesc& Desc);
+	~FGame();
+
+	FGame(const FGame&) = delete;
+	FGame& operator=(const FGame&) = delete;
+
+	/** Runs one frame: fixed steps of physics and scripts' OnFixedUpdate as time has passed, then the updates. */
+	void Update(double DeltaSeconds);
+
+	/** Draws the scene through its camera into Target (the swapchain's backbuffer, or an offscreen target). */
+	bool Render(nvrhi::ITexture* Target);
+
+	const FProject& GetProject() const;
+
+	FScene& GetScene();
+
+	/** True if the game's C# scripts run: the build has scripting, and the project's assemblies loaded. */
+	bool HasScripting() const;
+
+private:
+	FGame();
+
+	struct FImpl;
+	std::unique_ptr<FImpl> Impl;
+};

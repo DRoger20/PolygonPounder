@@ -67,5 +67,5 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Asset manager (`FAssetManager`): project relative references with path escape protection, load once on demand, per type loaders installed by the renderer (sRGB textures, HDR or LDR environments, built-in cube/sphere/plane) and the audio engine (sounds)
 - [ ] Asset manager: unloading/reference counting, hot reload, mesh file loader (with FBX import)
 - [ ] Prefab instances that keep a link to their prefab and store only overrides
-- [ ] Game export (runtime-only executable)
+- [~] Game export (runtime-only executable). Done: the runtime library (`FGame`: a project's start scene with physics, audio, C# scripts and the renderer; `AddGameSessionSystems`, shared with the editor's play mode) and the `Player` app (plays a project, or the game in its own folder; offscreen screenshots for tests). Next: exporting a project (the player renamed after the game, its libraries and Managed folder, the content and built script assemblies) from the editor, its agent API and its command line
 - [ ] All-features test scene covering every component and the scripting API

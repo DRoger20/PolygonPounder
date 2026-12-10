@@ -42,6 +42,7 @@ endif()
 target_compile_definitions(PolygonPounderTests PRIVATE PP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data")
 
 PP_ApplyCompileOptions(PolygonPounderTests)
+PP_AddSanitizerDefaults(PolygonPounderTests)
 
 add_test(NAME PolygonPounderTests COMMAND PolygonPounderTests)
 
@@ -89,6 +90,7 @@ if (PP_WITH_SCRIPTING)
 		PP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data"
 		PP_MANAGED_DIR="${PP_MANAGED_OUTPUT_DIR}"
 		PP_DOTNET_EXECUTABLE="${PP_DOTNET_EXECUTABLE}"
+		PP_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/Samples"
 		PP_TEST_SCRIPTS_ASSEMBLY="${PP_MANAGED_OUTPUT_DIR}/TestScripts/PolygonPounder.TestScripts.dll"
 		PP_RELOAD_SCRIPTS_V1_DIR="${PP_MANAGED_OUTPUT_DIR}/ReloadScripts/V1"
 		PP_RELOAD_SCRIPTS_V2_DIR="${PP_MANAGED_OUTPUT_DIR}/ReloadScripts/V2")
@@ -104,15 +106,23 @@ if (PP_WITH_SCRIPTING)
 		target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::Audio)
 		target_compile_definitions(PolygonPounderScriptingTests PRIVATE PP_TEST_WITH_AUDIO=1)
 	endif()
+	if (PP_WITH_GRAPHICS)
+		# Games as exported games run them: FGame in process, and the Player executable as a child process.
+		file(GLOB PP_SCRIPTING_RUNTIME_TEST_SOURCES CONFIGURE_DEPENDS Scripting/Runtime/*.cpp)
+		target_sources(PolygonPounderScriptingTests PRIVATE ${PP_SCRIPTING_RUNTIME_TEST_SOURCES})
+		target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::Runtime)
+		target_compile_definitions(PolygonPounderScriptingTests PRIVATE PP_PLAYER_EXECUTABLE="$<TARGET_FILE:Player>")
+		add_dependencies(PolygonPounderScriptingTests Player)
+	endif()
 	if (PP_WITH_EDITOR)
 		# Games made end to end through the editor's agent API, in the editor the app runs (EditorHost), from the
 		# samples' scripts and agent commands.
 		file(GLOB PP_SCRIPTING_EDITOR_TEST_SOURCES CONFIGURE_DEPENDS Scripting/Editor/*.cpp)
 		target_sources(PolygonPounderScriptingTests PRIVATE ${PP_SCRIPTING_EDITOR_TEST_SOURCES})
 		target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::EditorHost)
-		target_compile_definitions(PolygonPounderScriptingTests PRIVATE PP_SAMPLES_DIR="${PROJECT_SOURCE_DIR}/Samples")
 	endif()
 	PP_ApplyCompileOptions(PolygonPounderScriptingTests)
+	PP_AddSanitizerDefaults(PolygonPounderScriptingTests)
 	PP_CopyRuntimeDlls(PolygonPounderScriptingTests)
 	add_test(NAME PolygonPounderScriptingTests COMMAND PolygonPounderScriptingTests)
 endif()

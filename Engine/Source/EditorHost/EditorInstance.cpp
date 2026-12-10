@@ -1,13 +1,12 @@
 #include "EditorHost/EditorInstance.h"
 
 #include "Core/Log.h"
+#include "Core/PathUtf8.h"
 #include "Core/Project.h"
 #include "Core/ProjectTemplate.h"
+#include "Runtime/GameSystems.h"
 #include "Ui/FileDialog.h"
 
-#if PP_EDITOR_WITH_PHYSICS
-#include "Physics/PhysicsWorld.h"
-#endif
 #if PP_EDITOR_WITH_AUDIO
 #include "Audio/AudioAssets.h"
 #include "Audio/AudioEngine.h"
@@ -26,32 +25,6 @@
 
 namespace
 {
-std::filesystem::path FromUtf8(const std::string& Text)
-{
-	return std::filesystem::path(std::u8string(Text.begin(), Text.end()));
-}
-
-#if PP_EDITOR_WITH_AUDIO
-/**
- * Runs the editor's audio engine while playing. It lives as long as the editor, because sound assets are loaded through
- * it, so play mode only resets it: when play starts, so sources play on start, and when it stops, to silence them.
- */
-class FPlayAudioSystem final : public FSystem
-{
-public:
-	explicit FPlayAudioSystem(FAudioEngine& InEngine) : Engine(InEngine) { Engine.Reset(); }
-	~FPlayAudioSystem() override { Engine.Reset(); }
-
-	FPlayAudioSystem(const FPlayAudioSystem&) = delete;
-	FPlayAudioSystem& operator=(const FPlayAudioSystem&) = delete;
-
-	void OnUpdate(FScene& Scene, double DeltaSeconds) override { Engine.Update(Scene, DeltaSeconds); }
-
-private:
-	FAudioEngine& Engine;
-};
-#endif
-
 #if PP_EDITOR_WITH_SCRIPTING
 /** The editor's use of the script host: field descriptions (cached until a reload), hot reload, watching assemblies. */
 class FHostScripting final : public IEditorScripting
@@ -143,7 +116,7 @@ FProject LoadProjectSettings(const std::filesystem::path& ProjectRoot)
 
 struct FEditorInstance::FImpl
 {
-	/** Play mode's systems, in the order they run: physics, audio, then scripts (which use both). */
+	/** Play mode's systems: those of an exported game (AddGameSessionSystems), over the editor's audio and scripts. */
 	void AddPlaySystems(FScene& Scene, FEngineLoop& Loop);
 
 #if PP_EDITOR_WITH_AUDIO
@@ -160,34 +133,15 @@ struct FEditorInstance::FImpl
 
 void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 {
-	IPhysicsWorld* Physics = nullptr;
-	IAudioEngine* AudioEngine = nullptr;
-#if PP_EDITOR_WITH_PHYSICS
-	if (std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create())
-	{
-		Physics = World.get();
-		Loop.AddSystem(std::make_unique<FPhysicsSystem>(std::move(World)));
-	}
-#endif
+	FAudioEngine* AudioEngine = nullptr;
+	FScriptHost* ScriptHost = nullptr;
 #if PP_EDITOR_WITH_AUDIO
-	if (Audio)
-	{
-		AudioEngine = Audio.get();
-		Loop.AddSystem(std::make_unique<FPlayAudioSystem>(*Audio));
-	}
+	AudioEngine = Audio.get();
 #endif
 #if PP_EDITOR_WITH_SCRIPTING
-	if (Scripts)
-	{
-		// Destroyed first when play stops, so OnDestroy still has physics and audio.
-		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Scripts, Scene, Physics, AudioEngine));
-	}
-#else
-	(void)Scene;
-	(void)Physics;
-	(void)AudioEngine;
-	(void)Loop;
+	ScriptHost = Scripts.get();
 #endif
+	AddGameSessionSystems(Scene, Loop, AudioEngine, ScriptHost);
 }
 
 FEditorInstance::FEditorInstance() : Impl(std::make_unique<FImpl>()) {}
@@ -262,7 +216,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 		std::vector<std::filesystem::path> Assemblies;
 		for (const std::string& Assembly : Project.ScriptAssemblies)
 		{
-			Assemblies.push_back(EditorDesc.ProjectRoot / FromUtf8(Assembly));
+			Assemblies.push_back(EditorDesc.ProjectRoot / PathFromUtf8(Assembly));
 			std::error_code Error;
 			if (std::filesystem::exists(Assemblies.back(), Error))
 			{

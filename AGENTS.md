@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path, child processes with collected output (`FProcess`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open and save dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`) |
@@ -27,6 +27,8 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, and the JSON agent API (`FAgentApi`) |
+| `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it |
+| `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game) |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host), as the Editor app runs it and the end to end tests use it |
 | `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
@@ -104,7 +106,11 @@ validation layer manifest and GLFW load their dylibs by bare name, so run the te
 and the skip message says why. CI (`.github/workflows/macos.yml`) runs weekly and on demand only.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
-(`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`.
+(`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`. Every program that creates a render device or
+starts .NET and runs under the sanitizers (the tests, and programs they start, such as the Player) calls
+`PP_AddSanitizerDefaults`: LeakSanitizer suppressions for the Vulkan driver and the .NET runtime only
+(`Engine/Tools/SanitizerDefaults.cpp`), so engine leaks are still reported. MSVC builds have no LeakSanitizer, so a
+leak only shows on Linux CI: give a new program the defaults before its tests reach CI.
 
 ## Conventions worth knowing
 
@@ -253,7 +259,8 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   GetPlaybackPosition, PlayOneShot/PlayOneShotAt, GetDuration, MasterVolume) works through the host's `IAudioEngine`
   (`FScriptHostDesc::Audio`, `SetAudio`). Sounds are `Asset`s of type Sound, loaded with `Assets.Load`.
 - Scripting tests run in their own executable (`PolygonPounderScriptingTests`) because the runtime outlives every
-  test; its LeakSanitizer suppressions cover only the runtime's own modules. `TestScripts.ApiCoverage` exercises the
+  test; the LeakSanitizer suppressions (`PP_AddSanitizerDefaults`) cover only the runtime's and the Vulkan driver's own
+  modules. `TestScripts.ApiCoverage` exercises the
   whole C# API: extend it whenever the API grows.
 - The managed projects must never reference NuGet packages (offline builds).
 
@@ -327,8 +334,9 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   panels show and edit it live; `FEditorSession::BeginPlay`/`EndPlay` stop recording history and restore the
   pre-play snapshot afterwards. The loop is destroyed (systems newest first, `FEngineLoop`'s guarantee) before the
   scene is restored, so systems clean up in their destructors. The editor library depends on no optional module:
-  the app supplies physics and audio (`Engine/Tools/Editor/Main.cpp`); the audio engine lives as long as the editor
-  because sound assets load through it, and play mode resets it. Files cannot be saved, opened or created while
+  `FEditorInstance` supplies the systems, `AddGameSessionSystems` (`Runtime/GameSystems.h`), the same ones an exported
+  game (`FGame`) runs, so a game plays alike in both; the audio engine lives as long as the editor because sound
+  assets load through it, and each session resets it. Files cannot be saved, opened or created while
   playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then.
 - Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene and the game's script
   assemblies, as project relative paths; it loads forgivingly, like scene files. The editor app opens the start scene

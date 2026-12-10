@@ -1,0 +1,208 @@
+#include "../../Graphics/GraphicsTestUtils.h"
+#include "../BuiltSample.h"
+
+#include "Core/Components.h"
+#include "Core/ImageIO.h"
+#include "Core/Json.h"
+#include "Platform/Input.h"
+#include "Platform/Process.h"
+#include "Runtime/Game.h"
+
+#include <doctest/doctest.h>
+
+#include <filesystem>
+#include <fstream>
+#include <memory>
+#include <optional>
+#include <string>
+#include <system_error>
+
+// Games as exported games run them: FGame in this process, and the Player executable as a child process.
+
+namespace
+{
+constexpr double FrameSeconds = 1.0 / 60.0;
+
+bool Contains(const std::string& Text, const std::string& Part)
+{
+	return Text.find(Part) != std::string::npos;
+}
+
+/** The number of the Board's cells (FallingBlocks) that are drawn, in one row. */
+int32 CountDrawnCells(FScene& Scene, int32 Row)
+{
+	int32 Count = 0;
+	for (int32 X = 0; X < 10; ++X)
+	{
+		const FEntity Cell = Scene.FindEntityByName("Cell " + std::to_string(X) + "," + std::to_string(Row));
+		REQUIRE(Cell != NullEntity);
+		Count += Scene.GetRegistry().FindComponent<FMeshRendererComponent>(Cell) != nullptr ? 1 : 0;
+	}
+	return Count;
+}
+
+/** A temporary folder for a project written by the test, removed afterwards. */
+struct FTempProject
+{
+	std::filesystem::path Root = std::filesystem::temp_directory_path() / "pp_game_project";
+
+	FTempProject()
+	{
+		std::filesystem::remove_all(Root);
+		std::filesystem::create_directories(Root);
+	}
+
+	~FTempProject()
+	{
+		std::error_code Error;
+		std::filesystem::remove_all(Root, Error);
+	}
+
+	FTempProject(const FTempProject&) = delete;
+	FTempProject& operator=(const FTempProject&) = delete;
+
+	void Write(const std::string& File, const std::string& Text) const
+	{
+		std::filesystem::create_directories((Root / File).parent_path());
+		std::ofstream(Root / File) << Text;
+	}
+};
+
+/** Creating a game that must fail, returning the errors it logged. */
+std::string CreateFailing(FRenderDevice& Device, const std::filesystem::path& Root)
+{
+	FGameDesc Desc;
+	Desc.ProjectRoot = Root;
+	FScopedLogCapture Capture;
+	CHECK(FGame::Create(Device, Desc) == nullptr);
+	return Capture.GetErrors();
+}
+} // namespace
+
+TEST_CASE("A game plays its start scene with its scripts, reading the input it is given")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	const FBuiltSample Sample("FallingBlocks");
+
+	FInputState Input;
+	FGameDesc Desc;
+	Desc.ProjectRoot = Sample.Root;
+	Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
+	Desc.Input = &Input;
+	std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE(Game != nullptr);
+	CHECK(Game->GetProject().Name == "FallingBlocks");
+	CHECK(Game->HasScripting());
+
+	FScene& Scene = Game->GetScene();
+	const FEntity Board = Scene.FindEntityByName("Board");
+	REQUIRE(Board != NullEntity);
+	CHECK(Scene.GetChildren(Board).empty());
+	// The board script starts in the first frame: it makes the cells and shows the first piece at the top.
+	Game->Update(FrameSeconds);
+	CHECK(Scene.GetChildren(Board).size() == 200);
+	CHECK(CountDrawnCells(Scene, 0) == 0);
+	CHECK(CountDrawnCells(Scene, 18) + CountDrawnCells(Scene, 19) > 0);
+
+	// Space drops the piece to the bottom.
+	Input.BeginFrame();
+	Input.SetKey(EKey::Space, true);
+	Game->Update(FrameSeconds);
+	Input.BeginFrame();
+	Input.SetKey(EKey::Space, false);
+	Game->Update(FrameSeconds);
+	CHECK(CountDrawnCells(Scene, 0) > 0);
+
+	// Drawn through the scene's camera: the well and the pieces are not the clear colour everywhere.
+	nvrhi::TextureHandle Target = Device->CreateRenderTarget(160, 120, nvrhi::Format::RGBA8_UNORM, "Game");
+	REQUIRE(Game->Render(Target));
+	Device->EndOffscreenFrame();
+	std::vector<uint8> Pixels;
+	REQUIRE(Device->ReadbackTexture(Target, Pixels));
+	const FPixel Corner = GetPixel(Pixels, 160, 0, 0);
+	const FPixel Middle = GetPixel(Pixels, 160, 80, 60);
+	CHECK_FALSE(PixelNear(Middle, Corner.R, Corner.G, Corner.B));
+	CHECK(Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A game without a usable project or start scene is not created, and says why")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	CHECK(Contains(CreateFailing(*Device, Project.Root), "Cannot read"));
+
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Empty" })");
+	CHECK(Contains(CreateFailing(*Device, Project.Root), "names no start scene"));
+
+	Project.Write("Project.json",
+				  R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Scenes/Missing.scene.json" })");
+	CHECK(Contains(CreateFailing(*Device, Project.Root), "Cannot load the start scene Scenes/Missing.scene.json"));
+
+	// A project without scripts needs no script host.
+	Project.Write("Scenes/Main.scene.json",
+				  R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [ { "Id": 0, "Name": "Cube",
+					   "Components": { "MeshRenderer": { "Mesh": "builtin:Cube" } } } ] })");
+	Project.Write("Project.json",
+				  R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Scenes/Main.scene.json" })");
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE(Game != nullptr);
+	CHECK_FALSE(Game->HasScripting());
+	CHECK(Game->GetScene().FindEntityByName("Cube") != NullEntity);
+	Game->Update(FrameSeconds);
+}
+
+TEST_CASE("The player runs a project's game offscreen and saves what it shows")
+{
+	if (!HasTestDevice())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	const FBuiltSample Sample("FallingBlocks");
+	const std::filesystem::path Screenshot = Sample.Root / "Player.png";
+
+	const auto RunPlayer = [](std::vector<std::string> Arguments, std::string& OutOutput)
+	{
+		FProcessDesc Desc;
+		Desc.Program = PP_PLAYER_EXECUTABLE;
+		Desc.Arguments = std::move(Arguments);
+		std::string Error;
+		const std::unique_ptr<FProcess> Process = FProcess::Start(Desc, &Error);
+		REQUIRE_MESSAGE(Process != nullptr, Error);
+		const int32 ExitCode = Process->Wait();
+		OutOutput = Process->ReadOutput();
+		return ExitCode;
+	};
+
+	std::string Output;
+	const std::u8string Root = Sample.Root.generic_u8string();
+	const std::u8string ScreenshotPath = Screenshot.generic_u8string();
+	CHECK_MESSAGE(RunPlayer({"--project",
+							 std::string(Root.begin(), Root.end()),
+							 "--screenshot",
+							 std::string(ScreenshotPath.begin(), ScreenshotPath.end()),
+							 "--size",
+							 "160x120",
+							 "--frames",
+							 "30"},
+							Output) == 0,
+				  Output);
+	const std::optional<FImageData> Image = LoadImageFromFile(Screenshot.string());
+	REQUIRE(Image.has_value());
+	CHECK(Image->Width == 160);
+	CHECK(Image->Height == 120);
+	CHECK_FALSE(Contains(Output, "Warning"));
+	CHECK_FALSE(Contains(Output, "Error"));
+
+	// A folder without a game fails, saying why.
+	const std::filesystem::path Empty = Sample.Root / "Empty";
+	std::filesystem::create_directories(Empty);
+	const std::u8string EmptyPath = Empty.generic_u8string();
+	CHECK(RunPlayer({"--project", std::string(EmptyPath.begin(), EmptyPath.end()), "--screenshot", "Never.png"},
+					Output) != 0);
+	CHECK(Contains(Output, "Cannot read"));
+	CHECK(RunPlayer({"--size", "wide"}, Output) != 0);
+	CHECK(Contains(Output, "--size expects"));
+}
