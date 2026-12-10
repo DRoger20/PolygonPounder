@@ -37,6 +37,9 @@ struct FExportFixture
 	{
 		std::filesystem::remove_all(Folder);
 		Write(PlayerFolder / "Player.exe", "player");
+		// Executable where systems say so, as a built player is: the export keeps that.
+		std::filesystem::permissions(
+			PlayerFolder / "Player.exe", std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
 		Write(PlayerFolder / "nethost.dll", "library");
 		Write(PlayerFolder / "Player.ilk", "linker state");
 		Write(PlayerFolder / "Managed/PolygonPounder.Scripting.dll", "engine assembly");
