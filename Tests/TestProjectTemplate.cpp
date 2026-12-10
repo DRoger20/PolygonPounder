@@ -129,6 +129,7 @@ TEST_CASE("The project template writes a project whose files load without warnin
 	CHECK(Contains(ScriptProject, ScriptEngineAssemblyProperty));
 	CHECK(Contains(ReadText(Folder.Path / "Scripts/Spin.cs"), "namespace BlockGame;"));
 	CHECK(Contains(ReadText(Folder.Path / ".gitignore"), "Scripts/bin/"));
+	CHECK(Contains(ReadText(Folder.Path / ".gitignore"), "Export/"));
 }
 
 TEST_CASE("The project template only writes into a new or empty folder")

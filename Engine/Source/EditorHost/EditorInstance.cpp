@@ -188,6 +188,12 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 			InFront.Parent = Window;
 			return ShowSaveFileDialog(InFront);
 		};
+		Dialogs.PickFolder = [Window](const FFileDialogDesc& DialogDesc)
+		{
+			FFileDialogDesc InFront = DialogDesc;
+			InFront.Parent = Window;
+			return ShowPickFolderDialog(InFront);
+		};
 		Editor.SetFileDialogs(std::move(Dialogs));
 	}
 	// Created after the editor, so what goes wrong shows in its log panel.

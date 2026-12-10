@@ -29,7 +29,7 @@ struct FFileDialogDesc
 
 enum class EFileDialogResult : uint8
 {
-	/** The user chose a file. */
+	/** The user chose a file (or a folder). */
 	Chosen,
 	/** The user closed the dialog without choosing. */
 	Cancelled,
@@ -40,7 +40,7 @@ enum class EFileDialogResult : uint8
 struct FFileDialogChoice
 {
 	EFileDialogResult Result = EFileDialogResult::Failed;
-	/** The chosen file, an absolute path, when Result is Chosen. */
+	/** The chosen file or folder, an absolute path, when Result is Chosen. */
 	std::filesystem::path Path;
 	std::string Error;
 };
@@ -52,3 +52,6 @@ struct FFileDialogChoice
  */
 FFileDialogChoice ShowOpenFileDialog(const FFileDialogDesc& Desc);
 FFileDialogChoice ShowSaveFileDialog(const FFileDialogDesc& Desc);
+
+/** Chooses a folder; Filters and DefaultName do not apply. The choice's Path is the folder. */
+FFileDialogChoice ShowPickFolderDialog(const FFileDialogDesc& Desc);

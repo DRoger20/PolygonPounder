@@ -16,12 +16,16 @@
 //   ... --agent-commands FILE [--agent-output OUT]
 //                                           runs a JSON array of agent requests without a window, writes the responses
 //                                           to OUT (or standard output) and exits with 1 if one failed
+//   ... --export OUT                        builds the scripts (if the project has a C# project) and exports the game
+//                                           into the folder OUT (relative to the working directory) without a window:
+//                                           the Player app, renamed after the project, with the content it plays
 //
 // FILE is relative to the project folder; without one, the project's start scene opens. The project's Project.json
 // (see Core/Project.h) names its script assemblies. Play mode runs physics, audio and C# scripts, as far as the build
 // has those modules; scripting finds the engine's managed assembly in the Managed folder next to the executable.
 // Scripts reload when their assemblies change on disk (or load once first built), and read the keyboard and mouse only
 // while the game has the viewport's focus. Building them passes the Managed folder's engine assembly to the C# project.
+// Games export with the Player app in the Player folder next to the executable (Core/GameExport.h).
 
 #include "Core/CommandLine.h"
 #include "Core/ImageIO.h"
@@ -66,6 +70,7 @@ struct FArguments
 	std::string AgentCommands;
 	std::string AgentOutput;
 	std::string NewProject;
+	std::string Export;
 };
 
 bool ParseArguments(int Argc, char** Argv, FArguments& Out)
@@ -126,12 +131,16 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			Out.NewProject = Argv[++Index];
 		}
+		else if (std::strcmp(Argument, "--export") == 0 && bHasValue)
+		{
+			Out.Export = Argv[++Index];
+		}
 		else
 		{
 			std::fprintf(stderr,
 						 "Usage: Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play] "
 						 "[--screenshot OUT.png [--size WxH]] [--frames N] [--agent | --mcp | --agent-commands FILE "
-						 "[--agent-output OUT]]\n");
+						 "[--agent-output OUT] | --export OUT]\n");
 			return false;
 		}
 	}
@@ -142,13 +151,24 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 	return true;
 }
 
-/** The editor on the project the arguments name, silent; scripting finds the engine assembly next to the app. */
+/**
+ * The editor on the project the arguments name, silent. Scripting finds the engine assembly in the Managed folder next
+ * to the app, and game exports the Player app in the Player folder next to it (the build puts both there).
+ */
 FEditorInstanceDesc MakeInstanceDesc(const FArguments& Arguments, FWindow* Window)
 {
+	const std::filesystem::path Executable = GetExecutablePath();
 	FEditorInstanceDesc Desc;
 	Desc.Editor.ProjectRoot = Arguments.Project;
 	Desc.Window = Window;
-	Desc.EngineAssemblyDirectory = GetExecutablePath().parent_path() / "Managed";
+	Desc.EngineAssemblyDirectory = Executable.parent_path() / "Managed";
+	std::filesystem::path Player = Executable.parent_path() / "Player" / "Player";
+	Player += Executable.extension();
+	std::error_code Error;
+	if (std::filesystem::is_regular_file(Player, Error))
+	{
+		Desc.Editor.PlayerExecutable = Player;
+	}
 	return Desc;
 }
 
@@ -261,6 +281,42 @@ int RunAgent(const FArguments& Arguments)
 	return bAllOk ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
+/** --export: builds the scripts, if the project has a C# project, and exports the game; reports on standard error. */
+int RunExport(const FArguments& Arguments)
+{
+	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(FRenderDeviceDesc{});
+	if (!Device)
+	{
+		return EXIT_FAILURE;
+	}
+	FEditorInstance Instance;
+	if (!Instance.Create(*Device, MakeInstanceDesc(Arguments, nullptr)))
+	{
+		return EXIT_FAILURE;
+	}
+	FEditor& Editor = Instance.Get();
+	if (!Editor.CanExportGame())
+	{
+		PP_LOG(Editor, Error, "The Player app is missing from the Player folder next to the editor: build it");
+		return EXIT_FAILURE;
+	}
+	if (Editor.CanBuildScripts() && (!Editor.BuildScripts() || !Editor.WaitForScriptBuild()))
+	{
+		PP_LOG(Editor, Error, "The scripts did not build, so the game was not exported");
+		return EXIT_FAILURE;
+	}
+	std::error_code Error;
+	const FGameExportResult Result =
+		Editor.ExportGame(std::filesystem::absolute(PathFromUtf8(Arguments.Export), Error));
+	if (!Result.bSuccess)
+	{
+		return EXIT_FAILURE;
+	}
+	std::fprintf(
+		stderr, "Exported %zu files; the game is %s\n", Result.Files.size(), PathToUtf8(Result.Executable).c_str());
+	return EXIT_SUCCESS;
+}
+
 int RunScreenshot(const FArguments& Arguments)
 {
 	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(FRenderDeviceDesc{});
@@ -367,6 +423,10 @@ int main(int Argc, char** Argv)
 	if (Arguments.bAgent || Arguments.bMcp || !Arguments.AgentCommands.empty())
 	{
 		return RunAgent(Arguments);
+	}
+	if (!Arguments.Export.empty())
+	{
+		return RunExport(Arguments);
 	}
 	return Arguments.ScreenshotPath.empty() ? RunWindowed(Arguments) : RunScreenshot(Arguments);
 }

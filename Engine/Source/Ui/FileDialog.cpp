@@ -113,3 +113,16 @@ FFileDialogChoice ShowSaveFileDialog(const FFileDialogDesc& Desc)
 			return NFD_SaveDialogU8_With(OutPath, &Save);
 		});
 }
+
+FFileDialogChoice ShowPickFolderDialog(const FFileDialogDesc& Desc)
+{
+	const FDialogArgs Args(Desc);
+	return RunDialog(
+		[&Args](nfdu8char_t** OutPath)
+		{
+			nfdpickfolderu8args_t Pick{};
+			Pick.defaultPath = Args.DefaultFolder.empty() ? nullptr : Args.DefaultFolder.c_str();
+			Pick.parentWindow = Args.Parent;
+			return NFD_PickFolderU8_With(OutPath, &Pick);
+		});
+}

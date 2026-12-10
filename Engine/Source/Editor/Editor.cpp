@@ -17,12 +17,13 @@ namespace
 {
 constexpr const char* ConfirmPopupName = "Unsaved Changes";
 constexpr const char* PathPopupName = "Scene File";
+constexpr const char* ExportPopupName = "Export Game";
 
 } // namespace
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
 	: Device(InDevice), Assets(Desc.ProjectRoot), Viewport(Desc.TargetFormat), ContentBrowser(Desc.ProjectRoot),
-	  PlaySystems(Desc.PlaySystems)
+	  PlaySystems(Desc.PlaySystems), PlayerExecutable(Desc.PlayerExecutable)
 {
 }
 
@@ -389,6 +390,11 @@ void FEditor::DrawMenuBar()
 			RequestSceneFile(true);
 		}
 		ImGui::Separator();
+		if (ImGui::MenuItem("Export Game...", nullptr, false, CanExportGame()))
+		{
+			RequestExportGame();
+		}
+		ImGui::Separator();
 		if (ImGui::MenuItem("Quit"))
 		{
 			RequestQuit();
@@ -555,6 +561,11 @@ void FEditor::DrawPopups()
 		ImGui::OpenPopup(PathPopupName);
 		bOpenPathPrompt = false;
 	}
+	if (bOpenExportPrompt)
+	{
+		ImGui::OpenPopup(ExportPopupName);
+		bOpenExportPrompt = false;
+	}
 
 	if (ImGui::BeginPopupModal(ConfirmPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 	{
@@ -603,6 +614,29 @@ void FEditor::DrawPopups()
 				SceneToOpen = File;
 				RunOrConfirm(EPendingAction::Open);
 			}
+		}
+		ImGui::EndPopup();
+	}
+
+	if (ImGui::BeginPopupModal(ExportPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		ImGui::TextUnformatted("Export the game to the folder (relative to the project, or absolute):");
+		if (ImGui::IsWindowAppearing())
+		{
+			ImGui::SetKeyboardFocusHere();
+		}
+		ImGui::SetNextItemWidth(420.0f);
+		bool bAccept = EditorInputText("##ExportPath", ExportPath, ImGuiInputTextFlags_EnterReturnsTrue);
+		bAccept |= ImGui::Button("Export");
+		ImGui::SameLine();
+		if (ImGui::Button("Cancel"))
+		{
+			ImGui::CloseCurrentPopup();
+		}
+		else if (bAccept && !ExportPath.empty())
+		{
+			ImGui::CloseCurrentPopup();
+			ExportGame(ResolveProjectPath(ExportPath));
 		}
 		ImGui::EndPopup();
 	}
@@ -711,6 +745,23 @@ void FEditor::RequestSceneFile(bool bSave)
 
 void FEditor::RunFileDialog()
 {
+	if (bPendingExportDialog)
+	{
+		bPendingExportDialog = false;
+		FFileDialogDesc Desc;
+		Desc.DefaultFolder = Assets.GetProjectRoot();
+		const FFileDialogChoice Choice = FileDialogs.PickFolder(Desc);
+		if (Choice.Result == EFileDialogResult::Chosen)
+		{
+			ExportGame(Choice.Path);
+		}
+		else if (Choice.Result == EFileDialogResult::Failed)
+		{
+			PP_LOG(
+				Editor, Warning, "No folder dialog could be shown (%s): type the path instead", Choice.Error.c_str());
+			bOpenExportPrompt = true;
+		}
+	}
 	if (!PendingDialogSaves)
 	{
 		return;
@@ -766,6 +817,58 @@ void FEditor::Save()
 	{
 		PP_LOG(Editor, Error, "Cannot save %s", PathToUtf8(Session->GetScenePath()).c_str());
 	}
+}
+
+void FEditor::RequestExportGame()
+{
+	if (FileDialogs.PickFolder)
+	{
+		bPendingExportDialog = true;
+		return;
+	}
+	bOpenExportPrompt = true;
+}
+
+FGameExportResult FEditor::ExportGame(const std::filesystem::path& Folder)
+{
+	const std::filesystem::path Output = Folder.is_absolute() ? Folder : Assets.GetProjectRoot() / Folder;
+	FGameExportResult Result;
+	if (!CanExportGame())
+	{
+		Result.Error = "This editor has no Player app to export games with";
+	}
+	else
+	{
+		FGameExportDesc Desc;
+		Desc.ProjectRoot = Assets.GetProjectRoot();
+		Desc.OutputFolder = Output;
+		Desc.PlayerExecutable = PlayerExecutable;
+		Result = ::ExportGame(Desc);
+	}
+	if (Result.bSuccess && Session->IsModified())
+	{
+		Result.Warnings.push_back("The open scene has unsaved changes, which the game does not have: save, then export "
+								  "again");
+	}
+	for (const std::string& Warning : Result.Warnings)
+	{
+		PP_LOG(Editor, Warning, "Export: %s", Warning.c_str());
+	}
+	if (!Result.bSuccess)
+	{
+		PP_LOG(Editor, Error, "Cannot export the game: %s", Result.Error.c_str());
+		return Result;
+	}
+	PP_LOG(Editor,
+		   Log,
+		   "Exported the game to %s (%zu files): run %s",
+		   PathToUtf8(Output).c_str(),
+		   Result.Files.size(),
+		   PathToUtf8(Result.Executable).c_str());
+	const std::filesystem::path Relative = Output.lexically_relative(Assets.GetProjectRoot());
+	ExportPath = !Relative.empty() && *Relative.begin() != ".." ? PathToUtf8(Relative) : PathToUtf8(Output);
+	ContentBrowser.Refresh();
+	return Result;
 }
 
 std::filesystem::path FEditor::ResolveProjectPath(const std::string& Path) const

@@ -1,4 +1,5 @@
-# The scripts' build output, and the editor's window layout.
+# The scripts' build output, the editor's window layout, and exported games.
 Scripts/bin/
 Scripts/obj/
 Editor.ini
+Export/

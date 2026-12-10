@@ -2,6 +2,7 @@
 #include "../BuiltSample.h"
 
 #include "Core/Components.h"
+#include "Core/GameExport.h"
 #include "Core/ImageIO.h"
 #include "Core/Json.h"
 #include "Platform/Input.h"
@@ -10,6 +11,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -153,7 +155,7 @@ TEST_CASE("A game without a usable project or start scene is not created, and sa
 	Game->Update(FrameSeconds);
 }
 
-TEST_CASE("The player runs a project's game offscreen and saves what it shows")
+TEST_CASE("The player runs a project's game offscreen and saves what it shows, and so does the game exported")
 {
 	if (!HasTestDevice())
 	{
@@ -163,10 +165,10 @@ TEST_CASE("The player runs a project's game offscreen and saves what it shows")
 	const FBuiltSample Sample("FallingBlocks");
 	const std::filesystem::path Screenshot = Sample.Root / "Player.png";
 
-	const auto RunPlayer = [](std::vector<std::string> Arguments, std::string& OutOutput)
+	const auto Run = [](const std::string& Program, std::vector<std::string> Arguments, std::string& OutOutput)
 	{
 		FProcessDesc Desc;
-		Desc.Program = PP_PLAYER_EXECUTABLE;
+		Desc.Program = Program;
 		Desc.Arguments = std::move(Arguments);
 		std::string Error;
 		const std::unique_ptr<FProcess> Process = FProcess::Start(Desc, &Error);
@@ -175,6 +177,8 @@ TEST_CASE("The player runs a project's game offscreen and saves what it shows")
 		OutOutput = Process->ReadOutput();
 		return ExitCode;
 	};
+	const auto RunPlayer = [&Run](std::vector<std::string> Arguments, std::string& OutOutput)
+	{ return Run(PP_PLAYER_EXECUTABLE, std::move(Arguments), OutOutput); };
 
 	std::string Output;
 	const std::u8string Root = Sample.Root.generic_u8string();
@@ -195,6 +199,43 @@ TEST_CASE("The player runs a project's game offscreen and saves what it shows")
 	CHECK(Image->Height == 120);
 	CHECK_FALSE(Contains(Output, "Warning"));
 	CHECK_FALSE(Contains(Output, "Error"));
+
+	// Exported (here into the project, which the export leaves out of the content), the game runs from its own folder
+	// without being told where its project is, and plays exactly the same.
+	FGameExportDesc Export;
+	Export.ProjectRoot = Sample.Root;
+	Export.OutputFolder = Sample.Root / "Export";
+	Export.PlayerExecutable = PP_PLAYER_EXECUTABLE;
+	const FGameExportResult Exported = ExportGame(Export);
+	REQUIRE_MESSAGE(Exported.bSuccess, Exported.Error);
+	CHECK(Exported.Warnings.empty());
+	CHECK(Exported.Executable.stem() == "FallingBlocks");
+	const auto HasFile = [&Exported](const std::string& File)
+	{ return std::find(Exported.Files.begin(), Exported.Files.end(), File) != Exported.Files.end(); };
+	CHECK(HasFile("Managed/PolygonPounder.Scripting.dll"));
+	CHECK(HasFile(Sample.Project.StartScene));
+	REQUIRE(Sample.Project.ScriptAssemblies.size() == 1);
+	CHECK(HasFile(Sample.Project.ScriptAssemblies[0]));
+	for (const std::string& File : Exported.Files)
+	{
+		CHECK_FALSE_MESSAGE((File.ends_with(".cs") || File.ends_with(".csproj") || File.starts_with("Export/")), File);
+	}
+	const std::u8string ExportedScreenshot = (Sample.Root / "Exported.png").generic_u8string();
+	const std::u8string ExportedGame = Exported.Executable.generic_u8string();
+	CHECK_MESSAGE(Run(std::string(ExportedGame.begin(), ExportedGame.end()),
+					  {"--screenshot",
+					   std::string(ExportedScreenshot.begin(), ExportedScreenshot.end()),
+					   "--size",
+					   "160x120",
+					   "--frames",
+					   "30"},
+					  Output) == 0,
+				  Output);
+	CHECK_FALSE(Contains(Output, "Warning"));
+	CHECK_FALSE(Contains(Output, "Error"));
+	const std::optional<FImageData> ExportedImage = LoadImageFromFile((Sample.Root / "Exported.png").string());
+	REQUIRE(ExportedImage.has_value());
+	CHECK(ExportedImage->Pixels == Image->Pixels);
 
 	// A folder without a game fails, saying why.
 	const std::filesystem::path Empty = Sample.Root / "Empty";

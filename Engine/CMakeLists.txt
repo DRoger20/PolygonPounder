@@ -145,6 +145,8 @@ if (PP_WITH_EDITOR)
 	add_executable(Editor Tools/Editor/Main.cpp)
 	target_link_libraries(Editor PRIVATE PolygonPounder::EditorHost)
 	target_compile_definitions(Editor PRIVATE PP_VERSION="${PROJECT_VERSION}")
+	# Games export with the Player app, which the editor finds in the Player folder next to it.
+	add_dependencies(Editor Player)
 	if (PP_WITH_SCRIPTING)
 		PP_CopyRuntimeDlls(Editor)
 		PP_CopyEngineAssembly(Editor)

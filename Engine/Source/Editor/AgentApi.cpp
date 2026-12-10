@@ -1332,4 +1332,32 @@ void FAgentApi::AddScriptCommands()
 			Call.Result["Output"] = ReadLog(Log, Since, ELogVerbosity::Verbose, "Build", Next);
 			return bSucceeded || Call.Fail("The build failed; Output has the compiler's messages");
 		});
+
+	Add("ExportGame",
+		"Exports the project as a game that runs without the editor into Path, a new or empty folder or one an earlier "
+		"export wrote: the player named after the project, Project.json, the content and the built scripts. It exports "
+		"the files on disk, so save the scene and build the scripts first",
+		Arguments({{"Path", Property("string", "The folder, relative to the project folder or absolute")}}, {"Path"}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			std::string Path;
+			if (!ReadString(Call, "Path", Path, true))
+			{
+				return false;
+			}
+			if (!Editor.CanExportGame())
+			{
+				return Call.Fail("This editor has no Player app to export games with");
+			}
+			const FGameExportResult Exported = Editor.ExportGame(ResolvePath(Path));
+			Call.Warnings.insert(Call.Warnings.end(), Exported.Warnings.begin(), Exported.Warnings.end());
+			if (!Exported.bSuccess)
+			{
+				return Call.Fail(Exported.Error);
+			}
+			Call.Result["Executable"] = PathToUtf8(Exported.Executable);
+			Call.Result["Files"] = Exported.Files;
+			return true;
+		});
 }

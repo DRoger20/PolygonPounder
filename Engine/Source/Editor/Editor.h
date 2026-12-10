@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/AssetManager.h"
+#include "Core/GameExport.h"
 #include "Core/Reflection.h"
 #include "Core/System.h"
 #include "Editor/EditorLog.h"
@@ -33,11 +34,13 @@ using FPlaySystemsFactory = std::function<void(FScene& Scene, FEngineLoop& Loop)
 /** Shows a file dialog (blocking until the user is done), such as ShowOpenFileDialog. */
 using FFileDialogFunction = std::function<FFileDialogChoice(const FFileDialogDesc& Desc)>;
 
-/** The file dialogs the editor uses to choose scene files to open and to save to. */
+/** The file dialogs the editor uses: scene files to open and to save to, and the folder to export a game to. */
 struct FEditorFileDialogs
 {
 	FFileDialogFunction Open;
 	FFileDialogFunction Save;
+	/** Chooses a folder (ShowPickFolderDialog); without it, Export Game asks for a typed path. */
+	FFileDialogFunction PickFolder;
 };
 
 struct FEditorDesc
@@ -50,6 +53,8 @@ struct FEditorDesc
 	nvrhi::Format TargetFormat = nvrhi::Format::RGBA8_UNORM;
 	/** The systems play mode runs. Without any, playing only shows the scene as the game starts it. */
 	FPlaySystemsFactory PlaySystems;
+	/** The Player app a game export copies (Core/GameExport.h); without one, games cannot be exported. */
+	std::filesystem::path PlayerExecutable;
 };
 
 /**
@@ -184,6 +189,21 @@ public:
 	 */
 	bool WaitForScriptBuild();
 
+	// ---- Game export ----
+
+	/** True if games can be exported: the editor knows the Player app (FEditorDesc::PlayerExecutable). */
+	bool CanExportGame() const { return !PlayerExecutable.empty(); }
+
+	/**
+	 * Exports the project's game into Folder (absolute, or relative to the project; see ExportGame in
+	 * Core/GameExport.h) and logs the outcome. The files on disk are exported: a warning in the result (and the log)
+	 * says when the open scene has unsaved changes, which the game does not get.
+	 */
+	FGameExportResult ExportGame(const std::filesystem::path& Folder);
+
+	/** File > Export Game...: asks for the folder (a dialog after this frame, or a typed path), then exports to it. */
+	void RequestExportGame();
+
 	FEditorSession& GetSession() { return *Session; }
 	FEditorLog& GetLog() { return Log; }
 	FRenderer& GetRenderer() { return *Renderer; }
@@ -261,5 +281,11 @@ private:
 	bool bPromptSaves = false;
 	std::string PromptPath;
 	std::filesystem::path SceneToOpen;
+	std::filesystem::path PlayerExecutable;
+	/** The folder dialog for an export is shown after this frame. */
+	bool bPendingExportDialog = false;
+	bool bOpenExportPrompt = false;
+	/** The typed export folder; it starts as the last folder exported to. */
+	std::string ExportPath = "Export";
 	bool bWantsToQuit = false;
 };

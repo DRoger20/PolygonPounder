@@ -21,6 +21,9 @@ struct FAgentFixture
 	std::filesystem::path Project = std::filesystem::temp_directory_path() / "pp_agent_project";
 	/** Set before Init to give the editor play systems. */
 	FPlaySystemsFactory PlaySystems;
+	/** Set before Init to give the editor a stand-in Player app (a small file: exports copy it, nothing runs it). */
+	bool bFakePlayer = false;
+	std::filesystem::path PlayerFolder = std::filesystem::temp_directory_path() / "pp_agent_player";
 
 	bool Init()
 	{
@@ -38,6 +41,12 @@ struct FAgentFixture
 		FEditorDesc Desc;
 		Desc.ProjectRoot = Project;
 		Desc.PlaySystems = PlaySystems;
+		if (bFakePlayer)
+		{
+			std::filesystem::create_directories(PlayerFolder);
+			std::ofstream(PlayerFolder / "Player.exe") << "player";
+			Desc.PlayerExecutable = PlayerFolder / "Player.exe";
+		}
 		Editor = FEditor::Create(*Device, nullptr, Desc);
 		REQUIRE(Editor != nullptr);
 		Api = std::make_unique<FAgentApi>(*Editor);
@@ -50,6 +59,7 @@ struct FAgentFixture
 		Editor.reset();
 		std::error_code Error;
 		std::filesystem::remove_all(Project, Error);
+		std::filesystem::remove_all(PlayerFolder, Error);
 	}
 
 	FAgentFixture() = default;

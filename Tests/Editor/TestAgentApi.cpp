@@ -3,6 +3,7 @@
 
 #include "Core/Components.h"
 #include "Core/ImageIO.h"
+#include "Core/PathUtf8.h"
 #include "Editor/AgentApi.h"
 #include "Editor/Editor.h"
 
@@ -313,6 +314,39 @@ TEST_CASE("Agents list and describe scripts, reload and build them")
 	CHECK(Failed["Result"]["Output"][0]["Verbosity"] == "Error");
 	CHECK(Scripting.NumReloads == 2);
 	Fixture.Editor->SetScripting(nullptr);
+}
+
+TEST_CASE("Agents export the game once the project is ready, and hear when the scene is not saved")
+{
+	{
+		FAgentFixture Fixture;
+		REQUIRE_AGENT_FIXTURE(Fixture);
+		CHECK(Contains(Fixture.Error("ExportGame", FJson{{"Path", "Export"}}), "no Player app"));
+	}
+	FAgentFixture Fixture;
+	Fixture.bFakePlayer = true;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	CHECK(Fixture.Error("ExportGame") == "\"Path\" is required");
+	CHECK(Contains(Fixture.Error("ExportGame", FJson{{"Path", "Export"}}), "Cannot read"));
+	CHECK_FALSE(std::filesystem::exists(Fixture.Project / "Export"));
+
+	std::ofstream(Fixture.Project / "Project.json") << R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Name": "AgentGame", "StartScene": "Scenes/Main.scene.json" })";
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Saved"}});
+	Fixture.Ok("SaveScene", FJson{{"Path", "Scenes/Main.scene.json"}});
+	const FJson Exported = Fixture.Ok("ExportGame", FJson{{"Path", "Export"}});
+	CHECK(Exported["Executable"] == PathToUtf8(Fixture.Project / "Export" / "AgentGame.exe"));
+	CHECK(Exported["Files"] ==
+		  FJson{"AgentGame.exe", "Prefabs/Crate.prefab.json", "Project.json", "Scenes/Main.scene.json"});
+	CHECK(std::filesystem::exists(Fixture.Project / "Export" / "Scenes" / "Main.scene.json"));
+
+	// The game gets the files on disk, so an agent hears about changes it has not saved.
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Unsaved"}});
+	const FJson Response = Fixture.Run("ExportGame", FJson{{"Path", "Export"}});
+	CHECK(Response["Ok"] == true);
+	REQUIRE(Response.contains("Warnings"));
+	CHECK(Contains(Response["Warnings"][0].get<std::string>(), "unsaved changes"));
+	CHECK(Contains(Fixture.Error("ExportGame", FJson{{"Path", "."}}), "project folder"));
 }
 
 TEST_CASE("Agents read the log from where they left off, and lists of requests stop at the first failure")

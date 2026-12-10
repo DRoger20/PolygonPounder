@@ -15,6 +15,13 @@ Down makes it fall faster and Space drops it at once. Full rows clear and score 
 to four rows at once); every 10 rows the pieces fall faster. When a new piece has no room the game is over, and Enter
 starts a new one. The Board entity's script fields set the well's size, the speed and the seed of the piece order.
 
+To play it without the editor, export it (File > Export Game..., or from the command line) and run the
+`FallingBlocks` executable in the folder it makes (the machine needs Vulkan and the .NET 10 runtime):
+
+```
+Editor --project Samples/FallingBlocks --export Samples/FallingBlocks/Export
+```
+
 ## How it was made
 
 1. A new project: `Editor --project <folder> --new-project FallingBlocks` (Project.json, the C# project, a start

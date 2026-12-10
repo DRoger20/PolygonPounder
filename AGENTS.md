@@ -18,10 +18,10 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window, input state, application main loop, the executable's path, child processes with collected output (`FProcess`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
-| `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open and save dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`) |
+| `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
@@ -30,7 +30,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game) |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host), as the Editor app runs it and the end to end tests use it |
-| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
+| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` builds the scripts and exports the game without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
@@ -371,6 +371,17 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   nativefiledialog-extended). They block, so the editor shows them after the frame is drawn (`RunFileDialog`).
   Without them (offscreen, tests), or when one fails (no portal), Open and Save As ask for a typed path. Tests drive
   the flows with fake dialogs; the real ones cannot be tested automatically.
+- Game export: `ExportGame` (`Core/GameExport.h`) makes a folder that runs the game without the editor: the `Player`
+  app's folder (its libraries and Managed folder; the executable renamed after the project), Project.json without
+  `ScriptProject`, the project's content and its built script assemblies. Content is every file but hidden ones, the
+  editor's `Editor.ini`, the C# project's sources and bin/obj, and the output folder or any other earlier export. It
+  checks everything first (a usable name, the start scene, built assemblies, no clashes with the player's files) and
+  only writes into a new or empty folder or one an earlier export wrote: `PolygonPounderExport.json` lists that export's
+  files, which the next one removes, so nothing else in the folder is ever deleted. The editor gets the Player's path
+  through `FEditorDesc::PlayerExecutable` (the app: `Player/Player` next to it, which the build puts there) and exports
+  from File > Export Game... (a folder dialog, or a typed path), the agent API's `ExportGame` and `Editor --export OUT`
+  (which builds the scripts first). It exports the files on disk and warns when the scene has unsaved changes. The game
+  still needs the .NET runtime installed where it runs (only the engine's assembly is in its Managed folder).
 - Game input: scripts read an `FInputState` that `Follow`s the window only while `FEditor::WantsGameInput()` (playing,
   viewport focused); the viewport's own keys are off while playing.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
@@ -380,12 +391,12 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), and build and describe scripts. Component values are the scene file format, read and written by
-  `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings: `"#index.generation"` handles
-  or paths of names. `Help` returns every command with a JSON schema of its arguments. The Editor app serves it with
-  `--mcp`, `--agent` (one request per line on standard input, responses on standard output, logs on standard error) or
-  `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`. The end to end test
-  (`Tests/Scripting/Editor/TestFallingBlocks.cpp`) makes the FallingBlocks sample from an empty folder with the
+  (`SetInput`), build and describe scripts, and export the game (`ExportGame`). Component values are the scene file
+  format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
+  `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The
+  Editor app serves it with `--mcp`, `--agent` (one request per line on standard input, responses on standard output,
+  logs on standard error) or `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`. The end to end
+  test (`Tests/Scripting/Editor/TestFallingBlocks.cpp`) makes the FallingBlocks sample from an empty folder with the
   sample's scripts and agent commands (`Build.json`), requires the saved scene to equal the sample's, and plays it;
   change the sample, its `Build.json` and its scene together. `FEditorInstanceDesc::bKeepBuildServers = false` keeps
   script builds from leaving MSBuild nodes or the compiler server running after a test.

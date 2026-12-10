@@ -31,6 +31,9 @@ struct FEditorFixture
 	std::filesystem::path Project = std::filesystem::temp_directory_path() / "pp_editor_project";
 	/** Set before Init to give the editor play systems. */
 	FPlaySystemsFactory PlaySystems;
+	/** Set before Init to give the editor a stand-in Player app (a small file: exports copy it, nothing runs it). */
+	bool bFakePlayer = false;
+	std::filesystem::path PlayerFolder = std::filesystem::temp_directory_path() / "pp_editor_player";
 
 	bool Init()
 	{
@@ -49,6 +52,12 @@ struct FEditorFixture
 		Desc.ProjectRoot = Project;
 		Desc.TargetFormat = nvrhi::Format::RGBA8_UNORM;
 		Desc.PlaySystems = PlaySystems;
+		if (bFakePlayer)
+		{
+			std::filesystem::create_directories(PlayerFolder);
+			std::ofstream(PlayerFolder / "Player.exe") << "player";
+			Desc.PlayerExecutable = PlayerFolder / "Player.exe";
+		}
 		Editor = FEditor::Create(*Device, nullptr, Desc);
 		REQUIRE(Editor != nullptr);
 		Target = Device->CreateRenderTarget(Width, Height, Desc.TargetFormat, "EditorTest");
@@ -61,6 +70,7 @@ struct FEditorFixture
 		Editor.reset();
 		std::error_code Error;
 		std::filesystem::remove_all(Project, Error);
+		std::filesystem::remove_all(PlayerFolder, Error);
 	}
 
 	FEditorFixture() = default;
@@ -831,7 +841,9 @@ namespace
 struct FFakeFileDialogs
 {
 	FFileDialogChoice Answer;
+	/** The file dialogs shown: true for a save dialog. */
 	std::vector<std::pair<bool, FFileDialogDesc>> Asked;
+	std::vector<FFileDialogDesc> FolderPicks;
 
 	FEditorFileDialogs Make()
 	{
@@ -844,6 +856,11 @@ struct FFakeFileDialogs
 		Dialogs.Save = [this](const FFileDialogDesc& Desc)
 		{
 			Asked.emplace_back(true, Desc);
+			return Answer;
+		};
+		Dialogs.PickFolder = [this](const FFileDialogDesc& Desc)
+		{
+			FolderPicks.push_back(Desc);
 			return Answer;
 		};
 		return Dialogs;
@@ -954,4 +971,61 @@ TEST_CASE("Without file dialogs, Open and Save As ask for a typed path")
 	Fixture.PressCtrlShortcut(ImGuiKey_O);
 	Fixture.Frames(1);
 	CHECK(GetModalName().find("Scene File") != std::string::npos);
+}
+
+TEST_CASE("Export Game asks for a folder in the folder dialog, or for a typed one, and exports the game there")
+{
+	FEditorFixture Fixture;
+	Fixture.bFakePlayer = true;
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditor& Editor = *Fixture.Editor;
+	CHECK(Editor.CanExportGame());
+	std::ofstream(Fixture.Project / "Project.json") << R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Name": "EditorGame", "StartScene": "Level.scene.json" })";
+	FFakeFileDialogs Dialogs;
+	Editor.SetFileDialogs(Dialogs.Make());
+	Fixture.Frames(1);
+
+	// The folder dialog comes up after the frame, in the project folder; the game goes where it says.
+	const std::filesystem::path Output = Fixture.Project / "Builds" / "Game";
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Chosen, Output);
+	Editor.RequestExportGame();
+	CHECK(Dialogs.FolderPicks.empty());
+	Fixture.Frames(1);
+	REQUIRE(Dialogs.FolderPicks.size() == 1);
+	CHECK(Dialogs.FolderPicks[0].DefaultFolder == Fixture.Project);
+	CHECK(std::filesystem::exists(Output / "EditorGame.exe"));
+	CHECK(std::filesystem::exists(Output / "Level.scene.json"));
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Exported the game") == 1);
+
+	// Cancelling exports nothing.
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Cancelled);
+	Editor.RequestExportGame();
+	Fixture.Frames(1);
+	CHECK(Dialogs.FolderPicks.size() == 2);
+	CHECK(GetModalName().empty());
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Exported the game") == 1);
+
+	// Without a dialog, the typed path starts at the last folder exported to, and Enter exports there again.
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Failed, {}, "No portal");
+	Editor.RequestExportGame();
+	// The dialog fails after a frame and the prompt opens in the next; its field takes the keyboard in the frame after,
+	// and Enter in the one after that (ImGui routes keys from the frame after they are claimed).
+	Fixture.Frames(4);
+	CHECK(GetModalName().find("Export Game") != std::string::npos);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Warning, "No portal") == 1);
+	std::filesystem::remove(Output / "Level.scene.json");
+	Fixture.PressKey(ImGuiKey_Enter);
+	CHECK(GetModalName().empty());
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Exported the game") == 2);
+	CHECK(std::filesystem::exists(Output / "Level.scene.json"));
+
+	// A failed export is an error in the log.
+	CHECK_FALSE(Editor.ExportGame(Fixture.Project).bSuccess);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "Cannot export the game") == 1);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

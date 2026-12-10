@@ -103,10 +103,12 @@ public sealed class Spin : Script
 }
 )";
 
-constexpr std::string_view GitIgnoreText = R"(# The scripts' build output, and the editor's window layout.
+constexpr std::string_view GitIgnoreText =
+	R"(# The scripts' build output, the editor's window layout, and exported games.
 Scripts/bin/
 Scripts/obj/
 Editor.ini
+Export/
 )";
 
 /** The start scene: something to look at, lit, and one script running. */
