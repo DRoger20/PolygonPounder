@@ -10,6 +10,14 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 									  {"Kinematic", EBodyType::Kinematic},
 									  {"Dynamic", EBodyType::Dynamic},
 								  });
+	Types.RegisterEnum<EJointType>("JointType",
+								   {
+									   {"Fixed", EJointType::Fixed},
+									   {"Ball", EJointType::Ball},
+									   {"Hinge", EJointType::Hinge},
+									   {"Slider", EJointType::Slider},
+									   {"Distance", EJointType::Distance},
+								   });
 	Types.RegisterEnum<EColliderShape>("ColliderShape",
 									   {
 										   {"Box", EColliderShape::Box},
@@ -126,6 +134,32 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FRigidBodyComponent::bLockRotation>("LockRotation", "Prevents rotation, for characters")
 		.Property<&FRigidBodyComponent::LinearVelocity>("LinearVelocity", "Metres per second, world space")
 		.Property<&FRigidBodyComponent::AngularVelocity>("AngularVelocity", "Radians per second, world space");
+
+	Types
+		.RegisterComponent<FJointComponent>(
+			"Joint", "Joins the body of its entity, or of the closest parent with one, to another body or the world")
+		.Property<&FJointComponent::Type>(
+			"Type", "Fixed (glued), Ball (turns), Hinge (turns around Axis), Slider (moves along it) or Distance")
+		.Property<&FJointComponent::Connected>("Connected", "The entity that holds this one; none for the world")
+		.Property<&FJointComponent::Anchor>("Anchor", "Where the joint is, in local space")
+		.Property<&FJointComponent::Axis>("Axis", "Hinge, Slider: what to turn around or move along, in local space")
+		.Property<&FJointComponent::ConnectedAnchor>(
+			"ConnectedAnchor", "Distance: the other end, in the connected entity's space or the world's")
+		.Property<&FJointComponent::bLimits>("Limits", "Keeps Position between LimitMin and LimitMax")
+		.Property<&FJointComponent::LimitMin>("LimitMin",
+											  "Hinge: degrees, -180 to 0. Slider: metres, 0 or less. Distance: metres")
+		.Property<&FJointComponent::LimitMax>("LimitMax",
+											  "Hinge: degrees, 0 to 180. Slider: metres, 0 or more. Distance: metres")
+		.Property<&FJointComponent::bMotor>("Motor", "Hinge, Slider: drives the joint at MotorSpeed")
+		.Property<&FJointComponent::MotorSpeed>("MotorSpeed", "Degrees per second (Hinge) or metres per second")
+		.Property<&FJointComponent::MotorForce>("MotorForce", "The motor's limit in newton metres (Hinge) or newtons")
+		.Property<&FJointComponent::SpringFrequency>(
+			"SpringFrequency", "Makes limits or the distance springs that swing so often a second; 0 is hard")
+		.Property<&FJointComponent::SpringDamping>("SpringDamping", "0 swings for long, 1 not at all")
+		.Property<&FJointComponent::bCollideConnected>("CollideConnected", "Whether the two bodies collide")
+		.Property<&FJointComponent::Position>("Position",
+											  "Where the joint is now: degrees (Hinge) or metres (Slider, Distance)",
+											  EPropertyFlags::Transient);
 
 	Types.RegisterComponent<FAudioSourceComponent>("AudioSource", "Plays a sound from the entity")
 		.AssetProperty<&FAudioSourceComponent::SoundId>("Sound", EAssetType::Sound)

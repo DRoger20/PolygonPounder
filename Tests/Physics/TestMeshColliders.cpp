@@ -1,7 +1,5 @@
 #include "PhysicsFixture.h"
 
-#include "Core/Log.h"
-
 #include <doctest/doctest.h>
 
 #include <glm/gtc/constants.hpp>
@@ -131,37 +129,6 @@ struct FMeshFixture : FPhysicsFixture
 			return std::nullopt;
 		}
 		return Hit.Position.y;
-	}
-};
-
-/** Collects warnings and errors while it lives. */
-struct FWarningCapture
-{
-	std::vector<std::string> Messages;
-
-	FWarningCapture()
-	{
-		FLog::SetSink(
-			[this](ELogVerbosity Verbosity, const char*, const std::string& Message)
-			{
-				if (Verbosity <= ELogVerbosity::Warning)
-				{
-					Messages.push_back(Message);
-				}
-			});
-	}
-
-	~FWarningCapture() { FLog::SetSink(nullptr); }
-
-	FWarningCapture(const FWarningCapture&) = delete;
-	FWarningCapture& operator=(const FWarningCapture&) = delete;
-
-	/** True if all that was logged is one message with this text in it; forgets it. */
-	bool TakeOnly(const std::string& Text)
-	{
-		const bool bOnly = Messages.size() == 1 && Messages[0].find(Text) != std::string::npos;
-		Messages.clear();
-		return bOnly;
 	}
 };
 

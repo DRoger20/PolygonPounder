@@ -285,8 +285,14 @@ TEST_CASE("Agents play, step and stop the game, and the scene comes back")
 	CHECK(Contains(Fixture.Error("Step"), "Play first"));
 	CHECK(Contains(Fixture.Error("Stop"), "Not playing"));
 
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Gate"}, {"Components", {{"Joint", FJson::object()}}}});
+	const auto GetJoint = [&Fixture]
+	{ return Fixture.Ok("GetEntity", FJson{{"Entity", "Gate"}})["Components"]["Joint"]; };
+	CHECK_FALSE(GetJoint().contains("Position"));
 	Fixture.Ok("Play");
 	CHECK(Contains(Fixture.Error("Play"), "Already playing"));
+	// What only the running game writes is shown while it runs.
+	CHECK(GetJoint()["Position"] == 0);
 	CHECK(Fixture.Ok("GetScene")["Playing"] == true);
 	CHECK(Fixture.Ok("Step", FJson{{"Frames", 30}})["Frame"] == 30);
 	CHECK(Fixture.Ok("GetEntity", FJson{{"Entity", "Ball"}})["Components"]["Transform"]["Position"][0].get<float>() ==

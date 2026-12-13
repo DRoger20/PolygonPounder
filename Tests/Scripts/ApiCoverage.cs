@@ -109,6 +109,13 @@ public sealed class ApiCoverage : Script
 		Throws<InvalidOperationException>(() => _ = camera.FovYDegrees, "a removed component cannot be used");
 		Throws<InvalidOperationException>(() => Entity.RemoveComponent<Transform>(), "the transform stays");
 		Check(RigidBody.ComponentType.Name == "RigidBody", "component types know their engine name");
+
+		Joint joint = Entity.AddComponent<Joint>();
+		Check(joint.Type == JointType.Fixed && joint.Connected.IsNull, "a new joint is glued to the world");
+		joint.Type = JointType.Hinge;
+		joint.Connected = Entity.GetChild(0);
+		Check(joint.Type == JointType.Hinge && joint.Connected == Entity.GetChild(0), "a joint's connected entity");
+		Entity.RemoveComponent<Joint>();
 		Check(Entity.HasComponent<ScriptComponent>(), "the Script component");
 	}
 

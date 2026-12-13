@@ -112,11 +112,15 @@ public:
 	FSceneLoadResult Load(FScene& Scene, const FJson& Document, FEntity Parent = NullEntity) const;
 
 	/**
-	 * One entity's components as a "Components" object of the document format (transient properties left out), with
-	 * entity references written by WriteEntity (null ones as null) instead of document ids. For tools that show or
-	 * edit one entity at a time, such as the agent API.
+	 * One entity's components as a "Components" object of the document format, with entity references written by
+	 * WriteEntity (null ones as null) instead of document ids. For tools that show or edit one entity at a time, such
+	 * as the agent API. With bWithTransient it has the transient properties too, which documents and LoadComponents
+	 * leave out.
 	 */
-	FJson SaveComponents(const FScene& Scene, FEntity Entity, const FEntityWriter& WriteEntity) const;
+	FJson SaveComponents(const FScene& Scene,
+						 FEntity Entity,
+						 const FEntityWriter& WriteEntity,
+						 bool bWithTransient = false) const;
 
 	/**
 	 * Sets an existing entity's components from a "Components" object of the document format, adding those it lacks

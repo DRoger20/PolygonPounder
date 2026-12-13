@@ -933,6 +933,7 @@ TEST_CASE_FIXTURE(FSerializerFixture,
 	CHECK(Saved["Follower"]["Note"] == "Stay close");
 	CHECK_FALSE(Saved["Follower"].contains("Debug"));
 	CHECK(Saved.contains("Transform"));
+	CHECK(Serializer().SaveComponents(Scene, Follower, WriteName, true)["Follower"]["Debug"] == FJson{1, 1, 1, 1});
 	Follow.Target = NullEntity;
 	CHECK(Serializer().SaveComponents(Scene, Follower, WriteName)["Follower"]["Target"].is_null());
 

@@ -55,6 +55,12 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   entity's MeshRenderer draws. `"Shape": "ConvexHull"` wraps it tightly, for things that move (rocks, crates);
   `"Shape": "Mesh"` is its exact triangles, for level geometry, with `"RigidBody": { "Type": "Static" }` (or
   `Kinematic`). If an entity falls through or does not move, `GetLog` says why it has no physics body.
+- Things that hang, swing or slide have a `Joint` next to their `RigidBody` and `Collider`: `"Type"` is `Fixed`, `Ball`,
+  `Hinge`, `Slider` or `Distance`, `"Connected"` the entity that holds it (leave it out for the world), `"Anchor"` and
+  `"Axis"` are in the entity's own space (before its scale). The pose in the scene is the joint's zero, so place things
+  where they belong closed and at rest. A door: `"Joint": { "Type": "Hinge", "Anchor": [-0.5, 0, 0], "Limits": true,
+  "LimitMax": 90 }`. Put further joints of a body on child entities. `GetEntity` shows a joint's `Position` while
+  playing, and `GetLog` why one holds nothing.
 - What collides with what: a Collider's `"Layers"` and `"CollidesWith"` are sums of bits (layer 0 is 1, layer 1 is 2,
   layer 2 is 4, ...; all of them is 4294967295, the default of `CollidesWith`). Two colliders meet only if each is in a
   layer the other collides with: `"Layers": 2, "CollidesWith": 4294967293` is a thing in layer 1 that passes through its

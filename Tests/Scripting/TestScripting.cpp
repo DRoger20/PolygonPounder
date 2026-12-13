@@ -857,6 +857,24 @@ TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Scripts cast rays, find overlaps, push
 	CHECK(CountErrors() == 0);
 }
 
+TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Scripts make joints and drive them")
+{
+	AddBody("Frame", nullptr, EBodyType::Static, glm::vec3(0.0f), glm::vec3(0.1f, 1.0f, 0.1f));
+	const FEntity Door = AddBody("Door",
+								 "TestScripts.DoorOpener",
+								 EBodyType::Dynamic,
+								 glm::vec3(0.5f, 0.0f, 0.0f),
+								 glm::vec3(0.5f, 1.0f, 0.05f));
+	FixedStep(20);
+	CHECK(NameOf(Scene, Door) == "Door");
+	FixedStep(30);
+	CHECK(NameOf(Scene, Door) == "Open");
+	// Counterclockwise around +Y, from +X to -Z.
+	const glm::vec3 Position = Scene.GetRegistry().GetComponent<FTransformComponent>(Door).Position;
+	CHECK(glm::distance(Position, glm::vec3(0.0f, 0.0f, -0.5f)) < 0.05f);
+	CHECK(CountErrors() == 0);
+}
+
 TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collision and trigger callbacks reach the scripts of both entities once")
 {
 	AddGround("TestScripts.CollisionLogger");

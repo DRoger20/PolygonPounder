@@ -2,6 +2,8 @@
 
 #include "Core/Assert.h"
 #include "Core/Log.h"
+#include "Physics/Joints.h"
+#include "Physics/JoltConversions.h"
 
 #include <Jolt/Jolt.h>
 
@@ -149,26 +151,6 @@ public:
 
 // ---- Conversions ----
 
-JPH::Vec3 ToJolt(const glm::vec3& V)
-{
-	return JPH::Vec3(V.x, V.y, V.z);
-}
-
-JPH::Quat ToJolt(const glm::quat& Q)
-{
-	return JPH::Quat(Q.x, Q.y, Q.z, Q.w);
-}
-
-glm::vec3 ToGlm(JPH::Vec3Arg V)
-{
-	return glm::vec3(V.GetX(), V.GetY(), V.GetZ());
-}
-
-glm::quat ToGlm(JPH::QuatArg Q)
-{
-	return glm::quat(Q.GetW(), Q.GetX(), Q.GetY(), Q.GetZ());
-}
-
 /**
  * Takes an entity's matrix apart. A matrix does not say which axes were mirrored, so the signs of the scale are those
  * of EntityScale, the entity's own: the rotation is then the one it was given, not one that stands in for a mirroring.
@@ -225,6 +207,17 @@ public:
 		uint32 BodyB;
 		bool bSensor;
 	};
+
+	/** The joints that keep bodies from colliding. They have to outlive every step. */
+	const FJointSet* Joints = nullptr;
+
+	JPH::ValidateResult
+	OnContactValidate(const JPH::Body& A, const JPH::Body& B, JPH::RVec3Arg, const JPH::CollideShapeResult&) override
+	{
+		return Joints->ShouldIgnoreContacts(A.GetID(), B.GetID())
+				   ? JPH::ValidateResult::RejectAllContactsForThisBodyPair
+				   : JPH::ValidateResult::AcceptAllContactsForThisBodyPair;
+	}
 
 	void OnContactAdded(const JPH::Body& A,
 						const JPH::Body& B,
@@ -556,6 +549,7 @@ struct FPhysicsWorld::FImpl
 	FObjectLayerPairFilter ObjectLayerPairFilter;
 	const JPH::Ref<FLayerFilter> LayerFilter = new FLayerFilter();
 	JPH::PhysicsSystem System;
+	FJointSet Joints{System};
 	std::unique_ptr<JPH::TempAllocatorImpl> TempAllocator;
 	std::unique_ptr<JPH::JobSystem> Jobs;
 	FContactListener Listener;
@@ -830,6 +824,7 @@ void FPhysicsWorld::FImpl::DestroyBody(FEntity Entity)
 		return;
 	}
 	const JPH::BodyID Id = Found->second.Id;
+	Joints.ReleaseBody(Id);
 	WakeAround(Id);
 	JPH::BodyInterface& Interface = GetBodyInterface();
 	Interface.RemoveBody(Id);
@@ -993,6 +988,7 @@ std::unique_ptr<FPhysicsWorld> FPhysicsWorld::Create(const FPhysicsWorldDesc& De
 					 Impl.ObjectVsBroadPhaseFilter,
 					 Impl.ObjectLayerPairFilter);
 	Impl.System.SetGravity(ToJolt(Desc.Gravity));
+	Impl.Listener.Joints = &Impl.Joints;
 	Impl.System.SetContactListener(&Impl.Listener);
 	return World;
 }
@@ -1059,6 +1055,17 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		I.WakeAround(Id);
 	}
 	I.Arrived.clear();
+	I.Joints.Sync(Scene,
+				  [&I](FEntity Entity) -> std::optional<FJointBody>
+				  {
+					  const auto Found = I.Bodies.find(Entity);
+					  if (Found == I.Bodies.end())
+					  {
+						  return std::nullopt;
+					  }
+					  const FBodyRecord& Record = Found->second;
+					  return FJointBody{Record.Id, Record.LastPosition, Record.LastRotation, Record.Scale};
+				  });
 
 	// ---- Simulate ----
 	const FContactListener::FIsAtRest IsAtRest = [&I](uint32 Body)
@@ -1120,6 +1127,8 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		DecomposeMatrix(
 			Scene.GetWorldMatrix(Entity), Transform.Scale, Record.LastPosition, Record.LastRotation, ReadScale);
 	}
+
+	I.Joints.WriteBack(Scene);
 
 	// ---- Collision events ----
 	for (const FContactListener::FRawEvent& Raw : I.Listener.TakeEvents(IsAtRest))

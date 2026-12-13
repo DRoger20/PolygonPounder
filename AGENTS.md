@@ -22,7 +22,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
-| `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
+| `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application); component classes are generated |
@@ -335,6 +335,13 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   meet, triggers included, when each is in a layer the other collides with. They are a body's Jolt collision group
   (`FLayerFilter`), so changing them keeps the body. `Raycast` and `OverlapSphere` take a mask that is tested against
   `Layers` only. Properties that are such sets have `EPropertyFlags::Bits`, which the inspector shows as a list to tick.
+- Joints: `FJointComponent` holds the body of its entity, or of the closest parent with one (so child entities give a
+  body several joints), to another entity's body or the world. `FJointSet` (`Physics/Joints.h`, private to the module
+  like `JoltConversions.h`) keeps a Jolt constraint per joint. The bodies' pose when a joint is first simulated is its
+  zero: its frames are kept while `FPlacement` (type, anchors, axis, entities, scales) stays the same, also when a body
+  is made again. Limits, springs and motors change in place. Jolt's first body is the connected one. A joint without a
+  body to hold says why once (`Problem`). Joined bodies do not collide unless `bCollideConnected`
+  (`FContactListener::OnContactValidate`).
 - Bodies at rest sleep, and Jolt does not wake them when what holds them up goes away: whatever moves, removes or
   adds a body, or changes what it collides with, from outside the simulation has to call `WakeAround`.
 - `DecomposeMatrix` takes the signs of a mirrored entity's scale from its own transform, so that body rotations are the

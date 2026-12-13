@@ -36,6 +36,7 @@ struct FWriteContext
 	IAssetResolver* Assets = nullptr;
 	/** Writes entity references in place of Ids when set. */
 	const FSceneSerializer::FEntityWriter* WriteEntity = nullptr;
+	bool bWithTransient = false;
 };
 
 /** Writes the value of any type except Enum and Scripts stored at Address (asset ids for Asset). */
@@ -568,7 +569,7 @@ FJson WriteComponents(const FTypeRegistry& Types,
 		FJson PropertiesJson = FJson::object();
 		for (const FPropertyInfo& Property : Type->Properties)
 		{
-			if (Property.HasFlag(EPropertyFlags::Transient))
+			if (Property.HasFlag(EPropertyFlags::Transient) && !Context.bWithTransient)
 			{
 				continue;
 			}
@@ -953,10 +954,13 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 	return Result;
 }
 
-FJson FSceneSerializer::SaveComponents(const FScene& Scene, FEntity Entity, const FEntityWriter& WriteEntity) const
+FJson FSceneSerializer::SaveComponents(const FScene& Scene,
+									   FEntity Entity,
+									   const FEntityWriter& WriteEntity,
+									   bool bWithTransient) const
 {
 	const std::unordered_map<FEntity, int64> NoIds;
-	FWriteContext Context{NoIds, Assets, &WriteEntity};
+	FWriteContext Context{NoIds, Assets, &WriteEntity, bWithTransient};
 	return WriteComponents(Types, Scene.GetRegistry(), Entity, Context);
 }
 

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Log.h"
 #include "Physics/PhysicsWorld.h"
 
 #include <doctest/doctest.h>
@@ -7,6 +8,7 @@
 #include <algorithm>
 #include <cmath>
 #include <memory>
+#include <string>
 #include <utility>
 #include <vector>
 
@@ -86,3 +88,34 @@ inline bool HasEvent(const std::vector<FCollisionEvent>& Events, ECollisionEvent
 														 (Event.EntityA == B && Event.EntityB == A));
 					   });
 }
+
+/** Collects warnings and errors while it lives. */
+struct FWarningCapture
+{
+	std::vector<std::string> Messages;
+
+	FWarningCapture()
+	{
+		FLog::SetSink(
+			[this](ELogVerbosity Verbosity, const char*, const std::string& Message)
+			{
+				if (Verbosity <= ELogVerbosity::Warning)
+				{
+					Messages.push_back(Message);
+				}
+			});
+	}
+
+	~FWarningCapture() { FLog::SetSink(nullptr); }
+
+	FWarningCapture(const FWarningCapture&) = delete;
+	FWarningCapture& operator=(const FWarningCapture&) = delete;
+
+	/** True if all that was logged is one message with this text in it; forgets it. */
+	bool TakeOnly(const std::string& Text)
+	{
+		const bool bOnly = Messages.size() == 1 && Messages[0].find(Text) != std::string::npos;
+		Messages.clear();
+		return bOnly;
+	}
+};

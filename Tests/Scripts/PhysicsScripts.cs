@@ -71,3 +71,29 @@ public sealed class PhysicsAvailability : Script
 		}
 	}
 }
+
+/// <summary>Hangs its door on the entity "Frame" and opens it to a right angle, then reports that in its name.</summary>
+public sealed class DoorOpener : Script
+{
+	private Joint hinge = null!;
+
+	protected override void OnStart()
+	{
+		hinge = Entity.AddComponent<Joint>();
+		hinge.Type = JointType.Hinge;
+		hinge.Connected = Scene.FindEntity("Frame");
+		hinge.Anchor = new Vector3(-0.5f, 0, 0);
+		hinge.Limits = true;
+		hinge.LimitMax = 90;
+		hinge.Motor = true;
+		hinge.MotorSpeed = 180;
+	}
+
+	protected override void OnFixedUpdate(float deltaTime)
+	{
+		if (hinge.Position > 89)
+		{
+			Entity.Name = "Open";
+		}
+	}
+}

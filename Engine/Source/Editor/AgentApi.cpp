@@ -482,7 +482,8 @@ FJson FAgentApi::DescribeEntity(FEntity Entity)
 		{"Parent", Parent.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Parent))},
 		{"Children", std::move(Children)},
 		{"Components",
-		 Serializer.SaveComponents(Scene, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); })}};
+		 Serializer.SaveComponents(
+			 Scene, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); }, Editor.IsPlaying())}};
 }
 
 FJson FAgentApi::FormatScripts(const std::vector<FScriptEntry>& Scripts) const
@@ -633,7 +634,8 @@ void FAgentApi::AddSceneCommands()
 
 	Add("GetEntity",
 		"One entity: its reference, name, path, parent, children and every component with its property values. While "
-		"playing, RunningScripts also has what its C# scripts hold now: each running script's class and the current "
+		"playing, those include the read-only ones the game writes (such as a Joint's Position), and RunningScripts "
+		"has what its C# scripts hold now: each running script's class and the current "
 		"values of its fields (such as a score), in the Script component's format",
 		Arguments({{"Entity", EntityProperty("The entity")}}, {"Entity"}),
 		false,

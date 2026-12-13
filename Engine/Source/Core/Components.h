@@ -216,6 +216,64 @@ struct FColliderComponent
 	uint32 CollidesWith = AllCollisionLayers;
 };
 
+enum class EJointType : uint8
+{
+	/** Holds the body in place and orientation, as if glued. */
+	Fixed,
+	/** Holds the anchor in place, and lets the body turn around it in every direction: chains, pendulums, hips. */
+	Ball,
+	/** Lets the body turn around Axis through the anchor: doors, wheels, knees. */
+	Hinge,
+	/** Lets the body move along Axis without turning: drawers, lifts, pistons. */
+	Slider,
+	/** Holds the anchor at a distance from ConnectedAnchor: rods, and with limits ropes, and with a spring springs. */
+	Distance,
+};
+
+/**
+ * Joins a physics body to another one, or to the world. The body is the one of the joint's entity, or else of the
+ * closest parent that has one: child entities give a body more joints than one.
+ *
+ * The bodies are joined as they are when the joint is first simulated. That is where a Hinge's angle and a Slider's
+ * position are 0, and it stays so until the joint's type, anchors, axis or connected entity change.
+ */
+struct FJointComponent
+{
+	EJointType Type = EJointType::Fixed;
+	/** The entity whose body (its own or its closest parent's) holds this one; null for the world. */
+	FEntity Connected = NullEntity;
+	/** Where the joint is, in the space of its entity. */
+	glm::vec3 Anchor{0.0f};
+	/** Hinge and Slider: the direction to turn around or move along, in the space of the joint's entity. */
+	glm::vec3 Axis{0.0f, 1.0f, 0.0f};
+	/** Distance: the other end, in the space of the connected entity, or of the world. */
+	glm::vec3 ConnectedAnchor{0.0f};
+	/**
+	 * Keeps the joint's Position between LimitMin and LimitMax. A Hinge's are degrees from -180 to 0 and from 0 to 180,
+	 * a Slider's metres up to 0 and from 0. A Distance joint's are metres; without limits it keeps its first distance.
+	 */
+	bool bLimits = false;
+	float LimitMin = 0.0f;
+	float LimitMax = 0.0f;
+	/** Hinge and Slider: drives the joint at MotorSpeed. At speed 0 it is a brake. */
+	bool bMotor = false;
+	/** Degrees per second, counterclockwise around Axis, or metres per second along it. */
+	float MotorSpeed = 0.0f;
+	/** The most the motor can do, in newton metres (Hinge) or newtons (Slider). */
+	float MotorForce = 1000.0f;
+	/**
+	 * Hinge, Slider and Distance: makes the limits (or the distance) springs that swing this many times a second. 0 is
+	 * hard.
+	 */
+	float SpringFrequency = 0.0f;
+	/** How fast the springs come to rest: 0 swings for long, 1 not at all. */
+	float SpringDamping = 0.5f;
+	/** Whether the two bodies collide with each other. */
+	bool bCollideConnected = false;
+	/** Where the joint is now: degrees (Hinge) or metres (Slider, Distance). The simulation writes it. */
+	float Position = 0.0f;
+};
+
 /**
  * Physics body settings. Needs an FColliderComponent on the same entity. For dynamic bodies the velocities are two
  * way: the simulation writes them after every step, and assigning a different value (from gameplay or scripts)
