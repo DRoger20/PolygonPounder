@@ -38,11 +38,21 @@ inline std::string EncodeBase64(const std::vector<uint8>& Data)
 	return Text;
 }
 
+/** The kind of material a test model has, which decides what its properties are called. */
+enum class ETestFbxMaterial
+{
+	/** FBX's own: "DiffuseColor", "NormalMap" and so on. */
+	Phong,
+	/** 3ds Max's glTF material: "3dsMax|main|metalnessMap", "3dsMax|main|ambientOcclusionMap" and so on. */
+	Gltf,
+};
+
 /**
  * An ASCII FBX file in metres with +Y up: a 1 m quad facing +Z called "Board", with texture coordinates, and one
  * material, "Paint", with the given textures.
  */
-inline std::string MakeTexturedFbx(const std::vector<FTestFbxTexture>& Textures)
+inline std::string MakeTexturedFbx(const std::vector<FTestFbxTexture>& Textures,
+								   ETestFbxMaterial Material = ETestFbxMaterial::Phong)
 {
 	std::string Objects = R"(; FBX 7.4.0 project file
 FBXHeaderExtension:  {
@@ -93,7 +103,16 @@ Objects:  {
 	}
 	Material: 300, "Material::Paint", "" {
 		Version: 102
-		ShadingModel: "phong"
+)";
+	// 3ds Max materials are recognised by their class ids.
+	Objects += Material == ETestFbxMaterial::Gltf ? R"(		ShadingModel: "unknown"
+		Properties70:  {
+			P: "3dsMax|ClassIDa", "int", "Integer", "",943849874
+			P: "3dsMax|ClassIDb", "int", "Integer", "",1174294043
+		}
+	}
+)"
+												  : R"(		ShadingModel: "phong"
 		Properties70:  {
 			P: "DiffuseColor", "Color", "", "A",0.5,0.5,0.5
 		}

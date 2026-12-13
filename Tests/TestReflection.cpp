@@ -267,7 +267,7 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 											"AudioSource",
 											"AudioListener",
 											"Script"});
-	CHECK(Types.GetEnums().size() == 3);
+	CHECK(Types.GetEnums().size() == 4);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);
 
@@ -302,6 +302,10 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 		 {"NormalTexture", "MetallicTexture", "RoughnessTexture", "OcclusionTexture", "EmissiveTexture"})
 	{
 		CHECK(Mesh.FindProperty(Map)->AssetType == EAssetType::Texture);
+	}
+	for (const char* Channel : {"MetallicChannel", "RoughnessChannel", "OcclusionChannel"})
+	{
+		CHECK(Mesh.FindProperty(Channel)->Enum->Entries.size() == 4);
 	}
 	CHECK(Types.FindComponentType("AudioSource")->FindProperty("Sound")->AssetType == EAssetType::Sound);
 	CHECK(Types.FindComponentType("Environment")->FindProperty("Map")->AssetType == EAssetType::Environment);

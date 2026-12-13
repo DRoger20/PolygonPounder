@@ -640,6 +640,44 @@ TEST_CASE("Metallic and occlusion maps multiply their values, read as data even 
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("Material maps are read from the channel each one is set to")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+	const FEntity Box = AddMaterialBox(Fixture, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f), 1.0f, 0.5f);
+	FMeshRendererComponent& Renderer = GetMeshRenderer(Fixture, Box);
+	const FTextureId Packed = CreateSolidTexture(Fixture, FColor8{255, 128, 0, 64}, true);
+	const auto Measure = [&]
+	{
+		REQUIRE(Fixture.RenderAndRead());
+		return Fixture.At(32, 32);
+	};
+
+	// Ambient light reaches only the part that is not metal: 0.5 * (1 - the channel).
+	Renderer.MetallicTextureId = Packed;
+	CHECK(PixelNear(Measure(), 0, 0, 0));
+	Renderer.MetallicChannel = ETextureChannel::Green;
+	CHECK(PixelNear(Measure(), 64, 64, 64, 2));
+	Renderer.MetallicChannel = ETextureChannel::Blue;
+	CHECK(PixelNear(Measure(), 128, 128, 128));
+	Renderer.MetallicChannel = ETextureChannel::Alpha;
+	CHECK(PixelNear(Measure(), 96, 96, 96, 2));
+
+	// One texture for all three maps, as glTF has them: unoccluded (red) and not metal (blue). The grey levels of
+	// occlusion are the ones the test above explains.
+	Renderer.MetallicChannel = ETextureChannel::Blue;
+	Renderer.RoughnessTextureId = Packed;
+	Renderer.RoughnessChannel = ETextureChannel::Green;
+	Renderer.OcclusionTextureId = Packed;
+	CHECK(PixelNear(Measure(), 128, 128, 128));
+	Renderer.OcclusionChannel = ETextureChannel::Green;
+	CHECK(PixelNear(Measure(), 87, 87, 87, 2));
+	Renderer.OcclusionChannel = ETextureChannel::Blue;
+	CHECK(PixelNear(Measure(), 0, 0, 0));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("A roughness map multiplies the roughness, so a grey map matches the same roughness without one")
 {
 	REQUIRE_RENDER_FIXTURE(Fixture);
@@ -680,6 +718,12 @@ TEST_CASE("A roughness map multiplies the roughness, so a grey map matches the s
 	// An sRGB texture of 128 is read as 0.502, not as the colour 0.216.
 	Renderer.Roughness = 1.0f;
 	Renderer.RoughnessTextureId = CreateSolidTexture(Fixture, FColor8{128, 128, 128, 255}, true);
+	CHECK(Near(Measure(), Scalar, 1));
+
+	// The same roughness in the green channel of a packed map, whose red one is fully rough.
+	Renderer.RoughnessTextureId = CreateSolidTexture(Fixture, FColor8{255, 128, 0, 255});
+	CHECK_FALSE(Near(Measure(), Scalar, 10));
+	Renderer.RoughnessChannel = ETextureChannel::Green;
 	CHECK(Near(Measure(), Scalar, 1));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

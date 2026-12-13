@@ -26,7 +26,9 @@ layout(push_constant) uniform FObject
 {
 	mat4 Model;
 	vec4 BaseColor;
-	vec4 UVTransform; // xy: UV scale
+	vec2 UVScale;
+	uint MapChannels; // 2 bits each from the lowest: the channels of the metallic, roughness and occlusion maps
+	uint Unused;
 	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows, w: normal scale (0: no normal map)
 	vec4 Emissive;    // rgb: emitted light (colour * intensity)
 } Object;
@@ -43,7 +45,7 @@ void main()
 	gl_Position = View.ViewProjection * WorldPosition;
 	// The inverse transpose keeps normals perpendicular under non-uniform scale.
 	OutWorldNormal = transpose(inverse(mat3(Object.Model))) * InNormal;
-	OutUV = InUV * Object.UVTransform.xy;
+	OutUV = InUV * Object.UVScale;
 	// Tangents follow the surface, so they take the model matrix itself. A mirroring matrix flips the handedness of
 	// the cross product, which the sign undoes.
 	const mat3 Linear = mat3(Object.Model);

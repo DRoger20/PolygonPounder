@@ -89,13 +89,23 @@ struct FEnvironmentComponent
 using FTextureId = uint32;
 inline constexpr FTextureId InvalidTextureId = 0xFFFFFFFFu;
 
+/** The channel of a texture a single value is read from. */
+enum class ETextureChannel : uint8
+{
+	Red,
+	Green,
+	Blue,
+	Alpha,
+};
+
 /**
  * Draws a mesh at the entity's world transform with a PBR material. The surface colour is BaseColor multiplied by
  * the base colour texture. Every texture is optional (an invalid id reads as white, and a missing normal map leaves
  * the surface as it is) and multiplies, or for normal maps bends, the value next to it; all use the same texture
  * coordinates, tiled by UVScale. Base colour and emissive textures are colours (sRGB); the others are data, read as
  * stored: normal maps in the OpenGL convention (green points up the texture, as Blender and glTF write them), and
- * metallic, roughness and occlusion maps from their red channel.
+ * metallic, roughness and occlusion maps from one channel each, red unless set otherwise. So one image can hold all
+ * three: glTF and "ORM" or "ARM" textures have occlusion in red, roughness in green and metalness in blue.
  */
 struct FMeshRendererComponent
 {
@@ -113,9 +123,12 @@ struct FMeshRendererComponent
 	/** How strongly the normal map bends the surface: 0 flat, 1 as the map says. */
 	float NormalScale = 1.0f;
 	FTextureId MetallicTextureId = InvalidTextureId;
+	ETextureChannel MetallicChannel = ETextureChannel::Red;
 	FTextureId RoughnessTextureId = InvalidTextureId;
+	ETextureChannel RoughnessChannel = ETextureChannel::Red;
 	/** Darkens ambient and environment light, as screen space ambient occlusion does; never direct light. */
 	FTextureId OcclusionTextureId = InvalidTextureId;
+	ETextureChannel OcclusionChannel = ETextureChannel::Red;
 	/** Light the surface gives off, unaffected by lighting: EmissiveColor * EmissiveIntensity * the texture. */
 	glm::vec3 EmissiveColor{0.0f};
 	float EmissiveIntensity = 1.0f;

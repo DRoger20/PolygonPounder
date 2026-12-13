@@ -583,6 +583,9 @@ TEST_CASE("Materials bring every map, and imported meshes have tangents for norm
 	CHECK(Glow.MetallicTexture.File == "Maps/Metal.png");
 	CHECK(Glow.Roughness == 1.0f);
 	CHECK(Glow.RoughnessTexture.File == "Maps/Rough.png");
+	// Images of their own are read from red.
+	CHECK(Glow.MetallicChannel == ETextureChannel::Red);
+	CHECK(Glow.RoughnessChannel == ETextureChannel::Red);
 	CHECK(Glow.NormalTexture.File == "Maps/Bumps.png");
 	CHECK_FALSE(Glow.OcclusionTexture.IsSet());
 	// Brighter than white: the colour keeps its hue and the intensity its strength.
@@ -600,6 +603,58 @@ TEST_CASE("Materials bring every map, and imported meshes have tangents for norm
 		ImportMeshFromMemory(reinterpret_cast<const uint8*>(GlowObj.data()), GlowObj.size(), "Glow.obj");
 	REQUIRE(Merged.Mesh.has_value());
 	CHECK(Merged.Mesh->Vertices[0].Tangent == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
+}
+
+TEST_CASE("One image used for several maps is read from the channels glTF textures have them in")
+{
+	constexpr const char* Metalness = "3dsMax|main|metalnessMap";
+	constexpr const char* Roughness = "3dsMax|main|roughnessMap";
+	constexpr const char* Occlusion = "3dsMax|main|ambientOcclusionMap";
+	const auto ImportPaint = [](const std::vector<FTestFbxTexture>& Textures)
+	{
+		const FModelImportResult Result = ImportModel(MakeTexturedFbx(Textures, ETestFbxMaterial::Gltf), "Board.fbx");
+		REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+		REQUIRE(Result.Model->Materials.size() == 1);
+		const FModelMaterial Paint = Result.Model->Materials[0];
+		REQUIRE(Paint.MetallicTexture.IsSet());
+		REQUIRE(Paint.RoughnessTexture.IsSet());
+		REQUIRE(Paint.OcclusionTexture.IsSet());
+		return Paint;
+	};
+
+	const FModelMaterial Packed = ImportPaint(
+		{{Metalness, "M", "ORM.png", {}}, {Roughness, "R", "ORM.png", {}}, {Occlusion, "O", "ORM.png", {}}});
+	CHECK(Packed.MetallicTexture.File == "ORM.png");
+	CHECK(Packed.MetallicChannel == ETextureChannel::Blue);
+	CHECK(Packed.RoughnessChannel == ETextureChannel::Green);
+	CHECK(Packed.OcclusionChannel == ETextureChannel::Red);
+
+	// Occlusion in an image of its own, as glTF exporters also write it.
+	const FModelMaterial Pair =
+		ImportPaint({{Metalness, "M", "MR.png", {}}, {Roughness, "R", "MR.png", {}}, {Occlusion, "O", "AO.png", {}}});
+	CHECK(Pair.MetallicChannel == ETextureChannel::Blue);
+	CHECK(Pair.RoughnessChannel == ETextureChannel::Green);
+	CHECK(Pair.OcclusionChannel == ETextureChannel::Red);
+
+	// Sharing with occlusion alone says where that map is, and nothing about the third.
+	const FModelMaterial WithMetal =
+		ImportPaint({{Metalness, "M", "OM.png", {}}, {Roughness, "R", "R.png", {}}, {Occlusion, "O", "OM.png", {}}});
+	CHECK(WithMetal.MetallicChannel == ETextureChannel::Blue);
+	CHECK(WithMetal.RoughnessChannel == ETextureChannel::Red);
+	const FModelMaterial WithRoughness =
+		ImportPaint({{Metalness, "M", "M.png", {}}, {Roughness, "R", "OR.png", {}}, {Occlusion, "O", "OR.png", {}}});
+	CHECK(WithRoughness.MetallicChannel == ETextureChannel::Red);
+	CHECK(WithRoughness.RoughnessChannel == ETextureChannel::Green);
+
+	// Equal images inside the model are one image, whatever files they were made from; different ones are not, even
+	// when the files have the same name.
+	const std::vector<uint8> Image = {'o', 'r', 'm'};
+	const FModelMaterial Embedded = ImportPaint(
+		{{Metalness, "M", "A.png", Image}, {Roughness, "R", "B.png", Image}, {Occlusion, "O", "B.png", {'a', 'o'}}});
+	CHECK(Embedded.MetallicTexture.Embedded == Embedded.RoughnessTexture.Embedded);
+	CHECK(Embedded.OcclusionTexture.Embedded != Embedded.RoughnessTexture.Embedded);
+	CHECK(Embedded.MetallicChannel == ETextureChannel::Blue);
+	CHECK(Embedded.RoughnessChannel == ETextureChannel::Green);
 }
 
 TEST_CASE("An FBX texture replaces the value it is connected to")

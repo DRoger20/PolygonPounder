@@ -129,10 +129,13 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   textures, 33/34 for samplers). Set 1 is the material: base colour, normal, metallic, roughness, occlusion and
   emissive textures 0-5 (bindings 16-21) with one sampler 0 (binding 32), cached per combination of texture ids.
 - Materials (`FMeshRendererComponent`): each map multiplies its value (`Metallic`, `Roughness`, `EmissiveColor` times
-  `EmissiveIntensity`) and reads its red channel (the emissive map its colour); occlusion multiplies SSAO. Missing
-  maps are white, so a material without them renders as before; a missing normal map is skipped. Textures are
-  typeless: base colour and emissive maps are read in their own format, the others through an RGBA8_UNORM view, so
-  an sRGB file is still read as data. Normal maps are tangent space with green up the texture (OpenGL).
+  `EmissiveIntensity`; the emissive map is a colour); occlusion multiplies SSAO. Metallic, roughness and occlusion are
+  each read from one channel (`MetallicChannel` and so on, `ETextureChannel`), red by default, so one packed image can
+  hold all three: glTF and ORM textures have occlusion in red, roughness in green, metalness in blue. The model
+  importer sets those channels when a material uses one image for several of them. Missing maps are white, so a
+  material without them renders as before; a missing normal map is skipped. Textures are typeless: base colour and
+  emissive maps are read in their own format, the others through an RGBA8_UNORM view, so an sRGB file is still read
+  as data. Normal maps are tangent space with green up the texture (OpenGL).
 - Tangents (`FVertex::Tangent`): xyz points where U grows, and w is the sign that makes cross(Normal, xyz) * w point
   up the texture. Primitives write them; `FMeshData::ComputeTangents` computes them for imported meshes, splitting
   vertices where mirrored UVs meet. The vertex shader negates w for mirrored draws.

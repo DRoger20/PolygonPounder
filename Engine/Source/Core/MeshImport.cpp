@@ -343,6 +343,12 @@ FModelTextureSource GetTextureSource(const ufbx_material_map& Map, const FEmbedd
 	return Source;
 }
 
+/** True when both are set and show the same image. */
+bool IsSameImage(const FModelTextureSource& A, const FModelTextureSource& B)
+{
+	return A.IsSet() && A.Embedded == B.Embedded && (A.Embedded >= 0 || A.File == B.File);
+}
+
 /**
  * A map's value, as a factor its texture multiplies. A texture replaces an FBX value (FBX files keep the value from
  * before the texture was connected), and multiplies an OBJ value (as the MTL format says), or 1 if there is none.
@@ -399,6 +405,15 @@ FModelMaterial ToModelMaterial(const ufbx_material& Material,
 	}
 	Result.NormalTexture = GetTextureSource(Pbr.normal_map, Embedded);
 	Result.OcclusionTexture = GetTextureSource(Pbr.ambient_occlusion, Embedded);
+	const bool bMetallicRoughness = IsSameImage(Result.MetallicTexture, Result.RoughnessTexture);
+	if (bMetallicRoughness || IsSameImage(Result.MetallicTexture, Result.OcclusionTexture))
+	{
+		Result.MetallicChannel = ETextureChannel::Blue;
+	}
+	if (bMetallicRoughness || IsSameImage(Result.RoughnessTexture, Result.OcclusionTexture))
+	{
+		Result.RoughnessChannel = ETextureChannel::Green;
+	}
 
 	Result.EmissiveTexture = GetTextureSource(Pbr.emission_color, Embedded);
 	glm::vec3 Emissive(0.0f);

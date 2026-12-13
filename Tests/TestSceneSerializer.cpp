@@ -141,6 +141,7 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Scenes round trip every engine component 
 	Mesh.Metallic = 0.25f;
 	Mesh.Roughness = 0.6f;
 	Mesh.bCastShadows = false;
+	Mesh.RoughnessChannel = ETextureChannel::Green;
 	FRigidBodyComponent& Body = Add<FRigidBodyComponent>(Player);
 	Body.Type = EBodyType::Kinematic;
 	Body.Mass = 80.0f;
@@ -179,6 +180,8 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Scenes round trip every engine component 
 	CHECK(PlayerJson["Components"]["MeshRenderer"]["Mesh"] == "Meshes/Crate.mesh");
 	CHECK(PlayerJson["Components"]["MeshRenderer"]["Texture"].is_null());
 	CHECK(PlayerJson["Components"]["MeshRenderer"]["CastShadows"] == false);
+	CHECK(PlayerJson["Components"]["MeshRenderer"]["MetallicChannel"] == "Red");
+	CHECK(PlayerJson["Components"]["MeshRenderer"]["RoughnessChannel"] == "Green");
 	CHECK(PlayerJson["Components"]["RigidBody"]["Type"] == "Kinematic");
 	CHECK(PlayerJson["Components"]["AudioSource"]["Sound"] == "Sounds/Jump.wav");
 	CHECK(PlayerJson["Components"]["AudioListener"].empty());

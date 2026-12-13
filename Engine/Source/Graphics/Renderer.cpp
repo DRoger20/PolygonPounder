@@ -52,9 +52,11 @@ struct FObjectConstants
 {
 	glm::mat4 Model;
 	glm::vec4 BaseColor;
-	glm::vec4 UVTransform; // xy: UV scale
-	glm::vec4 Material;	   // x: metallic, y: roughness, z: 1 when receiving shadows, w: normal scale (0: no normal map)
-	glm::vec4 Emissive;	   // rgb: emitted light (colour * intensity)
+	glm::vec2 UVScale;
+	uint32 MapChannels; // see PackMapChannels
+	uint32 Unused;
+	glm::vec4 Material; // x: metallic, y: roughness, z: 1 when receiving shadows, w: normal scale (0: no normal map)
+	glm::vec4 Emissive; // rgb: emitted light (colour * intensity)
 };
 
 static_assert(sizeof(FViewConstants) == 464, "FViewConstants must match the std140 layout in the shaders");
@@ -147,6 +149,14 @@ enum EMaterialSlot : uint32
 	OcclusionSlot,
 	EmissiveSlot,
 };
+
+/** The channels a material's maps are read from, 2 bits each from the lowest: metallic, roughness, occlusion. */
+uint32 PackMapChannels(const FMeshRendererComponent& Material)
+{
+	return (static_cast<uint32>(Material.MetallicChannel) & 3u) |
+		   (static_cast<uint32>(Material.RoughnessChannel) & 3u) << 2 |
+		   (static_cast<uint32>(Material.OcclusionChannel) & 3u) << 4;
+}
 
 struct FDrawItem
 {
@@ -1243,7 +1253,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		CommandList->setGraphicsState(State);
 
 		Object.BaseColor = Material.BaseColor;
-		Object.UVTransform = glm::vec4(Material.UVScale, 0.0f, 0.0f);
+		Object.UVScale = Material.UVScale;
+		Object.MapChannels = PackMapChannels(Material);
 		// A normal scale of 0 tells the shader to skip the normal map, so meshes without one shade exactly as before.
 		const float NormalScale = Draw.bHasNormalMap ? std::max(Material.NormalScale, 0.0f) : 0.0f;
 		Object.Material =

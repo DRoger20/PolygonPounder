@@ -15,6 +15,23 @@ FJson ToJson(const glm::vec3& Value)
 	return FJson::array({Value.x, Value.y, Value.z});
 }
 
+/** A channel's name in documents (see RegisterEngineTypes). */
+const char* ToName(ETextureChannel Channel)
+{
+	switch (Channel)
+	{
+		case ETextureChannel::Red:
+			return "Red";
+		case ETextureChannel::Green:
+			return "Green";
+		case ETextureChannel::Blue:
+			return "Blue";
+		case ETextureChannel::Alpha:
+			return "Alpha";
+	}
+	return "Red";
+}
+
 /** The folder part of a project reference ("Models" for "Models/Ship.fbx"), empty at the project root. */
 std::string_view GetFolder(std::string_view Reference)
 {
@@ -100,15 +117,24 @@ FJson MakeModelPrefab(const FModelData& Model,
 					MeshRenderer[Property] = Texture;
 				}
 			};
+			// Maps with a channel of their own. Red is the component's default.
+			const auto AddMap = [&](const std::string& Map, const FModelTextureSource& Source, ETextureChannel Channel)
+			{
+				AddTexture((Map + "Texture").c_str(), Source);
+				if (Channel != ETextureChannel::Red)
+				{
+					MeshRenderer[Map + "Channel"] = ToName(Channel);
+				}
+			};
 			MeshRenderer["BaseColor"] =
 				FJson::array({Material.BaseColor.r, Material.BaseColor.g, Material.BaseColor.b, Material.BaseColor.a});
 			AddTexture("Texture", Material.BaseColorTexture);
 			MeshRenderer["Metallic"] = Material.Metallic;
-			AddTexture("MetallicTexture", Material.MetallicTexture);
+			AddMap("Metallic", Material.MetallicTexture, Material.MetallicChannel);
 			MeshRenderer["Roughness"] = Material.Roughness;
-			AddTexture("RoughnessTexture", Material.RoughnessTexture);
+			AddMap("Roughness", Material.RoughnessTexture, Material.RoughnessChannel);
 			AddTexture("NormalTexture", Material.NormalTexture);
-			AddTexture("OcclusionTexture", Material.OcclusionTexture);
+			AddMap("Occlusion", Material.OcclusionTexture, Material.OcclusionChannel);
 			if (Material.EmissiveColor != glm::vec3(0.0f))
 			{
 				MeshRenderer["EmissiveColor"] = ToJson(Material.EmissiveColor);

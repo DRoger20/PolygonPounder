@@ -24,6 +24,14 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											  {"Exponential", EAudioAttenuation::Exponential},
 										  });
 
+	Types.RegisterEnum<ETextureChannel>("TextureChannel",
+										{
+											{"Red", ETextureChannel::Red},
+											{"Green", ETextureChannel::Green},
+											{"Blue", ETextureChannel::Blue},
+											{"Alpha", ETextureChannel::Alpha},
+										});
+
 	Types.RegisterComponent<FTransformComponent>("Transform", "Position, rotation and scale relative to the parent")
 		.Property<&FTransformComponent::Position>("Position", "Metres")
 		.Property<&FTransformComponent::Rotation>("Rotation", "Unit quaternion")
@@ -64,11 +72,14 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 			"NormalTexture", EAssetType::Texture, "Normal map (OpenGL convention: green up)")
 		.Property<&FMeshRendererComponent::NormalScale>("NormalScale", "Normal map strength, 0 flat")
 		.AssetProperty<&FMeshRendererComponent::MetallicTextureId>(
-			"MetallicTexture", EAssetType::Texture, "Multiplies Metallic (red channel)")
+			"MetallicTexture", EAssetType::Texture, "Multiplies Metallic")
+		.Property<&FMeshRendererComponent::MetallicChannel>("MetallicChannel", "Blue in glTF and ORM textures")
 		.AssetProperty<&FMeshRendererComponent::RoughnessTextureId>(
-			"RoughnessTexture", EAssetType::Texture, "Multiplies Roughness (red channel)")
+			"RoughnessTexture", EAssetType::Texture, "Multiplies Roughness")
+		.Property<&FMeshRendererComponent::RoughnessChannel>("RoughnessChannel", "Green in glTF and ORM textures")
 		.AssetProperty<&FMeshRendererComponent::OcclusionTextureId>(
-			"OcclusionTexture", EAssetType::Texture, "Ambient occlusion (red channel)")
+			"OcclusionTexture", EAssetType::Texture, "Ambient occlusion")
+		.Property<&FMeshRendererComponent::OcclusionChannel>("OcclusionChannel", "Red in glTF and ORM textures")
 		.Property<&FMeshRendererComponent::EmissiveColor>(
 			"EmissiveColor", "Light given off; black for none", EPropertyFlags::Color)
 		.Property<&FMeshRendererComponent::EmissiveIntensity>("EmissiveIntensity", "Multiplies EmissiveColor")

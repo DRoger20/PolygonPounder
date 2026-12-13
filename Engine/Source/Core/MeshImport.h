@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Components.h"
 #include "Core/MeshData.h"
 
 #include <glm/gtc/quaternion.hpp>
@@ -70,6 +71,10 @@ struct FModelTextureSource
  * A material of a model, as the engine's mesh renderer takes it (see FMeshRendererComponent). Each value is the
  * factor its texture multiplies: a texture replaces an FBX file's value (so the factor is 1), and multiplies an OBJ
  * file's, as the MTL format says.
+ *
+ * Model files do not say which channel a map is in. An image used for one of the metallic, roughness and occlusion
+ * maps is read from red. One used for several holds them in the channels glTF and "ORM" textures have them in:
+ * occlusion red, roughness green, metalness blue (in a grey image, all channels are the same anyway).
  */
 struct FModelMaterial
 {
@@ -78,11 +83,14 @@ struct FModelMaterial
 	FModelTextureSource BaseColorTexture;
 	float Metallic = 0.0f;
 	FModelTextureSource MetallicTexture;
+	ETextureChannel MetallicChannel = ETextureChannel::Red;
 	float Roughness = 1.0f;
 	/** Not set for glossiness maps, which the engine does not read. */
 	FModelTextureSource RoughnessTexture;
+	ETextureChannel RoughnessChannel = ETextureChannel::Red;
 	FModelTextureSource NormalTexture;
 	FModelTextureSource OcclusionTexture;
+	ETextureChannel OcclusionChannel = ETextureChannel::Red;
 	/** 0 to 1; brighter emission is in EmissiveIntensity. */
 	glm::vec3 EmissiveColor{0.0f};
 	float EmissiveIntensity = 1.0f;

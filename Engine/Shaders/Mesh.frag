@@ -20,7 +20,9 @@ layout(push_constant) uniform FObject
 {
 	mat4 Model;
 	vec4 BaseColor;
-	vec4 UVTransform; // xy: UV scale
+	vec2 UVScale;
+	uint MapChannels; // 2 bits each from the lowest: the channels of the metallic, roughness and occlusion maps
+	uint Unused;
 	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows, w: normal scale (0: no normal map)
 	vec4 Emissive;    // rgb: emitted light (colour * intensity)
 } Object;
@@ -209,6 +211,12 @@ vec3 GetShadingNormal(vec3 SurfaceNormal)
 	return dot(Bent, Bent) > 1e-12 ? normalize(Bent) : SurfaceNormal;
 }
 
+// The channel a map's value is in (see Object.MapChannels).
+float GetMapValue(vec4 Texel, uint Shift)
+{
+	return Texel[(Object.MapChannels >> Shift) & 3u];
+}
+
 void main()
 {
 	const vec3 SurfaceNormal = normalize(InWorldNormal);
@@ -217,10 +225,10 @@ void main()
 	const vec3 L = -normalize(View.LightDirection.xyz);
 	const vec3 H = normalize(V + L);
 
-	const float Metallic =
-		clamp(Object.Material.x * texture(sampler2D(MetallicTexture, MaterialSampler), InUV).r, 0.0, 1.0);
-	const float Roughness =
-		clamp(Object.Material.y * texture(sampler2D(RoughnessTexture, MaterialSampler), InUV).r, 0.04, 1.0);
+	const float MetallicMap = GetMapValue(texture(sampler2D(MetallicTexture, MaterialSampler), InUV), 0u);
+	const float Metallic = clamp(Object.Material.x * MetallicMap, 0.0, 1.0);
+	const float RoughnessMap = GetMapValue(texture(sampler2D(RoughnessTexture, MaterialSampler), InUV), 2u);
+	const float Roughness = clamp(Object.Material.y * RoughnessMap, 0.04, 1.0);
 	const float Alpha = Roughness * Roughness;
 
 	const float NdotL = max(dot(N, L), 0.0);
@@ -241,7 +249,7 @@ void main()
 	// The shadow map's biases follow the surface itself, not the bumps a normal map adds.
 	const float Shadow = NdotL > 0.0 ? ComputeShadow(InWorldPosition, SurfaceNormal, L) : 1.0;
 	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL * Shadow;
-	float Occlusion = texture(sampler2D(MaterialOcclusionTexture, MaterialSampler), InUV).r;
+	float Occlusion = GetMapValue(texture(sampler2D(MaterialOcclusionTexture, MaterialSampler), InUV), 4u);
 	if (View.ScreenParams.z > 0.5)
 	{
 		Occlusion *= texture(sampler2D(OcclusionTexture, ShadowSampler), gl_FragCoord.xy * View.ScreenParams.xy).r;

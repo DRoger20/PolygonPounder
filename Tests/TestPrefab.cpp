@@ -95,6 +95,9 @@ FModelData MakeShip()
 	Wood.RoughnessTexture.File = "Textures/WoodRough.png";
 	Wood.NormalTexture.File = "Textures/WoodNormal.png";
 	Wood.OcclusionTexture.File = "Textures/WoodOcclusion.png";
+	Wood.MetallicChannel = ETextureChannel::Blue;
+	Wood.RoughnessChannel = ETextureChannel::Green;
+	Wood.OcclusionChannel = ETextureChannel::Alpha;
 	Wood.EmissiveColor = glm::vec3(1.0f, 0.5f, 0.0f);
 	Wood.EmissiveIntensity = 4.0f;
 	Wood.EmissiveTexture.File = "Textures/Wood.png";
@@ -178,6 +181,9 @@ TEST_CASE("A model's prefab has an entity per node, and its parts' meshes and ma
 	CHECK(WoodRenderer["RoughnessTexture"] == "Models/Textures/WoodRough.png");
 	CHECK(WoodRenderer["NormalTexture"] == "Models/Textures/WoodNormal.png");
 	CHECK(WoodRenderer["OcclusionTexture"] == "Models/Textures/WoodOcclusion.png");
+	CHECK(WoodRenderer["MetallicChannel"] == "Blue");
+	CHECK(WoodRenderer["RoughnessChannel"] == "Green");
+	CHECK(WoodRenderer["OcclusionChannel"] == "Alpha");
 	CHECK(WoodRenderer["EmissiveColor"] == FJson::array({1.0f, 0.5f, 0.0f}));
 	CHECK(WoodRenderer["EmissiveIntensity"] == 4.0f);
 	CHECK(WoodRenderer["EmissiveTexture"] == "Models/Textures/Wood.png");
@@ -191,6 +197,7 @@ TEST_CASE("A model's prefab has an entity per node, and its parts' meshes and ma
 	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("EmissiveColor"));
 	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("EmissiveTexture"));
 	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("MetallicTexture"));
+	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("MetallicChannel"));
 
 	// A node with one part draws it itself.
 	const FJson& Mast = FindEntity(Document, "Mast");
@@ -245,6 +252,9 @@ TEST_CASE("A model's prefab loads into a scene without warnings, with its parts 
 	CHECK(Assets.GetAssetPath(EAssetType::Mesh, WoodRenderer.MeshId) == "Models/Ship.fbx#Hull/0");
 	CHECK(Assets.GetAssetPath(EAssetType::Texture, WoodRenderer.TextureId) == "Models/Textures/Wood.png");
 	CHECK(WoodRenderer.Roughness == 0.75f);
+	CHECK(WoodRenderer.MetallicChannel == ETextureChannel::Blue);
+	CHECK(WoodRenderer.RoughnessChannel == ETextureChannel::Green);
+	CHECK(WoodRenderer.OcclusionChannel == ETextureChannel::Alpha);
 	CHECK(Assets.GetAssetPath(EAssetType::Texture, WoodRenderer.NormalTextureId) == "Models/Textures/WoodNormal.png");
 	CHECK(Assets.GetAssetPath(EAssetType::Texture, WoodRenderer.EmissiveTextureId) == "Models/Textures/Wood.png");
 	CHECK(WoodRenderer.EmissiveColor == glm::vec3(1.0f, 0.5f, 0.0f));

@@ -326,6 +326,9 @@ public sealed class ApiCoverage : Script
 		Throws<ArgumentException>(() => mesh.Texture = cube, "an asset of the wrong type is rejected");
 		Throws<ArgumentException>(() => mesh.NormalTexture = cube, "material maps are textures");
 		Check(!mesh.NormalTexture.IsValid && mesh.NormalScale == 1, "no normal map by default, at full strength");
+		mesh.RoughnessChannel = TextureChannel.Green;
+		Check(mesh.RoughnessChannel == TextureChannel.Green && mesh.MetallicChannel == TextureChannel.Red,
+			"the channels of material maps");
 		mesh.Mesh = default;
 		Check(!mesh.Mesh.IsValid, "assigning no asset clears the property");
 	}

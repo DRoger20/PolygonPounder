@@ -89,7 +89,9 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   maps: `norm` (normal map, green up), `map_Pm` / `Pm` (metallic), `map_Pr` / `Pr` (roughness), `map_Ke` / `Ke`
   (emission; values above 1 brighten it), each a factor its map multiplies. The MeshRenderer properties are
   `NormalTexture`, `MetallicTexture`, `RoughnessTexture`, `OcclusionTexture`, `EmissiveTexture`, `EmissiveColor` and
-  `EmissiveIntensity`; a glowing sign is `"EmissiveColor": [1, 0.5, 0], "EmissiveIntensity": 3`. A node
+  `EmissiveIntensity`; a glowing sign is `"EmissiveColor": [1, 0.5, 0], "EmissiveIntensity": 3`. Metallic,
+  roughness and occlusion are read from the red channel; for one packed glTF, ORM or ARM image, set all three to it
+  with `"RoughnessChannel": "Green", "MetallicChannel": "Blue"` (and `Metallic` 1, which the map multiplies). A node
   with several materials gets a child entity per material, named after it. Images inside an .fbx are textures of
   their own, `"Texture": "Models/Ship.fbx#Wood.png"`; to change one, save a file where the model names it and
   instantiate again, or set the property to another file. Use `GetEntity` on the result to see the names.
