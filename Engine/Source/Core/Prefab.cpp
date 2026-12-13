@@ -28,18 +28,28 @@ std::optional<std::string> InFolder(std::string_view Folder, std::string_view Pa
 															: std::string(Folder) + "/" + std::string(Path));
 }
 
-std::string FindTexture(std::string_view Folder,
-						const std::string& Named,
+/** The reference of a material's texture (see MakeModelPrefab), or empty when there is none it could have. */
+std::string FindTexture(const FModelData& Model,
+						std::string_view ModelReference,
+						const FModelTextureSource& Source,
 						const std::function<bool(std::string_view Reference)>& FileExists)
 {
-	const std::optional<std::string> AsNamed = InFolder(Folder, Named);
-	const std::string_view FileName = std::string_view(Named).substr(Named.find_last_of('/') + 1);
-	const std::optional<std::string> Beside = FileName.empty() ? std::nullopt : InFolder(Folder, FileName);
-	if (AsNamed && FileExists(*AsNamed))
+	// References take what follows a "#" as a part of the file, so they cannot name files with one.
+	const auto IsFile = [&FileExists](const std::optional<std::string>& Reference)
+	{ return Reference && Reference->find('#') == std::string::npos && FileExists(*Reference); };
+	const std::string_view Folder = GetFolder(ModelReference);
+	const std::optional<std::string> AsNamed = Source.File.empty() ? std::nullopt : InFolder(Folder, Source.File);
+	if (IsFile(AsNamed))
 	{
 		return *AsNamed;
 	}
-	if (Beside && FileExists(*Beside))
+	if (Source.Embedded >= 0)
+	{
+		return std::string(ModelReference) + "#" + Model.Textures[static_cast<size_t>(Source.Embedded)].Name;
+	}
+	const std::string_view FileName = std::string_view(Source.File).substr(Source.File.find_last_of('/') + 1);
+	const std::optional<std::string> Beside = FileName.empty() ? std::nullopt : InFolder(Folder, FileName);
+	if (IsFile(Beside))
 	{
 		return *Beside;
 	}
@@ -82,9 +92,9 @@ FJson MakeModelPrefab(const FModelData& Model,
 		if (Part.Material >= 0)
 		{
 			const FModelMaterial& Material = Model.Materials[static_cast<size_t>(Part.Material)];
-			const auto AddTexture = [&](const char* Property, const std::string& Named)
+			const auto AddTexture = [&](const char* Property, const FModelTextureSource& Source)
 			{
-				const std::string Texture = Named.empty() ? Named : FindTexture(Folder, Named, FileExists);
+				const std::string Texture = FindTexture(Model, ModelReference, Source, FileExists);
 				if (!Texture.empty())
 				{
 					MeshRenderer[Property] = Texture;

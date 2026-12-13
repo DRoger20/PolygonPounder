@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "EmbeddedFbx.h"
+
 #include "Core/MeshImport.h"
 
 #include <glm/geometric.hpp>
@@ -462,10 +464,10 @@ TEST_CASE("A model keeps its objects as nodes, and a part per material with the 
 	const FModelMaterial& Blue = Model.Materials[static_cast<size_t>(Model.Parts[1].Material)];
 	CHECK(Red.Name == "Red");
 	CHECK(Red.BaseColor == glm::vec4(1.0f, 0.0f, 0.0f, 1.0f));
-	CHECK(Red.BaseColorTexture.empty());
+	CHECK_FALSE(Red.BaseColorTexture.IsSet());
 	CHECK(Blue.Name == "Blue");
 	CHECK(Blue.BaseColor == glm::vec4(0.0f, 0.0f, 1.0f, 1.0f));
-	CHECK(Blue.BaseColorTexture == "Textures/Blue.png");
+	CHECK(Blue.BaseColorTexture.File == "Textures/Blue.png");
 	const std::vector<glm::vec3> RightHalf = GetWorldPositions(Model, Model.Parts[1]);
 	CHECK(Contains(RightHalf, glm::vec3(2.0f, 1.0f, 0.0f)));
 	CHECK_FALSE(Contains(RightHalf, glm::vec3(0.0f, 0.0f, 0.0f)));
@@ -576,16 +578,16 @@ TEST_CASE("Materials bring every map, and imported meshes have tangents for norm
 	const FModelMaterial& Glow = Result.Model->Materials[0];
 	// An OBJ's values multiply its textures; without a value, the texture alone counts.
 	CHECK(Glow.BaseColor == glm::vec4(0.5f, 0.5f, 0.5f, 1.0f));
-	CHECK(Glow.BaseColorTexture == "Glow.png");
+	CHECK(Glow.BaseColorTexture.File == "Glow.png");
 	CHECK(Glow.Metallic == 0.5f);
-	CHECK(Glow.MetallicTexture == "Maps/Metal.png");
+	CHECK(Glow.MetallicTexture.File == "Maps/Metal.png");
 	CHECK(Glow.Roughness == 1.0f);
-	CHECK(Glow.RoughnessTexture == "Maps/Rough.png");
-	CHECK(Glow.NormalTexture == "Maps/Bumps.png");
-	CHECK(Glow.OcclusionTexture.empty());
+	CHECK(Glow.RoughnessTexture.File == "Maps/Rough.png");
+	CHECK(Glow.NormalTexture.File == "Maps/Bumps.png");
+	CHECK_FALSE(Glow.OcclusionTexture.IsSet());
 	// Brighter than white: the colour keeps its hue and the intensity its strength.
 	CHECK(Near(glm::vec4(Glow.EmissiveColor, Glow.EmissiveIntensity), glm::vec4(1.0f, 0.5f, 0.0f, 2.0f)));
-	CHECK(Glow.EmissiveTexture == "Glow.png");
+	CHECK(Glow.EmissiveTexture.File == "Glow.png");
 
 	// U grows along +X and the texture's top row is at +Y, so the tangent is +X and right handed.
 	const FMeshData& Sign = Result.Model->Parts[0].Mesh;
@@ -607,10 +609,75 @@ TEST_CASE("An FBX texture replaces the value it is connected to")
 	REQUIRE(Result.Model->Materials.size() == 1);
 	const FModelMaterial& Paint = Result.Model->Materials[0];
 	CHECK(Paint.Name == "Paint");
-	CHECK(Paint.BaseColorTexture == "Textures/Wood.png");
+	CHECK(Paint.BaseColorTexture.File == "Textures/Wood.png");
 	CHECK(Paint.BaseColor == glm::vec4(1.0f));
-	CHECK(Paint.NormalTexture == "Textures/Bumps.png");
-	CHECK(Paint.MetallicTexture.empty());
+	CHECK(Paint.NormalTexture.File == "Textures/Bumps.png");
+	CHECK_FALSE(Paint.MetallicTexture.IsSet());
 	CHECK(Near(glm::vec4(Paint.EmissiveColor, Paint.EmissiveIntensity), glm::vec4(1.0f, 0.5f, 0.0f, 3.0f)));
-	CHECK(Paint.EmissiveTexture.empty());
+	CHECK_FALSE(Paint.EmissiveTexture.IsSet());
+}
+
+TEST_CASE("Images inside an FBX file come with the model, named after their files and listed once")
+{
+	const std::vector<uint8> Wood = {'w', 'o', 'o', 'd'};
+	const std::vector<uint8> OtherWood = {'o', 'a', 'k'};
+	const std::vector<uint8> Glow = {'g', 'l', 'o', 'w', '!'};
+	const std::string Fbx = MakeTexturedFbx({{"DiffuseColor", "Wood", "Board.fbm\\Wood.png", Wood},
+											 {"NormalMap", "Bumps", "Board.fbm\\Bumps.png", {}},
+											 {"SpecularColor", "Oak", "Other\\Wood.png", OtherWood},
+											 {"EmissiveColor", "Glow #1", "", Glow},
+											 {"AmbientColor", "Copy", "Copy.png", Wood}});
+	const FModelImportResult Result = ImportModel(Fbx, "Board.fbx");
+	REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+	CHECK(Result.Warnings.empty());
+
+	// Images no material map of the engine's shows (the specular colour's) are listed too, so names stay the same.
+	const FModelData& Model = *Result.Model;
+	REQUIRE(Model.Textures.size() == 3);
+	CHECK(Model.Textures[0].Name == "Wood.png");
+	CHECK(Model.Textures[0].Data == Wood);
+	CHECK(Model.Textures[1].Name == "Wood.png (2)");
+	CHECK(Model.Textures[1].Data == OtherWood);
+	// Without a file name, the texture's own name.
+	CHECK(Model.Textures[2].Name == "Glow #1");
+	CHECK(Model.Textures[2].Data == Glow);
+	CHECK(Model.FindTexture("Wood.png (2)") == &Model.Textures[1]);
+	CHECK(Model.FindTexture("Bumps.png") == nullptr);
+
+	REQUIRE(Model.Materials.size() == 1);
+	const FModelMaterial& Paint = Model.Materials[0];
+	CHECK(Paint.BaseColorTexture.File == "Board.fbm/Wood.png");
+	CHECK(Paint.BaseColorTexture.Embedded == 0);
+	CHECK(Paint.BaseColor == glm::vec4(1.0f));
+	CHECK(Paint.NormalTexture.File == "Board.fbm/Bumps.png");
+	CHECK(Paint.NormalTexture.Embedded == -1);
+	// An image without a file name is a texture like any other, so it replaces the value too.
+	CHECK(Paint.EmissiveTexture.File.empty());
+	CHECK(Paint.EmissiveTexture.Embedded == 2);
+	CHECK(Paint.EmissiveTexture.IsSet());
+	CHECK(Paint.EmissiveColor == glm::vec3(1.0f));
+	CHECK_FALSE(Paint.OcclusionTexture.IsSet());
+
+	// Reading the file as one mesh leaves the images alone.
+	CHECK(ImportMeshFromMemory(reinterpret_cast<const uint8*>(Fbx.data()), Fbx.size(), "Board.fbx").Mesh.has_value());
+}
+
+TEST_CASE("An FBX file whose embedded image is damaged still imports, with a warning")
+{
+	const std::vector<uint8> Wood = {'w', 'o', 'o', 'd', 'e', 'n'};
+	std::string Fbx = MakeTexturedFbx({{"DiffuseColor", "Wood", "Wood.png", Wood}});
+	const std::string Encoded = EncodeBase64(Wood);
+	const size_t Start = Fbx.find(Encoded);
+	REQUIRE(Start != std::string::npos);
+	Fbx[Start + 1] = '*';
+
+	const FModelImportResult Result = ImportModel(Fbx, "Board.fbx");
+	REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+	REQUIRE(Result.Warnings.size() == 1);
+	CHECK(Result.Warnings[0].find("Board.fbx: ") == 0);
+	CHECK(Result.Warnings[0].find("base64") != std::string::npos);
+	CHECK(Result.Model->Parts.size() == 1);
+	CHECK(Result.Model->Materials[0].BaseColorTexture.File == "Wood.png");
+	CHECK(Result.Model->Materials[0].BaseColorTexture.Embedded == -1);
+	CHECK(Result.Model->Textures.empty());
 }

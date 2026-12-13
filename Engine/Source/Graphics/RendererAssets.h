@@ -6,7 +6,8 @@
 /**
  * Connects an asset manager to a renderer:
  *
- * - Texture files (PNG, JPEG, BMP, TGA) load as sRGB colour textures with mips.
+ * - Texture files (PNG, JPEG, BMP, TGA) load as sRGB colour textures with mips, and so do the images inside a model
+ *   file ("Models/Ship.fbx#Wood.png", FModelData::Textures).
  * - Environment files (Radiance .hdr, or 8-bit panoramas converted to linear) load as image based lighting.
  * - Model files (FBX, OBJ) load as meshes: all of a file's meshes as one, in metres with +Y up (ImportMeshFromMemory,
  *   Core/MeshImport.h), or one part of the model ("Models/Ship.fbx#Hull", ImportModelFromMemory) in its node's space.

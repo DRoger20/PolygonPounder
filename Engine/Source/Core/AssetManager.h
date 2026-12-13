@@ -17,7 +17,10 @@
  */
 using FAssetLoader = std::function<uint32(const std::filesystem::path& File)>;
 
-/** Loads one part of a file, such as one mesh of a model ("Hull" in "Models/Ship.fbx#Hull"); see FAssetLoader. */
+/**
+ * Loads one part of a file, such as one mesh of a model ("Hull" in "Models/Ship.fbx#Hull") or an image inside it
+ * ("Wood.png" in "Models/Ship.fbx#Wood.png"); see FAssetLoader.
+ */
 using FAssetPartLoader = std::function<uint32(const std::filesystem::path& File, std::string_view Part)>;
 
 /**

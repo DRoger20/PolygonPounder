@@ -114,12 +114,14 @@ ufbx_file_format GetFileFormat(std::string_view FileName)
 
 /**
  * Loads a model with the engine's settings: metres, +Y up, the conversion applied to the geometry and the transforms
- * (so no node carries it), and FBX's unusual scale inheritance turned into ordinary transforms.
+ * (so no node carries it), and FBX's unusual scale inheritance turned into ordinary transforms. Images inside the
+ * file are only read with bTextures.
  */
 FScenePtr LoadScene(const uint8* Data,
 					size_t Size,
 					std::string_view FileName,
 					const std::vector<uint8>* MaterialLibrary,
+					bool bTextures,
 					std::string& OutError)
 {
 	const std::string Name(FileName);
@@ -133,7 +135,7 @@ FScenePtr LoadScene(const uint8* Data,
 	Options.no_format_from_content = true;
 	Options.no_format_from_extension = true;
 	Options.ignore_animation = true;
-	Options.ignore_embedded = true;
+	Options.ignore_embedded = !bTextures;
 	Options.load_external_files = false;
 	Options.generate_missing_normals = true;
 	Options.target_axes = ufbx_axes_right_handed_y_up;
@@ -273,26 +275,80 @@ float ToUnit(ufbx_real Value, float Default)
 	return std::isfinite(Value) ? std::clamp(static_cast<float>(Value), 0.0f, 1.0f) : Default;
 }
 
-/** The file of a map's texture as the model names it (forward slashes), or empty when it has none. */
-std::string GetTextureFile(const ufbx_material_map& Map)
+/** Adds a name to Names and returns it, with " (2)", " (3)" and so on when it is taken. */
+std::string AddUniqueName(const std::string& Name, std::unordered_set<std::string>& Names)
 {
-	if (Map.texture == nullptr || !Map.texture_enabled)
+	std::string Unique = Name;
+	for (int32 Repeat = 2; !Names.insert(Unique).second; ++Repeat)
 	{
-		return std::string();
+		Unique = Name + " (" + std::to_string(Repeat) + ")";
 	}
-	const ufbx_texture& Texture = *Map.texture;
+	return Unique;
+}
+
+/** A texture's file as the model names it (forward slashes), or empty when it names none. */
+std::string GetTextureFile(const ufbx_texture& Texture)
+{
 	std::string File = ToString(Texture.relative_filename.length > 0 ? Texture.relative_filename : Texture.filename);
 	std::replace(File.begin(), File.end(), '\\', '/');
 	return File;
+}
+
+/** Indices in FModelData::Textures by the texture whose image the file carries. */
+using FEmbeddedTextures = std::unordered_map<const ufbx_texture*, int32>;
+
+/** Adds the images the file carries to the model, each once however many textures show it. */
+FEmbeddedTextures AddTextures(const ufbx_scene& Scene, FModelData& OutModel)
+{
+	FEmbeddedTextures Indices;
+	std::unordered_set<std::string> Names;
+	for (size_t Index = 0; Index < Scene.textures.count; ++Index)
+	{
+		const ufbx_texture& Texture = *Scene.textures.data[Index];
+		if (Texture.content.size == 0)
+		{
+			continue;
+		}
+		const uint8* Data = static_cast<const uint8*>(Texture.content.data);
+		const uint8* End = Data + Texture.content.size;
+		const auto Same = std::find_if(OutModel.Textures.begin(),
+									   OutModel.Textures.end(),
+									   [Data, End](const FModelTexture& Added)
+									   { return std::equal(Added.Data.begin(), Added.Data.end(), Data, End); });
+		Indices.emplace(&Texture, static_cast<int32>(Same - OutModel.Textures.begin()));
+		if (Same != OutModel.Textures.end())
+		{
+			continue;
+		}
+		const std::string File = GetTextureFile(Texture);
+		std::string Name = File.substr(File.find_last_of('/') + 1);
+		if (Name.empty())
+		{
+			Name = Texture.name.length > 0 ? ToString(Texture.name) : std::string("Texture");
+		}
+		OutModel.Textures.push_back({AddUniqueName(Name, Names), std::vector<uint8>(Data, End)});
+	}
+	return Indices;
+}
+
+FModelTextureSource GetTextureSource(const ufbx_material_map& Map, const FEmbeddedTextures& Embedded)
+{
+	FModelTextureSource Source;
+	if (Map.texture != nullptr && Map.texture_enabled)
+	{
+		Source.File = GetTextureFile(*Map.texture);
+		const auto Found = Embedded.find(Map.texture);
+		Source.Embedded = Found != Embedded.end() ? Found->second : -1;
+	}
+	return Source;
 }
 
 /**
  * A map's value, as a factor its texture multiplies. A texture replaces an FBX value (FBX files keep the value from
  * before the texture was connected), and multiplies an OBJ value (as the MTL format says), or 1 if there is none.
  */
-float GetMapFactor(const ufbx_material_map& Map, bool bTexturesReplaceValues, float Default)
+float GetMapFactor(const ufbx_material_map& Map, bool bTextured, bool bTexturesReplaceValues, float Default)
 {
-	const bool bTextured = !GetTextureFile(Map).empty();
 	if (bTextured && (bTexturesReplaceValues || !Map.has_value))
 	{
 		return 1.0f;
@@ -301,6 +357,7 @@ float GetMapFactor(const ufbx_material_map& Map, bool bTexturesReplaceValues, fl
 }
 
 FModelMaterial ToModelMaterial(const ufbx_material& Material,
+							   const FEmbeddedTextures& Embedded,
 							   bool bTexturesReplaceValues,
 							   const std::string& FileName,
 							   std::vector<std::string>& OutWarnings)
@@ -308,7 +365,7 @@ FModelMaterial ToModelMaterial(const ufbx_material& Material,
 	FModelMaterial Result;
 	Result.Name = ToString(Material.name);
 	const ufbx_material_pbr_maps& Pbr = Material.pbr;
-	Result.BaseColorTexture = GetTextureFile(Pbr.base_color);
+	Result.BaseColorTexture = GetTextureSource(Pbr.base_color, Embedded);
 	if (Pbr.base_color.has_value)
 	{
 		const ufbx_vec4& Color = Pbr.base_color.value_vec4;
@@ -317,18 +374,18 @@ FModelMaterial ToModelMaterial(const ufbx_material& Material,
 									 ToUnit(Color.y, 1.0f) * Factor,
 									 ToUnit(Color.z, 1.0f) * Factor,
 									 Pbr.base_color.value_components >= 4 ? ToUnit(Color.w, 1.0f) : 1.0f);
-		if (!Result.BaseColorTexture.empty() && bTexturesReplaceValues)
+		if (Result.BaseColorTexture.IsSet() && bTexturesReplaceValues)
 		{
 			Result.BaseColor = glm::vec4(glm::vec3(1.0f), Result.BaseColor.a);
 		}
 	}
 
-	Result.MetallicTexture = GetTextureFile(Pbr.metalness);
-	Result.Metallic = GetMapFactor(Pbr.metalness, bTexturesReplaceValues, 0.0f);
+	Result.MetallicTexture = GetTextureSource(Pbr.metalness, Embedded);
+	Result.Metallic = GetMapFactor(Pbr.metalness, Result.MetallicTexture.IsSet(), bTexturesReplaceValues, 0.0f);
 	if (Material.features.roughness_as_glossiness.enabled)
 	{
 		// The file stores glossiness; ufbx turns its value into roughness, but a texture of it cannot be.
-		if (!GetTextureFile(Pbr.roughness).empty() || !GetTextureFile(Pbr.glossiness).empty())
+		if (GetTextureSource(Pbr.roughness, Embedded).IsSet() || GetTextureSource(Pbr.glossiness, Embedded).IsSet())
 		{
 			OutWarnings.push_back(FileName + ": material '" + Result.Name +
 								  "' has a glossiness map, which is not read (meshes take roughness maps)");
@@ -337,15 +394,15 @@ FModelMaterial ToModelMaterial(const ufbx_material& Material,
 	}
 	else
 	{
-		Result.RoughnessTexture = GetTextureFile(Pbr.roughness);
-		Result.Roughness = GetMapFactor(Pbr.roughness, bTexturesReplaceValues, 1.0f);
+		Result.RoughnessTexture = GetTextureSource(Pbr.roughness, Embedded);
+		Result.Roughness = GetMapFactor(Pbr.roughness, Result.RoughnessTexture.IsSet(), bTexturesReplaceValues, 1.0f);
 	}
-	Result.NormalTexture = GetTextureFile(Pbr.normal_map);
-	Result.OcclusionTexture = GetTextureFile(Pbr.ambient_occlusion);
+	Result.NormalTexture = GetTextureSource(Pbr.normal_map, Embedded);
+	Result.OcclusionTexture = GetTextureSource(Pbr.ambient_occlusion, Embedded);
 
-	Result.EmissiveTexture = GetTextureFile(Pbr.emission_color);
+	Result.EmissiveTexture = GetTextureSource(Pbr.emission_color, Embedded);
 	glm::vec3 Emissive(0.0f);
-	if (!Result.EmissiveTexture.empty() && (bTexturesReplaceValues || !Pbr.emission_color.has_value))
+	if (Result.EmissiveTexture.IsSet() && (bTexturesReplaceValues || !Pbr.emission_color.has_value))
 	{
 		Emissive = glm::vec3(1.0f);
 	}
@@ -420,11 +477,12 @@ class FModelBuilder
 public:
 	FModelBuilder(FModelData& InModel,
 				  FSkipped& InSkipped,
+				  const FEmbeddedTextures& InEmbedded,
 				  bool bInTexturesReplaceValues,
 				  const std::string& InFileName,
 				  std::vector<std::string>& InWarnings)
-		: Model(InModel), Skipped(InSkipped), bTexturesReplaceValues(bInTexturesReplaceValues), FileName(InFileName),
-		  Warnings(InWarnings)
+		: Model(InModel), Skipped(InSkipped), Embedded(InEmbedded), bTexturesReplaceValues(bInTexturesReplaceValues),
+		  FileName(InFileName), Warnings(InWarnings)
 	{
 	}
 
@@ -491,11 +549,7 @@ private:
 			return;
 		}
 		FModelPart Part;
-		Part.Name = BaseName;
-		for (int32 Repeat = 2; !Names.insert(Part.Name).second; ++Repeat)
-		{
-			Part.Name = BaseName + " (" + std::to_string(Repeat) + ")";
-		}
+		Part.Name = AddUniqueName(BaseName, Names);
 		Part.Node = NodeIndex;
 		// The node's own material list can differ from the mesh's when one mesh is shared by several nodes.
 		const ufbx_material* Material = Slot < Node.materials.count			? Node.materials.data[Slot]
@@ -507,7 +561,8 @@ private:
 				MaterialIndices.try_emplace(Material, static_cast<int32>(Model.Materials.size()));
 			if (bAdded)
 			{
-				Model.Materials.push_back(ToModelMaterial(*Material, bTexturesReplaceValues, FileName, Warnings));
+				Model.Materials.push_back(
+					ToModelMaterial(*Material, Embedded, bTexturesReplaceValues, FileName, Warnings));
 			}
 			Part.Material = Found->second;
 		}
@@ -518,6 +573,7 @@ private:
 
 	FModelData& Model;
 	FSkipped& Skipped;
+	const FEmbeddedTextures& Embedded;
 	bool bTexturesReplaceValues;
 	const std::string& FileName;
 	std::vector<std::string>& Warnings;
@@ -535,7 +591,7 @@ FMeshImportResult ImportMeshFromMemory(const uint8* Data, size_t Size, std::stri
 {
 	FMeshImportResult Result;
 	const std::string Name(FileName);
-	const FScenePtr Scene = LoadScene(Data, Size, FileName, nullptr, Result.Error);
+	const FScenePtr Scene = LoadScene(Data, Size, FileName, nullptr, /*bTextures*/ false, Result.Error);
 	if (!Scene)
 	{
 		return Result;
@@ -587,6 +643,13 @@ const FModelPart* FModelData::FindPart(std::string_view Name) const
 	return Found != Parts.end() ? &*Found : nullptr;
 }
 
+const FModelTexture* FModelData::FindTexture(std::string_view Name) const
+{
+	const auto Found = std::find_if(
+		Textures.begin(), Textures.end(), [Name](const FModelTexture& Texture) { return Texture.Name == Name; });
+	return Found != Textures.end() ? &*Found : nullptr;
+}
+
 FModelImportResult
 ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName, const FModelFileReader& ReadFile)
 {
@@ -612,8 +675,8 @@ ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName,
 		}
 	}
 
-	const FScenePtr Scene =
-		LoadScene(Data, Size, FileName, MaterialLibrary ? &*MaterialLibrary : nullptr, Result.Error);
+	const FScenePtr Scene = LoadScene(
+		Data, Size, FileName, MaterialLibrary ? &*MaterialLibrary : nullptr, /*bTextures*/ true, Result.Error);
 	if (!Scene)
 	{
 		return Result;
@@ -622,7 +685,9 @@ ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName,
 
 	FModelData Model;
 	FSkipped Skipped;
-	FModelBuilder Builder(Model, Skipped, Scene->metadata.file_format == UFBX_FILE_FORMAT_FBX, Name, Result.Warnings);
+	const FEmbeddedTextures Embedded = AddTextures(*Scene, Model);
+	const bool bTexturesReplaceValues = Scene->metadata.file_format == UFBX_FILE_FORMAT_FBX;
+	FModelBuilder Builder(Model, Skipped, Embedded, bTexturesReplaceValues, Name, Result.Warnings);
 	const ufbx_node& Root = *Scene->root_node;
 	for (size_t Child = 0; Child < Root.children.count; ++Child)
 	{

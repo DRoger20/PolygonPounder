@@ -42,27 +42,51 @@ FMeshImportResult ImportMeshFromFile(const std::filesystem::path& File);
 /** True for the file names ImportMeshFromMemory and ImportModelFromMemory read (".fbx", ".obj", in any case). */
 bool IsModelFileName(std::string_view FileName);
 
+/** An image a model file carries inside it, as FBX files with embedded media do. */
+struct FModelTexture
+{
+	/**
+	 * Unique among the model's textures, the part of a texture reference ("Models/Ship.fbx#Wood.png"): the name of
+	 * the image file it was made from, without folders, else the texture's own name, else "Texture". Repeated names
+	 * get " (2)", " (3)" and so on, in the file's order.
+	 */
+	std::string Name;
+	/** The image file's bytes (PNG, JPEG and so on), not decoded or checked: see LoadImageFromMemory. */
+	std::vector<uint8> Data;
+};
+
+/** Where a material's texture comes from: a file the model names, an image inside the model, both, or neither. */
+struct FModelTextureSource
+{
+	/** The file as the model names it (forward slashes), or empty. */
+	std::string File;
+	/** Index in FModelData::Textures, or -1 when the model does not carry the image. */
+	int32 Embedded = -1;
+
+	bool IsSet() const { return !File.empty() || Embedded >= 0; }
+};
+
 /**
- * A material of a model, as the engine's mesh renderer takes it (see FMeshRendererComponent). Textures are files as
- * the model names them (forward slashes), or empty for none. Each value is the factor its texture multiplies: a
- * texture replaces an FBX file's value (so the factor is 1), and multiplies an OBJ file's, as the MTL format says.
+ * A material of a model, as the engine's mesh renderer takes it (see FMeshRendererComponent). Each value is the
+ * factor its texture multiplies: a texture replaces an FBX file's value (so the factor is 1), and multiplies an OBJ
+ * file's, as the MTL format says.
  */
 struct FModelMaterial
 {
 	std::string Name;
 	glm::vec4 BaseColor{1.0f};
-	std::string BaseColorTexture;
+	FModelTextureSource BaseColorTexture;
 	float Metallic = 0.0f;
-	std::string MetallicTexture;
+	FModelTextureSource MetallicTexture;
 	float Roughness = 1.0f;
-	/** Empty for glossiness maps, which the engine does not read. */
-	std::string RoughnessTexture;
-	std::string NormalTexture;
-	std::string OcclusionTexture;
+	/** Not set for glossiness maps, which the engine does not read. */
+	FModelTextureSource RoughnessTexture;
+	FModelTextureSource NormalTexture;
+	FModelTextureSource OcclusionTexture;
 	/** 0 to 1; brighter emission is in EmissiveIntensity. */
 	glm::vec3 EmissiveColor{0.0f};
 	float EmissiveIntensity = 1.0f;
-	std::string EmissiveTexture;
+	FModelTextureSource EmissiveTexture;
 };
 
 /** A node of a model's hierarchy: a transform, with the parts drawn at it. */
@@ -93,16 +117,21 @@ struct FModelPart
 	FMeshData Mesh;
 };
 
-/** A model file's hierarchy, meshes and materials, in metres with +Y up. */
+/** A model file's hierarchy, meshes, materials and embedded textures, in metres with +Y up. */
 struct FModelData
 {
 	/** Parents before their children, children in the file's order. */
 	std::vector<FModelNode> Nodes;
 	std::vector<FModelPart> Parts;
 	std::vector<FModelMaterial> Materials;
+	/** Every image inside the file, whether a material uses it or not. Equal images are listed once. */
+	std::vector<FModelTexture> Textures;
 
 	/** The part with this name, or nullptr. */
 	const FModelPart* FindPart(std::string_view Name) const;
+
+	/** The embedded texture with this name, or nullptr. */
+	const FModelTexture* FindTexture(std::string_view Name) const;
 };
 
 /** What reading a model file's parts gave. */
@@ -122,7 +151,8 @@ using FModelFileReader = std::function<std::optional<std::vector<uint8>>(std::st
 /**
  * Reads a model file (see ImportMeshFromMemory for formats, conversions and failures) keeping its structure: every
  * node below the file's root with its transform, the parts drawn at each node (one per material the node's mesh
- * uses), and their materials. Part names do not depend on ReadFile, so they always match between imports.
+ * uses), their materials, and the images the file carries. The names of parts and textures do not depend on
+ * ReadFile, so they always match between imports.
  *
  * An OBJ file's materials come from its material library (its "mtllib" file, else the .mtl file of the same name),
  * read through ReadFile; without one, materials are named but keep the default values.

@@ -1,3 +1,4 @@
+#include "../EmbeddedFbx.h"
 #include "GraphicsTestUtils.h"
 
 #include "Core/HdrImage.h"
@@ -206,6 +207,70 @@ TEST_CASE("Parts of models load as meshes, rereading a model only when it change
 	CHECK(Logged[0] == "'Pair.obj' has no part 'Middle'; its parts are 'Left', 'Right'");
 	CHECK(std::find(Logged.begin(), Logged.end(), "Cannot load Mesh \"Models/Gone.obj#Left\"") != Logged.end());
 	CHECK(Renderer->GetNumMeshes() == 3 + 3);
+
+	Renderer.reset();
+	CHECK(Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Images inside models load as textures, and the reason is logged when they cannot")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	std::unique_ptr<FRenderer> Renderer = FRenderer::Create(*Device);
+	REQUIRE(Renderer != nullptr);
+	FTempProject Project;
+	const FImageData Checker =
+		FImageData::CreateCheckerboard(64, 64, 32, FColor8{255, 0, 0, 255}, FColor8{0, 0, 255, 255});
+	Project.WriteText("Models/Board.fbx",
+					  MakeTexturedFbx({{"DiffuseColor", "Paint", "Board.fbm\\Paint.png", EncodePng(Checker)},
+									   {"NormalMap", "Bumps", "Bumps.dds", {'D', 'D', 'S', ' ', 1, 2, 3}}}));
+	Project.WriteText("Models/Quad.obj", FacingQuadObj);
+	Project.WriteBytes("Textures/Paint.png", EncodePng(Checker));
+
+	FAssetManager Assets(Project.Root);
+	RegisterRendererAssets(Assets, *Renderer);
+	const FMeshId Board = Assets.Load(EAssetType::Mesh, "Models/Board.fbx#Board");
+	const FTextureId Paint = Assets.Load(EAssetType::Texture, "Models/Board.fbx#Paint.png");
+	REQUIRE(Renderer->IsValidMesh(Board));
+	REQUIRE(Renderer->IsValidTexture(Paint));
+	CHECK(Assets.Load(EAssetType::Texture, "Models/Board.fbx#Paint.png") == Paint);
+	CHECK(Assets.GetAssetPath(EAssetType::Texture, Paint) == "Models/Board.fbx#Paint.png");
+
+	std::vector<std::string> Logged;
+	FLog::SetSink([&Logged](ELogVerbosity, const char*, const std::string& Message) { Logged.push_back(Message); });
+	CHECK(Assets.Load(EAssetType::Texture, "Models/Board.fbx#Bumps.dds") == InvalidTextureId);
+	CHECK(Assets.Load(EAssetType::Texture, "Models/Board.fbx#Gold.png") == InvalidTextureId);
+	CHECK(Assets.Load(EAssetType::Texture, "Models/Quad.obj#Gold.png") == InvalidTextureId);
+	CHECK(Assets.Load(EAssetType::Texture, "Textures/Paint.png#Gold") == InvalidTextureId);
+	CHECK(Assets.Load(EAssetType::Texture, "Models/Missing.fbx#Gold.png") == InvalidTextureId);
+	FLog::SetSink(nullptr);
+	const auto WasLogged = [&Logged](std::string_view Text)
+	{ return std::find(Logged.begin(), Logged.end(), Text) != Logged.end(); };
+	CHECK(WasLogged("Cannot read the texture 'Bumps.dds' inside 'Board.fbx': it is damaged, or not a PNG, JPEG, BMP or "
+					"TGA image"));
+	CHECK(WasLogged("'Board.fbx' has no texture 'Gold.png' inside it; its textures are 'Paint.png', 'Bumps.dds'"));
+	CHECK(WasLogged("'Quad.obj' has no texture 'Gold.png' inside it; it has none"));
+	CHECK(WasLogged("'Paint.png' is not a model file: only those have textures inside them"));
+	CHECK(WasLogged("Cannot load Texture \"Models/Missing.fbx#Gold.png\""));
+	CHECK(Renderer->GetNumTextures() == 1);
+
+	// The model's own texture on its own mesh: upright and unmirrored, the checker's top left is red.
+	FScene Scene;
+	const FEntity Camera = Scene.CreateEntity("Camera");
+	Scene.GetRegistry().AddComponent<FCameraComponent>(Camera);
+	Scene.GetRegistry().GetComponent<FTransformComponent>(Camera).Position = glm::vec3(0.0f, 0.0f, 1.2f);
+	Scene.GetRegistry().AddComponent<FDirectionalLightComponent>(Scene.CreateEntity("Light"));
+	FMeshRendererComponent Drawn;
+	Drawn.MeshId = Board;
+	Drawn.TextureId = Paint;
+	Scene.GetRegistry().AddComponent<FMeshRendererComponent>(Scene.CreateEntity("Board"), Drawn);
+	nvrhi::TextureHandle Target = Device->CreateRenderTarget(64, 64, nvrhi::Format::RGBA8_UNORM, "Embedded");
+	REQUIRE(Renderer->Render(Scene, Target));
+	std::vector<uint8> Pixels;
+	REQUIRE(Device->ReadbackTexture(Target, Pixels));
+	const FPixel TopLeft = GetPixel(Pixels, 64, 20, 20);
+	const FPixel TopRight = GetPixel(Pixels, 64, 44, 20);
+	CHECK(TopLeft.R > TopLeft.B + 100);
+	CHECK(TopRight.B > TopRight.R + 100);
 
 	Renderer.reset();
 	CHECK(Device->GetErrorCount() == 0);

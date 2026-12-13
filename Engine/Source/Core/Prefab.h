@@ -20,8 +20,10 @@
  *   named after its material. Its Mesh is the part ("Models/Ship.fbx#Hull"); BaseColor, Metallic, Roughness and the
  *   emissive colour (when there is one) are its material's, and so are its textures (base colour, metallic,
  *   roughness, normal, occlusion and emissive maps). Each texture is the file the model names, relative to the
- *   model's folder, when FileExists says it is there, else the file of that name beside the model when that exists,
- *   else the first of the two that is a path inside the project (so loading the prefab warns that it is missing).
+ *   model's folder, when FileExists says it is there (so a file put there replaces an embedded image), else the image
+ *   inside the model when it carries one ("Models/Ship.fbx#Wood.png"), else the file of that name beside the model
+ *   when that exists, else the first of the two files that is a path inside the project (so loading the prefab warns
+ *   that it is missing).
  *
  * ModelReference is the model's project relative path, as FAssetManager::NormalizeReference writes it.
  */

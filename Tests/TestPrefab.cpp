@@ -1,5 +1,7 @@
 #include <doctest/doctest.h>
 
+#include "EmbeddedFbx.h"
+
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
@@ -68,7 +70,7 @@ FModelMaterial MakeMaterial(std::string Name, glm::vec4 BaseColor, std::string T
 	FModelMaterial Material;
 	Material.Name = std::move(Name);
 	Material.BaseColor = BaseColor;
-	Material.BaseColorTexture = std::move(Texture);
+	Material.BaseColorTexture.File = std::move(Texture);
 	Material.Metallic = Metallic;
 	Material.Roughness = Roughness;
 	return Material;
@@ -89,15 +91,15 @@ FModelData MakeShip()
 					  MakeMaterial("", glm::vec4(1.0f, 1.0f, 1.0f, 0.5f), "C:/Art/Paint.png", 1.0f, 0.25f),
 					  MakeMaterial("Rope", glm::vec4(1.0f), "Missing/Rope.png", 0.0f, 1.0f)};
 	FModelMaterial& Wood = Ship.Materials[0];
-	Wood.MetallicTexture = "Textures/WoodMetal.png";
-	Wood.RoughnessTexture = "Textures/WoodRough.png";
-	Wood.NormalTexture = "Textures/WoodNormal.png";
-	Wood.OcclusionTexture = "Textures/WoodOcclusion.png";
+	Wood.MetallicTexture.File = "Textures/WoodMetal.png";
+	Wood.RoughnessTexture.File = "Textures/WoodRough.png";
+	Wood.NormalTexture.File = "Textures/WoodNormal.png";
+	Wood.OcclusionTexture.File = "Textures/WoodOcclusion.png";
 	Wood.EmissiveColor = glm::vec3(1.0f, 0.5f, 0.0f);
 	Wood.EmissiveIntensity = 4.0f;
-	Wood.EmissiveTexture = "Textures/Wood.png";
+	Wood.EmissiveTexture.File = "Textures/Wood.png";
 	// Paint's maps are not in the project, so they are pointed at where they would be.
-	Ship.Materials[1].NormalTexture = "C:/Art/PaintNormal.png";
+	Ship.Materials[1].NormalTexture.File = "C:/Art/PaintNormal.png";
 	Ship.Parts = {{"Hull/0", 0, 0, FMeshData()}, {"Hull/1", 0, 1, FMeshData()}, {"Mast", 1, 2, FMeshData()}};
 	return Ship;
 }
@@ -283,6 +285,54 @@ TEST_CASE("Prefab documents come from prefab files as they are, and from models 
 		LoadPrefabDocument(Project.Root, Project.Root / "Models" / ".." / "Models" / "Painted.obj");
 	REQUIRE(Again.Document.has_value());
 	CHECK(*Again.Document == Document);
+}
+
+TEST_CASE("Textures inside a model are used unless the file is where the model names it")
+{
+	const std::vector<uint8> Wood = {'w', 'o', 'o', 'd'};
+	FTempProject Project;
+	const std::filesystem::path File = Project.Root / "Models" / "Board.fbx";
+	Project.Write(File,
+				  MakeTexturedFbx({{"DiffuseColor", "Wood", "Board.fbm\\Wood.png", Wood},
+								   {"NormalMap", "Bumps", "Board.fbm\\Bumps.png", {}},
+								   {"EmissiveColor", "Glow #1", "", {'g', 'l', 'o', 'w'}}}));
+	const auto LoadBoard = [&]
+	{
+		const FPrefabDocumentResult Result = LoadPrefabDocument(Project.Root, File);
+		REQUIRE_MESSAGE(Result.Document.has_value(), Result.Error);
+		CHECK(Result.Warnings.empty());
+		for (const FJson& Entity : (*Result.Document)["Entities"])
+		{
+			if (Entity["Components"].contains("MeshRenderer"))
+			{
+				return FJson(Entity["Components"]["MeshRenderer"]);
+			}
+		}
+		FAIL("nothing is drawn");
+		return FJson();
+	};
+
+	// A file that only has the same name is a guess, which the image the model carries beats.
+	Project.Write(Project.Root / "Models" / "Wood.png", "another model's");
+	const FJson Embedded = LoadBoard();
+	CHECK(Embedded["Mesh"] == "Models/Board.fbx#Board");
+	CHECK(Embedded["Texture"] == "Models/Board.fbx#Wood.png");
+	CHECK(Embedded["EmissiveTexture"] == "Models/Board.fbx#Glow #1");
+	CHECK(Embedded["EmissiveColor"] == FJson::array({1.0f, 1.0f, 1.0f}));
+	// Images the model only names are still files.
+	CHECK(Embedded["NormalTexture"] == "Models/Board.fbm/Bumps.png");
+
+	Project.Write(Project.Root / "Models" / "Board.fbm" / "Wood.png", "edited");
+	CHECK(LoadBoard()["Texture"] == "Models/Board.fbm/Wood.png");
+}
+
+TEST_CASE("Texture files with a '#' in their name are not picked, since references cannot name them")
+{
+	FModelData Ship = MakeShip();
+	Ship.Textures = {{"Wood#1.png", {1, 2, 3}}};
+	Ship.Materials[0].BaseColorTexture = {"Wood#1.png", 0};
+	const FJson Document = MakeModelPrefab(Ship, "Ship.fbx", [](std::string_view) { return true; });
+	CHECK(FindEntity(Document, "Wood")["Components"]["MeshRenderer"]["Texture"] == "Ship.fbx#Wood#1.png");
 }
 
 TEST_CASE("Models outside the project, and files they name outside it, are not read")

@@ -94,9 +94,10 @@ public sealed class AssetFieldAttribute : Attribute
 public static class Assets
 {
 	/// <summary>
-	/// The asset with this reference (a project relative path such as "Textures/Wood.png", or a built-in name such
-	/// as "builtin:Cube"), loading it on first use. Returns an invalid asset if it cannot be loaded (the reason is
-	/// logged) or the game runs without an asset manager.
+	/// The asset with this reference, loading it on first use: a project relative path such as "Textures/Wood.png",
+	/// a mesh or texture inside a model file ("Models/Ship.fbx#Hull", "Models/Ship.fbx#Wood.png"), or a built-in name
+	/// such as "builtin:Cube". Returns an invalid asset if it cannot be loaded (the reason is logged) or the game
+	/// runs without an asset manager.
 	/// </summary>
 	public static unsafe Asset Load(AssetType type, string reference)
 	{

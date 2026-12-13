@@ -36,7 +36,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless); `Samples/FallingBlocks` is a game project made entirely through the editor's agent API (open it with `Editor --project Samples/FallingBlocks`) |
 | `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers) |
-| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable, and `Tests/Scripting/Editor` adds games made end to end through the agent API in the editor the app runs; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/BindGen` is the test game's binding generator |
+| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `EmbeddedFbx.h` writes FBX files with textures inside them; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable, and `Tests/Scripting/Editor` adds games made end to end through the agent API in the editor the app runs; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/BindGen` is the test game's binding generator |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
 
@@ -199,8 +199,9 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   prefabs (`SaveEntities`), and `Load` adds a document's entities to a scene, optionally under a parent. Spawning a
   prefab is loading its document again. `LoadPrefabDocument` (`Core/Prefab.h`) is how instantiating gets the
   document, from a prefab or scene file, or from a model file in the project (`MakeModelPrefab`): a root named after
-  the file, an entity per node with its transform, and a MeshRenderer per part with its material's colour,
-  metalness, roughness and texture. The editor's hierarchy, the agent API's `InstantiatePrefab` and C#
+  the file, an entity per node with its transform, and a MeshRenderer per part with its material's values and
+  textures. A texture is the file where the model names it, else the image inside the model, else a file of that name
+  beside the model. The editor's hierarchy, the agent API's `InstantiatePrefab` and C#
   `Scene.Instantiate` all use it, so a model instantiates alike in each.
 - Documents are written by hand and by AI agents too, so loading only fails for structural problems (wrong format or
   version, malformed entity list, duplicate ids) and creates nothing in that case. Everything else (unknown
@@ -217,8 +218,10 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   file's meshes merged, in metres with +Y up, never opening files the model refers to. A reference may name a part of
   its file after a `#` (`SetPartLoader`): `Models/Ship.fbx#Hull` is one part of a model, the faces of one node with
   one material, in that node's space; parts are named after their node, `Node/<slot>` when a node has several
-  materials, with ` (2)` added to repeated names. The renderer keeps the last model it read for the next part, and
-  reads it again once the file changes. Built-in meshes: `builtin:Cube` (1 m),
+  materials, with ` (2)` added to repeated names. As a texture, `Models/Ship.fbx#Wood.png` is an image inside the model
+  (FBX embedded media, `FModelData::Textures`), named after the file it was made from; equal images are one texture.
+  The renderer keeps the last model it read for the next mesh or texture in it, and reads it again once the file
+  changes. Built-in meshes: `builtin:Cube` (1 m),
   `builtin:Sphere` (0.5 m radius), `builtin:Plane` (1 m), sized to match the default collider.
 
 ## Scripting
