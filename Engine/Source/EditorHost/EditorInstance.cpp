@@ -141,7 +141,7 @@ void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 #if PP_EDITOR_WITH_SCRIPTING
 	ScriptHost = Scripts.get();
 #endif
-	AddGameSessionSystems(Scene, Loop, AudioEngine, ScriptHost);
+	AddGameSessionSystems(Scene, Loop, Editor->GetRenderer(), AudioEngine, ScriptHost);
 }
 
 FEditorInstance::FEditorInstance() : Impl(std::make_unique<FImpl>()) {}

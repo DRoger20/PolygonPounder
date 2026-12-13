@@ -20,7 +20,10 @@
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
+#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
@@ -32,9 +35,14 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <map>
 #include <mutex>
+#include <set>
+#include <string>
+#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
+#include <utility>
 
 namespace
 {
@@ -159,14 +167,34 @@ glm::quat ToGlm(JPH::QuatArg Q)
 	return glm::quat(Q.GetW(), Q.GetX(), Q.GetY(), Q.GetZ());
 }
 
-void DecomposeWorld(const glm::mat4& M, glm::vec3& OutPosition, glm::quat& OutRotation, glm::vec3& OutScale)
+/**
+ * Takes an entity's matrix apart. A matrix does not say which axes were mirrored, so the signs of the scale are those
+ * of EntityScale, the entity's own: the rotation is then the one it was given, not one that stands in for a mirroring.
+ * Where a mirrored parent leaves a mirroring unaccounted for, it goes to X.
+ */
+void DecomposeMatrix(const glm::mat4& M,
+					 const glm::vec3& EntityScale,
+					 glm::vec3& OutPosition,
+					 glm::quat& OutRotation,
+					 glm::vec3& OutScale)
 {
 	OutPosition = glm::vec3(M[3]);
-	OutScale = glm::vec3(glm::length(glm::vec3(M[0])), glm::length(glm::vec3(M[1])), glm::length(glm::vec3(M[2])));
-	const glm::vec3 SafeScale = glm::max(OutScale, glm::vec3(1e-6f));
-	const glm::mat3 Rotation{
-		glm::vec3(M[0]) / SafeScale.x, glm::vec3(M[1]) / SafeScale.y, glm::vec3(M[2]) / SafeScale.z};
-	OutRotation = glm::normalize(glm::quat_cast(Rotation));
+	glm::mat3 Axes(M);
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		const float Length = glm::length(Axes[Axis]);
+		OutScale[Axis] = EntityScale[Axis] < 0.0f ? -Length : Length;
+	}
+	if ((glm::determinant(Axes) < 0.0f) != (OutScale.x * OutScale.y * OutScale.z < 0.0f))
+	{
+		OutScale.x = -OutScale.x;
+	}
+	for (int32 Axis = 0; Axis < 3; ++Axis)
+	{
+		const float Length = std::max(std::abs(OutScale[Axis]), 1e-6f);
+		Axes[Axis] /= OutScale[Axis] < 0.0f ? -Length : Length;
+	}
+	OutRotation = glm::normalize(glm::quat_cast(Axes));
 }
 
 bool NearlyEqual(const glm::vec3& A, const glm::vec3& B, float Tolerance)
@@ -180,7 +208,11 @@ bool NearlyEqual(const glm::quat& A, const glm::quat& B)
 	return glm::length(glm::vec4(A.x - Other.x, A.y - Other.y, A.z - Other.z, A.w - Other.w)) < 1e-5f;
 }
 
-/** Contact callbacks arrive on worker threads in the middle of a step, so they only record raw body ids. */
+/**
+ * Turns Jolt's contacts into bodies that start and stop touching. Jolt reports contacts between parts of shapes, such
+ * as single triangles of a mesh: a body that slides across one ends and begins contacts all the time without ever
+ * leaving it. The callbacks arrive on worker threads in the middle of a step, so they only take notes.
+ */
 class FContactListener final : public JPH::ContactListener
 {
 public:
@@ -192,36 +224,98 @@ public:
 		bool bSensor;
 	};
 
-	void
-	OnContactAdded(const JPH::Body& A, const JPH::Body& B, const JPH::ContactManifold&, JPH::ContactSettings&) override
+	void OnContactAdded(const JPH::Body& A,
+						const JPH::Body& B,
+						const JPH::ContactManifold& Manifold,
+						JPH::ContactSettings&) override
 	{
 		std::lock_guard<std::mutex> Lock(Mutex);
-		Events.push_back({ECollisionEventType::Begin,
-						  A.GetID().GetIndexAndSequenceNumber(),
-						  B.GetID().GetIndexAndSequenceNumber(),
-						  A.IsSensor() || B.IsSensor()});
+		Changes.push_back({JPH::SubShapeIDPair(A.GetID(), Manifold.mSubShapeID1, B.GetID(), Manifold.mSubShapeID2),
+						   true,
+						   A.IsSensor() || B.IsSensor()});
 	}
 
-	void OnContactRemoved(const JPH::SubShapeIDPair& Pair) override
+	void OnContactRemoved(const JPH::SubShapeIDPair& Parts) override
 	{
 		std::lock_guard<std::mutex> Lock(Mutex);
-		Events.push_back({ECollisionEventType::End,
-						  Pair.GetBody1ID().GetIndexAndSequenceNumber(),
-						  Pair.GetBody2ID().GetIndexAndSequenceNumber(),
-						  false});
+		Changes.push_back({Parts, false, false});
 	}
 
+	/**
+	 * The bodies that started or stopped touching since the last call, in the order of their first change. Bodies that
+	 * did both, meeting and parting within a step, have an event for each.
+	 */
 	std::vector<FRawEvent> TakeEvents()
 	{
 		std::lock_guard<std::mutex> Lock(Mutex);
-		std::vector<FRawEvent> Result;
-		Result.swap(Events);
-		return Result;
+		struct FChangedPair
+		{
+			FBodyPair Bodies;
+			bool bTouchedBefore;
+		};
+		std::vector<FChangedPair> ChangedPairs;
+		std::set<FBodyPair> Seen;
+		for (const FContactChange& Change : Changes)
+		{
+			const FBodyPair Bodies(Change.Parts.GetBody1ID().GetIndexAndSequenceNumber(),
+								   Change.Parts.GetBody2ID().GetIndexAndSequenceNumber());
+			FTouch& Touch = Touches[Bodies];
+			if (Seen.insert(Bodies).second)
+			{
+				ChangedPairs.push_back({Bodies, !Touch.Parts.empty()});
+			}
+			if (Change.bAdded)
+			{
+				Touch.Parts.insert(Change.Parts);
+				Touch.bSensor = Change.bSensor;
+			}
+			else
+			{
+				Touch.Parts.erase(Change.Parts);
+			}
+		}
+		Changes.clear();
+
+		std::vector<FRawEvent> Events;
+		for (const FChangedPair& Pair : ChangedPairs)
+		{
+			const auto Found = Touches.find(Pair.Bodies);
+			const bool bSensor = Found->second.bSensor;
+			if (!Pair.bTouchedBefore)
+			{
+				Events.push_back({ECollisionEventType::Begin, Pair.Bodies.first, Pair.Bodies.second, bSensor});
+			}
+			if (Found->second.Parts.empty())
+			{
+				Events.push_back({ECollisionEventType::End, Pair.Bodies.first, Pair.Bodies.second, bSensor});
+				Touches.erase(Found);
+			}
+		}
+		return Events;
 	}
 
 private:
+	using FBodyPair = std::pair<uint32, uint32>;
+
+	struct FContactChange
+	{
+		JPH::SubShapeIDPair Parts;
+		bool bAdded;
+		/** Only known, and only needed, for added contacts. */
+		bool bSensor;
+	};
+
+	/** The parts with which two bodies touch. */
+	struct FTouch
+	{
+		std::set<JPH::SubShapeIDPair> Parts;
+		bool bSensor = false;
+	};
+
 	std::mutex Mutex;
-	std::vector<FRawEvent> Events;
+	std::vector<FContactChange> Changes;
+	/** Every pair of bodies that touches now. */
+	std::map<FBodyPair, FTouch> Touches;
 };
 
 /** Skips triggers and (optionally) one body. */
@@ -237,6 +331,17 @@ public:
 
 private:
 	JPH::BodyID Ignored;
+};
+
+/** What the scene says about one body. */
+struct FBodyState
+{
+	FRigidBodyComponent Body;
+	/** Its MeshId is the mesh the shape is made from, wherever it was named, and invalid for shapes without one. */
+	FColliderComponent Collider;
+	glm::vec3 Position{0.0f};
+	glm::quat Rotation{1.0f, 0.0f, 0.0f, 0.0f};
+	glm::vec3 Scale{1.0f};
 };
 
 /** What the world last applied to a body, used to detect edits made to the components since. */
@@ -257,7 +362,119 @@ struct FBodyRecord
 
 bool SameShape(const FColliderComponent& A, const FColliderComponent& B)
 {
-	return A.Shape == B.Shape && A.HalfExtents == B.HalfExtents && A.Offset == B.Offset && A.bIsTrigger == B.bIsTrigger;
+	return A.Shape == B.Shape && A.HalfExtents == B.HalfExtents && A.MeshId == B.MeshId && A.Offset == B.Offset &&
+		   A.bIsTrigger == B.bIsTrigger;
+}
+
+FBodyState ReadBodyState(const FScene& Scene, FEntity Entity)
+{
+	const FRegistry& Registry = Scene.GetRegistry();
+	FBodyState State;
+	State.Body = Registry.GetComponent<FRigidBodyComponent>(Entity);
+	State.Collider = Registry.GetComponent<FColliderComponent>(Entity);
+	if (State.Collider.Shape != EColliderShape::ConvexHull && State.Collider.Shape != EColliderShape::Mesh)
+	{
+		State.Collider.MeshId = InvalidMeshId;
+	}
+	else if (State.Collider.MeshId == InvalidMeshId)
+	{
+		const FMeshRendererComponent* MeshRenderer = Registry.FindComponent<FMeshRendererComponent>(Entity);
+		State.Collider.MeshId = MeshRenderer != nullptr ? MeshRenderer->MeshId : InvalidMeshId;
+	}
+	DecomposeMatrix(Scene.GetWorldMatrix(Entity),
+					Registry.GetComponent<FTransformComponent>(Entity).Scale,
+					State.Position,
+					State.Rotation,
+					State.Scale);
+	return State;
+}
+
+/** Why a mesh is no good for collision, or nullptr if it is. Model files may hold anything. */
+const char* FindGeometryProblem(const FMeshGeometry& Geometry)
+{
+	if (Geometry.Indices.empty() || Geometry.Indices.size() % 3 != 0 ||
+		std::any_of(Geometry.Indices.begin(),
+					Geometry.Indices.end(),
+					[&](uint32 Index) { return Index >= Geometry.Positions.size(); }))
+	{
+		return "its mesh has no valid triangles";
+	}
+	if (std::any_of(Geometry.Positions.begin(),
+					Geometry.Positions.end(),
+					[](const glm::vec3& Position)
+					{ return glm::any(glm::isnan(Position)) || glm::any(glm::isinf(Position)); }))
+	{
+		return "its mesh has corners at positions that are not finite";
+	}
+	return nullptr;
+}
+
+/** The least half size of a shape along any axis, in metres: thinner bodies do not collide reliably. */
+constexpr float MinHalfSize = 0.005f;
+
+JPH::ShapeSettings::ShapeResult MakeConvexHull(const FMeshGeometry& Geometry)
+{
+	JPH::Array<JPH::Vec3> Points;
+	Points.reserve(Geometry.Positions.size());
+	glm::vec3 Min(Geometry.Positions.front());
+	glm::vec3 Max(Min);
+	for (const glm::vec3& Position : Geometry.Positions)
+	{
+		Points.push_back(ToJolt(Position));
+		Min = glm::min(Min, Position);
+		Max = glm::max(Max, Position);
+	}
+	const glm::vec3 Size = Max - Min;
+	const float LargestSize = std::max({Size.x, Size.y, Size.z});
+	const auto Wrap = [LargestSize](const JPH::Array<JPH::Vec3>& Corners)
+	{
+		JPH::ConvexHullShapeSettings Settings(Corners);
+		// How far corners may stick out of the hull: a millimetre, less for small things such as dice.
+		Settings.mHullTolerance = std::min(Settings.mHullTolerance, 1e-3f * LargestSize);
+		return Settings.Create();
+	};
+	const JPH::ShapeSettings::ShapeResult Result = Wrap(Points);
+	if (Result.HasError())
+	{
+		return Result;
+	}
+
+	// The hull of a flat mesh, such as a plane, has no inside, which a solid body needs. It gets a little thickness.
+	const JPH::ConvexHullShape* Hull = static_cast<const JPH::ConvexHullShape*>(Result.Get().GetPtr());
+	if (Hull->GetInnerRadius() > 1e-4f * LargestSize)
+	{
+		return Result;
+	}
+	// The big faces of something thin are the ones nearest its middle.
+	const JPH::Array<JPH::Plane>& Planes = Hull->GetPlanes();
+	const JPH::Plane& Face =
+		*std::max_element(Planes.begin(),
+						  Planes.end(),
+						  [](const JPH::Plane& A, const JPH::Plane& B) { return A.GetConstant() < B.GetConstant(); });
+	const JPH::Vec3 Thickness = Face.GetNormal() * std::min(MinHalfSize, 0.01f * LargestSize);
+	JPH::Array<JPH::Vec3> BothSides;
+	BothSides.reserve(Points.size() * 2);
+	for (const JPH::Vec3& Point : Points)
+	{
+		BothSides.push_back(Point - Thickness);
+		BothSides.push_back(Point + Thickness);
+	}
+	return Wrap(BothSides);
+}
+
+JPH::ShapeSettings::ShapeResult MakeTriangleMesh(const FMeshGeometry& Geometry)
+{
+	// Given loose triangles, Jolt joins their corners. The mesh repeats corners where normals or texture coordinates
+	// differ, and bodies that slide over it would catch on edges whose triangles do not know of each other.
+	JPH::TriangleList Triangles;
+	Triangles.reserve(Geometry.Indices.size() / 3);
+	for (size_t Index = 0; Index < Geometry.Indices.size(); Index += 3)
+	{
+		Triangles.push_back(JPH::Triangle(ToJolt(Geometry.Positions[Geometry.Indices[Index]]),
+										  ToJolt(Geometry.Positions[Geometry.Indices[Index + 1]]),
+										  ToJolt(Geometry.Positions[Geometry.Indices[Index + 2]])));
+	}
+	return JPH::MeshShapeSettings(Triangles).Create();
 }
 } // namespace
 
@@ -276,31 +493,86 @@ struct FPhysicsWorld::FImpl
 	std::unordered_map<uint32, FEntity> BodyToEntity;
 	/** Bodies destroyed this step: Jolt still reports their contact removals during the next update. */
 	std::unordered_map<uint32, FEntity> Retired;
+	/** Entities whose shape could not be made, as they were: tried again, and reported again, once that changes. */
+	std::unordered_map<FEntity, FBodyState> Shapeless;
+	/**
+	 * Shapes made from meshes, at their own scale, shared by every body that uses them: by kind, mesh id and the axes
+	 * they are mirrored on (a bit for each).
+	 */
+	std::map<std::tuple<EColliderShape, uint32, uint32>, JPH::ShapeRefC> MeshShapes;
 
 	JPH::BodyInterface& GetBodyInterface() { return System.GetBodyInterface(); }
 
-	JPH::ShapeRefC CreateShape(const FColliderComponent& Collider, const glm::vec3& Scale) const;
-	bool CreateBody(FEntity Entity,
-					const FRigidBodyComponent& Body,
-					const FColliderComponent& Collider,
-					const glm::vec3& Position,
-					const glm::quat& Rotation,
-					const glm::vec3& Scale);
+	/** The shape of a mesh, mirrored where Scale is negative but not scaled, or nullptr with the reason in OutError. */
+	JPH::ShapeRefC GetMeshShape(EColliderShape Kind, uint32 MeshId, const glm::vec3& Scale, std::string& OutError);
+	JPH::ShapeRefC CreateShape(const FColliderComponent& Collider, const glm::vec3& Scale, std::string& OutError);
+	/** Name is the entity's, for messages. */
+	bool CreateBody(FEntity Entity, const std::string& Name, const FBodyState& State);
 	void DestroyBody(FEntity Entity);
-	void SyncBody(FEntity Entity,
-				  FBodyRecord& Record,
-				  const FRigidBodyComponent& Body,
-				  const FColliderComponent& Collider,
-				  const glm::vec3& Position,
-				  const glm::quat& Rotation,
-				  const glm::vec3& Scale,
-				  float DeltaSeconds);
+	void
+	SyncBody(FEntity Entity, const std::string& Name, FBodyRecord& Record, const FBodyState& State, float DeltaSeconds);
 	FEntity ResolveBody(uint32 BodyKey) const;
 };
 
-JPH::ShapeRefC FPhysicsWorld::FImpl::CreateShape(const FColliderComponent& Collider, const glm::vec3& Scale) const
+JPH::ShapeRefC
+FPhysicsWorld::FImpl::GetMeshShape(EColliderShape Kind, uint32 MeshId, const glm::vec3& Scale, std::string& OutError)
 {
-	constexpr float MinSize = 0.005f;
+	if (MeshId == InvalidMeshId)
+	{
+		OutError = "its collider needs a mesh, and neither the Collider nor a MeshRenderer names one";
+		return nullptr;
+	}
+	const glm::bvec3 Mirrored = glm::lessThan(Scale, glm::vec3(0.0f));
+	const uint32 MirroredAxes = (Mirrored.x ? 1u : 0u) | (Mirrored.y ? 2u : 0u) | (Mirrored.z ? 4u : 0u);
+	const std::tuple<EColliderShape, uint32, uint32> Key(Kind, MeshId, MirroredAxes);
+	if (const auto Found = MeshShapes.find(Key); Found != MeshShapes.end())
+	{
+		return Found->second;
+	}
+	const FMeshGeometry* Geometry = Desc.Meshes ? Desc.Meshes(MeshId) : nullptr;
+	if (Geometry == nullptr)
+	{
+		OutError = "its collider's mesh is not available";
+		return nullptr;
+	}
+	if (const char* Problem = FindGeometryProblem(*Geometry))
+	{
+		OutError = Problem;
+		return nullptr;
+	}
+	// Jolt could mirror the shape with a negative scale, but then reports a negative inner radius for it, which is
+	// wrong for bodies that are swept.
+	FMeshGeometry MirroredGeometry;
+	if (MirroredAxes != 0)
+	{
+		MirroredGeometry = *Geometry;
+		for (glm::vec3& Position : MirroredGeometry.Positions)
+		{
+			Position *= glm::mix(glm::vec3(1.0f), glm::vec3(-1.0f), Mirrored);
+		}
+		if (Mirrored.x != (Mirrored.y != Mirrored.z))
+		{
+			// An odd number of mirrored axes turns triangles inside out.
+			for (size_t Index = 0; Index < MirroredGeometry.Indices.size(); Index += 3)
+			{
+				std::swap(MirroredGeometry.Indices[Index + 1], MirroredGeometry.Indices[Index + 2]);
+			}
+		}
+		Geometry = &MirroredGeometry;
+	}
+	const JPH::ShapeSettings::ShapeResult Result =
+		Kind == EColliderShape::ConvexHull ? MakeConvexHull(*Geometry) : MakeTriangleMesh(*Geometry);
+	if (Result.HasError())
+	{
+		OutError = Result.GetError().c_str();
+		return nullptr;
+	}
+	return MeshShapes.emplace(Key, Result.Get()).first->second;
+}
+
+JPH::ShapeRefC
+FPhysicsWorld::FImpl::CreateShape(const FColliderComponent& Collider, const glm::vec3& Scale, std::string& OutError)
+{
 	const glm::vec3 AbsScale = glm::abs(Scale);
 	JPH::ShapeRefC Shape;
 
@@ -308,7 +580,7 @@ JPH::ShapeRefC FPhysicsWorld::FImpl::CreateShape(const FColliderComponent& Colli
 	{
 		case EColliderShape::Box:
 		{
-			const glm::vec3 Half = glm::max(glm::abs(Collider.HalfExtents) * AbsScale, glm::vec3(MinSize));
+			const glm::vec3 Half = glm::max(glm::abs(Collider.HalfExtents) * AbsScale, glm::vec3(MinHalfSize));
 			const float MinHalf = std::min({Half.x, Half.y, Half.z});
 			const float Convex = std::min(JPH::cDefaultConvexRadius, MinHalf * 0.5f);
 			Shape = JPH::BoxShapeSettings(ToJolt(Half), Convex).Create().Get();
@@ -316,16 +588,28 @@ JPH::ShapeRefC FPhysicsWorld::FImpl::CreateShape(const FColliderComponent& Colli
 		}
 		case EColliderShape::Sphere:
 		{
-			const float Radius =
-				std::max(std::abs(Collider.HalfExtents.x) * std::max({AbsScale.x, AbsScale.y, AbsScale.z}), MinSize);
+			const float Radius = std::max(
+				std::abs(Collider.HalfExtents.x) * std::max({AbsScale.x, AbsScale.y, AbsScale.z}), MinHalfSize);
 			Shape = JPH::SphereShapeSettings(Radius).Create().Get();
 			break;
 		}
 		case EColliderShape::Capsule:
 		{
-			const float Radius = std::max(std::abs(Collider.HalfExtents.x) * std::max(AbsScale.x, AbsScale.z), MinSize);
-			const float HalfHeight = std::max(std::abs(Collider.HalfExtents.y) * AbsScale.y, MinSize);
+			const float Radius =
+				std::max(std::abs(Collider.HalfExtents.x) * std::max(AbsScale.x, AbsScale.z), MinHalfSize);
+			const float HalfHeight = std::max(std::abs(Collider.HalfExtents.y) * AbsScale.y, MinHalfSize);
 			Shape = JPH::CapsuleShapeSettings(HalfHeight, Radius).Create().Get();
+			break;
+		}
+		case EColliderShape::ConvexHull:
+		case EColliderShape::Mesh:
+		{
+			Shape = GetMeshShape(Collider.Shape, Collider.MeshId, Scale, OutError);
+			if (Shape != nullptr && AbsScale != glm::vec3(1.0f))
+			{
+				// The scale goes around the shape, so copies of all sizes share it. It cannot be 0.
+				Shape = JPH::ScaledShapeSettings(Shape, ToJolt(glm::max(AbsScale, glm::vec3(1e-3f)))).Create().Get();
+			}
 			break;
 		}
 	}
@@ -339,19 +623,28 @@ JPH::ShapeRefC FPhysicsWorld::FImpl::CreateShape(const FColliderComponent& Colli
 	return Shape;
 }
 
-bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity,
-									  const FRigidBodyComponent& Body,
-									  const FColliderComponent& Collider,
-									  const glm::vec3& Position,
-									  const glm::quat& Rotation,
-									  const glm::vec3& Scale)
+bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity, const std::string& Name, const FBodyState& State)
 {
-	const JPH::ShapeRefC Shape = CreateShape(Collider, Scale);
+	const FRigidBodyComponent& Body = State.Body;
+	FColliderComponent Shaped = State.Collider;
+	if (Shaped.Shape == EColliderShape::Mesh && Body.Type == EBodyType::Dynamic)
+	{
+		PP_LOG(
+			Physics,
+			Warning,
+			"'%s' is dynamic, and Mesh colliders are for static and kinematic bodies: it gets the mesh's convex hull",
+			Name.c_str());
+		Shaped.Shape = EColliderShape::ConvexHull;
+	}
+	std::string Error;
+	const JPH::ShapeRefC Shape = CreateShape(Shaped, State.Scale, Error);
 	if (Shape == nullptr)
 	{
-		PP_LOG(Physics, Error, "Failed to create a collision shape for entity %u", Entity.Index);
+		PP_LOG(Physics, Warning, "'%s' has no physics body: %s", Name.c_str(), Error.c_str());
+		Shapeless[Entity] = State;
 		return false;
 	}
+	Shapeless.erase(Entity);
 
 	JPH::EMotionType MotionType = JPH::EMotionType::Static;
 	switch (Body.Type)
@@ -367,9 +660,10 @@ bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity,
 			break;
 	}
 
+	const FColliderComponent& Collider = State.Collider;
 	JPH::BodyCreationSettings Settings(Shape,
-									   ToJolt(Position),
-									   ToJolt(Rotation),
+									   ToJolt(State.Position),
+									   ToJolt(State.Rotation),
 									   MotionType,
 									   Body.Type == EBodyType::Static ? Layers::NonMoving : Layers::Moving);
 	Settings.mFriction = Collider.Friction;
@@ -380,6 +674,9 @@ bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity,
 	Settings.mGravityFactor = Body.GravityScale;
 	if (Body.Type == EBodyType::Dynamic)
 	{
+		// Bodies that move by most of their size in a step are swept along their way. Otherwise they could pass through
+		// what is thinner than that, such as the surface of a mesh.
+		Settings.mMotionQuality = JPH::EMotionQuality::LinearCast;
 		Settings.mLinearVelocity = ToJolt(Body.LinearVelocity);
 		Settings.mAngularVelocity = ToJolt(Body.AngularVelocity);
 		Settings.mOverrideMassProperties = JPH::EOverrideMassProperties::CalculateInertia;
@@ -389,6 +686,12 @@ bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity,
 			Settings.mAllowedDOFs =
 				JPH::EAllowedDOFs::TranslationX | JPH::EAllowedDOFs::TranslationY | JPH::EAllowedDOFs::TranslationZ;
 		}
+	}
+	else if (Body.Type == EBodyType::Kinematic)
+	{
+		// Nothing pushes a kinematic body, but Jolt asks for a mass, which triangles do not have.
+		Settings.mOverrideMassProperties = JPH::EOverrideMassProperties::MassAndInertiaProvided;
+		Settings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(JPH::Vec3::sReplicate(1.0f), 1.0f);
 	}
 
 	const JPH::BodyID Id = GetBodyInterface().CreateAndAddBody(
@@ -403,9 +706,9 @@ bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity,
 	Record.Id = Id;
 	Record.Settings = Body;
 	Record.Collider = Collider;
-	Record.Scale = Scale;
-	Record.LastPosition = Position;
-	Record.LastRotation = Rotation;
+	Record.Scale = State.Scale;
+	Record.LastPosition = State.Position;
+	Record.LastRotation = State.Rotation;
 	Record.LastLinearVelocity = Body.LinearVelocity;
 	Record.LastAngularVelocity = Body.AngularVelocity;
 	Bodies[Entity] = Record;
@@ -429,22 +732,17 @@ void FPhysicsWorld::FImpl::DestroyBody(FEntity Entity)
 	Bodies.erase(Found);
 }
 
-void FPhysicsWorld::FImpl::SyncBody(FEntity Entity,
-									FBodyRecord& Record,
-									const FRigidBodyComponent& Body,
-									const FColliderComponent& Collider,
-									const glm::vec3& Position,
-									const glm::quat& Rotation,
-									const glm::vec3& Scale,
-									float DeltaSeconds)
+void FPhysicsWorld::FImpl::SyncBody(
+	FEntity Entity, const std::string& Name, FBodyRecord& Record, const FBodyState& State, float DeltaSeconds)
 {
+	const auto& [Body, Collider, Position, Rotation, Scale] = State;
 	const bool bRebuild = !SameShape(Record.Collider, Collider) || Record.Settings.Type != Body.Type ||
 						  Record.Settings.Mass != Body.Mass || Record.Settings.bLockRotation != Body.bLockRotation ||
 						  !NearlyEqual(Record.Scale, Scale, 1e-4f);
 	if (bRebuild)
 	{
 		DestroyBody(Entity);
-		CreateBody(Entity, Body, Collider, Position, Rotation, Scale);
+		CreateBody(Entity, Name, State);
 		return;
 	}
 
@@ -612,28 +910,26 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		{
 			I.DestroyBody(Entity);
 		}
+		std::erase_if(I.Shapeless, [&](const auto& Entry) { return !ActiveSet.contains(Entry.first); });
 	}
 
 	uint32 NumCreated = 0;
 	for (const FEntity Entity : Active)
 	{
-		const FRigidBodyComponent& Body = Registry.GetComponent<FRigidBodyComponent>(Entity);
-		const FColliderComponent& Collider = Registry.GetComponent<FColliderComponent>(Entity);
-
-		glm::vec3 Position;
-		glm::quat Rotation;
-		glm::vec3 Scale;
-		DecomposeWorld(Scene.GetWorldMatrix(Entity), Position, Rotation, Scale);
-
-		const auto Found = I.Bodies.find(Entity);
-		if (Found == I.Bodies.end())
+		const FBodyState State = ReadBodyState(Scene, Entity);
+		const std::string& Name = Registry.GetComponent<FNameComponent>(Entity).Name;
+		if (const auto Found = I.Bodies.find(Entity); Found != I.Bodies.end())
 		{
-			NumCreated += I.CreateBody(Entity, Body, Collider, Position, Rotation, Scale) ? 1u : 0u;
+			I.SyncBody(Entity, Name, Found->second, State, Dt);
+			continue;
 		}
-		else
+		const auto Failed = I.Shapeless.find(Entity);
+		if (Failed != I.Shapeless.end() && SameShape(Failed->second.Collider, State.Collider) &&
+			Failed->second.Body.Type == State.Body.Type)
 		{
-			I.SyncBody(Entity, Found->second, Body, Collider, Position, Rotation, Scale, Dt);
+			continue;
 		}
+		NumCreated += I.CreateBody(Entity, Name, State) ? 1u : 0u;
 	}
 	if (NumCreated >= 64)
 	{
@@ -686,20 +982,17 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		else
 		{
 			// Keep the entity's own world scale while converting the simulated pose into the parent's space.
-			glm::vec3 ParentPosition;
-			glm::quat ParentRotation;
-			glm::vec3 ParentScale;
-			DecomposeWorld(Scene.GetWorldMatrix(Parent), ParentPosition, ParentRotation, ParentScale);
 			const glm::mat4 WorldMatrix = glm::translate(glm::mat4(1.0f), WorldPosition) *
 										  glm::mat4_cast(WorldRotation) * glm::scale(glm::mat4(1.0f), Record.Scale);
 			const glm::mat4 LocalMatrix = glm::inverse(Scene.GetWorldMatrix(Parent)) * WorldMatrix;
 			glm::vec3 LocalScale;
-			DecomposeWorld(LocalMatrix, Transform.Position, Transform.Rotation, LocalScale);
+			DecomposeMatrix(LocalMatrix, Transform.Scale, Transform.Position, Transform.Rotation, LocalScale);
 		}
 
 		// Remember what the scene now says so the next step only reacts to genuine outside edits.
 		glm::vec3 ReadScale;
-		DecomposeWorld(Scene.GetWorldMatrix(Entity), Record.LastPosition, Record.LastRotation, ReadScale);
+		DecomposeMatrix(
+			Scene.GetWorldMatrix(Entity), Transform.Scale, Record.LastPosition, Record.LastRotation, ReadScale);
 	}
 
 	// ---- Collision events ----
@@ -711,15 +1004,7 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		{
 			continue;
 		}
-		bool bTrigger = Raw.bSensor;
-		for (const FEntity Entity : {A, B})
-		{
-			if (const auto Found = I.Bodies.find(Entity); Found != I.Bodies.end() && Found->second.Collider.bIsTrigger)
-			{
-				bTrigger = true;
-			}
-		}
-		CollisionEvents.push_back(FCollisionEvent{Raw.Type, A, B, bTrigger});
+		CollisionEvents.push_back(FCollisionEvent{Raw.Type, A, B, Raw.bSensor});
 	}
 	I.Retired.clear();
 }
@@ -743,12 +1028,15 @@ bool FPhysicsWorld::Raycast(const glm::vec3& Origin,
 
 	const glm::vec3 Unit = Direction / Length;
 	const JPH::RRayCast Ray(ToJolt(Origin), ToJolt(Unit * MaxDistance));
-	JPH::RayCastResult Hit;
 	const FRaycastFilter Filter(Ignored);
-	if (!Impl->System.GetNarrowPhaseQuery().CastRay(Ray, Hit, {}, {}, Filter))
+	// The default settings pass through the back of triangles, as bodies do. The shorter CastRay does not.
+	JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> Collector;
+	Impl->System.GetNarrowPhaseQuery().CastRay(Ray, JPH::RayCastSettings(), Collector, {}, {}, Filter);
+	if (!Collector.HadHit())
 	{
 		return false;
 	}
+	const JPH::RayCastResult& Hit = Collector.mHit;
 
 	const auto Found = Impl->BodyToEntity.find(Hit.mBodyID.GetIndexAndSequenceNumber());
 	if (Found == Impl->BodyToEntity.end())

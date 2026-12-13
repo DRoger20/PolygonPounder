@@ -42,7 +42,8 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 
 ## Phase 4 - Physics and audio
 - [x] Physics: Jolt 5.3.0 behind `FPhysicsWorld`; rigid body + collider components (box, sphere, capsule), static/kinematic/dynamic, triggers, friction/restitution, forces and impulses, raycast and sphere overlap, collision begin/end events, hierarchy-aware write back
-- [ ] Physics: joints/constraints, character controller, mesh and convex-hull colliders, collision layers and filtering
+- [x] Physics: convex hull and triangle mesh colliders from any mesh asset or the mesh the entity draws, scaled and mirrored with it, one contact event per pair of entities, and fast bodies swept so they do not pass through thin surfaces
+- [ ] Physics: joints/constraints, character controller, collision layers and filtering, compound colliders (several shapes on one body)
 - [x] Audio: miniaudio 0.11.26 behind `FAudioEngine`; WAV/FLAC/MP3/Ogg decoding, PCM sounds, audio source + listener components, 3D panning and distance attenuation (none/inverse/linear/exponential), volume, pitch, looping, play/stop/pause, one-shots, voice limit, master volume, device/manual/silent output modes, `FAudioSystem`
 - [ ] Audio: Doppler (needs source/listener velocities), sound groups/buses (music vs effects volume), streaming of long music files, reverb/filters
 

@@ -312,7 +312,7 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	const FComponentTypeInfo& Script = *Types.FindComponentType("Script");
 	REQUIRE(Script.Properties.size() == 1);
 	CHECK(Script.FindProperty("Scripts")->Type == EPropertyType::Scripts);
-	CHECK(Types.FindComponentType("Collider")->FindProperty("Shape")->Enum->Entries.size() == 3);
+	CHECK(Types.FindComponentType("Collider")->FindProperty("Shape")->Enum->Entries.size() == 5);
 
 	FRigidBodyComponent Body;
 	Types.FindComponentType("RigidBody")->FindProperty("Mass")->GetRef<float>(&Body) = 80.0f;

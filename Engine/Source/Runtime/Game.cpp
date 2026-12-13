@@ -127,7 +127,7 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 			Game, Error, "Cannot load the start scene %s: %s", State.Project.StartScene.c_str(), Scene.Error.c_str());
 		return nullptr;
 	}
-	AddGameSessionSystems(State.Scene, State.Loop, Audio, Scripts);
+	AddGameSessionSystems(State.Scene, State.Loop, *State.Renderer, Audio, Scripts);
 	return Game;
 }
 

@@ -96,6 +96,12 @@ public:
 	FMeshId CreateMesh(const FMeshData& Data);
 
 	bool IsValidMesh(FMeshId Id) const;
+
+	/**
+	 * The shape of a mesh, kept in main memory for collision (see FMeshGeometrySource), or nullptr if the id is
+	 * invalid. It never changes, but creating another mesh moves it: do not hold on to the pointer.
+	 */
+	const FMeshGeometry* GetMeshGeometry(FMeshId Id) const;
 	uint32 GetNumMeshes() const { return static_cast<uint32>(Meshes.size()); }
 
 	/**
@@ -167,6 +173,7 @@ private:
 		nvrhi::BufferHandle IndexBuffer;
 		uint32 IndexCount = 0;
 		FBounds Bounds;
+		FMeshGeometry Geometry;
 	};
 
 	/** How many textures a material reads: base colour, normal, metallic, roughness, occlusion, emissive. */

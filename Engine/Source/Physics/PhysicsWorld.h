@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Entity.h"
+#include "Core/MeshData.h"
 #include "Core/PhysicsTypes.h"
 #include "Core/Scene.h"
 #include "Core/System.h"
@@ -16,6 +17,11 @@ struct FPhysicsWorldDesc
 	/** 0 simulates on the calling thread (deterministic and easy to debug); more spreads work over a thread pool. */
 	uint32 NumWorkerThreads = 0;
 	glm::vec3 Gravity{0.0f, -9.81f, 0.0f};
+	/**
+	 * Where the ConvexHull and Mesh colliders' meshes come from. Without it, entities with such colliders get no body.
+	 * A mesh id must always stand for the same geometry: its shape is made once and kept.
+	 */
+	FMeshGeometrySource Meshes;
 };
 
 /**
@@ -24,6 +30,9 @@ struct FPhysicsWorldDesc
  * gameplay code only ever edits components. Dynamic bodies write their transform back into the scene (converted to
  * the parent's space for child entities); moving an entity's transform yourself teleports its body, or drives it
  * as a moving platform if the body is kinematic.
+ *
+ * An entity whose collider cannot be made, such as a ConvexHull without a mesh, gets no body: the reason is logged
+ * once, and it is tried again when the collider changes.
  */
 class FPhysicsWorld final : public IPhysicsWorld
 {

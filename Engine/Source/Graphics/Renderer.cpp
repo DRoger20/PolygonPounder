@@ -714,8 +714,20 @@ FMeshId FRenderer::CreateMesh(const FMeshData& Data)
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
 
+	Mesh.Geometry.Positions.reserve(Data.Vertices.size());
+	for (const FVertex& Vertex : Data.Vertices)
+	{
+		Mesh.Geometry.Positions.push_back(Vertex.Position);
+	}
+	Mesh.Geometry.Indices = Data.Indices;
+
 	Meshes.push_back(std::move(Mesh));
 	return static_cast<FMeshId>(Meshes.size() - 1);
+}
+
+const FMeshGeometry* FRenderer::GetMeshGeometry(FMeshId Id) const
+{
+	return IsValidMesh(Id) ? &Meshes[Id].Geometry : nullptr;
 }
 
 bool FRenderer::IsValidMesh(FMeshId Id) const

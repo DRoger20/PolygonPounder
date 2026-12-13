@@ -226,6 +226,16 @@ TEST_CASE("Renderer rejects invalid meshes and targets")
 	CHECK_FALSE(Fixture.Renderer->IsValidMesh(InvalidMeshId));
 	CHECK_FALSE(Fixture.Renderer->IsValidMesh(1));
 
+	// The shape stays readable, for collision.
+	const FMeshData Box = FMeshPrimitives::CreateBox(glm::vec3(1.0f));
+	const FMeshGeometry* Geometry = Fixture.Renderer->GetMeshGeometry(Fixture.BoxMesh);
+	REQUIRE(Geometry != nullptr);
+	CHECK(Geometry->Indices == Box.Indices);
+	REQUIRE(Geometry->Positions.size() == Box.Vertices.size());
+	CHECK(Geometry->Positions[5] == Box.Vertices[5].Position);
+	CHECK(Fixture.Renderer->GetMeshGeometry(InvalidMeshId) == nullptr);
+	CHECK(Fixture.Renderer->GetMeshGeometry(1) == nullptr);
+
 	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
 	CHECK(Fixture.Renderer->CreateMesh(FMeshData{}) == InvalidMeshId);
 	CHECK_FALSE(Fixture.Renderer->Render(Fixture.Scene, nullptr));

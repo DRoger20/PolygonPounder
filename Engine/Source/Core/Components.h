@@ -171,6 +171,14 @@ enum class EColliderShape : uint8
 	Sphere,
 	/** Capsule aligned with the local Y axis. */
 	Capsule,
+	/** The tightest shape without dents around a mesh, for any body: rocks, crates, tools. */
+	ConvexHull,
+	/**
+	 * A mesh's own triangles, dents and holes included, for level geometry: static and kinematic bodies only (a
+	 * dynamic one uses the convex hull instead). Like the surface that is drawn, it is solid from the front only, and
+	 * hollow: bodies and rays that start inside pass out of it, and a trigger notices only what touches the surface.
+	 */
+	Mesh,
 };
 
 /**
@@ -182,9 +190,11 @@ struct FColliderComponent
 	EColliderShape Shape = EColliderShape::Box;
 	/**
 	 * Box: half size on each axis. Sphere: x is the radius. Capsule: x is the radius and y the half height of the
-	 * cylindrical part (the full height is 2 * y + 2 * x).
+	 * cylindrical part (the full height is 2 * y + 2 * x). ConvexHull and Mesh take their size from the mesh.
 	 */
 	glm::vec3 HalfExtents{0.5f};
+	/** The mesh of the ConvexHull and Mesh shapes; when invalid, the one the entity's FMeshRendererComponent draws. */
+	FMeshId MeshId = InvalidMeshId;
 	/** Shape centre relative to the entity origin, in the entity's local space. */
 	glm::vec3 Offset{0.0f};
 	/** Triggers detect overlaps and report collision events but never push anything. */

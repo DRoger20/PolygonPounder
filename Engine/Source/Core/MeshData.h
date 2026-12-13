@@ -4,6 +4,7 @@
 
 #include <glm/glm.hpp>
 
+#include <functional>
 #include <vector>
 
 /** Vertex layout shared by the CPU mesh data and the GPU vertex buffers. */
@@ -52,6 +53,17 @@ struct FMeshData
 	 */
 	void ComputeTangents();
 };
+
+/** The shape of a mesh without its looks: what collision is worked out from. */
+struct FMeshGeometry
+{
+	std::vector<glm::vec3> Positions;
+	/** Three per triangle, counter-clockwise seen from outside. */
+	std::vector<uint32> Indices;
+};
+
+/** Finds a mesh's geometry by its id (FMeshId), or returns nullptr. The renderer, which owns the meshes, has one. */
+using FMeshGeometrySource = std::function<const FMeshGeometry*(uint32 MeshId)>;
 
 /** Procedural mesh generators. All meshes are centred on the origin with outward normals, and have tangents. */
 class FMeshPrimitives

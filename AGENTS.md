@@ -318,11 +318,26 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 - Dynamic bodies write their world pose back to the transform (in the parent's space for children) and their velocities
   to the component. Editing the transform of a dynamic body teleports it; editing a kinematic body's transform drives it
   as a moving platform; assigning a different velocity to a dynamic body applies it.
+- Colliders made from a mesh: `ConvexHull` (any body) and `Mesh` (its triangles; static and kinematic bodies, a
+  dynamic one gets the hull with a warning) use the collider's `MeshId`, else the mesh the entity's MeshRenderer draws.
+  Geometry comes by id from `FPhysicsWorldDesc::Meshes`, which `AddGameSessionSystems` connects to
+  `FRenderer::GetMeshGeometry` (the renderer keeps positions and indices in main memory for it), so physics does not
+  depend on graphics. A shape is made once per mesh, kind and mirrored axes, and scaled by a `ScaledShape` around it.
+  A collider whose shape cannot be made leaves its entity without a body, logs why once, and is tried again when the
+  collider or the body type changes (`Shapeless`).
+- Triangles are solid from the front only, for bodies, rays and overlaps. Dynamic bodies use Jolt's linear cast, which
+  sweeps the ones that move by most of their size in a step, or they would end up behind a surface. It needs shapes
+  with some thickness, so flat hulls get `MinHalfSize`, as thin boxes do.
+- Jolt reports contacts per pair of sub shapes (each triangle of a mesh); `FContactListener` turns them into one Begin
+  and one End per pair of entities.
+- `DecomposeMatrix` takes the signs of a mirrored entity's scale from its own transform, so that body rotations are the
+  ones in the scene.
 - Collision events (`GetCollisionEvents`) are valid until the next `Step`; `GetStepCount` tells consumers whether they
   are new.
 - Other modules use physics only through `IPhysicsWorld` (`Core/PhysicsTypes.h`, with `FRaycastHit` and
   `FCollisionEvent`), which `FPhysicsWorld` implements, so nothing but the game depends on the optional physics module.
-- Tests in `Tests/Physics` run on the calling thread (`NumWorkerThreads = 0`) for determinism, except one thread-pool test.
+- Tests in `Tests/Physics` (`PhysicsFixture.h`; `TestMeshColliders.cpp` for shapes made from meshes) run on the calling
+  thread (`NumWorkerThreads = 0`) for determinism, except one thread-pool test.
 
 ## Audio
 

@@ -336,6 +336,15 @@ public sealed class ApiCoverage : Script
 		Check(mesh.AlphaMode == AlphaMode.Blend && mesh.DoubleSided, "see-through, double sided surfaces");
 		mesh.Mesh = default;
 		Check(!mesh.Mesh.IsValid, "assigning no asset clears the property");
+
+		Collider collider = Entity.GetComponent<Collider>();
+		ColliderShape shape = collider.Shape;
+		Check(!collider.Mesh.IsValid, "colliders name no mesh by default");
+		collider.Shape = ColliderShape.ConvexHull;
+		collider.Mesh = cube;
+		Check(collider.Shape == ColliderShape.ConvexHull && collider.Mesh == cube, "colliders made from a mesh");
+		collider.Shape = shape;
+		collider.Mesh = default;
 	}
 
 	private void CheckDestroyedEntities()

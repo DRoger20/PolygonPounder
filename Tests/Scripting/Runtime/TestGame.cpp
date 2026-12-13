@@ -163,6 +163,51 @@ TEST_CASE("A game without a usable project or start scene is not created, and sa
 	Game->Update(FrameSeconds);
 }
 
+#if PP_TEST_WITH_PHYSICS
+TEST_CASE("A game's colliders take their shapes from the meshes the renderer loaded")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Main.json" })");
+	// A wedge that rises along X from the ground to 1 m, and one that the crate drawn with the cube falls on.
+	Project.Write("Wedge.obj",
+				  "v -1 0 -1\nv 1 0 -1\nv -1 0 1\nv 1 0 1\nv 1 1 -1\nv 1 1 1\n"
+				  "f 1 3 6 5\nf 1 2 4 3\nf 2 5 6 4\nf 1 5 2\nf 3 4 6\n");
+	Project.Write("Main.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Ground", "Components": {
+			"MeshRenderer": { "Mesh": "builtin:Plane" }, "Transform": { "Scale": [20, 1, 20] },
+			"RigidBody": { "Type": "Static" }, "Collider": { "Shape": "Mesh" } } },
+		{ "Id": 2, "Name": "Wedge", "Components": {
+			"Transform": { "Position": [5, 0, 0] },
+			"RigidBody": { "Type": "Static" }, "Collider": { "Shape": "ConvexHull", "Mesh": "Wedge.obj" } } },
+		{ "Id": 3, "Name": "Crate", "Components": {
+			"Transform": { "Position": [0, 2, 0] }, "MeshRenderer": { "Mesh": "builtin:Cube" },
+			"RigidBody": {}, "Collider": { "Shape": "ConvexHull" } } },
+		{ "Id": 4, "Name": "Slider", "Components": {
+			"Transform": { "Position": [5, 2, 0], "Scale": [0.5, 0.5, 0.5] }, "MeshRenderer": { "Mesh": "builtin:Cube" },
+			"RigidBody": {}, "Collider": { "Shape": "ConvexHull", "Friction": 0 } } }
+	] })");
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	FScopedLogCapture Capture;
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	for (int32 Frame = 0; Frame < 120; ++Frame)
+	{
+		Game->Update(FrameSeconds);
+	}
+	const auto PositionOf = [&](const char* Name)
+	{
+		FScene& Scene = Game->GetScene();
+		return Scene.GetRegistry().GetComponent<FTransformComponent>(Scene.FindEntityByName(Name)).Position;
+	};
+	CHECK(PositionOf("Crate").y == doctest::Approx(0.5f).epsilon(0.05));
+	// Down the slope, toward the wedge's low end.
+	CHECK(PositionOf("Slider").x < 4.0f);
+	CHECK(PositionOf("Slider").y > 0.2f);
+}
+#endif
+
 TEST_CASE("The player runs a project's game offscreen and saves what it shows, and so does the game exported")
 {
 	if (!HasTestDevice())

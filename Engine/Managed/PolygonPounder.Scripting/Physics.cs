@@ -55,7 +55,8 @@ public static unsafe class Physics
 
 	/// <summary>
 	/// Finds the closest solid collider (triggers are ignored) along a ray. Returns false if nothing is hit within
-	/// <paramref name="maxDistance"/>.
+	/// <paramref name="maxDistance"/>. Mesh colliders are hit from the front of their triangles only; the other shapes
+	/// are solid, also for a ray that starts inside one.
 	/// </summary>
 	/// <param name="origin">Where the ray starts, in world space.</param>
 	/// <param name="direction">Which way it points; any length except zero.</param>

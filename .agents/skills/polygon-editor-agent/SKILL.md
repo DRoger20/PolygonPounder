@@ -51,6 +51,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
       "RigidBody": { "Mass": 1 } } } }
   ```
 
+- Collider shapes besides `Box`, `Sphere` and `Capsule` come from a mesh: the Collider's `"Mesh"`, or the one the
+  entity's MeshRenderer draws. `"Shape": "ConvexHull"` wraps it tightly, for things that move (rocks, crates);
+  `"Shape": "Mesh"` is its exact triangles, for level geometry, with `"RigidBody": { "Type": "Static" }` (or
+  `Kinematic`). If an entity falls through or does not move, `GetLog` says why it has no physics body.
 - Refer to entities by path of names (`"Board/Ball"`, stable) or by the `"#index.generation"` handles responses give
   (they change after Undo, Redo, OpenScene and Stop).
 - Read the `Warnings` of every response: a misspelt property or a wrong type is skipped, never fatal, and the warning

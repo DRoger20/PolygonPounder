@@ -15,6 +15,8 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 										   {"Box", EColliderShape::Box},
 										   {"Sphere", EColliderShape::Sphere},
 										   {"Capsule", EColliderShape::Capsule},
+										   {"ConvexHull", EColliderShape::ConvexHull},
+										   {"Mesh", EColliderShape::Mesh},
 									   });
 	Types.RegisterEnum<EAudioAttenuation>("AudioAttenuation",
 										  {
@@ -98,9 +100,12 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FMeshRendererComponent::bDoubleSided>("DoubleSided", "Draws the back of the surface too");
 
 	Types.RegisterComponent<FColliderComponent>("Collider", "Collision shape; needs a RigidBody to simulate")
-		.Property<&FColliderComponent::Shape>("Shape")
+		.Property<&FColliderComponent::Shape>(
+			"Shape", "ConvexHull wraps a mesh; Mesh uses its triangles, for static and kinematic bodies")
 		.Property<&FColliderComponent::HalfExtents>(
 			"HalfExtents", "Box: half size. Sphere: x is the radius. Capsule: x radius, y half height")
+		.AssetProperty<&FColliderComponent::MeshId>(
+			"Mesh", EAssetType::Mesh, "For ConvexHull and Mesh; none means the MeshRenderer's")
 		.Property<&FColliderComponent::Offset>("Offset", "Shape centre in local space")
 		.Property<&FColliderComponent::bIsTrigger>("IsTrigger", "Reports overlaps without pushing")
 		.Property<&FColliderComponent::Friction>("Friction")

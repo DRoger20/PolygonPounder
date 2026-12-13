@@ -23,6 +23,7 @@ enum class ECollisionEventType : uint8
 	End,
 };
 
+/** Two entities that started or stopped touching, wherever: sliding along a mesh from triangle to triangle is none. */
 struct FCollisionEvent
 {
 	ECollisionEventType Type = ECollisionEventType::Begin;
@@ -42,7 +43,11 @@ class IPhysicsWorld
 public:
 	virtual ~IPhysicsWorld() = default;
 
-	/** Closest hit along a ray, ignoring triggers and, optionally, one entity. Direction need not be normalised. */
+	/**
+	 * Closest hit along a ray, ignoring triggers and, optionally, one entity. Direction need not be normalised. Mesh
+	 * colliders are hit from the front of their triangles only; the other shapes are solid, also for a ray that starts
+	 * inside one.
+	 */
 	virtual bool Raycast(const glm::vec3& Origin,
 						 const glm::vec3& Direction,
 						 float MaxDistance,
