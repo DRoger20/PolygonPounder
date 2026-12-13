@@ -8,6 +8,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 
 namespace
 {
@@ -1600,6 +1601,279 @@ TEST_CASE("Outline colours come out the same on sRGB targets")
 		REQUIRE(Fixture.Device->ReadbackTexture(Target, Fixture.Pixels));
 		CHECK(PixelNear(Fixture.At(25, 32), 128, 64, 255));
 	}
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+namespace
+{
+/** White all over, with nothing in the left half's alpha and everything in the right half's. */
+FTextureId CreateHalfTexture(FRenderFixture& Fixture)
+{
+	FImageData Image = FImageData::CreateSolid(64, 64, FColor8{255, 255, 255, 255});
+	for (uint32 Y = 0; Y < Image.Height; ++Y)
+	{
+		for (uint32 X = 0; X < Image.Width / 2; ++X)
+		{
+			Image.SetPixel(X, Y, FColor8{255, 255, 255, 0});
+		}
+	}
+	const FTextureId Texture = Fixture.Renderer->CreateTexture(Image, false, true);
+	REQUIRE(Fixture.Renderer->IsValidTexture(Texture));
+	return Texture;
+}
+
+constexpr glm::vec4 Red(1.0f, 0.0f, 0.0f, 1.0f);
+constexpr glm::vec4 Green(0.0f, 1.0f, 0.0f, 1.0f);
+constexpr glm::vec4 Blue(0.0f, 0.0f, 1.0f, 1.0f);
+} // namespace
+
+TEST_CASE("Cutout surfaces are absent where alpha is below the cutoff, with and without the depth pre-pass")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+	Fixture.AddBox(glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(30.0f, 30.0f, 1.0f), Red);
+	// Covers pixels 18 to 45. Its left half is a hole.
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(2.0f), Green);
+	FMeshRendererComponent& Renderer = GetMeshRenderer(Fixture, Box);
+	Renderer.TextureId = CreateHalfTexture(Fixture);
+
+	for (const bool bPrepass : {true, false})
+	{
+		CAPTURE(bPrepass);
+		FAmbientOcclusionSettings Occlusion;
+		Occlusion.bEnabled = bPrepass;
+		Fixture.Renderer->SetAmbientOcclusionSettings(Occlusion);
+		Renderer.AlphaMode = EAlphaMode::Opaque;
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(PixelNear(Fixture.At(24, 32), 0, 255, 0, 2));
+
+		Renderer.AlphaMode = EAlphaMode::Cutout;
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(PixelNear(Fixture.At(24, 32), 255, 0, 0, 2));
+		CHECK(PixelNear(Fixture.At(40, 32), 0, 255, 0, 2));
+		CHECK(PixelNear(Fixture.At(10, 32), 255, 0, 0, 2));
+
+		// The colour's alpha counts too, and a cutoff of 0 leaves nothing out.
+		Renderer.BaseColor.a = 0.4f;
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(PixelNear(Fixture.At(40, 32), 255, 0, 0, 2));
+		Renderer.AlphaCutoff = 0.0f;
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(PixelNear(Fixture.At(24, 32), 0, 255, 0, 2));
+		Renderer.BaseColor.a = 1.0f;
+		Renderer.AlphaCutoff = 0.5f;
+
+		// With its back drawn too, the far side of the box shows through the hole. U runs up that side, so its own
+		// hole is the lower half.
+		Renderer.bDoubleSided = true;
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(Fixture.At(24, 26).G > 200);
+		CHECK(Fixture.At(24, 26).R < 5);
+		CHECK(PixelNear(Fixture.At(24, 38), 255, 0, 0, 2));
+		Renderer.bDoubleSided = false;
+	}
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Blended surfaces mix with what is behind them, the farthest first whatever order they were made in")
+{
+	for (const bool bNearestFirst : {true, false})
+	{
+		CAPTURE(bNearestFirst);
+		REQUIRE_RENDER_FIXTURE(Fixture);
+		Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+		Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+		const auto AddPane = [&](float Z, const glm::vec4& Color, float Alpha)
+		{
+			const FEntity Pane = Fixture.AddBox(glm::vec3(0.0f, 0.0f, Z), glm::vec3(2.0f, 2.0f, 0.1f), Color);
+			GetMeshRenderer(Fixture, Pane).BaseColor.a = Alpha;
+			GetMeshRenderer(Fixture, Pane).AlphaMode = EAlphaMode::Blend;
+			return Pane;
+		};
+		const auto AddWall = [&] { Fixture.AddBox(glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(30.0f, 30.0f, 1.0f), Red); };
+		FEntity Near;
+		if (bNearestFirst)
+		{
+			Near = AddPane(1.0f, Green, 0.5f);
+			AddPane(0.0f, Blue, 0.5f);
+			AddWall();
+		}
+		else
+		{
+			AddWall();
+			AddPane(0.0f, Blue, 0.5f);
+			Near = AddPane(1.0f, Green, 0.5f);
+		}
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(PixelNear(Fixture.At(32, 32), 64, 128, 64, 2));
+		CHECK(Fixture.At(32, 32).A == 255);
+
+		// The alpha of a solid surface is ignored.
+		GetMeshRenderer(Fixture, Near).AlphaMode = EAlphaMode::Opaque;
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(PixelNear(Fixture.At(32, 32), 0, 255, 0, 2));
+		CHECK(Fixture.At(32, 32).A == 255);
+
+		// Solid surfaces in front hide blended ones.
+		GetMeshRenderer(Fixture, Near).AlphaMode = EAlphaMode::Blend;
+		Fixture.AddBox(glm::vec3(0.0f, 0.0f, 2.0f), glm::vec3(0.5f), glm::vec4(1.0f));
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(PixelNear(Fixture.At(32, 32), 255, 255, 255, 2));
+		CHECK(Fixture.Device->GetErrorCount() == 0);
+	}
+}
+
+TEST_CASE("Blended meshes with broken transforms do not disturb the others")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+	const float NotANumber = std::numeric_limits<float>::quiet_NaN();
+	for (int32 Index = 0; Index < 40; ++Index)
+	{
+		// The whole ones are a stack of panes, farther and farther away. The last one made is the nearest.
+		const bool bBroken = Index % 3 == 1;
+		const float Z = -static_cast<float>(40 - Index) * 0.1f;
+		const FEntity Pane = Fixture.AddBox(
+			glm::vec3(0.0f, 0.0f, bBroken ? NotANumber : Z), glm::vec3(4.0f, 4.0f, 0.01f), Index == 39 ? Green : Red);
+		GetMeshRenderer(Fixture, Pane).AlphaMode = EAlphaMode::Blend;
+	}
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 0, 255, 0, 2));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Double sided surfaces show their back, lit as a surface facing the other way")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	const FEntity Light = Fixture.AddLight();
+	// From the right, so that bumps facing left and right are lit differently.
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Light).Rotation =
+		glm::angleAxis(glm::radians(45.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	const FMeshId PlaneMesh = Fixture.Renderer->CreateMesh(FMeshPrimitives::CreatePlane(2.0f, 2.0f));
+	const FEntity Plane = Fixture.Scene.CreateEntity("Plane");
+	Fixture.Scene.GetRegistry().AddComponent<FMeshRendererComponent>(
+		Plane, FMeshRendererComponent{PlaneMesh, glm::vec4(0.5f, 0.5f, 0.5f, 1.0f)});
+	FMeshRendererComponent& Renderer = GetMeshRenderer(Fixture, Plane);
+	FTransformComponent& Transform = Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Plane);
+	const glm::quat TowardCamera = glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+	const glm::quat AwayFromCamera = glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f)) * TowardCamera;
+	const auto Measure = [&]
+	{
+		REQUIRE(Fixture.RenderAndRead());
+		return static_cast<int32>(Fixture.At(32, 32).R);
+	};
+
+	Transform.Rotation = AwayFromCamera;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), ClearR, ClearG, ClearB));
+
+	// A normal map that leans towards +U, which is right on the front and left on the back. A bump seen from behind
+	// is a dent, so both lean the same way on screen.
+	for (const bool bNormalMap : {false, true})
+	{
+		CAPTURE(bNormalMap);
+		Renderer.NormalTextureId =
+			bNormalMap ? CreateSolidTexture(Fixture, FColor8{218, 128, 218, 255}) : InvalidTextureId;
+		Renderer.bDoubleSided = false;
+		Transform.Rotation = TowardCamera;
+		Transform.Scale = glm::vec3(1.0f);
+		const int32 Front = Measure();
+		CHECK(Front > 60);
+		Renderer.bDoubleSided = true;
+		CHECK(std::abs(Measure() - Front) <= 1);
+		Transform.Rotation = AwayFromCamera;
+		CHECK(std::abs(Measure() - Front) <= 1);
+	}
+
+	// Mirrored, the front is still the front.
+	Renderer.NormalTextureId = InvalidTextureId;
+	Transform.Rotation = TowardCamera;
+	const int32 Front = Measure();
+	Transform.Scale = glm::vec3(-1.0f, 1.0f, 1.0f);
+	CHECK(std::abs(Measure() - Front) <= 1);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Holes and surfaces that are more see-through than the cutoff cast no shadow")
+{
+	SKIP_WITHOUT_TEST_DEVICE();
+	FShadowScene Scene;
+	REQUIRE(Scene.Init(0.5f));
+	FMeshRendererComponent& Box = GetMeshRenderer(Scene.Fixture, Scene.Box);
+	const auto IsShadowed = [&]
+	{
+		REQUIRE(Scene.Fixture.RenderAndRead());
+		const int32 Floor = Scene.FloorAt(0.0f, -1.6f).R;
+		CHECK((Floor < 15 || Floor > 90));
+		return Floor < 15;
+	};
+	for (const EAlphaMode Mode : {EAlphaMode::Cutout, EAlphaMode::Blend})
+	{
+		CAPTURE(static_cast<int32>(Mode));
+		Box.AlphaMode = Mode;
+		Box.BaseColor.a = 0.6f;
+		CHECK(IsShadowed());
+		Box.BaseColor.a = 0.4f;
+		CHECK_FALSE(IsShadowed());
+		Box.AlphaCutoff = 0.3f;
+		CHECK(IsShadowed());
+		Box.AlphaCutoff = 0.5f;
+	}
+	Box.AlphaMode = EAlphaMode::Opaque;
+	CHECK(IsShadowed());
+	CHECK(Scene.Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Clicks go through holes and invisible parts, and land on the back of double sided surfaces")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	FRenderView View;
+	View.CameraToWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 5.0f));
+	const FEntity Wall = Fixture.AddBox(glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(30.0f, 30.0f, 1.0f), Red);
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(2.0f), Green);
+	FMeshRendererComponent& Renderer = GetMeshRenderer(Fixture, Box);
+	Renderer.TextureId = CreateHalfTexture(Fixture);
+	const auto PickAt = [&](float X, float Y = 32.5f)
+	{ return Fixture.Renderer->Pick(Fixture.Scene, View, glm::uvec2(64, 64), glm::vec2(X, Y)); };
+
+	CHECK(PickAt(24.5f) == Box);
+	for (const EAlphaMode Mode : {EAlphaMode::Cutout, EAlphaMode::Blend})
+	{
+		CAPTURE(static_cast<int32>(Mode));
+		Renderer.AlphaMode = Mode;
+		CHECK(PickAt(24.5f) == Wall);
+		CHECK(PickAt(40.5f) == Box);
+	}
+	// However faint, what can be seen can be picked.
+	Renderer.BaseColor.a = 0.05f;
+	CHECK(PickAt(40.5f) == Box);
+	// The inside of the far side, through the hole. U runs up that side, so its own hole is the lower half.
+	Renderer.BaseColor.a = 1.0f;
+	CHECK(PickAt(24.5f, 26.5f) == Wall);
+	Renderer.bDoubleSided = true;
+	CHECK(PickAt(24.5f, 26.5f) == Box);
+	CHECK(PickAt(24.5f, 38.5f) == Wall);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Outlines follow the holes of cutout surfaces")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	// Covers pixels 26 to 37, of which the left half, up to 31, is a hole.
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), Red);
+	GetMeshRenderer(Fixture, Box).TextureId = CreateHalfTexture(Fixture);
+	GetMeshRenderer(Fixture, Box).AlphaMode = EAlphaMode::Cutout;
+	const FRenderView View = MakeOutlineView({Box});
+	REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &View));
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+	CHECK(PixelNear(Fixture.At(39, 32), 0, 255, 0));
+	CHECK(PixelNear(Fixture.At(31, 32), 0, 255, 0));
+	CHECK(PixelNear(Fixture.At(30, 32), 0, 255, 0));
+	CHECK(PixelNear(Fixture.At(29, 32), ClearR, ClearG, ClearB));
+	CHECK(PixelNear(Fixture.At(25, 32), ClearR, ClearG, ClearB));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

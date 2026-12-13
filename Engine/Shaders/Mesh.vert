@@ -27,10 +27,10 @@ layout(push_constant) uniform FObject
 	mat4 Model;
 	vec4 BaseColor;
 	vec2 UVScale;
-	uint MapChannels; // 2 bits each from the lowest: the channels of the metallic, roughness and occlusion maps
-	uint Unused;
+	uint Flags;       // bits 0-5: the channels of the metallic, roughness and occlusion maps, 2 bits each; bit 6: blended
+	uint Id;          // picking only (see Pick.frag)
 	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows, w: normal scale (0: no normal map)
-	vec4 Emissive;    // rgb: emitted light (colour * intensity)
+	vec4 Emissive;    // rgb: emitted light (colour * intensity), w: the alpha below which the surface is absent
 } Object;
 
 layout(location = 0) out vec3 OutWorldNormal;

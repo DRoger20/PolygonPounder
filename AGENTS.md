@@ -119,31 +119,44 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 - Because of that viewport flip, any screen or texture space UV derived from clip space has v = 0.5 - 0.5 * y
   (see the shadow lookup in `Mesh.frag` and `Fullscreen.vert`). Texture rows are stored top row first.
 - Mirrored draws (a world matrix with a negative determinant, from an odd number of negative scales) turn their
-  triangles clockwise on screen, so the colour, depth pre-pass and pick pipelines each have a mirrored variant that
-  takes clockwise faces as the front (`GetPipeline(Framebuffer, bMirrored)`), chosen per draw.
+  triangles clockwise on screen, so their pipelines take clockwise faces as the front. Every pass that draws the
+  scene's meshes (colour, depth pre-pass, shadow, pick, outline mask) gets its pipeline per draw from
+  `FRenderer::GetMeshPipeline(Pass, Material, bMirrored, Framebuffer)`, the only place that knows how passes, mirroring
+  and materials differ, and records it with `DrawMesh`. They all share one push constant block, `FObject`
+  (`FObjectConstants`, 128 bytes, full): change it in every shader that declares it.
 - Every draw that uses a binding layout containing push constants must call `setPushConstants` after
   `setGraphicsState`, even if the shader ignores them (NVRHI validation reports it otherwise).
+- Alpha (`EAlphaMode`): alpha is `BaseColor`'s times the base colour texture's. Cutout surfaces are absent below
+  `AlphaCutoff` in every pass; passes that write only depth use `AlphaTest.frag` for them and no pixel shader for solid
+  ones. Blended ones are drawn last, sorted by how far in front of the camera their bounds' middle is, without writing
+  depth; they are not in the pre-pass, so SSAO neither sees nor darkens them, and cast shadows where alpha reaches the
+  cutoff. `Mesh.frag` discards last: its texture reads need derivatives. Clicks and outlines skip invisible parts
+  (`GetVisibleCutoff`). `bDoubleSided` turns culling off and flips the normal, bumps included, on back faces.
 - Binding slots: the mesh colour pass has two binding sets, each in its own descriptor set
   (`setRegisterSpaceAndDescriptorSet`), because NVRHI rejects slots repeated across a pipeline's layouts. Set 0 is the
   view: constants 0, push constants 1, environment 1, shadow map 2, ambient occlusion 3 (GLSL bindings 17/18/19 for
   textures, 33/34 for samplers). Set 1 is the material: base colour, normal, metallic, roughness, occlusion and
   emissive textures 0-5 (bindings 16-21) with one sampler 0 (binding 32), cached per combination of texture ids.
+  The other mesh passes that read alpha bind the same set 1; shadows, picking and the outline mask (`Silhouette.vert`)
+  have only the push constants in set 0.
 - Materials (`FMeshRendererComponent`): each map multiplies its value (`Metallic`, `Roughness`, `EmissiveColor` times
   `EmissiveIntensity`; the emissive map is a colour); occlusion multiplies SSAO. Metallic, roughness and occlusion are
   each read from one channel (`MetallicChannel` and so on, `ETextureChannel`), red by default, so one packed image can
   hold all three: glTF and ORM textures have occlusion in red, roughness in green, metalness in blue. The model
-  importer sets those channels when a material uses one image for several of them. Missing maps are white, so a
-  material without them renders as before; a missing normal map is skipped. Textures are typeless: base colour and
-  emissive maps are read in their own format, the others through an RGBA8_UNORM view, so an sRGB file is still read
-  as data. Normal maps are tangent space with green up the texture (OpenGL).
+  importer sets those channels when a material uses one image for several of them, `Blend` for opacity below 1 and
+  `Cutout` when the opacity map is the base colour's image (files do not say which is meant). Missing maps are white,
+  so a material without them renders as before; a missing normal map is skipped. Textures are typeless: base colour
+  and emissive maps are read in their own format, the others through an RGBA8_UNORM view, so an sRGB file is still
+  read as data. Normal maps are tangent space with green up the texture (OpenGL).
 - Tangents (`FVertex::Tangent`): xyz points where U grows, and w is the sign that makes cross(Normal, xyz) * w point
   up the texture. Primitives write them; `FMeshData::ComputeTangents` computes them for imported meshes, splitting
   vertices where mirrored UVs meet. The vertex shader negates w for mirrored draws.
 - Shadows: one orthographic shadow map fitted to the bounding sphere of everything drawn, PCSS filtering in the mesh
   fragment shader with a receiver plane depth bias. Cascades are not implemented yet.
 - Frame order in `FRenderer::Render`: shadow map, depth pre-pass (same vertex shader as the colour pass so depths are
-  bit identical; the colour pass uses LessOrEqual), SSAO + two blur passes, HDR colour (sky first), tonemap. SSAO
-  reconstructs normals from depth and its result only scales ambient and image based light, never direct light.
+  bit identical; the colour pass uses LessOrEqual), SSAO + two blur passes, HDR colour (sky, solid, blended),
+  tonemap. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
+  light.
 - UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
   is created on the first frame) and shows engine textures through `GetTextureId`. ImGui colours are authored for
   direct display: the shader linearises them for sRGB targets. UI draws over the target without clearing it.
@@ -157,7 +170,7 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 - Outlines (`FRenderView::Outlined`) come after the tonemap: the listed entities' meshes are drawn into an R8 mask
   (culled, not depth tested, so hidden parts are outlined too), and a fullscreen pass blends the outline colour over
   pixels outside the mask that have a masked pixel within `OutlineWidth`. The colour is authored for display and
-  linearised for sRGB targets, like UI colours. Mask and pick share `Pick.vert`.
+  linearised for sRGB targets, like UI colours.
 - Frames rendered offscreen (tests, screenshots) end with `FRenderDevice::EndOffscreenFrame`, as swapchain frames
   end with `Present`: it limits frames in flight and runs NVRHI's garbage collection. Without it, more than 16
   frames in a row exhaust the versions of volatile constant buffers (the renderer's view constants).

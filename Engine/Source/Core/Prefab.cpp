@@ -32,6 +32,21 @@ const char* ToName(ETextureChannel Channel)
 	return "Red";
 }
 
+/** An alpha mode's name in documents (see RegisterEngineTypes). */
+const char* ToName(EAlphaMode Mode)
+{
+	switch (Mode)
+	{
+		case EAlphaMode::Opaque:
+			return "Opaque";
+		case EAlphaMode::Cutout:
+			return "Cutout";
+		case EAlphaMode::Blend:
+			return "Blend";
+	}
+	return "Opaque";
+}
+
 /** The folder part of a project reference ("Models" for "Models/Ship.fbx"), empty at the project root. */
 std::string_view GetFolder(std::string_view Reference)
 {
@@ -140,6 +155,14 @@ FJson MakeModelPrefab(const FModelData& Model,
 				MeshRenderer["EmissiveColor"] = ToJson(Material.EmissiveColor);
 				MeshRenderer["EmissiveIntensity"] = Material.EmissiveIntensity;
 				AddTexture("EmissiveTexture", Material.EmissiveTexture);
+			}
+			if (Material.AlphaMode != EAlphaMode::Opaque)
+			{
+				MeshRenderer["AlphaMode"] = ToName(Material.AlphaMode);
+			}
+			if (Material.bDoubleSided)
+			{
+				MeshRenderer["DoubleSided"] = true;
 			}
 		}
 		return MeshRenderer;

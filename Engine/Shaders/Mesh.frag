@@ -21,10 +21,10 @@ layout(push_constant) uniform FObject
 	mat4 Model;
 	vec4 BaseColor;
 	vec2 UVScale;
-	uint MapChannels; // 2 bits each from the lowest: the channels of the metallic, roughness and occlusion maps
-	uint Unused;
+	uint Flags;       // bits 0-5: the channels of the metallic, roughness and occlusion maps, 2 bits each; bit 6: blended
+	uint Id;          // picking only (see Pick.frag)
 	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows, w: normal scale (0: no normal map)
-	vec4 Emissive;    // rgb: emitted light (colour * intensity)
+	vec4 Emissive;    // rgb: emitted light (colour * intensity), w: the alpha below which the surface is absent
 } Object;
 
 // Set 1 is the material: texture slots 0-5 -> bindings 16-21, sampler slot 0 -> binding 32 (see
@@ -211,16 +211,20 @@ vec3 GetShadingNormal(vec3 SurfaceNormal)
 	return dot(Bent, Bent) > 1e-12 ? normalize(Bent) : SurfaceNormal;
 }
 
-// The channel a map's value is in (see Object.MapChannels).
+// The channel a map's value is in (see Object.Flags).
 float GetMapValue(vec4 Texel, uint Shift)
 {
-	return Texel[(Object.MapChannels >> Shift) & 3u];
+	return Texel[(Object.Flags >> Shift) & 3u];
 }
 
 void main()
 {
-	const vec3 SurfaceNormal = normalize(InWorldNormal);
-	const vec3 N = GetShadingNormal(SurfaceNormal);
+	// The back of a double sided surface is the same surface seen from behind, so its normals, bumps included, point
+	// the other way. Single sided ones only ever show their front.
+	const float Side = gl_FrontFacing ? 1.0 : -1.0;
+	const vec3 FrontNormal = normalize(InWorldNormal);
+	const vec3 SurfaceNormal = FrontNormal * Side;
+	const vec3 N = GetShadingNormal(FrontNormal) * Side;
 	const vec3 V = normalize(View.CameraPosition.xyz - InWorldPosition);
 	const vec3 L = -normalize(View.LightDirection.xyz);
 	const vec3 H = normalize(V + L);
@@ -250,7 +254,9 @@ void main()
 	const float Shadow = NdotL > 0.0 ? ComputeShadow(InWorldPosition, SurfaceNormal, L) : 1.0;
 	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL * Shadow;
 	float Occlusion = GetMapValue(texture(sampler2D(MaterialOcclusionTexture, MaterialSampler), InUV), 4u);
-	if (View.ScreenParams.z > 0.5)
+	// Screen space occlusion is that of the solid surfaces, which are behind a blended one.
+	const bool bBlended = (Object.Flags & 64u) != 0u;
+	if (View.ScreenParams.z > 0.5 && !bBlended)
 	{
 		Occlusion *= texture(sampler2D(OcclusionTexture, ShadowSampler), gl_FragCoord.xy * View.ScreenParams.xy).r;
 	}
@@ -278,5 +284,10 @@ void main()
 		Ambient += DiffuseColor * Irradiance * DiffuseOcclusion + Prefiltered * (F0 * Brdf.x + Brdf.y) * SpecularOcclusion;
 	}
 	const vec3 Emitted = Object.Emissive.rgb * texture(sampler2D(EmissiveTexture, MaterialSampler), InUV).rgb;
-	OutColor = vec4(Ambient + Direct + Emitted, Albedo.a);
+	OutColor = vec4(Ambient + Direct + Emitted, bBlended ? clamp(Albedo.a, 0.0, 1.0) : 1.0);
+	// Last, because the texture reads above need their neighbouring pixels' coordinates.
+	if (Albedo.a < Object.Emissive.w)
+	{
+		discard;
+	}
 }

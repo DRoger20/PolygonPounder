@@ -362,6 +362,47 @@ float GetMapFactor(const ufbx_material_map& Map, bool bTextured, bool bTexturesR
 	return Map.has_value ? ToUnit(Map.value_real, Default) : Default;
 }
 
+/** A material's opacity: 0 is invisible and 1 solid. */
+struct FModelOpacity
+{
+	float Value = 1.0f;
+	FModelTextureSource Texture;
+};
+
+FModelOpacity GetOpacity(const ufbx_material& Material, const FEmbeddedTextures& Embedded, bool bTexturesReplaceValues)
+{
+	FModelOpacity Result;
+	if (Material.shader_type != UFBX_SHADER_FBX_LAMBERT && Material.shader_type != UFBX_SHADER_FBX_PHONG)
+	{
+		Result.Texture = GetTextureSource(Material.pbr.opacity, Embedded);
+		Result.Value = GetMapFactor(Material.pbr.opacity, Result.Texture.IsSet(), bTexturesReplaceValues, 1.0f);
+		return Result;
+	}
+
+	// FBX's own materials have a transparent colour and a factor, which programs fill in differently (the factor is
+	// the transparency in Blender's files and always 1 in Maya's), and maps are connected to either. But both, and
+	// the FBX SDK, also write the opacity they mean; without it, it is what the SDK works out from the other two.
+	const ufbx_material_map& Color = Material.fbx.transparency_color;
+	const ufbx_material_map& Factor = Material.fbx.transparency_factor;
+	Result.Texture = GetTextureSource(Factor, Embedded);
+	if (!Result.Texture.IsSet())
+	{
+		Result.Texture = GetTextureSource(Color, Embedded);
+	}
+	if (Result.Texture.IsSet() && bTexturesReplaceValues)
+	{
+		return Result;
+	}
+	ufbx_real Transparency = 0.0;
+	if (Color.has_value)
+	{
+		const ufbx_vec3& Value = Color.value_vec3;
+		Transparency = (Value.x + Value.y + Value.z) / 3.0 * (Factor.has_value ? Factor.value_real : 1.0);
+	}
+	Result.Value = ToUnit(ufbx_find_real(&Material.props, "Opacity", 1.0 - Transparency), 1.0f);
+	return Result;
+}
+
 FModelMaterial ToModelMaterial(const ufbx_material& Material,
 							   const FEmbeddedTextures& Embedded,
 							   bool bTexturesReplaceValues,
@@ -385,6 +426,26 @@ FModelMaterial ToModelMaterial(const ufbx_material& Material,
 			Result.BaseColor = glm::vec4(glm::vec3(1.0f), Result.BaseColor.a);
 		}
 	}
+	const FModelOpacity Opacity = GetOpacity(Material, Embedded, bTexturesReplaceValues);
+	Result.BaseColor.a *= Opacity.Value;
+	const bool bAlphaInBaseColor = IsSameImage(Opacity.Texture, Result.BaseColorTexture);
+	if (Opacity.Texture.IsSet() && !bAlphaInBaseColor)
+	{
+		OutWarnings.push_back(FileName + ": material '" + Result.Name +
+							  "' has an opacity map of its own, which is not read (meshes take opacity from the base "
+							  "colour texture's alpha)");
+	}
+	if (Result.BaseColor.a < 1.0f)
+	{
+		Result.AlphaMode = EAlphaMode::Blend;
+	}
+	else if (bAlphaInBaseColor)
+	{
+		// Files do not say whether the map makes holes or thins the surface. Most make holes (leaves, hair, fences),
+		// and cutouts are drawn right in any order.
+		Result.AlphaMode = EAlphaMode::Cutout;
+	}
+	Result.bDoubleSided = Material.features.double_sided.enabled;
 
 	Result.MetallicTexture = GetTextureSource(Pbr.metalness, Embedded);
 	Result.Metallic = GetMapFactor(Pbr.metalness, Result.MetallicTexture.IsSet(), bTexturesReplaceValues, 0.0f);

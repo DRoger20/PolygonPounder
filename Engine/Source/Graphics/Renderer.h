@@ -71,6 +71,9 @@ struct FTonemapSettings
 	float Exposure = 1.0f;
 };
 
+/** The constants of one mesh draw (defined in Renderer.cpp). */
+struct FObjectConstants;
+
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
  * one directional light with PCSS soft shadows, screen space ambient occlusion, a constant ambient term and optional
@@ -127,7 +130,8 @@ public:
 	/**
 	 * The entity whose mesh is visible at a pixel, or NullEntity where no mesh is (or the pixel lies outside the
 	 * image). ViewSize is the size in pixels of the image View is shown at and Pixel a position in it from the top
-	 * left. Meshes are culled and depth tested as Render draws them. Only that pixel is rendered, but the call waits
+	 * left. Meshes are culled and depth tested as Render draws them, and holes in cutout surfaces and the invisible
+	 * parts of blended ones let clicks through. Only that pixel is rendered, but the call waits
 	 * for the GPU: it is meant for clicks, not for every frame.
 	 */
 	FEntity Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& ViewSize, const glm::vec2& Pixel);
@@ -170,6 +174,17 @@ private:
 	/** The textures one draw's material reads, InvalidTextureId where the default is used. */
 	using FMaterialTextures = std::array<FTextureId, NumMaterialTextures>;
 
+	/** The passes that draw the scene's meshes. */
+	enum class EMeshPass : uint32
+	{
+		Color,
+		/** The depth the colour pass will have, for ambient occlusion. Without blended surfaces. */
+		Prepass,
+		Shadow,
+		Pick,
+		OutlineMask,
+	};
+
 	struct FGpuEnvironment
 	{
 		nvrhi::TextureHandle Texture;
@@ -190,18 +205,24 @@ private:
 	/** Rebuilds the mesh passes' binding set 0 (view constants, environment, shadow map, ambient occlusion). */
 	void RebuildBindingSets(nvrhi::ITexture* Environment);
 	/**
-	 * The mesh colour pass's binding set 1 for a material's textures, made on first use. Colour textures (base
-	 * colour, emissive) are read in their own format, the others as linear data (an RGBA8_UNORM view).
+	 * Binding set 1 of the mesh passes that read materials, made on first use for each set of textures. Colour textures
+	 * (base colour, emissive) are read in their own format, the others as linear data (an RGBA8_UNORM view).
 	 */
-	nvrhi::IBindingSet* GetMaterialBindingSet(const FMaterialTextures& Ids);
+	nvrhi::IBindingSet* GetMaterialBindingSet(const FMeshRendererComponent& Material);
 	nvrhi::IGraphicsPipeline* GetSkyPipeline(nvrhi::IFramebuffer* Framebuffer);
 	/** Textures are typeless, so that a material can view an sRGB texture as linear data. */
 	nvrhi::TextureHandle UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName);
 	/**
-	 * The colour pass pipeline for a target. Mirrored draws (a world matrix with a negative determinant, from a
-	 * negative scale) turn their triangles clockwise on screen, so their pipeline takes clockwise faces as the front.
+	 * The pipeline that draws a mesh with this material in a pass, made on first use. Mirrored draws (a world matrix
+	 * with a negative determinant, from a negative scale) turn their triangles clockwise on screen, so their pipeline
+	 * takes clockwise faces as the front. Framebuffer is the pass's; each pass always has the same formats.
 	 */
-	nvrhi::IGraphicsPipeline* GetPipeline(nvrhi::IFramebuffer* Framebuffer, bool bMirrored);
+	nvrhi::IGraphicsPipeline* GetMeshPipeline(EMeshPass Pass,
+											  const FMeshRendererComponent& Material,
+											  bool bMirrored,
+											  nvrhi::IFramebuffer* Framebuffer);
+	/** Records a mesh with State's pipeline and bindings into the open CommandList. */
+	void DrawMesh(nvrhi::GraphicsState& State, FMeshId MeshId, const FObjectConstants& Object);
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
 	bool EnsureHdrTexture(uint32 Width, uint32 Height);
 	nvrhi::IGraphicsPipeline* GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer);
@@ -221,8 +242,17 @@ private:
 	FRenderDevice& Device;
 	nvrhi::ShaderHandle VertexShader;
 	nvrhi::ShaderHandle PixelShader;
+	/** Leaves out the holes of cutout surfaces in passes that write only depth. */
+	nvrhi::ShaderHandle AlphaTestPixelShader;
 	nvrhi::InputLayoutHandle InputLayout;
-	// Mesh passes: set 0 is the view (all of them), set 1 the material (the colour pass only).
+	// Shadows, picking and the outline mask draw shapes alone: their set 0 is just the draw's constants.
+	nvrhi::ShaderHandle SilhouetteVertexShader;
+	nvrhi::InputLayoutHandle SilhouetteInputLayout;
+	nvrhi::BindingLayoutHandle SilhouetteBindingLayout;
+	nvrhi::BindingSetHandle SilhouetteBindingSet;
+	// By pass, mirroring and what the material asks for (see GetMeshPipeline).
+	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> MeshPipelines;
+	// The colour pass and the pre-pass: set 0 is the view. Set 1 is the material, in every pass that reads it.
 	nvrhi::BindingLayoutHandle ViewBindingLayout;
 	nvrhi::BindingLayoutHandle MaterialBindingLayout;
 	nvrhi::BindingSetHandle ViewBindingSet;
@@ -253,11 +283,6 @@ private:
 	nvrhi::TextureHandle ShadowMap;
 	nvrhi::FramebufferHandle ShadowFramebuffer;
 	nvrhi::SamplerHandle ShadowSampler;
-	nvrhi::ShaderHandle ShadowVertexShader;
-	nvrhi::InputLayoutHandle ShadowInputLayout;
-	nvrhi::BindingLayoutHandle ShadowBindingLayout;
-	nvrhi::BindingSetHandle ShadowBindingSet;
-	nvrhi::GraphicsPipelineHandle ShadowPipeline;
 	FAmbientOcclusionSettings AmbientOcclusion;
 	nvrhi::TextureHandle OcclusionTexture;	   // final, blurred visibility sampled by the mesh shader
 	nvrhi::TextureHandle OcclusionTempTexture; // ping pong target for the blur
@@ -272,28 +297,17 @@ private:
 	nvrhi::BindingSetHandle BlurVerticalBindingSet;
 	nvrhi::GraphicsPipelineHandle SSAOPipeline;
 	nvrhi::GraphicsPipelineHandle SSAOBlurPipeline;
-	// Indexed by whether the draw is mirrored (see GetPipeline).
-	nvrhi::GraphicsPipelineHandle PrepassPipelines[2];
 	nvrhi::ITexture* OcclusionDepthSource = nullptr;
-	// Pipelines depend on the colour format of the target, so cache one per format (and per mirroring, the top bit).
-	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	std::vector<FGpuMesh> Meshes;
 	glm::vec3 AmbientColor{0.08f};
 	// Picking: one pixel of draw ids (index into the pick's draw list plus one; 0 is nothing) with its own depth.
-	nvrhi::ShaderHandle PickVertexShader;
 	nvrhi::ShaderHandle PickPixelShader;
-	nvrhi::InputLayoutHandle PickInputLayout;
-	nvrhi::BindingLayoutHandle PickBindingLayout;
-	nvrhi::BindingSetHandle PickBindingSet;
 	nvrhi::TextureHandle PickTarget;
 	nvrhi::TextureHandle PickDepth;
 	nvrhi::FramebufferHandle PickFramebuffer;
-	// Indexed by whether the draw is mirrored (see GetPipeline).
-	nvrhi::GraphicsPipelineHandle PickPipelines[2];
-	// Outlines: the outlined meshes' coverage (drawn with the pick vertex shader), then a fullscreen edge pass.
+	// Outlines: the outlined meshes' coverage, then a fullscreen edge pass.
 	nvrhi::ShaderHandle OutlineMaskPixelShader;
 	nvrhi::ShaderHandle OutlinePixelShader;
-	nvrhi::GraphicsPipelineHandle OutlineMaskPipeline;
 	nvrhi::TextureHandle OutlineMask;
 	nvrhi::FramebufferHandle OutlineMaskFramebuffer;
 	nvrhi::BindingLayoutHandle OutlineBindingLayout;

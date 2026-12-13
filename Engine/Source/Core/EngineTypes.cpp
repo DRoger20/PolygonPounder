@@ -32,6 +32,13 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											{"Alpha", ETextureChannel::Alpha},
 										});
 
+	Types.RegisterEnum<EAlphaMode>("AlphaMode",
+								   {
+									   {"Opaque", EAlphaMode::Opaque},
+									   {"Cutout", EAlphaMode::Cutout},
+									   {"Blend", EAlphaMode::Blend},
+								   });
+
 	Types.RegisterComponent<FTransformComponent>("Transform", "Position, rotation and scale relative to the parent")
 		.Property<&FTransformComponent::Position>("Position", "Metres")
 		.Property<&FTransformComponent::Rotation>("Rotation", "Unit quaternion")
@@ -84,7 +91,11 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 			"EmissiveColor", "Light given off; black for none", EPropertyFlags::Color)
 		.Property<&FMeshRendererComponent::EmissiveIntensity>("EmissiveIntensity", "Multiplies EmissiveColor")
 		.AssetProperty<&FMeshRendererComponent::EmissiveTextureId>(
-			"EmissiveTexture", EAssetType::Texture, "Multiplies the emissive colour");
+			"EmissiveTexture", EAssetType::Texture, "Multiplies the emissive colour")
+		.Property<&FMeshRendererComponent::AlphaMode>(
+			"AlphaMode", "Opaque, Cutout (holes where alpha is below AlphaCutoff) or Blend (see-through)")
+		.Property<&FMeshRendererComponent::AlphaCutoff>("AlphaCutoff", "The alpha a Cutout surface starts at")
+		.Property<&FMeshRendererComponent::bDoubleSided>("DoubleSided", "Draws the back of the surface too");
 
 	Types.RegisterComponent<FColliderComponent>("Collider", "Collision shape; needs a RigidBody to simulate")
 		.Property<&FColliderComponent::Shape>("Shape")

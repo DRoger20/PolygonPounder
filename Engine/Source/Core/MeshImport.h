@@ -95,6 +95,12 @@ struct FModelMaterial
 	glm::vec3 EmissiveColor{0.0f};
 	float EmissiveIntensity = 1.0f;
 	FModelTextureSource EmissiveTexture;
+	/**
+	 * Blend when the material is see-through (BaseColor's alpha is below 1), Cutout when its opacity map is the base
+	 * colour's image (whose alpha then says where the holes are), and Opaque otherwise.
+	 */
+	EAlphaMode AlphaMode = EAlphaMode::Opaque;
+	bool bDoubleSided = false;
 };
 
 /** A node of a model's hierarchy: a transform, with the parts drawn at it. */

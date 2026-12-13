@@ -101,6 +101,9 @@ FModelData MakeShip()
 	Wood.EmissiveColor = glm::vec3(1.0f, 0.5f, 0.0f);
 	Wood.EmissiveIntensity = 4.0f;
 	Wood.EmissiveTexture.File = "Textures/Wood.png";
+	Ship.Materials[1].AlphaMode = EAlphaMode::Blend;
+	Ship.Materials[1].bDoubleSided = true;
+	Ship.Materials[2].AlphaMode = EAlphaMode::Cutout;
 	// Paint's maps are not in the project, so they are pointed at where they would be.
 	Ship.Materials[1].NormalTexture.File = "C:/Art/PaintNormal.png";
 	Ship.Parts = {{"Hull/0", 0, 0, FMeshData()}, {"Hull/1", 0, 1, FMeshData()}, {"Mast", 1, 2, FMeshData()}};
@@ -193,6 +196,10 @@ TEST_CASE("A model's prefab has an entity per node, and its parts' meshes and ma
 	CHECK(Paint["Components"]["MeshRenderer"]["Texture"] == "Models/Paint.png");
 	CHECK(Paint["Components"]["MeshRenderer"]["BaseColor"] == FJson::array({1.0f, 1.0f, 1.0f, 0.5f}));
 	CHECK(Paint["Components"]["MeshRenderer"]["NormalTexture"] == "Models/PaintNormal.png");
+	CHECK(Paint["Components"]["MeshRenderer"]["AlphaMode"] == "Blend");
+	CHECK(Paint["Components"]["MeshRenderer"]["DoubleSided"] == true);
+	CHECK_FALSE(WoodRenderer.contains("AlphaMode"));
+	CHECK_FALSE(WoodRenderer.contains("DoubleSided"));
 	// Materials that do not glow and have no maps leave the defaults.
 	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("EmissiveColor"));
 	CHECK_FALSE(Paint["Components"]["MeshRenderer"].contains("EmissiveTexture"));
@@ -255,6 +262,11 @@ TEST_CASE("A model's prefab loads into a scene without warnings, with its parts 
 	CHECK(WoodRenderer.MetallicChannel == ETextureChannel::Blue);
 	CHECK(WoodRenderer.RoughnessChannel == ETextureChannel::Green);
 	CHECK(WoodRenderer.OcclusionChannel == ETextureChannel::Alpha);
+	CHECK(WoodRenderer.AlphaMode == EAlphaMode::Opaque);
+	const FEntity Paint = Scene.GetChildren(Hull)[1];
+	CHECK(Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Paint).AlphaMode == EAlphaMode::Blend);
+	CHECK(Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Paint).bDoubleSided);
+	CHECK(Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Mast).AlphaMode == EAlphaMode::Cutout);
 	CHECK(Assets.GetAssetPath(EAssetType::Texture, WoodRenderer.NormalTextureId) == "Models/Textures/WoodNormal.png");
 	CHECK(Assets.GetAssetPath(EAssetType::Texture, WoodRenderer.EmissiveTextureId) == "Models/Textures/Wood.png");
 	CHECK(WoodRenderer.EmissiveColor == glm::vec3(1.0f, 0.5f, 0.0f));

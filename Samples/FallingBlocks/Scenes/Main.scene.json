@@ -150,7 +150,10 @@
 						0.0
 					],
 					"EmissiveIntensity": 1.0,
-					"EmissiveTexture": null
+					"EmissiveTexture": null,
+					"AlphaMode": "Opaque",
+					"AlphaCutoff": 0.5,
+					"DoubleSided": false
 				}
 			}
 		},
@@ -208,7 +211,10 @@
 						0.0
 					],
 					"EmissiveIntensity": 1.0,
-					"EmissiveTexture": null
+					"EmissiveTexture": null,
+					"AlphaMode": "Opaque",
+					"AlphaCutoff": 0.5,
+					"DoubleSided": false
 				}
 			}
 		},
@@ -266,7 +272,10 @@
 						0.0
 					],
 					"EmissiveIntensity": 1.0,
-					"EmissiveTexture": null
+					"EmissiveTexture": null,
+					"AlphaMode": "Opaque",
+					"AlphaCutoff": 0.5,
+					"DoubleSided": false
 				}
 			}
 		},
@@ -324,7 +333,10 @@
 						0.0
 					],
 					"EmissiveIntensity": 1.0,
-					"EmissiveTexture": null
+					"EmissiveTexture": null,
+					"AlphaMode": "Opaque",
+					"AlphaCutoff": 0.5,
+					"DoubleSided": false
 				}
 			}
 		},

@@ -49,10 +49,11 @@ enum class ETestFbxMaterial
 
 /**
  * An ASCII FBX file in metres with +Y up: a 1 m quad facing +Z called "Board", with texture coordinates, and one
- * material, "Paint", with the given textures.
+ * material, "Paint", with the given textures. Properties are more lines for the material's properties.
  */
 inline std::string MakeTexturedFbx(const std::vector<FTestFbxTexture>& Textures,
-								   ETestFbxMaterial Material = ETestFbxMaterial::Phong)
+								   ETestFbxMaterial Material = ETestFbxMaterial::Phong,
+								   std::string_view Properties = {})
 {
 	std::string Objects = R"(; FBX 7.4.0 project file
 FBXHeaderExtension:  {
@@ -109,15 +110,13 @@ Objects:  {
 		Properties70:  {
 			P: "3dsMax|ClassIDa", "int", "Integer", "",943849874
 			P: "3dsMax|ClassIDb", "int", "Integer", "",1174294043
-		}
-	}
 )"
 												  : R"(		ShadingModel: "phong"
 		Properties70:  {
 			P: "DiffuseColor", "Color", "", "A",0.5,0.5,0.5
-		}
-	}
 )";
+	Objects += Properties;
+	Objects += "\t\t}\n\t}\n";
 	std::string Connections = R"(}
 Connections:  {
 	C: "OO",200,0

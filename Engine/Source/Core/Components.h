@@ -98,6 +98,21 @@ enum class ETextureChannel : uint8
 	Alpha,
 };
 
+/** How a material uses its alpha, which is BaseColor's times the base colour texture's. */
+enum class EAlphaMode : uint8
+{
+	/** Alpha is ignored: the surface is solid. */
+	Opaque,
+	/** Solid where alpha is at least AlphaCutoff and absent elsewhere: leaves, fences, grates. */
+	Cutout,
+	/**
+	 * Mixed with what is behind it, by alpha: glass, water, smoke. Drawn after everything else, the farthest mesh
+	 * first, so meshes that pass through each other mix in one order only. It casts shadows where alpha is at least
+	 * AlphaCutoff.
+	 */
+	Blend,
+};
+
 /**
  * Draws a mesh at the entity's world transform with a PBR material. The surface colour is BaseColor multiplied by
  * the base colour texture. Every texture is optional (an invalid id reads as white, and a missing normal map leaves
@@ -133,6 +148,10 @@ struct FMeshRendererComponent
 	glm::vec3 EmissiveColor{0.0f};
 	float EmissiveIntensity = 1.0f;
 	FTextureId EmissiveTextureId = InvalidTextureId;
+	EAlphaMode AlphaMode = EAlphaMode::Opaque;
+	float AlphaCutoff = 0.5f;
+	/** Draws the back of the surface too, lit as a surface facing the other way. For leaves, cloth and paper. */
+	bool bDoubleSided = false;
 };
 
 /** How the physics engine treats a body. */

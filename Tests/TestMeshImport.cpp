@@ -657,6 +657,87 @@ TEST_CASE("One image used for several maps is read from the channels glTF textur
 	CHECK(Embedded.RoughnessChannel == ETextureChannel::Green);
 }
 
+TEST_CASE("An OBJ's opacity makes a see-through material, and an opacity map in the base colour's alpha a cutout")
+{
+	const auto ImportLeaf = [](const std::string& Mtl)
+	{
+		const FModelFileReader ReadFile = [&Mtl](std::string_view)
+		{ return std::vector<uint8>(Mtl.begin(), Mtl.end()); };
+		FModelImportResult Result =
+			ImportModel("mtllib Leaf.mtl\nv 0 0 0\nv 1 0 0\nv 0 1 0\nusemtl Leaf\nf 1 2 3\n", "Leaf.obj", ReadFile);
+		REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+		REQUIRE(Result.Model->Materials.size() == 1);
+		return Result;
+	};
+
+	const FModelImportResult Solid = ImportLeaf("newmtl Leaf\nKd 1 1 1\nd 1\n");
+	CHECK(Solid.Model->Materials[0].AlphaMode == EAlphaMode::Opaque);
+	CHECK(Solid.Model->Materials[0].BaseColor.a == 1.0f);
+	CHECK_FALSE(Solid.Model->Materials[0].bDoubleSided);
+
+	const FModelImportResult Glass = ImportLeaf("newmtl Leaf\nKd 1 1 1\nd 0.25\n");
+	CHECK(Glass.Model->Materials[0].AlphaMode == EAlphaMode::Blend);
+	CHECK(Glass.Model->Materials[0].BaseColor.a == 0.25f);
+
+	const FModelImportResult Cutout = ImportLeaf("newmtl Leaf\nmap_Kd Leaf.png\nmap_d Leaf.png\n");
+	CHECK(Cutout.Model->Materials[0].AlphaMode == EAlphaMode::Cutout);
+	CHECK(Cutout.Model->Materials[0].BaseColor.a == 1.0f);
+	CHECK(Cutout.Warnings.empty());
+
+	// Thinned as a whole too: the alpha varies over the surface without making holes.
+	const FModelImportResult Thin = ImportLeaf("newmtl Leaf\nmap_Kd Leaf.png\nd 0.5\nmap_d Leaf.png\n");
+	CHECK(Thin.Model->Materials[0].AlphaMode == EAlphaMode::Blend);
+	CHECK(Thin.Model->Materials[0].BaseColor.a == 0.5f);
+
+	const FModelImportResult Separate = ImportLeaf("newmtl Leaf\nmap_Kd Leaf.png\nmap_d Holes.png\n");
+	CHECK(Separate.Model->Materials[0].AlphaMode == EAlphaMode::Opaque);
+	REQUIRE(Separate.Warnings.size() == 1);
+	CHECK(Separate.Warnings[0].find("Leaf.obj: material 'Leaf' has an opacity map of its own") == 0);
+}
+
+TEST_CASE("An FBX material's opacity is the one it states, or else what its transparent colour and factor come to")
+{
+	const auto ImportPaint = [](const std::vector<FTestFbxTexture>& Textures,
+								std::string_view Properties,
+								ETestFbxMaterial Material = ETestFbxMaterial::Phong)
+	{
+		const FModelImportResult Result = ImportModel(MakeTexturedFbx(Textures, Material, Properties), "Board.fbx");
+		REQUIRE_MESSAGE(Result.Model.has_value(), Result.Error);
+		REQUIRE(Result.Model->Materials.size() == 1);
+		CHECK(Result.Warnings.empty());
+		return Result.Model->Materials[0];
+	};
+	const std::string White = "\t\t\tP: \"TransparentColor\", \"Color\", \"\", \"A\",1,1,1\n";
+	const std::string Black = "\t\t\tP: \"TransparentColor\", \"Color\", \"\", \"A\",0,0,0\n";
+	const auto Number = [](const char* Name, const char* Value)
+	{ return "\t\t\tP: \"" + std::string(Name) + "\", \"Number\", \"\", \"A\"," + Value + "\n"; };
+
+	CHECK(ImportPaint({}, "").AlphaMode == EAlphaMode::Opaque);
+	// As Maya writes a solid material: the factor says nothing without a colour.
+	CHECK(ImportPaint({}, Black + Number("TransparencyFactor", "1")).AlphaMode == EAlphaMode::Opaque);
+	const FModelMaterial WorkedOut = ImportPaint({}, White + Number("TransparencyFactor", "0.25"));
+	CHECK(WorkedOut.AlphaMode == EAlphaMode::Blend);
+	CHECK(WorkedOut.BaseColor.a == doctest::Approx(0.75f));
+	const FModelMaterial Stated =
+		ImportPaint({}, Black + Number("TransparencyFactor", "0.6") + Number("Opacity", "0.4"));
+	CHECK(Stated.AlphaMode == EAlphaMode::Blend);
+	CHECK(Stated.BaseColor.a == doctest::Approx(0.4f));
+
+	// The map is connected to the factor or to the colour, and replaces the value.
+	for (const char* Property : {"TransparencyFactor", "TransparentColor"})
+	{
+		CAPTURE(Property);
+		const FModelMaterial Leaf =
+			ImportPaint({{"DiffuseColor", "Leaf", "Leaf.png", {}}, {Property, "Leaf", "Leaf.png", {}}}, White);
+		CHECK(Leaf.AlphaMode == EAlphaMode::Cutout);
+		CHECK(Leaf.BaseColor.a == 1.0f);
+	}
+
+	const FModelMaterial Gltf =
+		ImportPaint({}, "\t\t\tP: \"3dsMax|main|DoubleSided\", \"Bool\", \"\", \"A\",1\n", ETestFbxMaterial::Gltf);
+	CHECK(Gltf.bDoubleSided);
+}
+
 TEST_CASE("An FBX texture replaces the value it is connected to")
 {
 	const FModelImportResult Result = ImportModel(TexturedFbx, "Shield.fbx");

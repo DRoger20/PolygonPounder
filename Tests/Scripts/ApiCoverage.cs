@@ -329,6 +329,11 @@ public sealed class ApiCoverage : Script
 		mesh.RoughnessChannel = TextureChannel.Green;
 		Check(mesh.RoughnessChannel == TextureChannel.Green && mesh.MetallicChannel == TextureChannel.Red,
 			"the channels of material maps");
+		Check(mesh.AlphaMode == AlphaMode.Opaque && mesh.AlphaCutoff == 0.5f && !mesh.DoubleSided,
+			"surfaces are solid and single sided by default");
+		mesh.AlphaMode = AlphaMode.Blend;
+		mesh.DoubleSided = true;
+		Check(mesh.AlphaMode == AlphaMode.Blend && mesh.DoubleSided, "see-through, double sided surfaces");
 		mesh.Mesh = default;
 		Check(!mesh.Mesh.IsValid, "assigning no asset clears the property");
 	}
