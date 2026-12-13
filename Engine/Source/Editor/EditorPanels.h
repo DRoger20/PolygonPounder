@@ -37,6 +37,12 @@ inline constexpr const char* LogPanelName = "Log";
 bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None);
 
 /**
+ * A set of 32 things, one for each bit: shows the numbers (from 0) of those in it, and opens a list of all to tick.
+ * Returns true in the frame the set changes.
+ */
+bool EditorInputBits(const char* Label, uint32& Bits);
+
+/**
  * The entity tree. Click to select, drag an entity onto another to parent it (or onto the empty space below to make it
  * a root), drop a prefab file from the content browser to instantiate it, and use the context menus to create,
  * duplicate and delete. Problems (a prefab that fails to load) are logged. Dropped paths are relative to the root of

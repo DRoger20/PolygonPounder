@@ -181,6 +181,9 @@ enum class EColliderShape : uint8
 	Mesh,
 };
 
+/** The collision layers mask with every layer in it. */
+inline constexpr uint32 AllCollisionLayers = 0xFFFFFFFFu;
+
 /**
  * Collision shape. Together with an FRigidBodyComponent it creates a physics body; the entity's world scale at
  * creation time is applied to the dimensions (changing the scale later rebuilds the body).
@@ -201,6 +204,16 @@ struct FColliderComponent
 	bool bIsTrigger = false;
 	float Friction = 0.5f;
 	float Restitution = 0.0f;
+	/**
+	 * The layers the collider is in, a bit for each of 32, whose meaning is the game's to choose. Raycasts and overlaps
+	 * can ask for some layers only.
+	 */
+	uint32 Layers = 1;
+	/**
+	 * The layers it collides with. Two colliders collide, or notice each other as triggers, when each has a layer that
+	 * the other collides with.
+	 */
+	uint32 CollidesWith = AllCollisionLayers;
 };
 
 /**

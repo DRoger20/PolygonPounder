@@ -565,6 +565,10 @@ void FAgentApi::AddSceneCommands()
 					{
 						Entry["Color"] = true;
 					}
+					if (Info.HasFlag(EPropertyFlags::Bits))
+					{
+						Entry["Bits"] = true;
+					}
 					if (Info.HasFlag(EPropertyFlags::Transient))
 					{
 						Entry["ReadOnly"] = true;

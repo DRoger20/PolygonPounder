@@ -528,6 +528,10 @@ bool EditProperty(const FEditorSession& Session,
 		case EPropertyType::Int32:
 			return ImGui::DragScalar("##Value", ImGuiDataType_S32, &Property.GetRef<int32>(Component));
 		case EPropertyType::UInt32:
+			if (Property.HasFlag(EPropertyFlags::Bits))
+			{
+				return EditorInputBits("##Value", Property.GetRef<uint32>(Component));
+			}
 			return ImGui::DragScalar("##Value", ImGuiDataType_U32, &Property.GetRef<uint32>(Component));
 		case EPropertyType::Float:
 			return ImGui::DragFloat("##Value", &Property.GetRef<float>(Component), 0.05f);
@@ -558,6 +562,52 @@ bool EditProperty(const FEditorSession& Session,
 bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags)
 {
 	return InputString(Label, Text, Flags);
+}
+
+bool EditorInputBits(const char* Label, uint32& Bits)
+{
+	constexpr uint32 AllBits = 0xFFFFFFFFu;
+	std::string Preview;
+	if (Bits == AllBits)
+	{
+		Preview = "All";
+	}
+	else
+	{
+		for (uint32 Bit = 0; Bit < 32; ++Bit)
+		{
+			if ((Bits & (1u << Bit)) != 0)
+			{
+				Preview += (Preview.empty() ? "" : ", ") + std::to_string(Bit);
+			}
+		}
+	}
+	if (!ImGui::BeginCombo(Label, Preview.empty() ? "None" : Preview.c_str(), ImGuiComboFlags_HeightLargest))
+	{
+		return false;
+	}
+	const uint32 Before = Bits;
+	if (ImGui::Button("All"))
+	{
+		Bits = AllBits;
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("None"))
+	{
+		Bits = 0;
+	}
+	constexpr uint32 NumColumns = 4;
+	if (ImGui::BeginTable("##Bits", static_cast<int>(NumColumns)))
+	{
+		for (uint32 Bit = 0; Bit < 32; ++Bit)
+		{
+			ImGui::TableNextColumn();
+			ImGui::CheckboxFlags(std::to_string(Bit).c_str(), &Bits, 1u << Bit);
+		}
+		ImGui::EndTable();
+	}
+	ImGui::EndCombo();
+	return Bits != Before;
 }
 
 void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets)

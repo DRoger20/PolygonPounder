@@ -286,8 +286,8 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   retyped is skipped with a warning. `FScriptHost::DescribeScript` lists a class's fields with defaults (for an
   editor). Scene files store them with explicit types (see `SceneSerializer.h`), so entity fields are remapped and
   asset fields saved as paths like any property. The C# binding generator skips `Scripts` properties (the script list).
-- Physics from scripts: the C# `Physics` class (Raycast, OverlapSphere, AddForce/AddImpulse/AddTorque/
-  AddAngularImpulse, Gravity) works through the host's `IPhysicsWorld` (`FScriptHostDesc::Physics`, `SetPhysics`).
+- Physics from scripts: the C# `Physics` class (Raycast and OverlapSphere, both with a layer mask, AddForce/AddImpulse/
+  AddTorque/AddAngularImpulse, Gravity) works through the host's `IPhysicsWorld` (`FScriptHostDesc::Physics`, `SetPhysics`).
   `FScriptHost::FixedUpdate` delivers each new physics step's collision events once, after starting new scripts and
   before OnFixedUpdate: OnCollisionEnter/Exit, or OnTriggerEnter/Exit when either entity is a trigger, on the scripts of
   both entities. Add the script system after the physics system so events arrive in the same fixed update.
@@ -329,7 +329,14 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   sweeps the ones that move by most of their size in a step, or they would end up behind a surface. It needs shapes
   with some thickness, so flat hulls get `MinHalfSize`, as thin boxes do.
 - Jolt reports contacts per pair of sub shapes (each triangle of a mesh); `FContactListener` turns them into one Begin
-  and one End per pair of entities.
+  and one End per pair of entities. Jolt also removes the contacts of bodies that fall asleep; those pairs are kept as
+  resting, without an End, until one of them wakes and the contact does not come back.
+- Layers: `FColliderComponent::Layers` (default layer 0) and `CollidesWith` (default all) are bit masks, and two bodies
+  meet, triggers included, when each is in a layer the other collides with. They are a body's Jolt collision group
+  (`FLayerFilter`), so changing them keeps the body. `Raycast` and `OverlapSphere` take a mask that is tested against
+  `Layers` only. Properties that are such sets have `EPropertyFlags::Bits`, which the inspector shows as a list to tick.
+- Bodies at rest sleep, and Jolt does not wake them when what holds them up goes away: whatever moves, removes or
+  adds a body, or changes what it collides with, from outside the simulation has to call `WakeAround`.
 - `DecomposeMatrix` takes the signs of a mirrored entity's scale from its own transform, so that body rotations are the
   ones in the scene.
 - Collision events (`GetCollisionEvents`) are valid until the next `Step`; `GetStepCount` tells consumers whether they
@@ -428,7 +435,7 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   each output line under Build at the verbosity `ClassifyBuildLine` gives it, and reloads the scripts when it exits
   with 0. A reload resets the app's file watcher, so the build's new assemblies are not reloaded twice. The
   inspector's "..." button picks a script class from `FScriptHost::GetScriptClasses` (`ListScriptClasses` in the
-  managed table, version 5).
+  managed table).
 - File dialogs: `FEditor::SetFileDialogs` takes the dialogs that choose scene files (the app passes
   `Ui/FileDialog.h`'s, with the window as parent; `Ui/FileDialog.cpp` is the only code that talks to
   nativefiledialog-extended). They block, so the editor shows them after the frame is drawn (`RunFileDialog`).

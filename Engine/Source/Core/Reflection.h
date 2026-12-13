@@ -94,6 +94,8 @@ enum class EPropertyFlags : uint8
 	Color = 1 << 0,
 	/** Runtime state that is reflected for tools and scripts but never saved. */
 	Transient = 1 << 1,
+	/** A UInt32 that is a set of 32 things, one for each bit (editors show a list of them to tick). */
+	Bits = 1 << 2,
 };
 
 constexpr EPropertyFlags operator|(EPropertyFlags A, EPropertyFlags B)
@@ -405,6 +407,8 @@ TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Descri
 	PP_CHECKF(!Property.HasFlag(EPropertyFlags::Color) || Property.Type == EPropertyType::Vec3 ||
 				  Property.Type == EPropertyType::Vec4,
 			  "Only Vec3 and Vec4 properties can be colours");
+	PP_CHECKF(!Property.HasFlag(EPropertyFlags::Bits) || Property.Type == EPropertyType::UInt32,
+			  "Only UInt32 properties can be sets of bits");
 	return *this;
 }
 

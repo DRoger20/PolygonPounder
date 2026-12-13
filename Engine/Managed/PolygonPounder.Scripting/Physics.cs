@@ -41,6 +41,9 @@ public static unsafe class Physics
 	private const int KindTorque = 2;
 	private const int KindAngularImpulse = 3;
 
+	/// <summary>The layers mask with every layer in it, see <see cref="Collider.Layers"/>.</summary>
+	public const uint AllLayers = uint.MaxValue;
+
 	/// <summary>Gravity in metres per second squared, for every body (each scales it by its GravityScale).</summary>
 	public static Vector3 Gravity
 	{
@@ -63,8 +66,9 @@ public static unsafe class Physics
 	/// <param name="maxDistance">How far it reaches, in metres; not negative.</param>
 	/// <param name="hit">The hit, if there is one.</param>
 	/// <param name="ignore">An entity the ray passes through, such as the caster itself.</param>
+	/// <param name="layers">The layers to look in, a bit for each; colliders in none of them are passed through.</param>
 	public static bool Raycast(Vector3 origin, Vector3 direction, float maxDistance, out RaycastHit hit,
-		Entity ignore = default)
+		Entity ignore = default, uint layers = AllLayers)
 	{
 		if (direction == Vector3.Zero)
 		{
@@ -72,8 +76,8 @@ public static unsafe class Physics
 		}
 		ulong entity = 0;
 		float* values = stackalloc float[7];
-		int result = Native.Api.Raycast((float*)&origin, (float*)&direction, maxDistance, ignore.Handle, &entity,
-			values);
+		int result = Native.Api.Raycast((float*)&origin, (float*)&direction, maxDistance, ignore.Handle, layers,
+			&entity, values);
 		ThrowIfFailed(result, $"cast a ray from {origin} along {direction} up to {maxDistance} m");
 		hit = result == 1
 			? new RaycastHit(new Entity(entity), new Vector3(values[0], values[1], values[2]),
@@ -85,10 +89,11 @@ public static unsafe class Physics
 	/// <summary>Every entity whose collider overlaps a sphere, triggers included, each once.</summary>
 	/// <param name="center">The sphere's centre in world space.</param>
 	/// <param name="radius">Its radius in metres; not negative.</param>
-	public static Entity[] OverlapSphere(Vector3 center, float radius)
+	/// <param name="layers">The layers to look in, a bit for each.</param>
+	public static Entity[] OverlapSphere(Vector3 center, float radius, uint layers = AllLayers)
 	{
 		ulong* handles = null;
-		int count = Native.Api.OverlapSphere((float*)&center, radius, &handles);
+		int count = Native.Api.OverlapSphere((float*)&center, radius, layers, &handles);
 		ThrowIfFailed(count, $"find overlaps of a sphere at {center} with radius {radius}");
 		var entities = new Entity[count];
 		for (int index = 0; index < count; ++index)

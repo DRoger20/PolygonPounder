@@ -112,6 +112,13 @@ TEST_CASE("Agent requests are checked, answered with their Id, and Help lists ev
 	CHECK((*Collider)["Properties"][0]["Name"] == "Shape");
 	CHECK((*Collider)["Properties"][0]["Type"] == "Enum");
 	CHECK((*Collider)["Properties"][0]["Values"].size() >= 3);
+	CHECK_FALSE((*Collider)["Properties"][0].contains("Bits"));
+	const FJson& Properties = (*Collider)["Properties"];
+	const auto Layers = std::find_if(
+		Properties.begin(), Properties.end(), [](const FJson& Property) { return Property["Name"] == "Layers"; });
+	REQUIRE(Layers != Properties.end());
+	CHECK((*Layers)["Type"] == "UInt32");
+	CHECK((*Layers)["Bits"] == true);
 }
 
 TEST_CASE("Agents build and edit a scene, each edit one undo step")

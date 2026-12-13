@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 5;
+	static constexpr uint32 CurrentVersion = 6;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -75,17 +75,21 @@ struct FScriptNativeApi
 
 	/**
 	 * Closest non-trigger hit along a ray from Origin in Direction (any length but zero) within MaxDistance, ignoring
-	 * IgnoreEntity (0 for none). Returns 1 and writes the entity and seven floats (position, normal, distance) for a
-	 * hit, 0 for none.
+	 * IgnoreEntity (0 for none) and colliders in none of the Layers. Returns 1 and writes the entity and seven floats
+	 * (position, normal, distance) for a hit, 0 for none.
 	 */
 	int32 (*Raycast)(const float* Origin,
 					 const float* Direction,
 					 float MaxDistance,
 					 uint64 IgnoreEntity,
+					 uint32 Layers,
 					 uint64* OutEntity,
 					 float* OutHit);
-	/** Number of entities whose colliders overlap the sphere; *OutEntities stays valid until the next call. */
-	int32 (*OverlapSphere)(const float* Center, float Radius, const uint64** OutEntities);
+	/**
+	 * Number of entities whose colliders overlap the sphere and are in one of the Layers; *OutEntities stays valid
+	 * until the next call.
+	 */
+	int32 (*OverlapSphere)(const float* Center, float Radius, uint32 Layers, const uint64** OutEntities);
 	/**
 	 * Kind 0 adds a force, 1 an impulse, 2 a torque and 3 an angular impulse. MissingComponent if the entity has
 	 * no physics body (bodies are created by the next physics step).
@@ -166,7 +170,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 5;
+	static constexpr uint32 CurrentVersion = 6;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;

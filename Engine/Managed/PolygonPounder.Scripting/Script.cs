@@ -92,7 +92,9 @@ public abstract class Script
 	{
 	}
 
-	/// <summary>Called when a body leaves a trigger, on the scripts of both.</summary>
+	/// <summary>
+	/// Called when a body leaves a trigger, on the scripts of both. One that comes to rest inside has not left.
+	/// </summary>
 	/// <param name="other">The other entity; it may have been destroyed.</param>
 	protected internal virtual void OnTriggerExit(Entity other)
 	{

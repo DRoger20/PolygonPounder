@@ -840,6 +840,7 @@ int32 NativeRaycast(const float* Origin,
 					const float* Direction,
 					float MaxDistance,
 					uint64 IgnoreHandle,
+					uint32 Layers,
 					uint64* OutEntity,
 					float* OutHit)
 {
@@ -852,7 +853,7 @@ int32 NativeRaycast(const float* Origin,
 		return ToStatus(EScriptStatus::InvalidArgument);
 	}
 	FRaycastHit Hit;
-	if (!Physics->Raycast(From, Along, MaxDistance, Hit, FScriptHost::FromHandle(IgnoreHandle)))
+	if (!Physics->Raycast(From, Along, MaxDistance, Hit, FScriptHost::FromHandle(IgnoreHandle), Layers))
 	{
 		return 0;
 	}
@@ -863,7 +864,7 @@ int32 NativeRaycast(const float* Origin,
 	return 1;
 }
 
-int32 NativeOverlapSphere(const float* Center, float Radius, const uint64** OutEntities)
+int32 NativeOverlapSphere(const float* Center, float Radius, uint32 Layers, const uint64** OutEntities)
 {
 	IPhysicsWorld* Physics = GetPhysics();
 	glm::vec3 Position;
@@ -872,7 +873,7 @@ int32 NativeOverlapSphere(const float* Center, float Radius, const uint64** OutE
 		return ToStatus(EScriptStatus::InvalidArgument);
 	}
 	GContext->ScratchHandles.clear();
-	for (FEntity Entity : Physics->OverlapSphere(Position, Radius))
+	for (FEntity Entity : Physics->OverlapSphere(Position, Radius, Layers))
 	{
 		GContext->ScratchHandles.push_back(FScriptHost::ToHandle(Entity));
 	}

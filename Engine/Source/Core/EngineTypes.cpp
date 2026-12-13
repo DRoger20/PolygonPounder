@@ -109,7 +109,13 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FColliderComponent::Offset>("Offset", "Shape centre in local space")
 		.Property<&FColliderComponent::bIsTrigger>("IsTrigger", "Reports overlaps without pushing")
 		.Property<&FColliderComponent::Friction>("Friction")
-		.Property<&FColliderComponent::Restitution>("Restitution", "Bounciness, 0 to 1");
+		.Property<&FColliderComponent::Restitution>("Restitution", "Bounciness, 0 to 1")
+		.Property<&FColliderComponent::Layers>(
+			"Layers",
+			"The layers it is in: 1 is layer 0, 2 is layer 1, 4 is layer 2, their sum several",
+			EPropertyFlags::Bits)
+		.Property<&FColliderComponent::CollidesWith>(
+			"CollidesWith", "The layers it collides with; both colliders have to agree", EPropertyFlags::Bits);
 
 	Types.RegisterComponent<FRigidBodyComponent>("RigidBody", "Physics body; needs a Collider")
 		.Property<&FRigidBodyComponent::Type>("Type")

@@ -17,6 +17,7 @@
 #include <Jolt/Physics/Collision/CollideShape.h>
 #include <Jolt/Physics/Collision/CollisionCollectorImpl.h>
 #include <Jolt/Physics/Collision/ContactListener.h>
+#include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/RayCast.h>
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
@@ -35,6 +36,7 @@
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
+#include <functional>
 #include <map>
 #include <mutex>
 #include <set>
@@ -94,13 +96,13 @@ void ReleaseJolt()
 	}
 }
 
-// ---- Collision layers: static geometry only collides with things that move ----
+// ---- Jolt's object layers: static geometry only collides with things that move. Games' layers: FLayerFilter ----
 
-namespace Layers
+namespace ObjectLayers
 {
 constexpr JPH::ObjectLayer NonMoving = 0;
 constexpr JPH::ObjectLayer Moving = 1;
-} // namespace Layers
+} // namespace ObjectLayers
 
 namespace BroadPhaseLayers
 {
@@ -114,7 +116,7 @@ class FObjectLayerPairFilter final : public JPH::ObjectLayerPairFilter
 public:
 	bool ShouldCollide(JPH::ObjectLayer A, JPH::ObjectLayer B) const override
 	{
-		return A == Layers::Moving || B == Layers::Moving;
+		return A == ObjectLayers::Moving || B == ObjectLayers::Moving;
 	}
 };
 
@@ -125,7 +127,7 @@ public:
 
 	JPH::BroadPhaseLayer GetBroadPhaseLayer(JPH::ObjectLayer Layer) const override
 	{
-		return Layer == Layers::NonMoving ? BroadPhaseLayers::NonMoving : BroadPhaseLayers::Moving;
+		return Layer == ObjectLayers::NonMoving ? BroadPhaseLayers::NonMoving : BroadPhaseLayers::Moving;
 	}
 
 #if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
@@ -141,7 +143,7 @@ class FObjectVsBroadPhaseLayerFilter final : public JPH::ObjectVsBroadPhaseLayer
 public:
 	bool ShouldCollide(JPH::ObjectLayer Layer, JPH::BroadPhaseLayer BroadPhaseLayer) const override
 	{
-		return Layer == Layers::Moving || BroadPhaseLayer == BroadPhaseLayers::Moving;
+		return Layer == ObjectLayers::Moving || BroadPhaseLayer == BroadPhaseLayers::Moving;
 	}
 };
 
@@ -241,11 +243,30 @@ public:
 		Changes.push_back({Parts, false, false});
 	}
 
+	/** Whether a body exists and does not move, so that it reports no contacts: it is asleep, or static. */
+	using FIsAtRest = std::function<bool(uint32 Body)>;
+
+	/** To be called before every step: finds the pairs at rest that the step will report again if they still touch. */
+	void BeginStep(const FIsAtRest& IsAtRest)
+	{
+		std::erase_if(Resting,
+					  [&](const FBodyPair& Bodies)
+					  {
+						  const bool bRest = IsAtRest(Bodies.first) && IsAtRest(Bodies.second);
+						  if (!bRest)
+						  {
+							  Woken.push_back(Bodies);
+						  }
+						  return !bRest;
+					  });
+	}
+
 	/**
-	 * The bodies that started or stopped touching since the last call, in the order of their first change. Bodies that
-	 * did both, meeting and parting within a step, have an event for each.
+	 * To be called after every step: the bodies that started or stopped touching, in the order of their first change.
+	 * Bodies that did both, meeting and parting within a step, have an event for each. Jolt removes the contacts of
+	 * bodies that fall asleep, but those still touch.
 	 */
-	std::vector<FRawEvent> TakeEvents()
+	std::vector<FRawEvent> TakeEvents(const FIsAtRest& IsAtRest)
 	{
 		std::lock_guard<std::mutex> Lock(Mutex);
 		struct FChangedPair
@@ -255,15 +276,21 @@ public:
 		};
 		std::vector<FChangedPair> ChangedPairs;
 		std::set<FBodyPair> Seen;
+		for (const FBodyPair& Bodies : Woken)
+		{
+			Seen.insert(Bodies);
+			ChangedPairs.push_back({Bodies, true});
+		}
+		Woken.clear();
 		for (const FContactChange& Change : Changes)
 		{
 			const FBodyPair Bodies(Change.Parts.GetBody1ID().GetIndexAndSequenceNumber(),
 								   Change.Parts.GetBody2ID().GetIndexAndSequenceNumber());
-			FTouch& Touch = Touches[Bodies];
 			if (Seen.insert(Bodies).second)
 			{
-				ChangedPairs.push_back({Bodies, !Touch.Parts.empty()});
+				ChangedPairs.push_back({Bodies, Touches.contains(Bodies)});
 			}
+			FTouch& Touch = Touches[Bodies];
 			if (Change.bAdded)
 			{
 				Touch.Parts.insert(Change.Parts);
@@ -285,7 +312,15 @@ public:
 			{
 				Events.push_back({ECollisionEventType::Begin, Pair.Bodies.first, Pair.Bodies.second, bSensor});
 			}
-			if (Found->second.Parts.empty())
+			if (!Found->second.Parts.empty())
+			{
+				continue;
+			}
+			if (IsAtRest(Pair.Bodies.first) && IsAtRest(Pair.Bodies.second))
+			{
+				Resting.insert(Pair.Bodies);
+			}
+			else
 			{
 				Events.push_back({ECollisionEventType::End, Pair.Bodies.first, Pair.Bodies.second, bSensor});
 				Touches.erase(Found);
@@ -305,7 +340,7 @@ private:
 		bool bSensor;
 	};
 
-	/** The parts with which two bodies touch. */
+	/** The parts with which two bodies touch; none while they rest. */
 	struct FTouch
 	{
 		std::set<JPH::SubShapeIDPair> Parts;
@@ -316,21 +351,56 @@ private:
 	std::vector<FContactChange> Changes;
 	/** Every pair of bodies that touches now. */
 	std::map<FBodyPair, FTouch> Touches;
+	/** The ones among them that are at rest, so that Jolt reports no contacts for them. */
+	std::set<FBodyPair> Resting;
+	/** The ones that were, until this step. */
+	std::vector<FBodyPair> Woken;
 };
 
-/** Skips triggers and (optionally) one body. */
+/**
+ * Lets bodies collide when each has a layer the other collides with. A body's layers are its collision group's id and
+ * the ones it collides with the sub group's, so they can change while the body lives.
+ */
+class FLayerFilter final : public JPH::GroupFilter
+{
+public:
+	bool CanCollide(const JPH::CollisionGroup& A, const JPH::CollisionGroup& B) const override
+	{
+		return (A.GetGroupID() & B.GetSubGroupID()) != 0 && (B.GetGroupID() & A.GetSubGroupID()) != 0;
+	}
+};
+
+bool IsInLayers(const JPH::Body& Body, uint32 Layers)
+{
+	return (Body.GetCollisionGroup().GetGroupID() & Layers) != 0;
+}
+
+/** For raycasts: the solid bodies in some layers, but for (optionally) one. */
 class FRaycastFilter final : public JPH::BodyFilter
 {
 public:
-	explicit FRaycastFilter(JPH::BodyID InIgnored) : Ignored(InIgnored) {}
+	FRaycastFilter(JPH::BodyID InIgnored, uint32 InLayers) : Ignored(InIgnored), Layers(InLayers) {}
 
 	bool ShouldCollideLocked(const JPH::Body& Body) const override
 	{
-		return !Body.IsSensor() && Body.GetID() != Ignored;
+		return !Body.IsSensor() && Body.GetID() != Ignored && IsInLayers(Body, Layers);
 	}
 
 private:
 	JPH::BodyID Ignored;
+	uint32 Layers;
+};
+
+/** For overlaps: the bodies in some layers, triggers included. */
+class FOverlapFilter final : public JPH::BodyFilter
+{
+public:
+	explicit FOverlapFilter(uint32 InLayers) : Layers(InLayers) {}
+
+	bool ShouldCollideLocked(const JPH::Body& Body) const override { return IsInLayers(Body, Layers); }
+
+private:
+	uint32 Layers;
 };
 
 /** What the scene says about one body. */
@@ -484,6 +554,7 @@ struct FPhysicsWorld::FImpl
 	FBroadPhaseLayerInterface BroadPhaseLayerInterface;
 	FObjectVsBroadPhaseLayerFilter ObjectVsBroadPhaseFilter;
 	FObjectLayerPairFilter ObjectLayerPairFilter;
+	const JPH::Ref<FLayerFilter> LayerFilter = new FLayerFilter();
 	JPH::PhysicsSystem System;
 	std::unique_ptr<JPH::TempAllocatorImpl> TempAllocator;
 	std::unique_ptr<JPH::JobSystem> Jobs;
@@ -501,7 +572,21 @@ struct FPhysicsWorld::FImpl
 	 */
 	std::map<std::tuple<EColliderShape, uint32, uint32>, JPH::ShapeRefC> MeshShapes;
 
+	/** Static bodies that are new where they are. Sleeping bodies there have to notice them. */
+	std::vector<JPH::BodyID> Arrived;
+
 	JPH::BodyInterface& GetBodyInterface() { return System.GetBodyInterface(); }
+
+	JPH::CollisionGroup MakeCollisionGroup(const FColliderComponent& Collider) const
+	{
+		return JPH::CollisionGroup(LayerFilter, Collider.Layers, Collider.CollidesWith);
+	}
+
+	/**
+	 * Wakes the bodies at and around a body. Jolt lets bodies at rest sleep, and they do not notice by themselves when
+	 * what they lie on goes away or stops colliding: they would hang in the air.
+	 */
+	void WakeAround(JPH::BodyID Id);
 
 	/** The shape of a mesh, mirrored where Scale is negative but not scaled, or nullptr with the reason in OutError. */
 	JPH::ShapeRefC GetMeshShape(EColliderShape Kind, uint32 MeshId, const glm::vec3& Scale, std::string& OutError);
@@ -513,6 +598,22 @@ struct FPhysicsWorld::FImpl
 	SyncBody(FEntity Entity, const std::string& Name, FBodyRecord& Record, const FBodyState& State, float DeltaSeconds);
 	FEntity ResolveBody(uint32 BodyKey) const;
 };
+
+void FPhysicsWorld::FImpl::WakeAround(JPH::BodyID Id)
+{
+	JPH::AABox Bounds;
+	{
+		const JPH::BodyLockRead Lock(System.GetBodyLockInterface(), Id);
+		if (!Lock.Succeeded())
+		{
+			return;
+		}
+		Bounds = Lock.GetBody().GetWorldSpaceBounds();
+	}
+	// Bodies come to rest a little away from each other.
+	Bounds.ExpandBy(JPH::Vec3::sReplicate(0.05f));
+	GetBodyInterface().ActivateBodiesInAABox(Bounds, {}, {});
+}
 
 JPH::ShapeRefC
 FPhysicsWorld::FImpl::GetMeshShape(EColliderShape Kind, uint32 MeshId, const glm::vec3& Scale, std::string& OutError)
@@ -665,10 +766,11 @@ bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity, const std::string& Name, c
 									   ToJolt(State.Position),
 									   ToJolt(State.Rotation),
 									   MotionType,
-									   Body.Type == EBodyType::Static ? Layers::NonMoving : Layers::Moving);
+									   Body.Type == EBodyType::Static ? ObjectLayers::NonMoving : ObjectLayers::Moving);
 	Settings.mFriction = Collider.Friction;
 	Settings.mRestitution = Collider.Restitution;
 	Settings.mIsSensor = Collider.bIsTrigger;
+	Settings.mCollisionGroup = MakeCollisionGroup(Collider);
 	Settings.mLinearDamping = Body.LinearDamping;
 	Settings.mAngularDamping = Body.AngularDamping;
 	Settings.mGravityFactor = Body.GravityScale;
@@ -712,6 +814,10 @@ bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity, const std::string& Name, c
 	Record.LastLinearVelocity = Body.LinearVelocity;
 	Record.LastAngularVelocity = Body.AngularVelocity;
 	Bodies[Entity] = Record;
+	if (Body.Type == EBodyType::Static)
+	{
+		Arrived.push_back(Id);
+	}
 	BodyToEntity[Id.GetIndexAndSequenceNumber()] = Entity;
 	return true;
 }
@@ -724,6 +830,7 @@ void FPhysicsWorld::FImpl::DestroyBody(FEntity Entity)
 		return;
 	}
 	const JPH::BodyID Id = Found->second.Id;
+	WakeAround(Id);
 	JPH::BodyInterface& Interface = GetBodyInterface();
 	Interface.RemoveBody(Id);
 	Interface.DestroyBody(Id);
@@ -757,11 +864,17 @@ void FPhysicsWorld::FImpl::SyncBody(
 	{
 		Interface.SetRestitution(Id, Collider.Restitution);
 	}
+	if (Record.Collider.Layers != Collider.Layers || Record.Collider.CollidesWith != Collider.CollidesWith)
+	{
+		Interface.SetCollisionGroup(Id, MakeCollisionGroup(Collider));
+		WakeAround(Id);
+	}
 	if (Body.Type == EBodyType::Dynamic)
 	{
 		if (Record.Settings.GravityScale != Body.GravityScale)
 		{
 			Interface.SetGravityFactor(Id, Body.GravityScale);
+			Interface.ActivateBody(Id);
 		}
 		if (Record.Settings.LinearDamping != Body.LinearDamping ||
 			Record.Settings.AngularDamping != Body.AngularDamping)
@@ -802,11 +915,16 @@ void FPhysicsWorld::FImpl::SyncBody(
 		}
 		else
 		{
+			WakeAround(Id);
 			Interface.SetPositionAndRotation(Id,
 											 ToJolt(Position),
 											 ToJolt(Rotation),
 											 Body.Type == EBodyType::Static ? JPH::EActivation::DontActivate
 																			: JPH::EActivation::Activate);
+			if (Body.Type == EBodyType::Static)
+			{
+				Arrived.push_back(Id);
+			}
 		}
 		Record.LastPosition = Position;
 		Record.LastRotation = Rotation;
@@ -936,8 +1054,16 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		// A burst of new bodies (a scene load) is worth a better broad phase tree.
 		I.System.OptimizeBroadPhase();
 	}
+	for (const JPH::BodyID Id : I.Arrived)
+	{
+		I.WakeAround(Id);
+	}
+	I.Arrived.clear();
 
 	// ---- Simulate ----
+	const FContactListener::FIsAtRest IsAtRest = [&I](uint32 Body)
+	{ return I.BodyToEntity.contains(Body) && !I.GetBodyInterface().IsActive(JPH::BodyID(Body)); };
+	I.Listener.BeginStep(IsAtRest);
 	const int CollisionSteps = std::clamp(static_cast<int>(std::ceil(Dt * 55.0f)), 1, 8);
 	const JPH::EPhysicsUpdateError Error = I.System.Update(Dt, CollisionSteps, I.TempAllocator.get(), I.Jobs.get());
 	if (Error != JPH::EPhysicsUpdateError::None)
@@ -996,7 +1122,7 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 	}
 
 	// ---- Collision events ----
-	for (const FContactListener::FRawEvent& Raw : I.Listener.TakeEvents())
+	for (const FContactListener::FRawEvent& Raw : I.Listener.TakeEvents(IsAtRest))
 	{
 		const FEntity A = I.ResolveBody(Raw.BodyA);
 		const FEntity B = I.ResolveBody(Raw.BodyB);
@@ -1013,7 +1139,8 @@ bool FPhysicsWorld::Raycast(const glm::vec3& Origin,
 							const glm::vec3& Direction,
 							float MaxDistance,
 							FRaycastHit& OutHit,
-							FEntity IgnoreEntity) const
+							FEntity IgnoreEntity,
+							uint32 Layers) const
 {
 	const float Length = glm::length(Direction);
 	if (Length < 1e-8f || MaxDistance <= 0.0f)
@@ -1028,7 +1155,7 @@ bool FPhysicsWorld::Raycast(const glm::vec3& Origin,
 
 	const glm::vec3 Unit = Direction / Length;
 	const JPH::RRayCast Ray(ToJolt(Origin), ToJolt(Unit * MaxDistance));
-	const FRaycastFilter Filter(Ignored);
+	const FRaycastFilter Filter(Ignored, Layers);
 	// The default settings pass through the back of triangles, as bodies do. The shorter CastRay does not.
 	JPH::ClosestHitCollisionCollector<JPH::CastRayCollector> Collector;
 	Impl->System.GetNarrowPhaseQuery().CastRay(Ray, JPH::RayCastSettings(), Collector, {}, {}, Filter);
@@ -1056,7 +1183,7 @@ bool FPhysicsWorld::Raycast(const glm::vec3& Origin,
 	return true;
 }
 
-std::vector<FEntity> FPhysicsWorld::OverlapSphere(const glm::vec3& Center, float Radius) const
+std::vector<FEntity> FPhysicsWorld::OverlapSphere(const glm::vec3& Center, float Radius, uint32 Layers) const
 {
 	std::vector<FEntity> Result;
 	if (Radius <= 0.0f)
@@ -1070,7 +1197,10 @@ std::vector<FEntity> FPhysicsWorld::OverlapSphere(const glm::vec3& Center, float
 													JPH::RMat44::sTranslation(ToJolt(Center)),
 													JPH::CollideShapeSettings(),
 													ToJolt(Center),
-													Collector);
+													Collector,
+													{},
+													{},
+													FOverlapFilter(Layers));
 	std::unordered_set<FEntity> Seen;
 	for (const JPH::CollideShapeResult& Hit : Collector.mHits)
 	{
@@ -1129,7 +1259,18 @@ bool FPhysicsWorld::AddAngularImpulse(FEntity Entity, const glm::vec3& Impulse)
 
 void FPhysicsWorld::SetGravity(const glm::vec3& NewGravity)
 {
+	if (NewGravity == GetGravity())
+	{
+		return;
+	}
 	Impl->System.SetGravity(ToJolt(NewGravity));
+	for (const auto& [Entity, Record] : Impl->Bodies)
+	{
+		if (Record.Settings.Type == EBodyType::Dynamic)
+		{
+			Impl->GetBodyInterface().ActivateBody(Record.Id);
+		}
+	}
 }
 
 glm::vec3 FPhysicsWorld::GetGravity() const

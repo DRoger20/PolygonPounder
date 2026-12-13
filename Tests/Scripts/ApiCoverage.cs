@@ -143,6 +143,13 @@ public sealed class ApiCoverage : Script
 		Check(near.Length == 1 && near[0] == ground, "OverlapSphere finds the colliders it touches");
 		Check(Physics.OverlapSphere(new Vector3(100, 0, 100), 1).Length == 0, "OverlapSphere far away");
 		Throws<ArgumentException>(() => Physics.OverlapSphere(Vector3.Zero, -1), "a negative radius is rejected");
+
+		Collider floor = ground.GetComponent<Collider>();
+		Check(floor.Layers == 1 && floor.CollidesWith == Physics.AllLayers, "colliders are in layer 0 and hit all");
+		Check(Physics.Raycast(new Vector3(3, 10, 3), -Vector3.UnitY, 100, out _, default, 0b11), "a ray in its layer");
+		Check(!Physics.Raycast(new Vector3(3, 10, 3), -Vector3.UnitY, 100, out _, default, 0b10), "and in another");
+		Check(Physics.OverlapSphere(new Vector3(3, 0, 3), 0.5f, 0b01).Length == 1, "an overlap in its layer");
+		Check(Physics.OverlapSphere(new Vector3(3, 0, 3), 0.5f, 0b10).Length == 0, "and in another");
 		Throws<ArgumentException>(() => Physics.OverlapSphere(new Vector3(float.PositiveInfinity), 1), "infinity");
 
 		Check(Physics.Gravity == new Vector3(0, -9.81f, 0), "Gravity reads the world's gravity");

@@ -13,7 +13,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ManagedApi
 {
-	public const uint CurrentVersion = 5;
+	public const uint CurrentVersion = 6;
 
 	public uint StructSize;
 	public uint Version;

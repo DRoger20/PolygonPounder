@@ -158,6 +158,65 @@ TEST_CASE("EditorInputText edits a std::string of any length")
 	CHECK(Text.find(Long) != std::string::npos);
 }
 
+TEST_CASE("EditorInputBits shows the bits that are set and changes them by ticking")
+{
+	FHeadlessImGui Ui;
+	uint32 Bits = 0b101u;
+	int32 NumChanges = 0;
+	const auto Draw = [&]
+	{
+		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+		ImGui::SetNextWindowSize(ImVec2(300.0f, 100.0f));
+		ImGui::Begin("Host");
+		NumChanges += EditorInputBits("##Bits", Bits) ? 1 : 0;
+		ImGui::End();
+	};
+	const auto Click = [&](const ImVec2& Position)
+	{
+		ImGui::GetIO().AddMousePosEvent(Position.x, Position.y);
+		Ui.Frame(Draw);
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		Ui.Frame(Draw);
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		Ui.Frame(Draw);
+	};
+	Ui.Frame(Draw);
+	const ImVec2 Closed = ImGui::FindWindowByName("Host")->DC.CursorStartPos;
+	Click(ImVec2(Closed.x + 10.0f, Closed.y + ImGui::GetFrameHeight() * 0.5f));
+	Ui.Frame(Draw);
+	ImGuiContext& Context = *ImGui::GetCurrentContext();
+	REQUIRE(Context.OpenPopupStack.Size == 1);
+	CHECK(NumChanges == 0);
+
+	// Two buttons, then the bits in rows of four.
+	const ImGuiWindow* Popup = Context.OpenPopupStack[0].Window;
+	REQUIRE(Popup != nullptr);
+	const ImGuiStyle& Style = ImGui::GetStyle();
+	const float Height = ImGui::GetFrameHeight();
+	const ImVec2 Start = Popup->DC.CursorStartPos;
+	const float FirstRow = Start.y + Height + Style.ItemSpacing.y + Style.CellPadding.y + Height * 0.5f;
+	const ImVec2 Bit0(Start.x + Style.CellPadding.x + Height * 0.5f, FirstRow);
+	const ImVec2 Bit4(Bit0.x, FirstRow + Height + Style.CellPadding.y * 2.0f);
+	Click(Bit4);
+	CHECK(Bits == 0b10101u);
+	CHECK(NumChanges == 1);
+	Click(Bit0);
+	CHECK(Bits == 0b10100u);
+	CHECK(NumChanges == 2);
+
+	const ImVec2 All(Start.x + 5.0f, Start.y + Height * 0.5f);
+	const float AllWidth = ImGui::CalcTextSize("All").x + Style.FramePadding.x * 2.0f;
+	const ImVec2 None(Start.x + AllWidth + Style.ItemSpacing.x + 5.0f, All.y);
+	Click(All);
+	CHECK(Bits == 0xFFFFFFFFu);
+	Click(None);
+	CHECK(Bits == 0);
+	CHECK(NumChanges == 4);
+	// A click that changes nothing is no edit.
+	Click(None);
+	CHECK(NumChanges == 4);
+}
+
 TEST_CASE("Script field rows show the class's fields with saved values, defaults and stale values")
 {
 	const std::vector<FScriptField> Described = {

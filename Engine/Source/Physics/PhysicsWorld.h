@@ -55,8 +55,10 @@ public:
 				 const glm::vec3& Direction,
 				 float MaxDistance,
 				 FRaycastHit& OutHit,
-				 FEntity IgnoreEntity = NullEntity) const override;
-	std::vector<FEntity> OverlapSphere(const glm::vec3& Center, float Radius) const override;
+				 FEntity IgnoreEntity = NullEntity,
+				 uint32 Layers = AllCollisionLayers) const override;
+	std::vector<FEntity>
+	OverlapSphere(const glm::vec3& Center, float Radius, uint32 Layers = AllCollisionLayers) const override;
 
 	bool AddForce(FEntity Entity, const glm::vec3& Force) override;
 	bool AddImpulse(FEntity Entity, const glm::vec3& Impulse) override;

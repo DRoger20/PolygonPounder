@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Components.h"
 #include "Core/CoreTypes.h"
 #include "Core/Entity.h"
 
@@ -23,7 +24,10 @@ enum class ECollisionEventType : uint8
 	End,
 };
 
-/** Two entities that started or stopped touching, wherever: sliding along a mesh from triangle to triangle is none. */
+/**
+ * Two entities that started or stopped touching, wherever: sliding along a mesh from triangle to triangle is none, and
+ * bodies that come to rest on each other, or in a trigger, still touch.
+ */
 struct FCollisionEvent
 {
 	ECollisionEventType Type = ECollisionEventType::Begin;
@@ -46,16 +50,18 @@ public:
 	/**
 	 * Closest hit along a ray, ignoring triggers and, optionally, one entity. Direction need not be normalised. Mesh
 	 * colliders are hit from the front of their triangles only; the other shapes are solid, also for a ray that starts
-	 * inside one.
+	 * inside one. Colliders in none of the Layers (see FColliderComponent::Layers) are passed through.
 	 */
 	virtual bool Raycast(const glm::vec3& Origin,
 						 const glm::vec3& Direction,
 						 float MaxDistance,
 						 FRaycastHit& OutHit,
-						 FEntity IgnoreEntity = NullEntity) const = 0;
+						 FEntity IgnoreEntity = NullEntity,
+						 uint32 Layers = AllCollisionLayers) const = 0;
 
-	/** Entities whose colliders overlap the sphere. Triggers are included. */
-	virtual std::vector<FEntity> OverlapSphere(const glm::vec3& Center, float Radius) const = 0;
+	/** Entities whose colliders overlap the sphere and are in one of the Layers. Triggers are included. */
+	virtual std::vector<FEntity>
+	OverlapSphere(const glm::vec3& Center, float Radius, uint32 Layers = AllCollisionLayers) const = 0;
 
 	/** Force in newtons, applied at the centre of mass for the next step. Returns false if the entity has no body. */
 	virtual bool AddForce(FEntity Entity, const glm::vec3& Force) = 0;

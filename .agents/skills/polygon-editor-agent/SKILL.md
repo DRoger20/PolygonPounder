@@ -55,6 +55,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   entity's MeshRenderer draws. `"Shape": "ConvexHull"` wraps it tightly, for things that move (rocks, crates);
   `"Shape": "Mesh"` is its exact triangles, for level geometry, with `"RigidBody": { "Type": "Static" }` (or
   `Kinematic`). If an entity falls through or does not move, `GetLog` says why it has no physics body.
+- What collides with what: a Collider's `"Layers"` and `"CollidesWith"` are sums of bits (layer 0 is 1, layer 1 is 2,
+  layer 2 is 4, ...; all of them is 4294967295, the default of `CollidesWith`). Two colliders meet only if each is in a
+  layer the other collides with: `"Layers": 2, "CollidesWith": 4294967293` is a thing in layer 1 that passes through its
+  own kind. Scripts pass such a sum to `Physics.Raycast` and `OverlapSphere` to look in some layers only.
 - Refer to entities by path of names (`"Board/Ball"`, stable) or by the `"#index.generation"` handles responses give
   (they change after Undo, Redo, OpenScene and Stop).
 - Read the `Warnings` of every response: a misspelt property or a wrong type is skipped, never fatal, and the warning

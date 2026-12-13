@@ -225,6 +225,7 @@ TEST_CASE("Type registration rejects duplicates and invalid descriptions")
 	// The enum must be registered before a property can use it.
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Mode>("Mode"); }());
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Speed>("Speed", "", EPropertyFlags::Color); }());
+	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Size", "", EPropertyFlags::Bits); }());
 }
 
 TEST_CASE("Type registries are independent of each other")
@@ -313,6 +314,8 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	REQUIRE(Script.Properties.size() == 1);
 	CHECK(Script.FindProperty("Scripts")->Type == EPropertyType::Scripts);
 	CHECK(Types.FindComponentType("Collider")->FindProperty("Shape")->Enum->Entries.size() == 5);
+	CHECK(Types.FindComponentType("Collider")->FindProperty("Layers")->HasFlag(EPropertyFlags::Bits));
+	CHECK(Types.FindComponentType("Collider")->FindProperty("CollidesWith")->HasFlag(EPropertyFlags::Bits));
 
 	FRigidBodyComponent Body;
 	Types.FindComponentType("RigidBody")->FindProperty("Mass")->GetRef<float>(&Body) = 80.0f;
