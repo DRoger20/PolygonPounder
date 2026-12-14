@@ -78,5 +78,17 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] Asset manager: unloading/reference counting, hot reload (mesh files load through ufbx, see Phase 3)
 - [ ] Prefab instances that keep a link to their prefab and store only overrides
 - [x] Game export (runtime-only executable). Done: the runtime library (`FGame`: a project's start scene with physics, audio, C# scripts and the renderer; `AddGameSessionSystems`, shared with the editor's play mode), the `Player` app (plays a project, or the game in its own folder; offscreen screenshots for tests), and `ExportGame` (`Core/GameExport.h`: the player renamed after the project with its libraries and Managed folder, Project.json, the content and built script assemblies; a manifest so exporting again replaces only the earlier export's files) from File > Export Game... (a folder dialog), the agent API (`ExportGame`) and `Editor --export OUT`; FallingBlocks exported and run is pixel identical to the Player on its project. Exported games open no console window on Windows (the Player is a windowed application that attaches the terminal it is started from), end with C#'s `Application.Quit` (`FEngineLoop::RequestQuit`; in the editor it stops play mode), and open the window Project.json's `Window` describes (title, size, fullscreen at the monitor's resolution, resizable)
-- [ ] Game export, later: a self-contained .NET runtime so players need no .NET install, an export ignore list, release builds of the player, window control from C# (fullscreen toggle, title, size), an icon for the executable
+- [ ] Game export, later: a self-contained .NET runtime so players need no .NET install, an export ignore list, window control from C# (fullscreen toggle, title, size), an icon for the executable
 - [ ] All-features test scene covering every component and the scripting API
+
+## Phase 7 - What complete games still need
+In the order to do them. The open items above are improvements to what exists; these are whole features that are missing.
+- [ ] In-game text and UI: fonts, text, images and buttons over the scene and in it, laid out for any window size, as components that the editor and C# use like any other
+- [ ] Animation: skinned meshes, skeletons and clips from model files, playing and blending them, from C# too
+- [ ] Point and spot lights, with shadows
+- [ ] Changing the scene from C# (a level, a menu) and saving a game's progress where the system keeps such files
+- [ ] Input: gamepads, and locking and hiding the mouse cursor from C#
+- [ ] Rendering of larger scenes: culling what is off screen, instancing, shadow cascades, anti-aliasing
+- [ ] Release builds of the engine and the player, built and tested in CI
+- [ ] Particles
+- [ ] Navigation: finding ways through a scene for characters
