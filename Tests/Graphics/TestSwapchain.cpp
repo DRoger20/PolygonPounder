@@ -80,33 +80,39 @@ TEST_CASE("Swapchain renders and presents several frames without validation erro
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
-TEST_CASE("Swapchain rebuilds itself when the window is resized")
+TEST_CASE("Swapchain rebuilds itself whenever the window is resized")
 {
 	REQUIRE_WINDOWED_DEVICE(Fixture);
 
-	REQUIRE(Fixture.Device->BeginFrame());
-	const uint32 OriginalWidth = Fixture.Device->GetBackBuffer()->getDesc().width;
-	Fixture.RenderFrame(nvrhi::Color(0.0f, 0.0f, 0.0f, 1.0f));
-	REQUIRE(Fixture.Device->Present());
-
-	glfwSetWindowSize(Fixture.Window->GetNativeHandle(), 480, 300);
-	// Give the window system a few event-loop turns to apply the new size.
-	for (int32 Attempt = 0; Attempt < 50 && Fixture.Window->GetFramebufferSize().x == static_cast<int32>(OriginalWidth);
-		 ++Attempt)
+	for (const glm::ivec2& Size :
+		 {glm::ivec2(320, 200), glm::ivec2(800, 500), glm::ivec2(480, 300), glm::ivec2(490, 600)})
 	{
-		Fixture.Window->PollEvents();
-	}
-	if (Fixture.Window->GetFramebufferSize().x == static_cast<int32>(OriginalWidth))
-	{
-		MESSAGE("Window manager did not apply the resize - skipped");
-		return;
-	}
+		CAPTURE(Size.x);
+		glfwSetWindowSize(Fixture.Window->GetNativeHandle(), Size.x, Size.y);
+		// Give the window system a few event-loop turns to apply the new size. Framebuffers can have more pixels.
+		glm::ivec2 WindowSize(0);
+		for (int32 Attempt = 0; Attempt < 50 && WindowSize != Size; ++Attempt)
+		{
+			Fixture.Window->PollEvents();
+			glfwGetWindowSize(Fixture.Window->GetNativeHandle(), &WindowSize.x, &WindowSize.y);
+		}
+		if (WindowSize != Size)
+		{
+			MESSAGE("Window manager did not apply the resize - skipped");
+			return;
+		}
 
-	REQUIRE(Fixture.Device->BeginFrame());
-	CHECK(Fixture.Device->GetBackBuffer()->getDesc().width ==
-		  static_cast<uint32>(Fixture.Window->GetFramebufferSize().x));
-	Fixture.RenderFrame(nvrhi::Color(1.0f, 1.0f, 1.0f, 1.0f));
-	CHECK(Fixture.Device->Present());
+		// More frames than can be in flight, so that each size goes on with what the one before it left behind.
+		for (int32 Frame = 0; Frame < 5; ++Frame)
+		{
+			Fixture.Window->PollEvents();
+			REQUIRE(Fixture.Device->BeginFrame());
+			const nvrhi::TextureDesc& BackBuffer = Fixture.Device->GetBackBuffer()->getDesc();
+			CHECK(glm::ivec2(BackBuffer.width, BackBuffer.height) == Fixture.Window->GetFramebufferSize());
+			Fixture.RenderFrame(nvrhi::Color(0.2f * static_cast<float>(Frame), 1.0f, 1.0f, 1.0f));
+			CHECK(Fixture.Device->Present());
+		}
+	}
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

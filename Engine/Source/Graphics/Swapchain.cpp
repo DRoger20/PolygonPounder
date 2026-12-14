@@ -80,7 +80,8 @@ bool FSwapchain::Create()
 	{
 		const auto Match = std::find_if(SurfaceFormats.begin(),
 										SurfaceFormats.end(),
-										[&](const VkSurfaceFormatKHR& Surface) {
+										[&](const VkSurfaceFormatKHR& Surface)
+										{
 											return Surface.format == Candidate.VulkanFormat &&
 												   Surface.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
 										});
@@ -188,13 +189,13 @@ bool FSwapchain::Create()
 		PresentSemaphores.push_back(Present);
 	}
 
-	for (uint32 Index = 0; Index < FramesInFlight; ++Index)
+	// The queries of frames drawn before a rebuild stay pending: Acquire resets them before they are used again.
+	for (nvrhi::EventQueryHandle& Query : FrameQueries)
 	{
-		if (!FrameQueries[Index])
+		if (!Query)
 		{
-			FrameQueries[Index] = Device->createEventQuery();
+			Query = Device->createEventQuery();
 		}
-		bFrameQueryPending[Index] = false;
 	}
 	bNeedsRebuild = false;
 	return true;
