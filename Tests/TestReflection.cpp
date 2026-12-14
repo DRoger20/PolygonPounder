@@ -265,6 +265,7 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 											"MeshRenderer",
 											"Collider",
 											"RigidBody",
+											"Character",
 											"Joint",
 											"AudioSource",
 											"AudioListener",

@@ -185,8 +185,8 @@ enum class EColliderShape : uint8
 inline constexpr uint32 AllCollisionLayers = 0xFFFFFFFFu;
 
 /**
- * Collision shape. Together with an FRigidBodyComponent it creates a physics body; the entity's world scale at
- * creation time is applied to the dimensions (changing the scale later rebuilds the body).
+ * Collision shape. Together with an FRigidBodyComponent or an FCharacterComponent it creates a physics body; the
+ * entity's world scale at creation time is applied to the dimensions (changing the scale later rebuilds the body).
  */
 struct FColliderComponent
 {
@@ -288,12 +288,58 @@ struct FRigidBodyComponent
 	float LinearDamping = 0.05f;
 	float AngularDamping = 0.05f;
 	float GravityScale = 1.0f;
-	/** Prevents the body from rotating (useful for characters). */
+	/** Prevents the body from rotating. For players and creatures see FCharacterComponent. */
 	bool bLockRotation = false;
 	/** Metres per second, world space. */
 	glm::vec3 LinearVelocity{0.0f};
 	/** Radians per second, world space. */
 	glm::vec3 AngularVelocity{0.0f};
+};
+
+/**
+ * Moves its entity through the scene the way players and creatures do, where a rigid body would slide, tip over and
+ * bounce: it walks at the velocity asked for, up and down slopes and steps, slides along walls, stands still on slopes,
+ * rides on what it stands on, falls and jumps. Up is +Y.
+ *
+ * Needs an FColliderComponent on the same entity, usually a Capsule, and takes the place of an FRigidBodyComponent. The
+ * simulation writes the entity's position; its rotation stays gameplay's, to face where it likes. Assigning a position
+ * teleports it. To others it is like a kinematic body: rays, overlaps, triggers and collision events notice it, and
+ * dynamic bodies bounce off it without moving it. Kinematic bodies push it out of their way.
+ */
+struct FCharacterComponent
+{
+	/**
+	 * The velocity to walk with, in metres per second in world space: along the ground and relative to it, so on a
+	 * moving platform zero stands still on the platform. It stays until it is changed. Y counts only without gravity
+	 * (GravityScale 0), where the character flies, for swimming and ladders.
+	 */
+	glm::vec3 Move{0.0f};
+	/**
+	 * The velocity it has, in metres per second in world space. The simulation writes it after every step, and
+	 * assigning a different value applies it, as a jump (add to Y) or a knock. From there it returns to the one of
+	 * Move.
+	 */
+	glm::vec3 Velocity{0.0f};
+	/** How fast the velocity becomes Move's on the ground, in metres per second per second: low values are like ice. */
+	float Acceleration = 50.0f;
+	/** The same in the air: how much it can steer while it falls. */
+	float AirAcceleration = 10.0f;
+	/** The steepest slope it walks up and stands on, in degrees from 1 to 85. It slides down steeper ones. */
+	float MaxSlope = 50.0f;
+	/**
+	 * The highest step it walks up, and walks down without falling, in metres. Round shapes, such as a Capsule, get
+	 * over a little more.
+	 */
+	float StepHeight = 0.3f;
+	float GravityScale = 1.0f;
+	/** Kilograms: its weight on what it stands on, and how little impulses move it. */
+	float Mass = 70.0f;
+	/** The most force it pushes dynamic bodies with, in newtons. */
+	float PushForce = 200.0f;
+	/** Whether it stands on ground that is not too steep. The simulation writes it. */
+	bool bOnGround = false;
+	/** The entity it stands on, or null. The simulation writes it. */
+	FEntity Ground = NullEntity;
 };
 
 /** Identifies a sound loaded into the audio engine. Ids are never reused, so a stale id stays invalid. */

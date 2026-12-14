@@ -875,6 +875,28 @@ TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Scripts make joints and drive them")
 	CHECK(CountErrors() == 0);
 }
 
+TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Scripts walk and jump with a character")
+{
+	AddGround();
+	// Too high to step on, and too long to jump over.
+	AddBody("Crate", nullptr, EBodyType::Static, glm::vec3(4.0f, 0.4f, 0.0f), glm::vec3(2.0f, 0.4f, 1.0f));
+	const FEntity Runner = AddScripted("Runner", "TestScripts.Runner");
+	FRegistry& Registry = Scene.GetRegistry();
+	Registry.GetComponent<FTransformComponent>(Runner).Position = glm::vec3(0.0f, 0.9f, 0.0f);
+	FColliderComponent& Collider = Registry.AddComponent<FColliderComponent>(Runner);
+	Collider.Shape = EColliderShape::Capsule;
+	Collider.HalfExtents = glm::vec3(0.3f, 0.6f, 0.3f);
+	Registry.AddComponent<FCharacterComponent>(Runner);
+
+	FixedStep(30);
+	CHECK(Registry.GetComponent<FTransformComponent>(Runner).Position.x > 1.0f);
+	CHECK(NameOf(Scene, Runner) == "Runner");
+	FixedStep(60);
+	CHECK(NameOf(Scene, Runner) == "Landed on Crate");
+	CHECK(Registry.GetComponent<FTransformComponent>(Runner).Position.y == doctest::Approx(1.7f).epsilon(0.01));
+	CHECK(CountErrors() == 0);
+}
+
 TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collision and trigger callbacks reach the scripts of both entities once")
 {
 	AddGround("TestScripts.CollisionLogger");

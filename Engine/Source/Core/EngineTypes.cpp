@@ -131,9 +131,28 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FRigidBodyComponent::LinearDamping>("LinearDamping")
 		.Property<&FRigidBodyComponent::AngularDamping>("AngularDamping")
 		.Property<&FRigidBodyComponent::GravityScale>("GravityScale")
-		.Property<&FRigidBodyComponent::bLockRotation>("LockRotation", "Prevents rotation, for characters")
+		.Property<&FRigidBodyComponent::bLockRotation>("LockRotation", "Prevents rotation")
 		.Property<&FRigidBodyComponent::LinearVelocity>("LinearVelocity", "Metres per second, world space")
 		.Property<&FRigidBodyComponent::AngularVelocity>("AngularVelocity", "Radians per second, world space");
+
+	Types
+		.RegisterComponent<FCharacterComponent>(
+			"Character", "Walks, climbs steps, falls and jumps with its Collider; takes the place of a RigidBody")
+		.Property<&FCharacterComponent::Move>(
+			"Move", "The velocity to walk with, m/s in world space relative to the ground; Y only without gravity")
+		.Property<&FCharacterComponent::Velocity>(
+			"Velocity", "The velocity it has, m/s in world space; assign it to jump or be knocked away")
+		.Property<&FCharacterComponent::Acceleration>("Acceleration",
+													  "How fast Velocity follows Move on the ground, m/s per second")
+		.Property<&FCharacterComponent::AirAcceleration>("AirAcceleration", "How fast Velocity follows Move in the air")
+		.Property<&FCharacterComponent::MaxSlope>("MaxSlope", "The steepest slope it walks on, degrees from 1 to 85")
+		.Property<&FCharacterComponent::StepHeight>("StepHeight", "The highest step it walks up and down, metres")
+		.Property<&FCharacterComponent::GravityScale>("GravityScale", "0 makes it fly")
+		.Property<&FCharacterComponent::Mass>("Mass", "Kilograms: its weight, and how little impulses move it")
+		.Property<&FCharacterComponent::PushForce>("PushForce", "The most it pushes dynamic bodies with, newtons")
+		.Property<&FCharacterComponent::bOnGround>(
+			"OnGround", "Whether it stands on ground that is not too steep", EPropertyFlags::Transient)
+		.Property<&FCharacterComponent::Ground>("Ground", "The entity it stands on", EPropertyFlags::Transient);
 
 	Types
 		.RegisterComponent<FJointComponent>(

@@ -72,6 +72,39 @@ public sealed class PhysicsAvailability : Script
 	}
 }
 
+/// <summary>
+/// Walks along +X at 3 m/s and jumps once it has walked 1 m, then names its entity after what it lands on.
+/// </summary>
+public sealed class Runner : Script
+{
+	private Character character = null!;
+	private bool jumped;
+	private bool flying;
+
+	protected override void OnStart()
+	{
+		character = Entity.GetComponent<Character>();
+		character.Move = new Vector3(3, 0, 0);
+	}
+
+	protected override void OnFixedUpdate(float deltaTime)
+	{
+		if (!jumped && character.OnGround && Transform.Position.X > 1)
+		{
+			character.Velocity += new Vector3(0, 5, 0);
+			jumped = true;
+		}
+		else if (jumped && !character.OnGround)
+		{
+			flying = true;
+		}
+		else if (flying)
+		{
+			Entity.Name = $"Landed on {character.Ground.Name}";
+		}
+	}
+}
+
 /// <summary>Hangs its door on the entity "Frame" and opens it to a right angle, then reports that in its name.</summary>
 public sealed class DoorOpener : Script
 {

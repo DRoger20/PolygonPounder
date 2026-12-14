@@ -313,8 +313,8 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 
 - Jolt is hidden behind the `FPhysicsWorld` pimpl in `Engine/Source/Physics`; no Jolt header may appear in a public
   header or outside that directory. Jolt is built with RTTI and exceptions enabled to match the engine.
-- Gameplay only edits `FRigidBodyComponent` / `FColliderComponent`. `FPhysicsWorld::Step` creates, rebuilds and destroys
-  bodies to match the scene, so never talk to Jolt directly.
+- Gameplay only edits `FRigidBodyComponent` / `FCharacterComponent` / `FColliderComponent`. `FPhysicsWorld::Step`
+  creates, rebuilds and destroys bodies to match the scene, so never talk to Jolt directly.
 - Dynamic bodies write their world pose back to the transform (in the parent's space for children) and their velocities
   to the component. Editing the transform of a dynamic body teleports it; editing a kinematic body's transform drives it
   as a moving platform; assigning a different velocity to a dynamic body applies it.
@@ -342,6 +342,18 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   is made again. Limits, springs and motors change in place. Jolt's first body is the connected one. A joint without a
   body to hold says why once (`Problem`). Joined bodies do not collide unless `bCollideConnected`
   (`FContactListener::OnContactValidate`).
+- Characters: `FCharacterComponent` takes the place of a rigid body. `FCharacter` (`Physics/Character.h`, private to
+  the module) wraps a Jolt `CharacterVirtual`, which finds the way around obstacles, and decides the velocity itself:
+  Jolt does not report what collisions leave of it. On the ground that is the ground's velocity plus `Walk`, a
+  horizontal velocity that follows `Move` and is turned along the slope; in the air gravity and `AirAcceleration`
+  change it; without gravity it flies. It leaves the ground only when pushed up by more than gravity. Characters move
+  before `System.Update`, with the velocities the other bodies will have in it; `Settle` follows sinking ground after.
+- A character's inner body, kinematic, stands for it in the rest of the world (rays, triggers, joints, bodies that
+  bounce off it), and its user data is the `FCharacter`; all other bodies have 0 there. What the character runs into
+  is not in the simulation's contacts, so it tells `FContactListener` itself (`OnCharacterTouch`). Dynamic bodies and
+  other characters only stop it, kinematic bodies and its ground move it (`CanPush`), and it pushes dynamic bodies in
+  `PushBodies`, once per step, because Jolt's own impulses add up within a step. A new collider shape is put on the
+  character in place, for crouching, without events.
 - Bodies at rest sleep, and Jolt does not wake them when what holds them up goes away: whatever moves, removes or
   adds a body, or changes what it collides with, from outside the simulation has to call `WakeAround`.
 - `DecomposeMatrix` takes the signs of a mirrored entity's scale from its own transform, so that body rotations are the

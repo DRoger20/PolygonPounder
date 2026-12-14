@@ -29,8 +29,8 @@ public readonly struct RaycastHit
 }
 
 /// <summary>
-/// Queries and forces on the physics world. Bodies exist for entities with both a RigidBody and a Collider
-/// component; one added this frame gets its body in the next physics step. Every member throws
+/// Queries and forces on the physics world. Bodies exist for entities with a Collider and either a RigidBody or a
+/// Character component; one added this frame gets its body in the next physics step. Every member throws
 /// <see cref="InvalidOperationException"/> if the game runs without physics, and <see cref="ArgumentException"/> for
 /// values that are not finite.
 /// </summary>
@@ -109,7 +109,7 @@ public static unsafe class Physics
 	/// <summary>Changes a body's momentum at once by an impulse in newton seconds, at its centre of mass.</summary>
 	public static void AddImpulse(Entity entity, Vector3 impulse) => Apply(entity, KindImpulse, impulse, "an impulse");
 
-	/// <summary>Turns a body with a torque in newton metres during the next step.</summary>
+	/// <summary>Turns a body with a torque in newton metres during the next step. Characters do not turn.</summary>
 	public static void AddTorque(Entity entity, Vector3 torque) => Apply(entity, KindTorque, torque, "a torque");
 
 	/// <summary>Changes a body's angular momentum at once by an angular impulse.</summary>
@@ -125,8 +125,9 @@ public static unsafe class Physics
 				throw new InvalidOperationException($"Cannot apply {what} to {entity}: it is not a valid entity");
 			case NativeStatus.MissingComponent:
 				throw new InvalidOperationException(
-					$"Cannot apply {what} to {entity}: it has no physics body (it needs a RigidBody and a Collider, " +
-					"and gets its body in the next physics step)");
+					$"Cannot apply {what} to {entity}: it has no physics body that this moves (it needs a Collider " +
+					"and a dynamic RigidBody, or a Character, which torques do not turn, and gets its body in the next " +
+					"physics step)");
 			default:
 				ThrowIfFailed(status, $"apply {what} {vector} to {entity}");
 				break;

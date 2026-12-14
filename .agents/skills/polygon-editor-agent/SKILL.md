@@ -61,6 +61,11 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   where they belong closed and at rest. A door: `"Joint": { "Type": "Hinge", "Anchor": [-0.5, 0, 0], "Limits": true,
   "LimitMax": 90 }`. Put further joints of a body on child entities. `GetEntity` shows a joint's `Position` while
   playing, and `GetLog` why one holds nothing.
+- Players and creatures that walk have a `Character` next to a `Collider`, and no `RigidBody`: `"Collider": { "Shape":
+  "Capsule", "HalfExtents": [0.3, 0.6, 0.3] }, "Character": {}` is a person of 1.8 m, whose position is 0.9 m above the
+  feet. A script sets `Character.Move` to the velocity to walk with, adds to `Character.Velocity` to jump when
+  `OnGround`, and turns the entity itself. To look one over without a script, set `"Move"` in the scene, play, and read
+  `Velocity`, `OnGround` and `Ground` with `GetEntity`. What it walks on needs a Collider and a RigidBody too.
 - What collides with what: a Collider's `"Layers"` and `"CollidesWith"` are sums of bits (layer 0 is 1, layer 1 is 2,
   layer 2 is 4, ...; all of them is 4294967295, the default of `CollidesWith`). Two colliders meet only if each is in a
   layer the other collides with: `"Layers": 2, "CollidesWith": 4294967293` is a thing in layer 1 that passes through its

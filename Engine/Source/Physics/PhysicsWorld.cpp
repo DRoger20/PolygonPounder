@@ -2,6 +2,7 @@
 
 #include "Core/Assert.h"
 #include "Core/Log.h"
+#include "Physics/Character.h"
 #include "Physics/Joints.h"
 #include "Physics/JoltConversions.h"
 
@@ -225,15 +226,43 @@ public:
 						JPH::ContactSettings&) override
 	{
 		std::lock_guard<std::mutex> Lock(Mutex);
-		Changes.push_back({JPH::SubShapeIDPair(A.GetID(), Manifold.mSubShapeID1, B.GetID(), Manifold.mSubShapeID2),
-						   true,
-						   A.IsSensor() || B.IsSensor()});
+		Changes.push_back(
+			{{JPH::BodyID(), JPH::SubShapeIDPair(A.GetID(), Manifold.mSubShapeID1, B.GetID(), Manifold.mSubShapeID2)},
+			 true,
+			 A.IsSensor() || B.IsSensor()});
 	}
 
 	void OnContactRemoved(const JPH::SubShapeIDPair& Parts) override
 	{
 		std::lock_guard<std::mutex> Lock(Mutex);
-		Changes.push_back({Parts, false, false});
+		Changes.push_back({{JPH::BodyID(), Parts}, false, false});
+	}
+
+	/** For what Jolt's characters run into, which is not part of the simulation. Triggers are. */
+	void OnCharacterTouch(JPH::BodyID Character, JPH::BodyID Other, JPH::SubShapeID Part, bool bTouches)
+	{
+		// The lower id comes first, as in the simulation.
+		const JPH::SubShapeIDPair Parts = Character < Other
+											  ? JPH::SubShapeIDPair(Character, JPH::SubShapeID(), Other, Part)
+											  : JPH::SubShapeIDPair(Other, Part, Character, JPH::SubShapeID());
+		std::lock_guard<std::mutex> Lock(Mutex);
+		Changes.push_back({{Character, Parts}, bTouches, false});
+	}
+
+	/** Ends what a character touched, because it is about to be destroyed. */
+	void OnCharacterGone(JPH::BodyID Character)
+	{
+		std::lock_guard<std::mutex> Lock(Mutex);
+		for (const auto& [Bodies, Touch] : Touches)
+		{
+			for (const FContact& Contact : Touch.Contacts)
+			{
+				if (Contact.Character == Character)
+				{
+					Changes.push_back({Contact, false, false});
+				}
+			}
+		}
 	}
 
 	/** Whether a body exists and does not move, so that it reports no contacts: it is asleep, or static. */
@@ -277,8 +306,8 @@ public:
 		Woken.clear();
 		for (const FContactChange& Change : Changes)
 		{
-			const FBodyPair Bodies(Change.Parts.GetBody1ID().GetIndexAndSequenceNumber(),
-								   Change.Parts.GetBody2ID().GetIndexAndSequenceNumber());
+			const FBodyPair Bodies(Change.Contact.Parts.GetBody1ID().GetIndexAndSequenceNumber(),
+								   Change.Contact.Parts.GetBody2ID().GetIndexAndSequenceNumber());
 			if (Seen.insert(Bodies).second)
 			{
 				ChangedPairs.push_back({Bodies, Touches.contains(Bodies)});
@@ -286,12 +315,12 @@ public:
 			FTouch& Touch = Touches[Bodies];
 			if (Change.bAdded)
 			{
-				Touch.Parts.insert(Change.Parts);
+				Touch.Contacts.insert(Change.Contact);
 				Touch.bSensor = Change.bSensor;
 			}
 			else
 			{
-				Touch.Parts.erase(Change.Parts);
+				Touch.Contacts.erase(Change.Contact);
 			}
 		}
 		Changes.clear();
@@ -305,7 +334,7 @@ public:
 			{
 				Events.push_back({ECollisionEventType::Begin, Pair.Bodies.first, Pair.Bodies.second, bSensor});
 			}
-			if (!Found->second.Parts.empty())
+			if (!Found->second.Contacts.empty())
 			{
 				continue;
 			}
@@ -325,18 +354,30 @@ public:
 private:
 	using FBodyPair = std::pair<uint32, uint32>;
 
+	struct FContact
+	{
+		/** The body of the character that ran into the other body, or invalid if the simulation found the contact. */
+		JPH::BodyID Character;
+		JPH::SubShapeIDPair Parts;
+
+		bool operator<(const FContact& Other) const
+		{
+			return Character != Other.Character ? Character < Other.Character : Parts < Other.Parts;
+		}
+	};
+
 	struct FContactChange
 	{
-		JPH::SubShapeIDPair Parts;
+		FContact Contact;
 		bool bAdded;
 		/** Only known, and only needed, for added contacts. */
 		bool bSensor;
 	};
 
-	/** The parts with which two bodies touch; none while they rest. */
+	/** The contacts between two bodies; none while they rest. */
 	struct FTouch
 	{
-		std::set<JPH::SubShapeIDPair> Parts;
+		std::set<FContact> Contacts;
 		bool bSensor = false;
 	};
 
@@ -396,9 +437,39 @@ private:
 	uint32 Layers;
 };
 
+/** For a character: the bodies it runs into. Its own body notices triggers. */
+class FCharacterFilter final : public JPH::BodyFilter
+{
+public:
+	FCharacterFilter(const JPH::PhysicsSystem& System, const FJointSet& InJoints, JPH::BodyID InCharacter)
+		: Joints(InJoints), Character(InCharacter)
+	{
+		const JPH::BodyLockRead Lock(System.GetBodyLockInterface(), Character);
+		if (Lock.Succeeded())
+		{
+			Group = Lock.GetBody().GetCollisionGroup();
+			bTrigger = Lock.GetBody().IsSensor();
+		}
+	}
+
+	bool ShouldCollideLocked(const JPH::Body& Body) const override
+	{
+		return !bTrigger && !Body.IsSensor() && Body.GetID() != Character &&
+			   Group.CanCollide(Body.GetCollisionGroup()) && !Joints.ShouldIgnoreContacts(Character, Body.GetID());
+	}
+
+private:
+	const FJointSet& Joints;
+	JPH::BodyID Character;
+	JPH::CollisionGroup Group;
+	bool bTrigger = true;
+};
+
 /** What the scene says about one body. */
 struct FBodyState
 {
+	/** Whether an FCharacterComponent moves it. To the rest of the world a character is a kinematic body. */
+	bool bCharacter = false;
 	FRigidBodyComponent Body;
 	/** Its MeshId is the mesh the shape is made from, wherever it was named, and invalid for shapes without one. */
 	FColliderComponent Collider;
@@ -411,6 +482,8 @@ struct FBodyState
 struct FBodyRecord
 {
 	JPH::BodyID Id;
+	/** What moves the body, and owns it, if it is a character's. */
+	std::unique_ptr<FCharacter> Character;
 	FRigidBodyComponent Settings;
 	FColliderComponent Collider;
 	glm::vec3 Scale{1.0f};
@@ -433,7 +506,15 @@ FBodyState ReadBodyState(const FScene& Scene, FEntity Entity)
 {
 	const FRegistry& Registry = Scene.GetRegistry();
 	FBodyState State;
-	State.Body = Registry.GetComponent<FRigidBodyComponent>(Entity);
+	State.bCharacter = Registry.HasComponent<FCharacterComponent>(Entity);
+	if (State.bCharacter)
+	{
+		State.Body.Type = EBodyType::Kinematic;
+	}
+	else
+	{
+		State.Body = Registry.GetComponent<FRigidBodyComponent>(Entity);
+	}
 	State.Collider = Registry.GetComponent<FColliderComponent>(Entity);
 	if (State.Collider.Shape != EColliderShape::ConvexHull && State.Collider.Shape != EColliderShape::Mesh)
 	{
@@ -549,12 +630,13 @@ struct FPhysicsWorld::FImpl
 	FObjectLayerPairFilter ObjectLayerPairFilter;
 	const JPH::Ref<FLayerFilter> LayerFilter = new FLayerFilter();
 	JPH::PhysicsSystem System;
-	FJointSet Joints{System};
 	std::unique_ptr<JPH::TempAllocatorImpl> TempAllocator;
 	std::unique_ptr<JPH::JobSystem> Jobs;
 	FContactListener Listener;
 
 	std::unordered_map<FEntity, FBodyRecord> Bodies;
+	/** After Bodies, because it lets go of them when it is destroyed, and characters take theirs with them. */
+	FJointSet Joints{System};
 	std::unordered_map<uint32, FEntity> BodyToEntity;
 	/** Bodies destroyed this step: Jolt still reports their contact removals during the next update. */
 	std::unordered_map<uint32, FEntity> Retired;
@@ -585,11 +667,20 @@ struct FPhysicsWorld::FImpl
 	/** The shape of a mesh, mirrored where Scale is negative but not scaled, or nullptr with the reason in OutError. */
 	JPH::ShapeRefC GetMeshShape(EColliderShape Kind, uint32 MeshId, const glm::vec3& Scale, std::string& OutError);
 	JPH::ShapeRefC CreateShape(const FColliderComponent& Collider, const glm::vec3& Scale, std::string& OutError);
-	/** Name is the entity's, for messages. */
+	/**
+	 * The shape of an entity's body, or nullptr, which is logged and noted in Shapeless. Name is the entity's, for
+	 * messages.
+	 */
+	JPH::ShapeRefC CreateBodyShape(FEntity Entity, const std::string& Name, const FBodyState& State);
+	JPH::BodyID CreateRigidBody(const JPH::Shape& Shape, const FBodyState& State);
+	std::unique_ptr<FCharacter> CreateCharacter(const JPH::Shape& Shape, const FBodyState& State);
 	bool CreateBody(FEntity Entity, const std::string& Name, const FBodyState& State);
 	void DestroyBody(FEntity Entity);
 	void
 	SyncBody(FEntity Entity, const std::string& Name, FBodyRecord& Record, const FBodyState& State, float DeltaSeconds);
+	/** To be called before the simulation step, and WriteBackCharacter after it. */
+	void MoveCharacter(FScene& Scene, FEntity Entity, FBodyRecord& Record, float DeltaSeconds);
+	void WriteBackCharacter(FScene& Scene, FEntity Entity, FBodyRecord& Record, float DeltaSeconds);
 	FEntity ResolveBody(uint32 BodyKey) const;
 };
 
@@ -718,29 +809,35 @@ FPhysicsWorld::FImpl::CreateShape(const FColliderComponent& Collider, const glm:
 	return Shape;
 }
 
-bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity, const std::string& Name, const FBodyState& State)
+JPH::ShapeRefC FPhysicsWorld::FImpl::CreateBodyShape(FEntity Entity, const std::string& Name, const FBodyState& State)
 {
-	const FRigidBodyComponent& Body = State.Body;
 	FColliderComponent Shaped = State.Collider;
-	if (Shaped.Shape == EColliderShape::Mesh && Body.Type == EBodyType::Dynamic)
+	if (Shaped.Shape == EColliderShape::Mesh && (State.bCharacter || State.Body.Type == EBodyType::Dynamic))
 	{
-		PP_LOG(
-			Physics,
-			Warning,
-			"'%s' is dynamic, and Mesh colliders are for static and kinematic bodies: it gets the mesh's convex hull",
-			Name.c_str());
+		PP_LOG(Physics,
+			   Warning,
+			   "'%s' is %s, and Mesh colliders are for static and kinematic bodies: it gets the mesh's convex hull",
+			   Name.c_str(),
+			   State.bCharacter ? "a character" : "dynamic");
 		Shaped.Shape = EColliderShape::ConvexHull;
 	}
 	std::string Error;
-	const JPH::ShapeRefC Shape = CreateShape(Shaped, State.Scale, Error);
+	JPH::ShapeRefC Shape = CreateShape(Shaped, State.Scale, Error);
 	if (Shape == nullptr)
 	{
 		PP_LOG(Physics, Warning, "'%s' has no physics body: %s", Name.c_str(), Error.c_str());
 		Shapeless[Entity] = State;
-		return false;
 	}
-	Shapeless.erase(Entity);
+	else
+	{
+		Shapeless.erase(Entity);
+	}
+	return Shape;
+}
 
+JPH::BodyID FPhysicsWorld::FImpl::CreateRigidBody(const JPH::Shape& Shape, const FBodyState& State)
+{
+	const FRigidBodyComponent& Body = State.Body;
 	JPH::EMotionType MotionType = JPH::EMotionType::Static;
 	switch (Body.Type)
 	{
@@ -756,7 +853,7 @@ bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity, const std::string& Name, c
 	}
 
 	const FColliderComponent& Collider = State.Collider;
-	JPH::BodyCreationSettings Settings(Shape,
+	JPH::BodyCreationSettings Settings(&Shape,
 									   ToJolt(State.Position),
 									   ToJolt(State.Rotation),
 									   MotionType,
@@ -790,24 +887,65 @@ bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity, const std::string& Name, c
 		Settings.mMassPropertiesOverride.SetMassAndInertiaOfSolidBox(JPH::Vec3::sReplicate(1.0f), 1.0f);
 	}
 
-	const JPH::BodyID Id = GetBodyInterface().CreateAndAddBody(
+	return GetBodyInterface().CreateAndAddBody(
 		Settings, Body.Type == EBodyType::Static ? JPH::EActivation::DontActivate : JPH::EActivation::Activate);
+}
+
+std::unique_ptr<FCharacter> FPhysicsWorld::FImpl::CreateCharacter(const JPH::Shape& Shape, const FBodyState& State)
+{
+	std::unique_ptr<FCharacter> Character =
+		std::make_unique<FCharacter>(System,
+									 Shape,
+									 State.Position,
+									 State.Rotation,
+									 ObjectLayers::Moving,
+									 [this](JPH::BodyID Self, JPH::BodyID Other, JPH::SubShapeID Part, bool bTouches)
+									 { Listener.OnCharacterTouch(Self, Other, Part, bTouches); });
+	const JPH::BodyLockWrite Lock(System.GetBodyLockInterface(), Character->GetBody());
+	if (Lock.Succeeded())
+	{
+		const FColliderComponent& Collider = State.Collider;
+		Lock.GetBody().SetFriction(Collider.Friction);
+		Lock.GetBody().SetRestitution(Collider.Restitution);
+		Lock.GetBody().SetIsSensor(Collider.bIsTrigger);
+		Lock.GetBody().SetCollisionGroup(MakeCollisionGroup(Collider));
+	}
+	return Character;
+}
+
+bool FPhysicsWorld::FImpl::CreateBody(FEntity Entity, const std::string& Name, const FBodyState& State)
+{
+	const JPH::ShapeRefC Shape = CreateBodyShape(Entity, Name, State);
+	if (Shape == nullptr)
+	{
+		return false;
+	}
+	FBodyRecord Record;
+	if (State.bCharacter)
+	{
+		Record.Character = CreateCharacter(*Shape, State);
+		Record.Id = Record.Character->GetBody();
+	}
+	else
+	{
+		Record.Id = CreateRigidBody(*Shape, State);
+	}
+	const JPH::BodyID Id = Record.Id;
 	if (Id.IsInvalid())
 	{
 		PP_LOG(Physics, Error, "Out of physics bodies (limit %u)", Desc.MaxBodies);
 		return false;
 	}
 
-	FBodyRecord Record;
-	Record.Id = Id;
+	const FRigidBodyComponent& Body = State.Body;
 	Record.Settings = Body;
-	Record.Collider = Collider;
+	Record.Collider = State.Collider;
 	Record.Scale = State.Scale;
 	Record.LastPosition = State.Position;
 	Record.LastRotation = State.Rotation;
 	Record.LastLinearVelocity = Body.LinearVelocity;
 	Record.LastAngularVelocity = Body.AngularVelocity;
-	Bodies[Entity] = Record;
+	Bodies[Entity] = std::move(Record);
 	if (Body.Type == EBodyType::Static)
 	{
 		Arrived.push_back(Id);
@@ -826,9 +964,16 @@ void FPhysicsWorld::FImpl::DestroyBody(FEntity Entity)
 	const JPH::BodyID Id = Found->second.Id;
 	Joints.ReleaseBody(Id);
 	WakeAround(Id);
-	JPH::BodyInterface& Interface = GetBodyInterface();
-	Interface.RemoveBody(Id);
-	Interface.DestroyBody(Id);
+	if (Found->second.Character != nullptr)
+	{
+		Listener.OnCharacterGone(Id);
+	}
+	else
+	{
+		JPH::BodyInterface& Interface = GetBodyInterface();
+		Interface.RemoveBody(Id);
+		Interface.DestroyBody(Id);
+	}
 	Retired[Id.GetIndexAndSequenceNumber()] = Entity;
 	BodyToEntity.erase(Id.GetIndexAndSequenceNumber());
 	Bodies.erase(Found);
@@ -837,15 +982,28 @@ void FPhysicsWorld::FImpl::DestroyBody(FEntity Entity)
 void FPhysicsWorld::FImpl::SyncBody(
 	FEntity Entity, const std::string& Name, FBodyRecord& Record, const FBodyState& State, float DeltaSeconds)
 {
-	const auto& [Body, Collider, Position, Rotation, Scale] = State;
-	const bool bRebuild = !SameShape(Record.Collider, Collider) || Record.Settings.Type != Body.Type ||
-						  Record.Settings.Mass != Body.Mass || Record.Settings.bLockRotation != Body.bLockRotation ||
-						  !NearlyEqual(Record.Scale, Scale, 1e-4f);
+	const auto& [bCharacter, Body, Collider, Position, Rotation, Scale] = State;
+	const bool bReshape = !SameShape(Record.Collider, Collider) || !NearlyEqual(Record.Scale, Scale, 1e-4f);
+	// A character changes its shape while it goes on, to crouch.
+	const bool bRebuild = bCharacter != (Record.Character != nullptr) || (bReshape && !bCharacter) ||
+						  Record.Collider.bIsTrigger != Collider.bIsTrigger || Record.Settings.Type != Body.Type ||
+						  Record.Settings.Mass != Body.Mass || Record.Settings.bLockRotation != Body.bLockRotation;
 	if (bRebuild)
 	{
 		DestroyBody(Entity);
 		CreateBody(Entity, Name, State);
 		return;
+	}
+	if (bReshape)
+	{
+		const JPH::ShapeRefC Shape = CreateBodyShape(Entity, Name, State);
+		if (Shape == nullptr)
+		{
+			DestroyBody(Entity);
+			return;
+		}
+		Record.Character->SetShape(*Shape, *TempAllocator);
+		Record.Scale = Scale;
 	}
 
 	JPH::BodyInterface& Interface = GetBodyInterface();
@@ -901,9 +1059,19 @@ void FPhysicsWorld::FImpl::SyncBody(
 	}
 
 	// A transform edited from outside the simulation: teleport, or drive a kinematic body so it carries others.
-	if (!NearlyEqual(Position, Record.LastPosition, 1e-4f) || !NearlyEqual(Rotation, Record.LastRotation))
+	const bool bMoved = !NearlyEqual(Position, Record.LastPosition, 1e-4f);
+	if (bMoved || !NearlyEqual(Rotation, Record.LastRotation))
 	{
-		if (Body.Type == EBodyType::Kinematic)
+		if (Record.Character != nullptr)
+		{
+			Record.Character->SetRotation(Rotation);
+			if (bMoved)
+			{
+				WakeAround(Id);
+				Record.Character->Teleport(Position);
+			}
+		}
+		else if (Body.Type == EBodyType::Kinematic)
 		{
 			Interface.MoveKinematic(Id, ToJolt(Position), ToJolt(Rotation), DeltaSeconds);
 			Record.bKinematicMoving = true;
@@ -930,6 +1098,33 @@ void FPhysicsWorld::FImpl::SyncBody(
 		Interface.SetLinearAndAngularVelocity(Id, JPH::Vec3::sZero(), JPH::Vec3::sZero());
 		Record.bKinematicMoving = false;
 	}
+}
+
+void FPhysicsWorld::FImpl::MoveCharacter(FScene& Scene, FEntity Entity, FBodyRecord& Record, float DeltaSeconds)
+{
+	FCharacterComponent& Component = Scene.GetRegistry().GetComponent<FCharacterComponent>(Entity);
+	Record.Character->Move(Component,
+						   ToGlm(System.GetGravity()),
+						   DeltaSeconds,
+						   FCharacterFilter(System, Joints, Record.Id),
+						   *TempAllocator);
+	const JPH::BodyID Ground = Record.Character->GetGroundBody();
+	Component.Ground = Ground.IsInvalid() ? NullEntity : ResolveBody(Ground.GetIndexAndSequenceNumber());
+}
+
+void FPhysicsWorld::FImpl::WriteBackCharacter(FScene& Scene, FEntity Entity, FBodyRecord& Record, float DeltaSeconds)
+{
+	Record.Character->Settle(DeltaSeconds, FCharacterFilter(System, Joints, Record.Id), *TempAllocator);
+
+	FTransformComponent& Transform = Scene.GetRegistry().GetComponent<FTransformComponent>(Entity);
+	const FEntity Parent = Scene.GetParent(Entity);
+	Transform.Position = Record.Character->GetPosition();
+	if (!Parent.IsNull())
+	{
+		Transform.Position =
+			glm::vec3(glm::inverse(Scene.GetWorldMatrix(Parent)) * glm::vec4(Transform.Position, 1.0f));
+	}
+	Record.LastPosition = glm::vec3(Scene.GetWorldMatrix(Entity)[3]);
 }
 
 FEntity FPhysicsWorld::FImpl::ResolveBody(uint32 BodyKey) const
@@ -1005,10 +1200,19 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 	const float Dt = static_cast<float>(DeltaSeconds);
 	FRegistry& Registry = Scene.GetRegistry();
 
-	// ---- Bodies for every entity that has both components ----
-	std::vector<FEntity> Active;
+	// ---- Bodies for every entity that has the components ----
+	std::vector<FEntity> Characters;
+	Registry.ForEach<FCharacterComponent, FColliderComponent>(
+		[&](FEntity Entity, FCharacterComponent&, FColliderComponent&) { Characters.push_back(Entity); });
+	std::vector<FEntity> Active = Characters;
 	Registry.ForEach<FRigidBodyComponent, FColliderComponent>(
-		[&](FEntity Entity, FRigidBodyComponent&, FColliderComponent&) { Active.push_back(Entity); });
+		[&](FEntity Entity, FRigidBodyComponent&, FColliderComponent&)
+		{
+			if (!Registry.HasComponent<FCharacterComponent>(Entity))
+			{
+				Active.push_back(Entity);
+			}
+		});
 
 	{
 		const std::unordered_set<FEntity> ActiveSet(Active.begin(), Active.end());
@@ -1039,9 +1243,13 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		}
 		const auto Failed = I.Shapeless.find(Entity);
 		if (Failed != I.Shapeless.end() && SameShape(Failed->second.Collider, State.Collider) &&
-			Failed->second.Body.Type == State.Body.Type)
+			Failed->second.Body.Type == State.Body.Type && Failed->second.bCharacter == State.bCharacter)
 		{
 			continue;
+		}
+		if (State.bCharacter && Registry.HasComponent<FRigidBodyComponent>(Entity))
+		{
+			PP_LOG(Physics, Warning, "'%s' has a Character, so its RigidBody does nothing", Name.c_str());
 		}
 		NumCreated += I.CreateBody(Entity, Name, State) ? 1u : 0u;
 	}
@@ -1071,6 +1279,13 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 	const FContactListener::FIsAtRest IsAtRest = [&I](uint32 Body)
 	{ return I.BodyToEntity.contains(Body) && !I.GetBodyInterface().IsActive(JPH::BodyID(Body)); };
 	I.Listener.BeginStep(IsAtRest);
+	for (const FEntity Entity : Characters)
+	{
+		if (const auto Found = I.Bodies.find(Entity); Found != I.Bodies.end())
+		{
+			I.MoveCharacter(Scene, Entity, Found->second, Dt);
+		}
+	}
 	const int CollisionSteps = std::clamp(static_cast<int>(std::ceil(Dt * 55.0f)), 1, 8);
 	const JPH::EPhysicsUpdateError Error = I.System.Update(Dt, CollisionSteps, I.TempAllocator.get(), I.Jobs.get());
 	if (Error != JPH::EPhysicsUpdateError::None)
@@ -1081,7 +1296,14 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 			   static_cast<unsigned>(Error));
 	}
 
-	// ---- Write dynamic bodies back into the scene ----
+	// ---- Write characters and dynamic bodies back into the scene ----
+	for (const FEntity Entity : Characters)
+	{
+		if (const auto Found = I.Bodies.find(Entity); Found != I.Bodies.end())
+		{
+			I.WriteBackCharacter(Scene, Entity, Found->second, Dt);
+		}
+	}
 	JPH::BodyInterface& Interface = I.GetBodyInterface();
 	for (auto& [Entity, Record] : I.Bodies)
 	{
@@ -1225,6 +1447,11 @@ std::vector<FEntity> FPhysicsWorld::OverlapSphere(const glm::vec3& Center, float
 bool FPhysicsWorld::AddForce(FEntity Entity, const glm::vec3& Force)
 {
 	const auto Found = Impl->Bodies.find(Entity);
+	if (Found != Impl->Bodies.end() && Found->second.Character != nullptr)
+	{
+		Found->second.Character->AddForce(Force);
+		return true;
+	}
 	if (Found == Impl->Bodies.end() || Found->second.Settings.Type != EBodyType::Dynamic)
 	{
 		return false;
@@ -1236,6 +1463,11 @@ bool FPhysicsWorld::AddForce(FEntity Entity, const glm::vec3& Force)
 bool FPhysicsWorld::AddImpulse(FEntity Entity, const glm::vec3& Impulse)
 {
 	const auto Found = Impl->Bodies.find(Entity);
+	if (Found != Impl->Bodies.end() && Found->second.Character != nullptr)
+	{
+		Found->second.Character->AddImpulse(Impulse);
+		return true;
+	}
 	if (Found == Impl->Bodies.end() || Found->second.Settings.Type != EBodyType::Dynamic)
 	{
 		return false;

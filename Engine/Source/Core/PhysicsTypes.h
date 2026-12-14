@@ -63,7 +63,10 @@ public:
 	virtual std::vector<FEntity>
 	OverlapSphere(const glm::vec3& Center, float Radius, uint32 Layers = AllCollisionLayers) const = 0;
 
-	/** Force in newtons, applied at the centre of mass for the next step. Returns false if the entity has no body. */
+	/**
+	 * Force in newtons, applied at the centre of mass for the next step. Like the others below it returns false if the
+	 * entity has no body that it can move: a dynamic one, or a character's, which torques do not turn.
+	 */
 	virtual bool AddForce(FEntity Entity, const glm::vec3& Force) = 0;
 	/** Instant change of momentum (kg m/s) at the centre of mass. */
 	virtual bool AddImpulse(FEntity Entity, const glm::vec3& Impulse) = 0;

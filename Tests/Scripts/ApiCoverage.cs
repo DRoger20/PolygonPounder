@@ -116,6 +116,14 @@ public sealed class ApiCoverage : Script
 		joint.Connected = Entity.GetChild(0);
 		Check(joint.Type == JointType.Hinge && joint.Connected == Entity.GetChild(0), "a joint's connected entity");
 		Entity.RemoveComponent<Joint>();
+
+		Character character = Entity.AddComponent<Character>();
+		Check(character.Move == Vector3.Zero && !character.OnGround && character.Ground.IsNull,
+			"a new character stands still and on nothing");
+		character.Move = new Vector3(0, 0, 2);
+		character.StepHeight = 0.5f;
+		Check(character.Move.Z == 2 && character.StepHeight == 0.5f, "a character's settings");
+		Entity.RemoveComponent<Character>();
 		Check(Entity.HasComponent<ScriptComponent>(), "the Script component");
 	}
 

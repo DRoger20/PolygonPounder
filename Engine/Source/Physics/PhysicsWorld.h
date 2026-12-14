@@ -31,6 +31,9 @@ struct FPhysicsWorldDesc
  * the parent's space for child entities); moving an entity's transform yourself teleports its body, or drives it
  * as a moving platform if the body is kinematic.
  *
+ * An FCharacterComponent in place of the rigid body makes the entity a character, which finds its way through the
+ * scene as the component describes. Forces and impulses move characters too, torques do not turn them.
+ *
  * An entity whose collider cannot be made, such as a ConvexHull without a mesh, gets no body: the reason is logged
  * once, and it is tried again when the collider changes.
  */
