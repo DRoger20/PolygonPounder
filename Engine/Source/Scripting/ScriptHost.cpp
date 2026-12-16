@@ -3,7 +3,7 @@
 #include "Core/Assert.h"
 #include "Core/Components.h"
 #include "Core/Log.h"
-#include "Core/Prefab.h"
+#include "Core/PrefabSpawner.h"
 #include "Platform/DynamicLibrary.h"
 #include "Platform/Input.h"
 #include "Scripting/ScriptNativeApi.h"
@@ -189,8 +189,8 @@ struct FScriptContext
 	std::string Scratch;
 	/** Keeps entity lists returned to C# alive until the next call that returns one. */
 	std::vector<uint64> ScratchHandles;
-	/** Parsed prefab documents by normalised reference. */
-	std::unordered_map<std::string, FJson> Prefabs;
+	/** Instantiates prefabs, when there is an asset manager. */
+	std::unique_ptr<FPrefabSpawner> Prefabs;
 };
 
 FScriptContext* GContext = nullptr;
@@ -715,7 +715,7 @@ uint64 NativeInstantiate(const uint8* Prefab, int32 Length, uint64 ParentHandle)
 		return 0;
 	}
 	const std::string Reference(ToView(Prefab, Length));
-	if (GContext->Assets == nullptr)
+	if (!GContext->Prefabs)
 	{
 		PP_LOG(Script, Error, "Cannot instantiate '%s': the game runs without an asset manager", Reference.c_str());
 		return 0;
@@ -726,43 +726,8 @@ uint64 NativeInstantiate(const uint8* Prefab, int32 Length, uint64 ParentHandle)
 		PP_LOG(Script, Error, "Cannot instantiate '%s' under a destroyed entity", Reference.c_str());
 		return 0;
 	}
-	const std::optional<std::string> Normalized = FAssetManager::NormalizeReference(Reference);
-	if (!Normalized)
-	{
-		PP_LOG(Script, Error, "Cannot instantiate '%s': it is not a path inside the project", Reference.c_str());
-		return 0;
-	}
-
-	auto Cached = GContext->Prefabs.find(*Normalized);
-	if (Cached == GContext->Prefabs.end())
-	{
-		const std::filesystem::path File = GContext->Assets->GetProjectRoot() /
-										   std::filesystem::path(std::u8string(Normalized->begin(), Normalized->end()));
-		FPrefabDocumentResult Loaded = LoadPrefabDocument(GContext->Assets->GetProjectRoot(), File);
-		for (const std::string& Warning : Loaded.Warnings)
-		{
-			PP_LOG(Script, Warning, "Prefab '%s': %s", Normalized->c_str(), Warning.c_str());
-		}
-		if (!Loaded.Document)
-		{
-			PP_LOG(Script, Error, "Cannot instantiate '%s': %s", Normalized->c_str(), Loaded.Error.c_str());
-			return 0;
-		}
-		Cached = GContext->Prefabs.emplace(*Normalized, std::move(*Loaded.Document)).first;
-	}
-
-	const FSceneSerializer Serializer(*GContext->Types, GContext->Assets);
-	const FSceneLoadResult Result = Serializer.Load(*GContext->Scene, Cached->second, Parent);
-	for (const std::string& Warning : Result.Warnings)
-	{
-		PP_LOG(Script, Warning, "Prefab '%s': %s", Normalized->c_str(), Warning.c_str());
-	}
-	if (!Result.bSuccess)
-	{
-		PP_LOG(Script, Error, "Cannot instantiate '%s': %s", Normalized->c_str(), Result.Error.c_str());
-		return 0;
-	}
-	return Result.Roots.empty() ? 0 : FScriptHost::ToHandle(Result.Roots.front());
+	const std::vector<FEntity> Entities = GContext->Prefabs->Spawn(*GContext->Scene, Reference, Parent);
+	return Entities.empty() ? 0 : FScriptHost::ToHandle(Entities.front());
 }
 
 uint8 NativeGetKeyState(int32 Key, int32 Query)
@@ -1736,6 +1701,10 @@ std::unique_ptr<FScriptHost> FScriptHost::Create(const FScriptHostDesc& Desc)
 	FImpl& Impl = *Host->Impl;
 	Impl.Context.Types = Desc.Types;
 	Impl.Context.Assets = Desc.Assets;
+	if (Desc.Assets != nullptr)
+	{
+		Impl.Context.Prefabs = std::make_unique<FPrefabSpawner>(*Desc.Types, *Desc.Assets, "Script");
+	}
 	Impl.Context.Input = Desc.Input;
 	Impl.UsePhysics(Desc.Physics);
 	Impl.Context.Audio = Desc.Audio;
@@ -1812,6 +1781,11 @@ void FScriptHost::DestroyAllScripts(FScene& Scene)
 	for (FEntity Entity : Entities)
 	{
 		Impl->DestroyInstances(Entity);
+	}
+	// The next session reads prefabs again: they may have been edited meanwhile.
+	if (Impl->Context.Prefabs)
+	{
+		Impl->Context.Prefabs->Clear();
 	}
 }
 

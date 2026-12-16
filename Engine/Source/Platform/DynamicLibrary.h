@@ -11,6 +11,9 @@ public:
 	/** Loads the library at Path. Returns nullptr and sets OutError (if given) on failure. */
 	static std::unique_ptr<FDynamicLibrary> Load(const std::filesystem::path& Path, std::string* OutError = nullptr);
 
+	/** What the names of libraries end in on this system: ".dll", ".so" or ".dylib". */
+	static const char* GetFileExtension();
+
 	~FDynamicLibrary();
 
 	FDynamicLibrary(const FDynamicLibrary&) = delete;

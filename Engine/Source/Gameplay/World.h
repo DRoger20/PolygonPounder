@@ -1,0 +1,262 @@
+#pragma once
+
+#include "Core/PhysicsTypes.h"
+#include "Core/Scene.h"
+#include "Gameplay/Actor.h"
+#include "Gameplay/GameTypes.h"
+#include "Gameplay/Object.h"
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+class FClassRegistry;
+class FInputState;
+class IAudioEngine;
+
+/** What a world works with. Everything must outlive it. */
+struct FWorldDesc
+{
+	/** The classes entities and SpawnActor can use. */
+	const FClassRegistry* Classes = nullptr;
+	/** Optional: without it, traces hit nothing and nothing touches. */
+	IPhysicsWorld* Physics = nullptr;
+	/** Optional: without it, the game is silent. */
+	IAudioEngine* Audio = nullptr;
+	/** The keyboard and mouse. Optional: without it, nothing is pressed. */
+	const FInputState* Input = nullptr;
+	/** Loads an asset of the project: its id, or InvalidAssetId after logging why. Optional. */
+	std::function<uint32(EAssetType Type, std::string_view Path)> LoadAsset;
+	/**
+	 * Adds the entities of a prefab, scene or model file of the project to the world's scene, and returns them, a root
+	 * first; none, after logging why, if it cannot. Optional.
+	 */
+	std::function<std::vector<FEntity>(std::string_view Path)> Instantiate;
+	/** What QuitGame does. Optional. */
+	std::function<void()> Quit;
+};
+
+/** What a trace hit. */
+struct FHitResult
+{
+	AActor* Actor = nullptr;
+	FVector Location{0.0f};
+	/** Points away from the surface. */
+	FVector Normal{0.0f, 1.0f, 0.0f};
+	/** Metres from the trace's start. */
+	float Distance = 0.0f;
+
+	AActor* GetActor() const { return Actor; }
+};
+
+/**
+ * A scene that plays, as C++ gameplay code sees it. It makes the actors and components the entities' Actor components
+ * (FActorClassComponent) name, runs them, and gives them what they need of the engine.
+ *
+ * It follows the scene: entities that appear, go, or get other classes while it plays are noticed at the next update,
+ * whoever changed them. Everything happens on the game thread.
+ */
+class UWorld
+{
+public:
+	UWorld(FScene& InScene, FWorldDesc InDesc);
+	/** Ends play for everything that is left, with EEndPlayReason::Quit. */
+	~UWorld();
+
+	UWorld(const UWorld&) = delete;
+	UWorld& operator=(const UWorld&) = delete;
+
+	// ---- Actors ----
+
+	/**
+	 * Makes an actor with an entity of its own at a place in the world. It has begun to play when this returns. Null,
+	 * after logging why, for no class, an abstract one or one that is no actor, and while the world ends.
+	 */
+	AActor* SpawnActor(const UClass* Class,
+					   const FVector& Location = FVector(0.0f),
+					   const FQuat& Rotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+
+	template <typename T>
+	T* SpawnActor(const FVector& Location = FVector(0.0f), const FQuat& Rotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f))
+	{
+		return static_cast<T*>(SpawnActor(T::StaticClass(), Location, Rotation));
+	}
+
+	/** Spawns a class that is a T or derives from it, such as one chosen in the editor. */
+	template <typename T>
+	T* SpawnActor(TSubclassOf<T> Class,
+				  const FVector& Location = FVector(0.0f),
+				  const FQuat& Rotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f))
+	{
+		return static_cast<T*>(SpawnActor(Class.Get(), Location, Rotation));
+	}
+
+	/**
+	 * Adds the entities of a prefab, scene or model file of the project ("Prefabs/Enemy.prefab.json"), and returns the
+	 * actor of the first, moved to a place in the world. Null, after logging why, if it cannot be loaded.
+	 */
+	AActor*
+	SpawnPrefab(std::string_view Path, const FVector& Location, const FQuat& Rotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f));
+
+	/** The actor of an entity: its class's, or a plain one. Null only for an entity that does not exist. */
+	AActor* GetActor(FEntity Entity);
+
+	/** The actor of an entity of this name, or null. If names are not unique, which one is unspecified. */
+	AActor* FindActor(std::string_view Name);
+
+	/** Every actor that is a T, in the order they were made. Entities without a class are not among them. */
+	template <typename T>
+	std::vector<T*> GetAllActorsOfClass() const
+	{
+		std::vector<T*> Found;
+		for (AActor* Actor : GetAllActorsOfClass(T::StaticClass()))
+		{
+			Found.push_back(static_cast<T*>(Actor));
+		}
+		return Found;
+	}
+	std::vector<AActor*> GetAllActorsOfClass(const UClass* Class) const;
+
+	// ---- The game ----
+
+	/** Seconds the game has played. */
+	float GetTimeSeconds() const { return static_cast<float>(TimeSeconds); }
+	/** Seconds since the last frame, as Tick gets them. */
+	float GetDeltaSeconds() const { return DeltaSeconds; }
+
+	/** The keyboard and mouse. */
+	const FInputState& GetInput() const;
+
+	/** Ends the game; in the editor, stops playing. */
+	void QuitGame();
+
+	// ---- Physics ----
+
+	/**
+	 * The first thing between two points, ignoring triggers and one actor. Only colliders in one of the Layers
+	 * (FColliderComponent::Layers) are hit.
+	 */
+	bool LineTraceSingle(FHitResult& OutHit,
+						 const FVector& Start,
+						 const FVector& End,
+						 const AActor* Ignored = nullptr,
+						 uint32 Layers = AllCollisionLayers);
+
+	/** The actors whose colliders, triggers included, overlap a sphere. */
+	std::vector<AActor*> SphereOverlapActors(const FVector& Center, float Radius, uint32 Layers = AllCollisionLayers);
+
+	/** The physics world, or null without one. */
+	IPhysicsWorld* GetPhysics() const { return Desc.Physics; }
+
+	// ---- Sounds and other assets ----
+
+	/** Plays a sound once, the same wherever the listener is; false if it cannot. */
+	bool PlaySound2D(FSoundAsset Sound, float Volume = 1.0f);
+	/** Plays a sound once at a place in the world. */
+	bool PlaySoundAtLocation(FSoundAsset Sound, const FVector& Location, float Volume = 1.0f);
+
+	/** The audio engine, or null without one. */
+	IAudioEngine* GetAudio() const { return Desc.Audio; }
+
+	/** Loads an asset of the project, such as LoadAsset<FSoundAsset>("Sounds/Jump.wav"), or finds it if it is loaded.
+	 */
+	template <typename T>
+	T LoadAsset(std::string_view Path)
+	{
+		return LoadAssetHandle(T{}, Path);
+	}
+
+	// ---- What it is made of ----
+
+	FScene& GetScene() const { return Scene; }
+	const FClassRegistry& GetClasses() const { return *Desc.Classes; }
+
+	/** What an entity's objects hold now: an entry per class, the actor's first, with its visible properties. */
+	std::vector<FScriptEntry> GetLiveClasses(FEntity Entity) const;
+
+	// ---- For whoever runs the world ----
+
+	/** After each physics step: starts what is new in the scene, tells who touched whom, and runs FixedTick. */
+	void FixedUpdate(double FixedDeltaSeconds);
+	/** Each frame: starts what is new in the scene and ticks. */
+	void Update(double InDeltaSeconds);
+
+private:
+	friend class AActor;
+
+	/** Two entities that touch, at least one of which had an actor when they began to. */
+	struct FContact
+	{
+		FEntity A;
+		FEntity B;
+		bool bTrigger = false;
+	};
+
+	/** An object that was made, but has neither its saved values nor begun to play. */
+	struct FNewObject
+	{
+		UObject* Object = nullptr;
+		std::vector<FScriptField> Fields;
+	};
+
+	template <EAssetType Type>
+	TAssetHandle<Type> LoadAssetHandle(TAssetHandle<Type> Kind, std::string_view Path)
+	{
+		(void)Kind;
+		return TAssetHandle<Type>{LoadAssetId(Type, Path)};
+	}
+	uint32 LoadAssetId(EAssetType Type, std::string_view Path);
+
+	/** Makes objects for what is new in the scene, ends those whose entity or class is gone, and starts the new ones.
+	 */
+	void FollowScene();
+	/** Makes the entity's actor object and its components, which then wait in NewObjects. */
+	AActor& CreateActor(FEntity Entity);
+	/** Makes the actor's components match the entity's list of classes. */
+	void UpdateComponents(AActor& Actor);
+	/** The entry of the entity's list that names its actor class, or null if none does. */
+	const FScriptEntry* FindActorEntry(FEntity Entity);
+	/** The class of an entry that derives from Base, or null; says once when there is no such class at all. */
+	const UClass* FindEntryClass(const FScriptEntry& Entry, const UClass* Base);
+	void ApplyFields(UObject& Object, const std::vector<FScriptField>& Fields);
+	/** Gives new objects their saved values, then begins to play them. */
+	void StartNewObjects();
+	void BeginActor(AActor& Actor);
+	void BeginComponent(UActorComponent& Component);
+
+	void DestroyActor(AActor& Actor);
+	/** Ends an actor, and tells those it touches. Its entity stays. */
+	void EndActor(AActor& Actor, EEndPlayReason Reason);
+	void EndComponent(UActorComponent& Component, EEndPlayReason Reason);
+	/** Frees what was ended, after clearing the properties that point to it. */
+	void FreeEndedObjects();
+
+	/** Passes on what the latest physics step said of who touches whom. */
+	void DeliverContacts();
+	void EndContact(FEntity A, FEntity B);
+	/** Tells an actor and its components that it started or stopped to touch another. */
+	void NotifyContact(AActor& Actor, AActor& Other, bool bTrigger, bool bBegin);
+
+	/** Logs a warning unless the world has logged it before. */
+	void WarnOnce(std::string Message);
+
+	FScene& Scene;
+	FWorldDesc Desc;
+	/** In the order they were made. Ended ones stay until FreeEndedObjects. */
+	std::vector<std::unique_ptr<AActor>> Actors;
+	std::unordered_map<FEntity, AActor*> ActorsByEntity;
+	std::vector<FNewObject> NewObjects;
+	std::vector<FContact> Contacts;
+	std::unordered_set<std::string> Warnings;
+	/** While saved values are set, actors that are made wait for the others. */
+	bool bSettingValues = false;
+	bool bHasEndedObjects = false;
+	bool bEnding = false;
+	uint64 DeliveredStep = 0;
+	double TimeSeconds = 0.0;
+	float DeltaSeconds = 0.0f;
+};

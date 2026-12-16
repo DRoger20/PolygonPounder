@@ -1,0 +1,180 @@
+#include "AgentGame.h"
+
+#include "Core/PathUtf8.h"
+#include "Core/ProjectTemplate.h"
+#include "Platform/Process.h"
+
+#include <doctest/doctest.h>
+
+#include <algorithm>
+#include <cmath>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <string>
+#include <string_view>
+#include <vector>
+
+// A game with C++ code from an empty folder to the exported program, compiled by the compiler that built the engine.
+
+namespace
+{
+std::string ReadText(const std::filesystem::path& File)
+{
+	std::ifstream Stream(File, std::ios::binary);
+	return std::string(std::istreambuf_iterator<char>(Stream), std::istreambuf_iterator<char>());
+}
+
+/** Replaces a text that the file has once. */
+void ReplaceInFile(const std::filesystem::path& File, std::string_view Old, std::string_view New)
+{
+	std::string Text = ReadText(File);
+	const size_t Place = Text.find(Old);
+	REQUIRE(Place != std::string::npos);
+	Text.replace(Place, Old.size(), New);
+	std::ofstream(File, std::ios::binary | std::ios::trunc) << Text;
+}
+
+/** How far an entity has turned around the up axis, in degrees. */
+float GetYaw(FAgentGame& Game, const char* Entity)
+{
+	const FJson Rotation = Game.Ok("GetEntity", FJson{{"Entity", Entity}})["Components"]["Transform"]["Rotation"];
+	return 2.0f * std::atan2(Rotation[1].get<float>(), Rotation[3].get<float>()) * 57.29578f;
+}
+
+/** Compiles code that has a mistake, and returns the lines of the output that are errors. */
+std::string CompileMistake(FAgentGame& Game)
+{
+	const FJson Response = Game.Api->Execute(FJson{{"Command", "Compile"}});
+	INFO(WriteJson(Response));
+	REQUIRE(Response["Ok"] == false);
+	REQUIRE(Response.contains("Result"));
+	std::string Errors;
+	for (const FJson& Line : Response["Result"]["Output"])
+	{
+		if (Line["Verbosity"] == "Error")
+		{
+			Errors += Line["Message"].get<std::string>() + "\n";
+		}
+	}
+	return Errors;
+}
+
+const FJson* FindClass(const FJson& Classes, const char* Name)
+{
+	const auto Found =
+		std::find_if(Classes.begin(), Classes.end(), [Name](const FJson& Class) { return Class["Name"] == Name; });
+	return Found != Classes.end() ? &*Found : nullptr;
+}
+} // namespace
+
+TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exported")
+{
+	FAgentGame Game("TurnTable");
+	const FProjectTemplateResult Created = CreateProjectFromTemplate(Game.Root, "TurnTable");
+	REQUIRE_MESSAGE(Created.bSuccess, Created.Error);
+	if (!Game.OpenEditor())
+	{
+		return;
+	}
+	// Nothing needs .NET in a project without scripts.
+	CHECK_FALSE(Game.Instance->HasScripting());
+	FEditorGameplay& Gameplay = Game.Instance->Get().GetGameplay();
+	CHECK(Gameplay.HasModule());
+	CHECK_FALSE(Gameplay.IsModuleLoaded());
+
+	// 1. The template compiles and turns its cube by 45 degrees a second.
+	Game.Ok("Compile");
+	REQUIRE(Gameplay.IsModuleLoaded());
+	CHECK(Game.Ok("DescribeClass", FJson{{"Class", "Spinner"}})["Fields"]["DegreesPerSecond"]["Value"] == 45.0f);
+	Game.Ok("Play");
+	Game.Ok("Step", FJson{{"Frames", 60}});
+	CHECK(GetYaw(Game, "Cube") == doctest::Approx(45.0f).epsilon(0.01));
+
+	// 2. Compiled while it plays, the game goes on with the code it started with, and has the new code afterwards.
+	const std::filesystem::path Header = Game.Root / "Source/Spinner.h";
+	ReplaceInFile(Header,
+				  "DegreesPerSecond = 45.0f;",
+				  "DegreesPerSecond = 90.0f;\n\n\tUPROPERTY(VisibleAnywhere)\n\tint32 Ticks = 0;");
+	ReplaceInFile(
+		Game.Root / "Source/Spinner.cpp", "Super::Tick(DeltaSeconds);", "Super::Tick(DeltaSeconds);\n\t++Ticks;");
+	Game.Ok("Compile");
+	Game.Ok("Step", FJson{{"Frames", 60}});
+	CHECK(GetYaw(Game, "Cube") == doctest::Approx(90.0f).epsilon(0.01));
+	Game.Ok("Stop");
+	CHECK(GetYaw(Game, "Cube") == doctest::Approx(0.0f));
+	Game.Ok("Play");
+	Game.Ok("Step", FJson{{"Frames", 30}});
+	CHECK(GetYaw(Game, "Cube") == doctest::Approx(45.0f).epsilon(0.01));
+	const FJson Running = Game.Ok("GetEntity", FJson{{"Entity", "Cube"}})["RunningClasses"];
+	REQUIRE(Running.size() == 1);
+	CHECK(Running[0]["Class"] == "Spinner");
+	CHECK(Running[0]["Fields"]["Ticks"]["Value"] == 30);
+	Game.Ok("Stop");
+
+	// 3. Mistakes are reported where they are, by the header tool and by the compiler, and the code there is stays.
+	const std::string GoodHeader = ReadText(Header);
+	ReplaceInFile(Header, "int32 Ticks = 0;", "std::vector<int32> Ticks;");
+	std::string Errors = CompileMistake(Game);
+	CHECK_MESSAGE(Errors.find("Spinner.h") != std::string::npos, Errors);
+	std::ofstream(Header, std::ios::binary | std::ios::trunc) << GoodHeader;
+	ReplaceInFile(Game.Root / "Source/Spinner.cpp", "++Ticks;", "++Tocks;");
+	Errors = CompileMistake(Game);
+	CHECK_MESSAGE(Errors.find("Spinner.cpp") != std::string::npos, Errors);
+	CHECK_MESSAGE(Errors.find("Tocks") != std::string::npos, Errors);
+	CHECK(Gameplay.IsModuleLoaded());
+	CHECK(Game.Ok("DescribeClass", FJson{{"Class", "Spinner"}})["Fields"]["DegreesPerSecond"]["Value"] == 90.0f);
+	ReplaceInFile(Game.Root / "Source/Spinner.cpp", "++Tocks;", "++Ticks;");
+
+	// 4. New classes: one that derives from the game's own, and a component.
+	const FJson Door = Game.Ok("CreateClass", FJson{{"Name", "Door"}, {"Parent", "Spinner"}});
+	CHECK(Door["Class"] == "ADoor");
+	CHECK(Door["Files"] == FJson::array({"Source/Door.h", "Source/Door.cpp"}));
+	CHECK(Game.Ok("CreateClass", FJson{{"Name", "Health"}, {"Parent", "ActorComponent"}})["Class"] == "UHealth");
+	ReplaceInFile(Game.Root / "Source/Health.h",
+				  "void TickComponent(float DeltaSeconds) override;",
+				  "void TickComponent(float DeltaSeconds) override;\n\n\tUPROPERTY(EditAnywhere)\n\tint32 Points = 3;");
+	Game.Ok("Compile");
+	const FJson Classes = Game.Ok("ListClasses")["Classes"];
+	REQUIRE(FindClass(Classes, "Door") != nullptr);
+	CHECK((*FindClass(Classes, "Door"))["Parent"] == "Spinner");
+	CHECK(FindClass(Classes, "Health") != nullptr);
+	Game.Ok("SetComponents",
+			FJson{{"Entity", "Cube"},
+				  {"Components",
+				   {{"Actor",
+					 {{"Classes",
+					   {{{"Class", "Door"}, {"Fields", {{"DegreesPerSecond", {{"Type", "Float"}, {"Value", 180}}}}}},
+						{{"Class", "Health"}, {"Fields", FJson::object()}}}}}}}}});
+	Game.Ok("Play");
+	Game.Ok("Step", FJson{{"Frames", 30}});
+	CHECK(GetYaw(Game, "Cube") == doctest::Approx(90.0f).epsilon(0.01));
+	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Cube"}})["RunningClasses"][1]["Fields"]["Points"]["Value"] == 3);
+	Game.Ok("Stop");
+	Game.Ok("SaveScene");
+
+	// 5. The exported game has the compiled code but not its source, and runs without any part of .NET.
+	const FJson Exported = Game.Ok("ExportGame", FJson{{"Path", "Export"}});
+	for (const FJson& File : Exported["Files"])
+	{
+		const std::string Name = File.get<std::string>();
+		CHECK_MESSAGE(!Name.starts_with("Source/"), Name);
+		CHECK_MESSAGE(!Name.starts_with("Intermediate/"), Name);
+		CHECK_MESSAGE(Name != "CMakeLists.txt", Name);
+	}
+	const std::filesystem::path Export = Game.Root / "Export";
+	std::filesystem::remove_all(Export / "Managed");
+	Game.CloseEditor();
+	FProcessDesc Player;
+	Player.Program = Exported["Executable"].get<std::string>();
+	Player.Arguments = {"--screenshot", PathToUtf8(Game.Root / "Game.png"), "--size", "160x120", "--frames", "10"};
+	std::string Error;
+	const std::unique_ptr<FProcess> Process = FProcess::Start(Player, &Error);
+	REQUIRE_MESSAGE(Process != nullptr, Error);
+	const int32 ExitCode = Process->Wait();
+	const std::string Output = Process->ReadOutput();
+	CHECK_MESSAGE(ExitCode == 0, Output);
+	CHECK_MESSAGE(Output.find("Warning") == std::string::npos, Output);
+	CHECK_MESSAGE(Output.find("Error") == std::string::npos, Output);
+	CHECK(std::filesystem::exists(Game.Root / "Game.png"));
+}

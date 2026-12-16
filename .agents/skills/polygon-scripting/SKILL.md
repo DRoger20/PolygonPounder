@@ -44,7 +44,7 @@ Managed entry points called by native code live in `Bridge.cs` as `[UnmanagedCal
 
 A script's public fields and get/set properties of the supported types are its script fields (`Internal/ScriptFields.cs`).
 Their values are stored natively in `FScriptEntry::Fields` (one entry per script in `FScriptComponent::Scripts`) and
-applied by `FScriptManagedApi::SetScriptField` before OnStart; `DescribeScript` lists them with defaults. To support a new field type, add it everywhere `FDynamicValue` is
+applied by `FScriptManagedApi::SetScriptField` before OnStart; `DescribeScript` lists them with defaults (the agent API's `DescribeClass`). To support a new field type, add it everywhere `FDynamicValue` is
 handled: the variant and `GetDynamicValueType`/`MakeDynamicValue` (`Core/Reflection`), the serializer's
 `WriteValue`/`ReadValue`, `MarshalValue`/`UnmarshalValue` in `ScriptHost.cpp`, and `FieldType`, `Encode` and `TryRead`
 in `ScriptFields.cs`, with tests on each side.

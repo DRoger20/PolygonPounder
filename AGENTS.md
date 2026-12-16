@@ -18,25 +18,27 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
+| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
+| `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application); component classes are generated |
-| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, and the JSON agent API (`FAgentApi`) |
-| `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it |
+| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
+| `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
-| `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host), as the Editor app runs it and the end to end tests use it |
-| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` builds the scripts and exports the game without a window. It reads the project's `Project.json` (start scene, script assemblies) and gives play mode the physics, audio and scripting modules the build has |
+| `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
+| `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME [--csharp]]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` compiles the code and exports the game without a window. It reads the project's `Project.json` (start scene, C++ module, script assemblies), compiles C++ code that is not compiled for it when it opens a window, and gives play mode the physics, audio and scripting modules the build has; `GameBuild.json` and `PolygonPounder.cmake` next to it say how games compile against this build |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless); `Samples/FallingBlocks` is a game project made entirely through the editor's agent API (open it with `Editor --project Samples/FallingBlocks`) |
-| `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers) |
-| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `EmbeddedFbx.h` writes FBX files with textures inside them; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable, and `Tests/Scripting/Editor` adds games made end to end through the agent API in the editor the app runs; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/BindGen` is the test game's binding generator |
+| `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers; `PPGameModule.cmake`: `PP_GenerateClasses` and `PP_AddGameModule`, for the engine and for games; `PPGameBuild.cmake`: writes `GameBuild.json` and `PolygonPounder.cmake`; `PPEngineBuildId.cmake`; `PPSanitizers.cmake`) |
+| `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `EmbeddedFbx.h` writes FBX files with textures inside them; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable, and `Tests/Scripting/Editor` adds games made end to end through the agent API in the editor the app runs; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/Gameplay` tests the C++ gameplay classes (`Tests/Gameplay/Classes` are classes the header tool reads at build time), and `Tests/GameModules` builds two versions of a game module (`CounterV1`, `CounterV2`) and libraries that are no game modules; `Tests/BindGen` is the test game's binding generator |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
 
@@ -240,6 +242,61 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   changes. Built-in meshes: `builtin:Cube` (1 m),
   `builtin:Sphere` (0.5 m radius), `builtin:Plane` (1 m), sized to match the default collider.
 
+## C++ gameplay
+
+Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain an option. The playbook is the
+`polygon-gameplay` skill.
+
+- Classes: `UCLASS()` classes derive from `AActor` (an entity's behaviour) or `UActorComponent` (a reusable part of one),
+  with `GENERATED_BODY()` first in the body and `#include "<Header>.generated.h"` as the header's last include.
+  `UPROPERTY(EditAnywhere)` members are edited in the inspector and saved in scenes, `UPROPERTY(VisibleAnywhere)` ones
+  are read live (`UWorld::GetLiveClasses`, the agent API's `RunningClasses`), and `UPROPERTY()` pointers to actors and
+  components become null when their object goes. Property types are `ObjectMacros.h`'s list; anything else is a compile
+  error on the member's own line (`PP_CHECK_PROPERTY_TYPE` in the generated code). Unreal's names (`FVector`, `FRotator`,
+  `FString`, `TSubclassOf`, `TObjectPtr`, `Cast`, `IsValid`) are in `Gameplay/GameTypes.h` and `Object.h`, in metres
+  with +Y up.
+- The header tool (`HeaderTool/`) reads the headers of a module and writes `<Header>.generated.h` (what
+  `GENERATED_BODY` stands for) and `<Module>.gen.cpp` (each `StaticClass()`, its properties through
+  `TGeneratedClass<T>`, and with `--game` the module's entry points). Its errors look like a compiler's and name the
+  header and line; generated code carries `#line` so compile errors do too. It writes only files that change.
+  `PP_GenerateClasses` (cmake/PPGameModule.cmake) runs it; the engine's own classes go through it as well.
+- Scenes: an entity's Actor component (`FActorClassComponent`, reflected as "Actor") lists its classes, without A or U,
+  with saved property values, in the format of the Script component's scripts (`EPropertyFlags::Native` tells the
+  inspector and the agent API which kind a list holds). `UWorld` makes one actor per entity (a plain `AActor` without
+  a class) and the components, gives them their saved values, and runs BeginPlay (all objects exist and have their
+  values first), Tick/TickComponent, FixedTick, collision and trigger events, and EndPlay. It follows the scene:
+  entities that appear, go or change classes are handled at the next update. `SpawnActor`, `SpawnPrefab`
+  (`FPrefabSpawner`), traces, overlaps, sounds, assets, input and `QuitGame` go through `FWorldDesc`.
+- Game modules: a game's code is a library of its own (`PP_AddGameModule`, `Binaries/<Name>.dll`/`.so`/`.dylib`,
+  `GetGameModulePath`) with its own copy of the engine's static libraries; the program exports nothing. The module gets
+  what a process has one of from the program (`FGameModuleHost`: the type id table, the log, the assert handler), so
+  never add other process-wide state to Core or Gameplay without passing it the same way. C++ types are known by
+  `FTypeIds`, one table per process, so components match across images; classes are compared by name, never by address
+  or RTTI, since each image has its own copy of the engine's `UClass`es. Nothing a module made may outlive it:
+  `FGameplayHost` ends the world and removes the module's component pools (`FRegistry::RemoveForeignComponents`)
+  before unloading. A module records the engine build id (`EngineBuildId.h`, a hash of the shared sources and
+  compile settings) and a program with another one refuses it.
+- Hosts and sessions: `FGameplayHost` holds the loaded module and the class registry and outlives play sessions; the
+  editor's loads copies (so the next build can write the file) and the Player loads in place. `FGameplaySessionSystem`
+  runs one session's `UWorld`; `AddGameSessionSystems` adds it after physics and audio and before C# scripts. C++ is
+  never replaced while it runs: code compiled while playing is loaded when play stops (`FEditorGameplay`).
+- Compiling: the engine's build writes `GameBuild.json` (the CMake program, the generator: on MSVC the Visual Studio
+  generator of the toolset, since the editor runs without a developer prompt) and `PolygonPounder.cmake` (which a game's
+  CMakeLists.txt includes as `PP_ENGINE`) next to the Editor. `MakeGameBuildCommands` configures
+  `Intermediate/<Debug-hash>` and builds it; `FCodeBuild` runs the commands one after the other with the C# build last.
+  MSBuild ignores header changes under AppData (the system's temporary folder too), so `PP_AddGameModule` warns there
+  and the end to end tests keep their projects in the build folder (`PP_TEST_GAMES_DIR`). Paths in `GameBuild.json`
+  are this machine's: a packaged engine install is on the roadmap.
+- Projects: `Project.json`'s `GameModule` names the module, and the template (`EProjectLanguage::Cpp`, the default)
+  writes `CMakeLists.txt`, `Source/Spinner.h/.cpp` and a cube that runs it. New classes come from `CreateGameplayClass`
+  (Tools > New C++ Class..., the agent API's `CreateClass`), which first prepares a project without C++ code
+  (`AddGameModuleToProject`). Exports copy the module, not `Source`, `Intermediate`, `Binaries` or the CMakeLists.txt,
+  and a game without `ScriptAssemblies` needs no .NET where it runs.
+- Tests: `Tests/Gameplay` (classes in `Tests/Gameplay/Classes`, `WorldFixture.h`), `Tests/GameModules` (loading,
+  replacing and refusing modules), `Tests/Editor/TestEditorGameplay.cpp`, and the end to end
+  `Tests/Scripting/Editor/TestCppGame.cpp`, which compiles a template project with the real compiler, plays it, changes
+  it while it plays, and runs the exported game.
+
 ## Scripting
 
 - `FScriptHost` starts .NET once per process through hostfxr (the runtime can never be unloaded) and allows one host
@@ -424,35 +481,41 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   game (`FGame`) runs, so a game plays alike in both; the audio engine lives as long as the editor because sound
   assets load through it, and each session resets it. Files cannot be saved, opened or created while
   playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then.
-- Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene and the game's script
-  assemblies, as project relative paths, and how the game's window opens (`Window`: Title, Width, Height, Fullscreen,
+- Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene, the game's C++ module and its
+  script assemblies, as project relative paths, and how the game's window opens (`Window`: Title, Width, Height, Fullscreen,
   Resizable; `FProjectWindow`, which the editor ignores); it loads forgivingly, like scene files. Fullscreen covers the
   primary monitor at its current resolution (`FWindow::SetFullscreen`); windows are created hidden and shown once set
   up, so a fullscreen window never appears as a window first and test windows stay hidden. The editor app opens the
-  start scene when no `--scene` is given, starts one script host for its whole run (`FEditorInstance`, `EditorHost/`,
+  start scene when no `--scene` is given, loads the C++ module (`FEditor::SetGameModule`), starts one script host for its
+  whole run if the project has scripts (`FEditorInstance`, `EditorHost/`,
   tears play, host, editor and audio down in that order), loads the assemblies, and adds an `FScriptSessionSystem` to
   play mode. `FEditorInstance` hides the optional modules behind a pimpl: their `PP_EDITOR_WITH_*` definitions are
   private to the library, so nothing that includes its header can see a different class layout. An assembly that does
   not exist yet is loaded by the first reload after it appears (`FScriptHost::IsAssemblyLoaded` tells the two apart), so
   a new project's scripts run after their first build.
 - New projects: `CreateProjectFromTemplate` (`Core/ProjectTemplate.h`) writes Project.json, a start scene (camera, sun,
-  ground, a cube running the starter script), a C# script project with `Spin.cs`, and a .gitignore into a new or empty
-  folder; the name (`CheckProjectName`, PascalCase) becomes the scripts' namespace and assembly. `Editor --project DIR
-  --new-project NAME` runs it unless DIR already has a Project.json, so an MCP client's command line can always carry
+  solid ground, a cube that turns), the game's code (C++: CMakeLists.txt and `Source/Spinner.h/.cpp`; C#: a script
+  project with `Spin.cs`) and a .gitignore into a new or empty folder; the name (`CheckProjectName`, PascalCase) names
+  the module, or the scripts' namespace and assembly. `Editor --project DIR --new-project NAME [--csharp]` runs it
+  unless DIR already has a Project.json, so an MCP client's command line can always carry
   it. Script projects find the engine's assembly through the `PPEngineAssembly` MSBuild property
   (`ScriptEngineAssemblyProperty`), never a path written into the project.
 - Scripting in the editor goes through `IEditorScripting` (`Editor/EditorScripting.h`, set with `SetScripting`), which
-  the app implements over its host, so the editor library still depends on no optional module. The inspector lists a
+  the app implements over its host, so the editor library still depends on no optional module. `FEditorGameplay`
+  implements it for the C++ classes of Actor components (`GetGameplay`), which the inspector uses for lists with
+  `EPropertyFlags::Native`. The inspector lists a
   script's fields from `DescribeScript` (cached until a reload, never asked while the class name is typed): saved
   values, the class's own (dimmed), and stale saved values (`GetScriptFieldRows`). Scripts reload on Ctrl+R and when
   an `FFileWatcher` sees an assembly settle after a change (polled once a second); while playing, the running
   scripts are replaced, otherwise an empty scene is passed so nothing in the edited scene starts.
-- Building scripts: `Project.json`'s `ScriptProject` names the game's C# project; the app gives the editor `dotnet
+- Compiling: Compile (Ctrl+B, the toolbar's button, Tools > Compile) builds the C++ module (`FEditorDesc::GameBuild`,
+  see C++ gameplay) and then the C# project, and Reload Code (Ctrl+R) loads both again. `Project.json`'s
+  `ScriptProject` names the game's C# project; the app gives the editor `dotnet
   msbuild <project> -restore -nologo -verbosity:minimal -clp:NoSummary -p:PPEngineAssembly=<Managed folder's
   PolygonPounder.Scripting.dll>` as its build command (`SetScriptBuild`; `dotnet build` repeats every diagnostic in a
-  summary whatever the logger parameters say). Ctrl+B runs it in the background (`FScriptBuild` over `FProcess`), logs
-  each output line under Build at the verbosity `ClassifyBuildLine` gives it, and reloads the scripts when it exits
-  with 0. A reload resets the app's file watcher, so the build's new assemblies are not reloaded twice. The
+  summary whatever the logger parameters say). The commands run in the background (`FCodeBuild` over `FProcess`), each
+  output line is logged under Build at the verbosity `ClassifyBuildLine` gives it (MSVC, GCC, Clang, MSBuild, CMake and
+  the header tool), and the code is reloaded when they exit with 0; on a failure the code stays as it was. A reload resets the app's file watcher, so the build's new assemblies are not reloaded twice. The
   inspector's "..." button picks a script class from `FScriptHost::GetScriptClasses` (`ListScriptClasses` in the
   managed table).
 - File dialogs: `FEditor::SetFileDialogs` takes the dialogs that choose scene files (the app passes
@@ -462,16 +525,16 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   the flows with fake dialogs; the real ones cannot be tested automatically.
 - Game export: `ExportGame` (`Core/GameExport.h`) makes a folder that runs the game without the editor: the `Player`
   app's folder (its libraries and Managed folder; the executable renamed after the project), Project.json without
-  `ScriptProject`, the project's content and its built script assemblies. Content is every file but hidden ones, the
+  `ScriptProject`, the project's content, its compiled C++ module and its built script assemblies. Content is every file but hidden ones, the
   editor's `Editor.ini`, the C# project's sources and bin/obj, and the output folder or any other earlier export. It
   checks everything first (a usable name, the start scene, built assemblies, no clashes with the player's files) and
   only writes into a new or empty folder or one an earlier export wrote: `PolygonPounderExport.json` lists that export's
   files, which the next one removes, so nothing else in the folder is ever deleted. The editor gets the Player's path
   through `FEditorDesc::PlayerExecutable` (the app: `Player/Player` next to it, which the build puts there) and exports
   from File > Export Game... (a folder dialog, or a typed path), the agent API's `ExportGame` and `Editor --export OUT`
-  (which builds the scripts first). It exports the files on disk and warns when the scene has unsaved changes. The game
-  still needs the .NET runtime installed where it runs (only the engine's assembly is in its Managed folder).
-- Game input: scripts read an `FInputState` that `Follow`s the window only while `FEditor::WantsGameInput()` (playing,
+  (which compiles the code first). It exports the files on disk and warns when the scene has unsaved changes. A game with
+  scripts still needs the .NET runtime installed where it runs (only the engine's assembly is in its Managed folder).
+- Game input: the game's code reads an `FInputState` that `Follow`s the window only while `FEditor::WantsGameInput()` (playing,
   viewport focused); the viewport's own keys are off while playing.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
   editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
@@ -480,16 +543,18 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), build and describe scripts, and export the game (`ExportGame`). Component values are the scene file
+  (`SetInput`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The
   Editor app serves it with `--mcp`, `--agent` (one request per line on standard input, responses on standard output,
   logs on standard error) or `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`. The end to end
   test (`Tests/Scripting/Editor/TestFallingBlocks.cpp`) makes the FallingBlocks sample from an empty folder with the
   sample's scripts and agent commands (`Build.json`), requires the saved scene to equal the sample's, and plays it;
-  change the sample, its `Build.json` and its scene together. `FEditorInstanceDesc::bKeepBuildServers = false` keeps
-  script builds from leaving MSBuild nodes or the compiler server running after a test.
-- Game input: `FEditor::GetGameInput` is the `FInputState` scripts read. The app makes it follow the window while
+  change the sample, its `Build.json` and its scene together. `TestCppGame.cpp` does the same for a C++ game.
+  `FEditorInstanceDesc::bKeepBuildServers = false` keeps builds from leaving MSBuild nodes or the compiler server
+  running after a test.
+- Game input: `FEditor::GetGameInput` is the `FInputState` the game's code reads. The app makes it follow the window while
   the game has the viewport; `SetInput` sets it directly, and `RunPlayFrames` starts a new input frame after each
   frame, so a key that goes down is pressed in exactly one frame. Key names (`LexToString`/`LexFromString` in
   `Platform/Input.h`) are the C# `Key` enum's.
@@ -510,3 +575,4 @@ The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`)
 - `polygon-add-component` - adding an ECS component end to end
 - `polygon-scripting` - extending the C# scripting API and writing script tests
 - `polygon-editor-agent` - building and checking scenes through the editor's agent API, and adding commands
+- `polygon-gameplay` - writing a game's C++ classes, and extending the gameplay framework

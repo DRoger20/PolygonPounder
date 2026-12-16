@@ -1,8 +1,10 @@
 // The Polygon Pounder scene editor.
 //
 //   Editor [--project DIR] [--scene FILE]   opens a window on the project (default: the working directory)
-//   ... --new-project NAME                  first creates the project in DIR from the template (Core/ProjectTemplate.h)
-//                                           unless DIR already has a Project.json, then carries on as asked
+//   ... --new-project NAME [--csharp]       first creates the project in DIR from the template
+//   (Core/ProjectTemplate.h),
+//                                           with C++ code or C# scripts, unless DIR already has a Project.json, then
+//                                           carries on as asked
 //   ... --screenshot OUT.png [--size WxH] [--frames N]
 //                                           renders N editor frames offscreen (no window needed) and saves the last
 //   ... --frames N                          closes the window after N frames (smoke tests)
@@ -16,16 +18,17 @@
 //   ... --agent-commands FILE [--agent-output OUT]
 //                                           runs a JSON array of agent requests without a window, writes the responses
 //                                           to OUT (or standard output) and exits with 1 if one failed
-//   ... --export OUT                        builds the scripts (if the project has a C# project) and exports the game
-//                                           into the folder OUT (relative to the working directory) without a window:
-//                                           the Player app, renamed after the project, with the content it plays
+//   ... --export OUT                        compiles the project's code, if it has any, and exports the game into the
+//                                           folder OUT (relative to the working directory) without a window: the Player
+//                                           app, renamed after the project, with the content it plays
 //
 // FILE is relative to the project folder; without one, the project's start scene opens. The project's Project.json
-// (see Core/Project.h) names its script assemblies. Play mode runs physics, audio and C# scripts, as far as the build
-// has those modules; scripting finds the engine's managed assembly in the Managed folder next to the executable.
-// Scripts reload when their assemblies change on disk (or load once first built), and read the keyboard and mouse only
-// while the game has the viewport's focus. Building them passes the Managed folder's engine assembly to the C# project.
-// Games export with the Player app in the Player folder next to the executable (Core/GameExport.h).
+// (see Core/Project.h) names its C++ module and its script assemblies. Play mode runs physics, audio, the C++ code and
+// C# scripts, as far as the build has those modules; the game's code reads the keyboard and mouse only while the game
+// has the viewport's focus. C++ code is compiled as GameBuild.json next to the executable says (Editor/GameBuild.h),
+// and scripts against the engine's managed assembly in the Managed folder next to it. Code that changed on disk is
+// loaded again. With a window, C++ code that is not compiled for this build of the engine is compiled at once. Games
+// export with the Player app in the Player folder next to the executable (Core/GameExport.h).
 
 #include "Core/CommandLine.h"
 #include "Core/ImageIO.h"
@@ -70,6 +73,7 @@ struct FArguments
 	std::string AgentCommands;
 	std::string AgentOutput;
 	std::string NewProject;
+	EProjectLanguage NewProjectLanguage = EProjectLanguage::Cpp;
 	std::string Export;
 };
 
@@ -131,16 +135,21 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		{
 			Out.NewProject = Argv[++Index];
 		}
+		else if (std::strcmp(Argument, "--csharp") == 0)
+		{
+			Out.NewProjectLanguage = EProjectLanguage::CSharp;
+		}
 		else if (std::strcmp(Argument, "--export") == 0 && bHasValue)
 		{
 			Out.Export = Argv[++Index];
 		}
 		else
 		{
-			std::fprintf(stderr,
-						 "Usage: Editor [--project DIR [--new-project NAME]] [--scene FILE] [--select NAME] [--play] "
-						 "[--screenshot OUT.png [--size WxH]] [--frames N] [--agent | --mcp | --agent-commands FILE "
-						 "[--agent-output OUT] | --export OUT]\n");
+			std::fprintf(
+				stderr,
+				"Usage: Editor [--project DIR [--new-project NAME [--csharp]]] [--scene FILE] [--select NAME] [--play] "
+				"[--screenshot OUT.png [--size WxH]] [--frames N] [--agent | --mcp | --agent-commands FILE "
+				"[--agent-output OUT] | --export OUT]\n");
 			return false;
 		}
 	}
@@ -152,8 +161,9 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 }
 
 /**
- * The editor on the project the arguments name, silent. Scripting finds the engine assembly in the Managed folder next
- * to the app, and game exports the Player app in the Player folder next to it (the build puts both there).
+ * The editor on the project the arguments name, silent. The build puts what it needs next to the app: the engine's
+ * managed assembly in the Managed folder, the Player app for game exports in the Player folder, and how to compile C++
+ * code in GameBuild.json.
  */
 FEditorInstanceDesc MakeInstanceDesc(const FArguments& Arguments, FWindow* Window)
 {
@@ -168,6 +178,16 @@ FEditorInstanceDesc MakeInstanceDesc(const FArguments& Arguments, FWindow* Windo
 	if (std::filesystem::is_regular_file(Player, Error))
 	{
 		Desc.Editor.PlayerExecutable = Player;
+	}
+	std::string BuildError;
+	const std::filesystem::path BuildFile = Executable.parent_path() / FGameBuildSettings::FileName;
+	if (!LoadGameBuildSettings(BuildFile, Desc.Editor.GameBuild, BuildError))
+	{
+		PP_LOG(Editor,
+			   Warning,
+			   "C++ code cannot be compiled: cannot read %s: %s",
+			   PathToUtf8(BuildFile).c_str(),
+			   BuildError.c_str());
 	}
 	return Desc;
 }
@@ -217,7 +237,8 @@ bool CreateNewProject(const FArguments& Arguments)
 		std::fprintf(stderr, "%s already has a project; opening it\n", PathToUtf8(Arguments.Project).c_str());
 		return true;
 	}
-	const FProjectTemplateResult Result = CreateProjectFromTemplate(Arguments.Project, Arguments.NewProject);
+	const FProjectTemplateResult Result =
+		CreateProjectFromTemplate(Arguments.Project, Arguments.NewProject, Arguments.NewProjectLanguage);
 	if (!Result.bSuccess)
 	{
 		std::fprintf(stderr, "Cannot create the project: %s\n", Result.Error.c_str());
@@ -281,7 +302,7 @@ int RunAgent(const FArguments& Arguments)
 	return bAllOk ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
-/** --export: builds the scripts, if the project has a C# project, and exports the game; reports on standard error. */
+/** --export: compiles the project's code, if it has any, and exports the game; reports on standard error. */
 int RunExport(const FArguments& Arguments)
 {
 	std::unique_ptr<FRenderDevice> Device = FRenderDevice::Create(FRenderDeviceDesc{});
@@ -300,9 +321,9 @@ int RunExport(const FArguments& Arguments)
 		PP_LOG(Editor, Error, "The Player app is missing from the Player folder next to the editor: build it");
 		return EXIT_FAILURE;
 	}
-	if (Editor.CanBuildScripts() && (!Editor.BuildScripts() || !Editor.WaitForScriptBuild()))
+	if (Editor.CanCompile() && (!Editor.Compile() || !Editor.WaitForCompile()))
 	{
-		PP_LOG(Editor, Error, "The scripts did not build, so the game was not exported");
+		PP_LOG(Editor, Error, "The code did not compile, so the game was not exported");
 		return EXIT_FAILURE;
 	}
 	std::error_code Error;
@@ -388,6 +409,11 @@ int RunWindowed(const FArguments& Arguments)
 	OpenStartScene(Instance, Arguments);
 
 	FEditor& Editor = Instance.Get();
+	if (Editor.GetGameplay().HasModule() && !Editor.GetGameplay().IsModuleLoaded() && Editor.CanCompile())
+	{
+		// A new project, one fresh from version control, or an engine that changed since.
+		Editor.Compile();
+	}
 	double LastTime = FWindow::GetTimeSeconds();
 	for (uint64 Frame = 0; !Editor.WantsToQuit() && (Arguments.MaxFrames == 0 || Frame < Arguments.MaxFrames); ++Frame)
 	{

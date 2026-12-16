@@ -1,6 +1,6 @@
 #pragma once
 
-#include "Core/Log.h"
+#include "../LogCapture.h"
 #include "Graphics/RenderDevice.h"
 
 #include <doctest/doctest.h>
@@ -12,37 +12,6 @@
 // Graphics tests run on whatever Vulkan device exists (llvmpipe in CI containers). Validation is always on and
 // every test asserts that no validation or NVRHI error was reported. If no Vulkan device is available the tests
 // skip instead of failing.
-
-/**
- * Keeps log output out of the test output while alive and collects the errors, so a test that skips because setup
- * failed can say why. Restores the default sink when destroyed.
- */
-class FScopedLogCapture
-{
-public:
-	FScopedLogCapture()
-	{
-		FLog::SetSink(
-			[this](ELogVerbosity Verbosity, const char* Category, const std::string& Message)
-			{
-				if (Verbosity <= ELogVerbosity::Error)
-				{
-					Errors += std::string(Errors.empty() ? "" : "; ") + Category + ": " + Message;
-				}
-			});
-	}
-
-	~FScopedLogCapture() { FLog::SetSink(nullptr); }
-
-	FScopedLogCapture(const FScopedLogCapture&) = delete;
-	FScopedLogCapture& operator=(const FScopedLogCapture&) = delete;
-
-	/** The errors logged so far, or a note that there were none. */
-	std::string GetErrors() const { return Errors.empty() ? std::string("no error was logged") : Errors; }
-
-private:
-	std::string Errors;
-};
 
 /** Errors logged by the most recent CreateTestDevice call that failed, so skipped tests can say why. */
 inline std::string& GetTestDeviceFailure()

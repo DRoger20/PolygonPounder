@@ -393,20 +393,23 @@ struct FAudioListenerComponent
 {
 };
 
-/** A saved value for one public field (or settable property) of a C# script. */
+/** A saved value for one public field (or settable property) of a C# script, or one UPROPERTY of a C++ class. */
 struct FScriptField
 {
-	/** The C# member name, e.g. "Speed". */
+	/** The member's name, e.g. "Speed". */
 	std::string Name;
 	FDynamicValue Value;
 
 	bool operator==(const FScriptField&) const = default;
 };
 
-/** One C# script on an entity: the class to run and saved values for its fields. */
+/** One C# script on an entity, or one C++ class: the class to run and saved values for its fields. */
 struct FScriptEntry
 {
-	/** Full name of the script class, e.g. "MyGame.PlayerController". An empty name runs nothing. */
+	/**
+	 * Full name of the script class, e.g. "MyGame.PlayerController", or a C++ class without its prefix, e.g. "Door"
+	 * for ADoor. An empty name runs nothing.
+	 */
 	std::string ClassName;
 	/**
 	 * Values for the script's public fields, copied into each new instance before OnStart. Fields not listed keep
@@ -434,6 +437,18 @@ struct FScriptComponent
 {
 	/** The entity's scripts, in the order they receive events. A class may appear more than once. */
 	std::vector<FScriptEntry> Scripts;
+};
+
+/**
+ * What an entity is to C++ gameplay code: the class of its actor (deriving from AActor) and the components added to it
+ * (deriving from UActorComponent), in any order. While the scene plays, its UWorld makes an object of each. Without an
+ * actor class the components get a plain AActor. A second actor class is ignored with a warning: an entity is one
+ * actor.
+ */
+struct FActorClassComponent
+{
+	/** The classes by their names without A or U, with values for their editable properties. */
+	std::vector<FScriptEntry> Classes;
 };
 
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */

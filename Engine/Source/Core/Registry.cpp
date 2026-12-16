@@ -1,13 +1,5 @@
 #include "Core/Registry.h"
 
-#include <atomic>
-
-uint32 FComponentTypeCounter::Next()
-{
-	static std::atomic<uint32> Counter{0};
-	return Counter.fetch_add(1);
-}
-
 FEntity FRegistry::CreateEntity()
 {
 	uint32 Index;
@@ -41,6 +33,18 @@ void FRegistry::DestroyEntity(FEntity Entity)
 	++Generations[Entity.Index];
 	FreeIndices.push_back(Entity.Index);
 	--NumAlive;
+}
+
+void FRegistry::RemoveForeignComponents()
+{
+	for (size_t TypeId = 0; TypeId < Pools.size(); ++TypeId)
+	{
+		if (Pools[TypeId] &&
+			FTypeIds::GetTable().GetComponentTypeImage(static_cast<uint32>(TypeId)) != FTypeIds::GetImage())
+		{
+			Pools[TypeId].reset();
+		}
+	}
 }
 
 bool FRegistry::IsValid(FEntity Entity) const

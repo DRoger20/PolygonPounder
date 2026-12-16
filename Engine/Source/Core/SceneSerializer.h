@@ -71,6 +71,11 @@ struct FSceneLoadResult
  *
  * Types are the EPropertyType names except Enum and Scripts. A malformed script or field is skipped with a warning.
  *
+ * The Actor component lists C++ classes the same way: the entity's actor class (if one derives from AActor) and its
+ * components (UActorComponent), with the values of their properties. Classes are named without their A or U:
+ *
+ *     "Actor": { "Classes": [ { "Class": "Door", "Fields": { "OpenAngle": { "Type": "Float", "Value": 90 } } } ] }
+ *
  * Version 1 documents, whose Script component held one script ("Script": { "Class": ..., "Fields": ... }), load as
  * a list of that one script.
  *

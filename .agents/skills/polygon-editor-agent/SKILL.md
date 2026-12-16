@@ -17,9 +17,10 @@ claude mcp add polygon-editor -- <build>/Engine/Editor --project <MyGame> --new-
 ```
 
 `--new-project MyGame` creates the project from the template the first time (Project.json, `Scenes/Main.scene.json`,
-`Scripts/MyGame.Scripts.csproj`, `Scripts/Spin.cs`) and opens it as it is every time after. The name is PascalCase:
-it is the namespace of the game's scripts, so the starter script's class is `MyGame.Spin`. Run `BuildScripts` before
-anything that needs the scripts; the start scene's cube runs Spin once they are built.
+`CMakeLists.txt`, `Source/Spinner.h` and `Source/Spinner.cpp`) and opens it as it is every time after. The name is
+PascalCase: it names the game's C++ module. Run `Compile` before anything that needs the code; the start scene's cube
+runs the `Spinner` class once it is compiled. With `--csharp` the project has C# scripts instead (`Scripts/Spin.cs`,
+whose class is `MyGame.Spin`); the `polygon-gameplay` skill is about the C++ side.
 
 `--mcp` speaks JSON-RPC 2.0 over standard input and output (`Editor/McpServer.h`). Each tool's input schema is the
 command's argument schema, its result is the command's response as JSON text (`isError` when it failed), and a
@@ -82,21 +83,26 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - `Screenshot { "Path": "Shots/a.png", "Camera": "Scene" }` renders what the game's camera sees; with the editor
   camera, `"Focus": "Board/Ball"` frames an entity. Look at the image.
 - `Play`, `Step { "Frames": 90 }`, then `GetEntity` or `Screenshot`, then `Stop`, which restores the scene. Physics,
-  audio and C# scripts run as in the game. While playing, `GetEntity`'s `RunningScripts` lists what the entity's
-  scripts hold now (class and current field values), so keep game state (score, lives, game over) in public fields
-  where an agent can read it. A script calling `Application.Quit()` ends play: `Step` stops there and its result has
+  audio and C# scripts run as in the game. While playing, `GetEntity`'s `RunningClasses` (C++) and `RunningScripts`
+  (C#) list what the entity's objects hold now (class and current values), so keep game state (score, lives, game over)
+  in `UPROPERTY(VisibleAnywhere)` members or public script fields where an agent can read it. `GetWorld()->QuitGame()`
+  or a script calling `Application.Quit()` ends play: `Step` stops there and its result has
   `"Quit": true`.
 - Playing it: `SetInput { "Keys": ["Left", "Space"] }` holds those keys (and releases all others) from the next
   `Step` on, as C#'s `Input` reads them: a key that goes down is "pressed" in exactly one frame. Hold a key for one
   `Step { "Frames": 1 }` and release it with `SetInput { "Keys": [] }` to tap it. `MouseButtons` and
   `MousePosition` work the same way.
-- Scripts: write C# under the project's script project, `BuildScripts` (its `Output` has the compiler's errors),
-  `ListScriptClasses`, `DescribeScript` (fields in the format a Script component stores them).
+- Code: `CreateClass { "Name": "Door", "Parent": "Actor" }` writes `Source/Door.h` and `Door.cpp` (a project without
+  C++ code is prepared for it first); edit them with file tools, then `Compile` (its `Output` has the compilers' errors
+  with file and line; on a failure the code that ran before stays). `ListClasses` lists the C++ classes (`Classes`, with
+  each one's `Parent`) and the C# ones (`Scripts`); `DescribeClass` gives a class's fields in the format scenes store
+  them and the component that runs it: give an entity a C++ class with `"Actor": { "Classes": [ { "Class": "Door" } ] }`.
+  Compiled while playing, C++ code is loaded when play stops; `ReloadCode` loads what was compiled elsewhere.
 - `GetLog { "Since": N }` returns new log lines (script exceptions, warnings) and `Next` for the following call.
-- Shipping it: `SaveScene`, `BuildScripts`, then `ExportGame { "Path": "Export" }` makes a folder (relative to the
+- Shipping it: `SaveScene`, `Compile`, then `ExportGame { "Path": "Export" }` makes a folder (relative to the
   project; the project template's .gitignore ignores `Export/`) that runs the game without the editor; its `Executable`
   is named after the project. It exports the files on disk, so it warns about unsaved changes, and it fails, writing
-  nothing, if the scripts are not built or the start scene is missing. Project.json's `"Window": { "Title", "Width",
+  nothing, if the code is not compiled or the start scene is missing. Project.json's `"Window": { "Title", "Width",
   "Height", "Fullscreen", "Resizable" }` sets up the game's window (edit the file with file tools).
 - Meshes beyond the built-in ones are model files in the project: write an .obj with file tools (metres, +Y up,
   counter-clockwise faces) and set `"MeshRenderer": { "Mesh": "Models/Rock.obj" }`. If it cannot load, `GetLog`
@@ -121,7 +127,7 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 
 ## A whole game, as an example
 
-`Samples/FallingBlocks` is an original falling-block puzzle made this way and nothing else: a new project, two C#
+`Samples/FallingBlocks` is an original falling-block puzzle made this way and nothing else: a new C# project, two C#
 scripts written with file tools (`Scripts/Board.cs` keeps Score, Lines, GameOver and the Grid in public fields and
 draws one cube per cell), and `Build.json`, the commands that build the scripts and set up and save the scene. Its
 README walks through it; `Tests/Scripting/Editor/TestFallingBlocks.cpp` repeats it from an empty folder and plays the
@@ -134,6 +140,6 @@ fields for a deterministic run the way the test does (`SetComponents` with the S
 1. Add it in `FAgentApi::Add...Commands` (`AgentApi.cpp`): name, description, an `Arguments(...)` schema, whether it
    edits the scene (then it runs as one undo step), and the handler. Read arguments with `ReadString`, `ReadEntity`,
    and so on, which set the error; put skipped details in `Call.Warnings`.
-2. Change the scene only through `FEditorSession` (or `FEditor` for play, builds and scripts).
+2. Change the scene only through `FEditorSession` (or `FEditor` for play, compiling and the game's code).
 3. Test it in `Tests/Editor/TestAgentApi.cpp` with `FAgentFixture` (`Tests/Editor/AgentFixture.h`: `Ok`, `Error`,
    `Run`), failures included. The MCP server lists it as a tool by itself.

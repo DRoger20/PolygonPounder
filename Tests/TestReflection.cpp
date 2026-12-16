@@ -269,7 +269,8 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 											"Joint",
 											"AudioSource",
 											"AudioListener",
-											"Script"});
+											"Script",
+											"Actor"});
 	CHECK(Types.GetEnums().size() == 6);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);

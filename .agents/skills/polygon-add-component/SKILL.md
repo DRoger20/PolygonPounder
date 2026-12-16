@@ -5,6 +5,9 @@ description: Step by step recipe for adding a new ECS component to Polygon Pound
 
 # Adding a component
 
+This is about the engine's ECS components (data on entities, `F<Name>Component`). A game's behaviour is a C++
+`UActorComponent` or `AActor` class instead: see the `polygon-gameplay` skill.
+
 1. Define a plain struct `F<Name>Component` in `Engine/Source/Core/Components.h` (or a feature header once the
    module exists). Components are data only; logic lives in systems or `FScene` helpers.
 2. Give every field a sensible default so `AddComponent<T>()` yields a valid component.

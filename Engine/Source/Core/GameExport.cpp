@@ -100,6 +100,7 @@ bool PlanPlayer(FCopyPlan& Plan,
 bool PlanContent(FCopyPlan& Plan,
 				 const std::filesystem::path& Root,
 				 const std::optional<std::filesystem::path>& ScriptFolder,
+				 bool bHasGameModule,
 				 const std::filesystem::path& Output,
 				 const std::filesystem::path& PlayerFolder,
 				 std::string& OutError)
@@ -112,20 +113,23 @@ bool PlanContent(FCopyPlan& Plan,
 		const std::filesystem::path& Path = It->path();
 		const std::filesystem::path Name = Path.filename();
 		const bool bHidden = PathToUtf8(Name).starts_with('.');
+		const bool bAtRoot = Path.parent_path() == Root;
 		std::error_code TypeError;
 		if (std::filesystem::is_directory(Path, TypeError))
 		{
 			const bool bBuildFolder =
 				ScriptFolder && Path.parent_path() == *ScriptFolder && (Name == "bin" || Name == "obj");
+			const bool bCppFolder =
+				bHasGameModule && bAtRoot && (Name == GameSourceFolder || Name == "Intermediate" || Name == "Binaries");
 			const bool bExport = Path == Output || IsFile(Path / GameExportManifestName);
-			if (bHidden || bBuildFolder || bExport || Path == PlayerFolder)
+			if (bHidden || bBuildFolder || bCppFolder || bExport || Path == PlayerFolder)
 			{
 				It.disable_recursion_pending();
 			}
 			continue;
 		}
-		const bool bProjectFile =
-			Path.parent_path() == Root && (Name == FProject::FileName || Name == EditorLayoutName);
+		const bool bProjectFile = bAtRoot && (Name == FProject::FileName || Name == EditorLayoutName ||
+											  (bHasGameModule && Name == "CMakeLists.txt"));
 		const bool bScriptSource =
 			ScriptFolder && IsInside(Path, *ScriptFolder) && HasExtension(Path, {".cs", ".csproj", ".sln"});
 		if (bHidden || bProjectFile || bScriptSource || !IsFile(Path))
@@ -279,7 +283,15 @@ FGameExportResult ExportGame(const FGameExportDesc& Desc)
 	}
 	if (!Missing.empty())
 	{
-		Result.Error = "The scripts are not built (" + Missing + " is missing): build them first";
+		Result.Error = "The scripts are not built (" + Missing + " is missing): compile them first";
+		return Result;
+	}
+	const bool bHasGameModule = !Project.GameModule.empty();
+	const std::filesystem::path GameModule = (Root / Desc.GameModule).lexically_normal();
+	if (bHasGameModule && !IsFile(GameModule))
+	{
+		Result.Error =
+			"The C++ code is not compiled (" + PathToUtf8(Desc.GameModule) + " is missing): compile it first";
 		return Result;
 	}
 	if (!IsFile(Player))
@@ -307,7 +319,8 @@ FGameExportResult ExportGame(const FGameExportDesc& Desc)
 		ScriptFolder = (Root / PathFromUtf8(Project.ScriptProject)).parent_path();
 	}
 	if (!PlanPlayer(Plan, Player, ExecutableName, Result.Error) ||
-		!PlanContent(Plan, Root, ScriptFolder, Output, PlayerFolder, Result.Error))
+		!PlanContent(Plan, Root, ScriptFolder, bHasGameModule, Output, PlayerFolder, Result.Error) ||
+		(bHasGameModule && !AddToPlan(Plan, PathToUtf8(GameModule.lexically_relative(Root)), GameModule, Result.Error)))
 	{
 		return Result;
 	}

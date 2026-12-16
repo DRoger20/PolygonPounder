@@ -391,13 +391,15 @@ bool RowButton(const char* Label, const char* Tooltip)
 }
 
 /**
- * The scripts of an entity: each class name and its fields, plus buttons to add and remove scripts. With scripting,
- * every field of the class shows, with its saved value or (dimmed) the class's own; editing a field saves a value
- * for it, and R removes a saved value again. Without, only the saved values show.
+ * The scripts of an entity, or its C++ classes (bNative): each class name and its fields, plus buttons to add and
+ * remove them. If Scripting knows the classes, every field of the class shows, with its saved value or (dimmed) the
+ * class's own; editing a field saves a value for it, and R removes a saved value again. Without, only the saved values
+ * show.
  */
 bool EditScripts(const FEditorSession& Session,
 				 FAssetManager* Assets,
 				 IEditorScripting* Scripting,
+				 bool bNative,
 				 std::vector<FScriptEntry>& Scripts)
 {
 	bool bChanged = false;
@@ -411,7 +413,7 @@ bool EditScripts(const FEditorSession& Session,
 		bChanged |= InputString("##Class", Entry.ClassName);
 		// Not while the name is being typed: every partial name would be looked up (and reported unknown).
 		const bool bTypingName = ImGui::IsItemActive();
-		if (Scripting != nullptr && RowButton("...", "Choose a script class"))
+		if (Scripting != nullptr && RowButton("...", bNative ? "Choose a C++ class" : "Choose a script class"))
 		{
 			ImGui::OpenPopup("##Classes");
 		}
@@ -420,7 +422,7 @@ bool EditScripts(const FEditorSession& Session,
 			bChanged |= DrawScriptClassPicker(*Scripting, Entry.ClassName);
 			ImGui::EndPopup();
 		}
-		if (RowButton("X", "Remove this script"))
+		if (RowButton("X", bNative ? "Remove this class" : "Remove this script"))
 		{
 			Removed = Index;
 		}
@@ -430,7 +432,7 @@ bool EditScripts(const FEditorSession& Session,
 			Described = Scripting->DescribeScript(Entry.ClassName);
 			if (Described == nullptr)
 			{
-				ImGui::TextDisabled("No script class has this name (yet)");
+				ImGui::TextDisabled("No %s class has this name (yet)", bNative ? "C++" : "script");
 			}
 		}
 		const std::vector<FScriptFieldRow> Rows = GetScriptFieldRows(Entry, Described);
@@ -486,7 +488,7 @@ bool EditScripts(const FEditorSession& Session,
 		Scripts.erase(Scripts.begin() + static_cast<std::ptrdiff_t>(*Removed));
 		bChanged = true;
 	}
-	if (ImGui::Button("Add Script"))
+	if (ImGui::Button(bNative ? "Add Class" : "Add Script"))
 	{
 		Scripts.emplace_back();
 		bChanged = true;
@@ -517,6 +519,7 @@ bool EditEnum(const FPropertyInfo& Property, void* Component)
 bool EditProperty(const FEditorSession& Session,
 				  FAssetManager* Assets,
 				  IEditorScripting* Scripting,
+				  IEditorScripting* Gameplay,
 				  const FPropertyInfo& Property,
 				  void* Component)
 {
@@ -552,8 +555,14 @@ bool EditProperty(const FEditorSession& Session,
 		case EPropertyType::Asset:
 			return EditAsset(Assets, Property.AssetType, Property.GetRef<uint32>(Component));
 		case EPropertyType::Scripts:
-			return EditScripts(
-				Session, Assets, Scripting, *static_cast<std::vector<FScriptEntry>*>(Property.Access(Component)));
+		{
+			const bool bNative = Property.HasFlag(EPropertyFlags::Native);
+			return EditScripts(Session,
+							   Assets,
+							   bNative ? Gameplay : Scripting,
+							   bNative,
+							   *static_cast<std::vector<FScriptEntry>*>(Property.Access(Component)));
+		}
 	}
 	return false;
 }
@@ -678,7 +687,7 @@ bool DrawScriptClassPicker(IEditorScripting& Scripting, std::string& ClassName)
 	const std::vector<std::string>& Classes = Scripting.GetScriptClasses();
 	if (Classes.empty())
 	{
-		ImGui::TextDisabled("No script classes are loaded");
+		ImGui::TextDisabled("No classes are loaded");
 	}
 	bool bPicked = false;
 	for (const std::string& Class : Classes)
@@ -756,7 +765,10 @@ bool ResetScriptField(FScriptEntry& Entry, std::string_view Name)
 	return std::erase_if(Entry.Fields, [Name](const FScriptField& Field) { return Field.Name == Name; }) > 0;
 }
 
-void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets, IEditorScripting* Scripting)
+void DrawInspectorPanel(FEditorSession& Session,
+						FAssetManager* Assets,
+						IEditorScripting* Scripting,
+						IEditorScripting* Gameplay)
 {
 	if (!ImGui::Begin(InspectorPanelName))
 	{
@@ -808,7 +820,7 @@ void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets, IEditorS
 			// Runtime state is shown for reference; the system that owns it would overwrite an edit.
 			const bool bReadOnly = Property.HasFlag(EPropertyFlags::Transient);
 			ImGui::BeginDisabled(bReadOnly);
-			if (EditProperty(Session, Assets, Scripting, Property, Component) && !bReadOnly)
+			if (EditProperty(Session, Assets, Scripting, Gameplay, Property, Component) && !bReadOnly)
 			{
 				Session.MarkModified("Edit " + Type->Name);
 			}

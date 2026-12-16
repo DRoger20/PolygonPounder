@@ -1,11 +1,13 @@
 #include <doctest/doctest.h>
 
 #include "EmbeddedFbx.h"
+#include "LogCapture.h"
 
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
 #include "Core/Prefab.h"
+#include "Core/PrefabSpawner.h"
 #include "Core/Scene.h"
 #include "Core/SceneSerializer.h"
 
@@ -389,4 +391,72 @@ TEST_CASE("Models outside the project, and files they name outside it, are not r
 	CHECK(LoadPrefabDocument(Project.Root, Project.Root / "Models" / "Empty.obj").Error ==
 		  "'Empty.obj' has no triangles to draw");
 	CHECK_FALSE(LoadPrefabDocument(Project.Root, Project.Root / "Prefabs" / "Missing.prefab.json").Error.empty());
+}
+
+TEST_CASE("A prefab spawner adds a prefab's entities, root first, and reads each file once")
+{
+	FTempProject Project;
+	const std::filesystem::path File = Project.Root / "Prefabs" / "Tree.prefab.json";
+	// Written by hand, with a child first.
+	Project.Write(File, R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Leaves", "Parent": 0 },
+		{ "Id": 0, "Name": "Tree", "Components": { "Transform": { "Position": [1, 2, 3] } } } ] })");
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	FAssetManager Assets(Project.Root);
+	FPrefabSpawner Spawner(Types, Assets, "Game");
+	FScene Scene;
+	const FEntity Parent = Scene.CreateEntity("Forest");
+
+	std::vector<FEntity> Spawned = Spawner.Spawn(Scene, "Prefabs/Tree.prefab.json", Parent);
+	REQUIRE(Spawned.size() == 2);
+	CHECK(Scene.GetRegistry().GetComponent<FNameComponent>(Spawned[0]).Name == "Tree");
+	CHECK(Scene.GetRegistry().GetComponent<FNameComponent>(Spawned[1]).Name == "Leaves");
+	CHECK(Scene.GetParent(Spawned[0]) == Parent);
+	CHECK(Scene.GetParent(Spawned[1]) == Spawned[0]);
+	CHECK(Scene.GetRegistry().GetComponent<FTransformComponent>(Spawned[0]).Position == glm::vec3(1.0f, 2.0f, 3.0f));
+
+	// The file changed, but what was read is spawned until the spawner forgets it.
+	Project.Write(File,
+				  R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [ { "Id": 0, "Name": "Bush" } ] })");
+	Spawned = Spawner.Spawn(Scene, "Prefabs/../Prefabs/Tree.prefab.json");
+	REQUIRE(Spawned.size() == 2);
+	CHECK(Scene.GetRegistry().GetComponent<FNameComponent>(Spawned[0]).Name == "Tree");
+	CHECK(Scene.GetParent(Spawned[0]).IsNull());
+	Spawner.Clear();
+	Spawned = Spawner.Spawn(Scene, "Prefabs/Tree.prefab.json");
+	REQUIRE(Spawned.size() == 1);
+	CHECK(Scene.GetRegistry().GetComponent<FNameComponent>(Spawned[0]).Name == "Bush");
+}
+
+TEST_CASE("A prefab that cannot be spawned is logged in the spawner's category, and adds nothing")
+{
+	FTempProject Project;
+	Project.Write(Project.Root / "Empty.prefab.json",
+				  R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [] })");
+	Project.Write(Project.Root / "Broken.prefab.json", R"({ "Format": "PolygonPounderScene", "Version": 2,
+		"Entities": [ { "Id": 0, "Name": "A" }, { "Id": 0, "Name": "B" } ] })");
+	Project.Write(Project.Root / "Odd.prefab.json", R"({ "Format": "PolygonPounderScene", "Version": 2,
+		"Entities": [ { "Id": 0, "Name": "Odd", "Components": { "Wobble": {} } } ] })");
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	FAssetManager Assets(Project.Root);
+	FPrefabSpawner Spawner(Types, Assets, "Game");
+	FScene Scene;
+
+	FScopedLogCapture Log;
+	CHECK(Spawner.Spawn(Scene, "Missing.prefab.json").empty());
+	CHECK(Spawner.Spawn(Scene, "../Outside.prefab.json").empty());
+	CHECK(Log.Count("not a path inside the project") == 1);
+	CHECK(Spawner.Spawn(Scene, "Empty.prefab.json").empty());
+	CHECK(Log.Count("it has no entities") == 1);
+	CHECK(Spawner.Spawn(Scene, "Broken.prefab.json").empty());
+	CHECK(Log.Messages.size() == 4);
+	CHECK(Log.GetErrors().find("Game: Cannot instantiate 'Missing.prefab.json'") != std::string::npos);
+	CHECK(Scene.GetRegistry().Num() == 0);
+
+	// Smaller problems are warnings, and the prefab is spawned.
+	CHECK(Spawner.Spawn(Scene, "Odd.prefab.json").size() == 1);
+	CHECK(Log.Count("Prefab 'Odd.prefab.json'") == 1);
+	CHECK(Log.Count("Wobble") == 1);
 }

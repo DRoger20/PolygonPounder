@@ -22,7 +22,12 @@ std::optional<std::string> ReadPath(const FJson& Value, const std::string& Setti
 	}
 	return Normalized;
 }
-} // namespace
+
+bool IsIdentifier(const std::string& Text)
+{
+	constexpr const char* Allowed = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_";
+	return !Text.empty() && Text.find_first_not_of(Allowed) == std::string::npos && (Text[0] < '0' || Text[0] > '9');
+}
 
 /** Reads the "Window" setting into Out, keeping the default of each value that is missing or wrong. */
 void ReadWindow(const FJson& Value, FProjectWindow& Out, std::vector<std::string>& Warnings)
@@ -75,6 +80,7 @@ void ReadWindow(const FJson& Value, FProjectWindow& Out, std::vector<std::string
 		}
 	}
 }
+} // namespace
 
 FProjectLoadResult LoadProject(const FJson& Document)
 {
@@ -127,6 +133,18 @@ FProjectLoadResult LoadProject(const FJson& Document)
 			if (std::optional<std::string> Path = ReadPath(Value, "StartScene", Result.Warnings))
 			{
 				Project.StartScene = std::move(*Path);
+			}
+		}
+		else if (Key == "GameModule")
+		{
+			// A file and a build target are named after it.
+			if (Value.is_string() && IsIdentifier(Value.get<std::string>()))
+			{
+				Project.GameModule = Value.get<std::string>();
+			}
+			else
+			{
+				Result.Warnings.push_back("GameModule must be a name of letters, digits and underscores");
 			}
 		}
 		else if (Key == "ScriptProject")
@@ -186,6 +204,10 @@ FJson SaveProject(const FProject& Project)
 	if (!Project.StartScene.empty())
 	{
 		Document["StartScene"] = Project.StartScene;
+	}
+	if (!Project.GameModule.empty())
+	{
+		Document["GameModule"] = Project.GameModule;
 	}
 	if (!Project.ScriptProject.empty())
 	{

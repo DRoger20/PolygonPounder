@@ -16,19 +16,18 @@ option(PP_BUILD_TESTS "Build the Polygon Pounder unit tests" ON)
 option(PP_ENABLE_SANITIZERS "Enable ASan/UBSan (GCC/Clang) or ASan (MSVC)" OFF)
 option(PP_WARNINGS_AS_ERRORS "Treat warnings as errors" ON)
 
-# MSVC has AddressSanitizer but no UBSan or LeakSanitizer. Unlike GCC/Clang it is applied to every target, third
-# party code included: under ASan the MSVC standard library annotates its containers and the linker refuses to mix
-# objects built with and without those annotations. ASan is incompatible with runtime checks (/RTC) and incremental
-# linking, which CMake enables for Debug by default.
-if (PP_ENABLE_SANITIZERS AND MSVC)
-	add_compile_options(/fsanitize=address)
-	foreach (Lang C CXX)
-		string(REGEX REPLACE "/RTC[1csu]+" "" CMAKE_${Lang}_FLAGS_DEBUG "${CMAKE_${Lang}_FLAGS_DEBUG}")
-	endforeach()
-	foreach (Kind EXE SHARED MODULE)
-		string(REGEX REPLACE "/INCREMENTAL(:YES)?" "/INCREMENTAL:NO" CMAKE_${Kind}_LINKER_FLAGS_DEBUG
-			"${CMAKE_${Kind}_LINKER_FLAGS_DEBUG}")
-	endforeach()
+include(cmake/PPSanitizers.cmake)
+
+# Game modules (the C++ code of games, see cmake/PPGameModule.cmake) are shared libraries with their own copy of the
+# engine code they use. So the static libraries hold code that works at any address, and no symbol is visible from
+# outside: the copies of the program and its modules must not mix. Symbols GCC makes unique in the process would do so
+# regardless, and keep modules from being unloaded.
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_C_VISIBILITY_PRESET hidden)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+if (CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+	add_compile_options($<$<COMPILE_LANGUAGE:CXX>:-fno-gnu-unique>)
 endif()
 
 include(FetchContent)
@@ -234,6 +233,7 @@ function(PP_AddSanitizerDefaults Target)
 	endif()
 endfunction()
 
+include(cmake/PPGameModule.cmake)
 add_subdirectory(Engine)
 
 if (PP_WITH_GRAPHICS)

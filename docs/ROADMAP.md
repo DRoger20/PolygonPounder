@@ -83,12 +83,20 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 
 ## Phase 7 - What complete games still need
 In the order to do them. The open items above are improvements to what exists; these are whole features that are missing.
-- [ ] In-game text and UI: fonts, text, images and buttons over the scene and in it, laid out for any window size, as components that the editor and C# use like any other
-- [ ] Animation: skinned meshes, skeletons and clips from model files, playing and blending them, from C# too
+- [ ] In-game text and UI: fonts, text, images and buttons over the scene and in it, laid out for any window size, as components that the editor and game code (C++ and C#) use like any other
+- [ ] Animation: skinned meshes, skeletons and clips from model files, playing and blending them, from game code too
 - [ ] Point and spot lights, with shadows
-- [ ] Changing the scene from C# (a level, a menu) and saving a game's progress where the system keeps such files
-- [ ] Input: gamepads, and locking and hiding the mouse cursor from C#
+- [ ] Changing the scene from game code (a level, a menu) and saving a game's progress where the system keeps such files
+- [ ] Input: gamepads, and locking and hiding the mouse cursor from game code
 - [ ] Rendering of larger scenes: culling what is off screen, instancing, shadow cascades, anti-aliasing
 - [ ] Release builds of the engine and the player, built and tested in CI
 - [ ] Particles
 - [ ] Navigation: finding ways through a scene for characters
+
+## Phase 8 - An engine like Unreal
+The direction since December 2026: games are written in C++ like Unreal's, in an editor that works like Unreal's. C#
+scripts stay as an option; units stay metres with +Y up; there are no Blueprints.
+- [x] C++ gameplay: `UCLASS`/`UPROPERTY` classes deriving from `AActor` and `UActorComponent` with BeginPlay, Tick, FixedTick, EndPlay, hit and overlap events (`Engine/Source/Gameplay`, `UWorld` running an entity's Actor component), the header tool writing the code behind the macros, game modules (a library per game with its own copy of the engine, sharing type ids, log and assert handler with the program, refused when built for another engine), compiling from the editor with the engine's compiler (`GameBuild.json`, Compile button and Ctrl+B, errors at the user's line) and loading the new code (when play stops if it was compiled while playing), the C++ project template (default; `--csharp` for scripts), Tools > New C++ Class, the inspector and the agent API for C++ classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`, `ReloadCode`, `RunningClasses`), exported C++ games that need no .NET, and an end to end test that compiles, plays, changes and exports a real C++ game
+- [ ] Game framework: a game mode named in Project.json, player controller, pawn and character (on the character controller) classes, input bindings, timers and `SetLifeSpan`, math helpers (`FMath`), components an actor class requires
+- [ ] An editor like Unreal's: the Outliner top right with the Details panel below it, the Content Browser along the bottom, a Place Actors panel, flying the viewport camera with the right mouse button and WASD, a main toolbar with Compile and Play, a dark grey theme and a smoother font, rotations edited as pitch, yaw and roll in the Details panel
+- [ ] C++ gameplay, later: enum properties, calling `UFUNCTION`s by name, replacing C++ code while the game plays (keeping its state), opening the project in an IDE from the editor (Tools > Open C++ Project), a packaged engine install (`GameBuild.json` names this machine's tools)

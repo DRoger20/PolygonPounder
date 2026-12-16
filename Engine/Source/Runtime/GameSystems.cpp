@@ -2,6 +2,7 @@
 
 #include "Core/AudioTypes.h"
 #include "Core/PhysicsTypes.h"
+#include "Gameplay/GameplayHost.h"
 #include "Graphics/Renderer.h"
 
 #if PP_RUNTIME_WITH_PHYSICS
@@ -37,40 +38,44 @@ private:
 #endif
 } // namespace
 
-void AddGameSessionSystems(
-	FScene& Scene, FEngineLoop& Loop, const FRenderer& Renderer, FAudioEngine* Audio, FScriptHost* Scripts)
+void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionDesc& Desc)
 {
 	IPhysicsWorld* Physics = nullptr;
 	IAudioEngine* AudioEngine = nullptr;
 #if PP_RUNTIME_WITH_PHYSICS
 	FPhysicsWorldDesc PhysicsDesc;
-	PhysicsDesc.Meshes = [&Renderer](uint32 MeshId) { return Renderer.GetMeshGeometry(MeshId); };
+	if (Desc.Renderer != nullptr)
+	{
+		PhysicsDesc.Meshes = [Renderer = Desc.Renderer](uint32 MeshId) { return Renderer->GetMeshGeometry(MeshId); };
+	}
 	if (std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create(PhysicsDesc))
 	{
 		Physics = World.get();
 		Loop.AddSystem(std::make_unique<FPhysicsSystem>(std::move(World)));
 	}
-#else
-	(void)Renderer;
 #endif
 #if PP_RUNTIME_WITH_AUDIO
-	if (Audio != nullptr)
+	if (Desc.Audio != nullptr)
 	{
-		AudioEngine = Audio;
-		Loop.AddSystem(std::make_unique<FSessionAudioSystem>(*Audio));
+		AudioEngine = Desc.Audio;
+		Loop.AddSystem(std::make_unique<FSessionAudioSystem>(*Desc.Audio));
 	}
-#else
-	(void)Audio;
 #endif
-#if PP_RUNTIME_WITH_SCRIPTING
-	if (Scripts != nullptr)
+	if (Desc.Gameplay != nullptr)
 	{
-		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Scripts, Scene, Physics, AudioEngine, &Loop));
+		FGameplaySessionDesc GameplayDesc;
+		GameplayDesc.Types = Desc.Types;
+		GameplayDesc.Assets = Desc.Assets;
+		GameplayDesc.Physics = Physics;
+		GameplayDesc.Audio = AudioEngine;
+		GameplayDesc.Input = Desc.Input;
+		GameplayDesc.Loop = &Loop;
+		Loop.AddSystem(std::make_unique<FGameplaySessionSystem>(*Desc.Gameplay, Scene, GameplayDesc));
 	}
-#else
-	(void)Scene;
-	(void)Scripts;
-	(void)Physics;
-	(void)AudioEngine;
+#if PP_RUNTIME_WITH_SCRIPTING
+	if (Desc.Scripts != nullptr)
+	{
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Desc.Scripts, Scene, Physics, AudioEngine, &Loop));
+	}
 #endif
 }

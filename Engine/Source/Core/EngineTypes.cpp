@@ -197,4 +197,11 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 	Types.RegisterComponent<FScriptComponent>("Script", "Runs C# script classes on the entity")
 		.Property<&FScriptComponent::Scripts>(
 			"Scripts", "The scripts to run, each a class deriving from PolygonPounder.Script and its field values");
+
+	Types.RegisterComponent<FActorClassComponent>("Actor", "Runs the game's C++ classes on the entity")
+		.Property<&FActorClassComponent::Classes>("Classes",
+												  "The entity's actor class and the components added to it, each a "
+												  "class of the game module (without its A or U "
+												  "prefix) and values for its properties",
+												  EPropertyFlags::Native);
 }

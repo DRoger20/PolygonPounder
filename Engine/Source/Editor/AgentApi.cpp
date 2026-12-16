@@ -296,7 +296,7 @@ FAgentApi::FAgentApi(FEditor& InEditor) : Editor(InEditor)
 	AddSceneCommands();
 	AddEditCommands();
 	AddFileAndPlayCommands();
-	AddScriptCommands();
+	AddCodeCommands();
 }
 
 void FAgentApi::Add(
@@ -486,15 +486,22 @@ FJson FAgentApi::DescribeEntity(FEntity Entity)
 			 Scene, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); }, Editor.IsPlaying())}};
 }
 
-FJson FAgentApi::FormatScripts(const std::vector<FScriptEntry>& Scripts) const
+FJson FAgentApi::FormatClasses(const std::vector<FScriptEntry>& Entries, bool bNative) const
 {
 	FScene Scratch;
 	const FEntity Entity = Scratch.CreateEntity("Scratch");
-	Scratch.GetRegistry().AddComponent<FScriptComponent>(Entity).Scripts = Scripts;
+	if (bNative)
+	{
+		Scratch.GetRegistry().AddComponent<FActorClassComponent>(Entity).Classes = Entries;
+	}
+	else
+	{
+		Scratch.GetRegistry().AddComponent<FScriptComponent>(Entity).Scripts = Entries;
+	}
 	const FSceneSerializer Serializer(Editor.GetTypes(), &Editor.GetAssets());
 	FJson Components =
 		Serializer.SaveComponents(Scratch, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); });
-	return std::move(Components["Script"]["Scripts"]);
+	return std::move(bNative ? Components["Actor"]["Classes"] : Components["Script"]["Scripts"]);
 }
 
 std::filesystem::path FAgentApi::ResolvePath(const std::string& Path) const
@@ -634,9 +641,9 @@ void FAgentApi::AddSceneCommands()
 
 	Add("GetEntity",
 		"One entity: its reference, name, path, parent, children and every component with its property values. While "
-		"playing, those include the read-only ones the game writes (such as a Joint's Position), and RunningScripts "
-		"has what its C# scripts hold now: each running script's class and the current "
-		"values of its fields (such as a score), in the Script component's format",
+		"playing, those include the read-only ones the game writes (such as a Joint's Position), and RunningClasses "
+		"and RunningScripts have what its C++ objects and C# scripts hold now: each one's class and the current values "
+		"of its fields (such as a score), in the format of the Actor and Script components",
 		Arguments({{"Entity", EntityProperty("The entity")}}, {"Entity"}),
 		false,
 		[this](FAgentCall& Call)
@@ -647,15 +654,20 @@ void FAgentApi::AddSceneCommands()
 				return false;
 			}
 			Call.Result = DescribeEntity(Entity);
-			IEditorScripting* Scripting = Editor.GetScripting();
-			if (Editor.IsPlaying() && Scripting != nullptr)
+			const auto AddRunning = [&](const char* Key, IEditorScripting* Code, bool bNative)
 			{
 				const std::vector<FScriptEntry> Live =
-					Scripting->GetLiveScripts(Editor.GetSession().GetScene(), Entity);
+					Code != nullptr ? Code->GetLiveScripts(Editor.GetSession().GetScene(), Entity)
+									: std::vector<FScriptEntry>{};
 				if (!Live.empty())
 				{
-					Call.Result["RunningScripts"] = FormatScripts(Live);
+					Call.Result[Key] = FormatClasses(Live, bNative);
 				}
+			};
+			if (Editor.IsPlaying())
+			{
+				AddRunning("RunningClasses", &Editor.GetGameplay(), true);
+				AddRunning("RunningScripts", Editor.GetScripting(), false);
 			}
 			return true;
 		});
@@ -1050,7 +1062,8 @@ void FAgentApi::AddFileAndPlayCommands()
 		});
 
 	Add("Play",
-		"Starts play mode: the scene's systems (physics, audio, scripts) run as the game would; Stop restores the "
+		"Starts play mode: the scene's systems (physics, audio, the game's code) run as the game would; Stop restores "
+		"the "
 		"scene",
 		Arguments(),
 		false,
@@ -1064,7 +1077,7 @@ void FAgentApi::AddFileAndPlayCommands()
 
 	Add("Step",
 		"While playing: runs the game for Frames frames of DeltaSeconds each (fixed updates at 60 per second). If the "
-		"game quits (Application.Quit), play stops there and the result has Quit set",
+		"game quits, play stops there and the result has Quit set",
 		Arguments({{"Frames", Property("integer", "How many frames (default 1)")},
 				   {"DeltaSeconds", Property("number", "The length of a frame (default 1/60)")}}),
 		false,
@@ -1254,105 +1267,152 @@ void FAgentApi::AddFileAndPlayCommands()
 		});
 }
 
-// ---- Commands: scripts ----
+// ---- Commands: the game's code ----
 
-void FAgentApi::AddScriptCommands()
+void FAgentApi::AddCodeCommands()
 {
-	const auto RequireScripting = [this](FAgentCall& Call) -> IEditorScripting*
-	{
-		IEditorScripting* Scripting = Editor.GetScripting();
-		if (Scripting == nullptr)
-		{
-			Call.Fail("This editor runs without C# scripting");
-		}
-		return Scripting;
-	};
-
-	Add("ListScriptClasses",
-		"The C# script classes of the project's loaded script assemblies",
+	Add("ListClasses",
+		"The classes entities can run: Classes has the C++ ones for Actor components (the engine's and the game's, "
+		"with "
+		"the class each derives from), and Scripts the names of the C# ones for Script components",
 		Arguments(),
 		false,
-		[RequireScripting](FAgentCall& Call)
+		[this](FAgentCall& Call)
 		{
-			IEditorScripting* Scripting = RequireScripting(Call);
-			if (Scripting == nullptr)
+			FJson Classes = FJson::array();
+			for (const UClass* Class : Editor.GetGameplay().GetClasses().GetClasses())
 			{
-				return false;
+				FJson Entry{{"Name", Class->GetName()}};
+				if (Class->GetSuperClass() != nullptr)
+				{
+					Entry["Parent"] = Class->GetSuperClass()->GetName();
+				}
+				Entry["Description"] = Class->GetDescription();
+				Entry["Header"] = Class->GetHeader();
+				if (Class->IsAbstract())
+				{
+					Entry["Abstract"] = true;
+				}
+				Classes.push_back(std::move(Entry));
 			}
-			Call.Result["Classes"] = Scripting->GetScriptClasses();
+			Call.Result["Classes"] = std::move(Classes);
+			IEditorScripting* Scripting = Editor.GetScripting();
+			Call.Result["Scripts"] = Scripting != nullptr ? FJson(Scripting->GetScriptClasses()) : FJson::array();
 			return true;
 		});
 
-	Add("DescribeScript",
-		"A script class's fields with the values new instances start with, in the format Script components store them",
-		Arguments({{"Class", Property("string", "The full class name, such as \"Game.Player\"")}}, {"Class"}),
+	Add("DescribeClass",
+		"A class's fields with the values new instances start with, in the format scenes store them, and the Component "
+		"that runs it: Actor for C++ classes, Script for C# ones",
+		Arguments(
+			{{"Class",
+			  Property("string",
+					   "The C++ class without its A or U, such as \"Door\", or the full name of the C# one, such as "
+					   "\"Game.Door\"")}},
+			{"Class"}),
 		false,
-		[this, RequireScripting](FAgentCall& Call)
+		[this](FAgentCall& Call)
 		{
 			std::string Class;
 			if (!ReadString(Call, "Class", Class, true))
 			{
 				return false;
 			}
-			IEditorScripting* Scripting = RequireScripting(Call);
-			if (Scripting == nullptr)
+			const std::vector<FScriptField>* Fields = Editor.GetGameplay().DescribeScript(Class);
+			const bool bNative = Fields != nullptr;
+			if (!bNative && Editor.GetScripting() != nullptr)
 			{
-				return false;
+				Fields = Editor.GetScripting()->DescribeScript(Class);
 			}
-			const std::vector<FScriptField>* Fields = Scripting->DescribeScript(Class);
 			if (Fields == nullptr)
 			{
-				return Call.Fail("No script class is called \"" + Class + "\"; ListScriptClasses lists them");
+				return Call.Fail("No class is called \"" + Class + "\" (or it is abstract); ListClasses lists them");
 			}
-			// Written the way scene files store a script's fields, so they can be passed back to SetComponents.
-			FJson Scripts = FormatScripts({FScriptEntry{Class, *Fields}});
+			// Written the way scene files store the fields, so they can be passed back to SetComponents.
+			FJson Entries = FormatClasses({FScriptEntry{Class, *Fields}}, bNative);
 			Call.Result["Class"] = Class;
-			Call.Result["Fields"] = std::move(Scripts[0]["Fields"]);
+			Call.Result["Component"] = bNative ? "Actor" : "Script";
+			Call.Result["Fields"] = std::move(Entries[0]["Fields"]);
 			return true;
 		});
 
-	Add("ReloadScripts",
-		"Loads the script assemblies again (the running scripts too, while playing)",
-		Arguments(),
+	Add("CreateClass",
+		"Writes a new C++ class into the project's Source folder, <Name>.h and <Name>.cpp, with a BeginPlay and a Tick "
+		"to "
+		"fill in. A project without C++ code is prepared for it first. Edit the files, then Compile",
+		Arguments(
+			{{"Name", Property("string", "Its name without the A or U that C++ puts before it, such as \"Door\"")},
+			 {"Parent",
+			  Property("string",
+					   "The class it derives from (default Actor), by the same kind of name; ActorComponent for a "
+					   "part of an actor")}},
+			{"Name"}),
 		false,
-		[this, RequireScripting](FAgentCall& Call)
+		[this](FAgentCall& Call)
 		{
-			if (RequireScripting(Call) == nullptr)
+			std::string Name;
+			std::string Parent = "Actor";
+			if (!ReadString(Call, "Name", Name, true) || !ReadString(Call, "Parent", Parent, false))
 			{
 				return false;
 			}
-			return Editor.ReloadScripts() || Call.Fail("Reloading failed; GetLog says why");
+			const FClassTemplateResult Created = Editor.CreateClass(Name, Parent);
+			if (!Created.bSuccess)
+			{
+				return Call.Fail(Created.Error);
+			}
+			const std::filesystem::path& Root = Editor.GetAssets().GetProjectRoot();
+			Call.Result["Class"] = Created.CppName;
+			Call.Result["Files"] = {PathToUtf8(Created.Header.lexically_relative(Root)),
+									PathToUtf8(Created.Source.lexically_relative(Root))};
+			return true;
 		});
 
-	Add("BuildScripts",
-		"Builds the project's script project, waits for it, and reloads the scripts when it succeeds; the result has "
-		"the build's output",
+	Add("ReloadCode",
+		"Loads the game's compiled code again. While playing, running scripts are replaced, and C++ code once play "
+		"stops",
 		Arguments(),
 		false,
 		[this](FAgentCall& Call)
 		{
-			if (!Editor.CanBuildScripts())
+			if (!Editor.GetGameplay().HasModule() && Editor.GetScripting() == nullptr)
 			{
-				return Call.Fail("The project names no script project (\"ScriptProject\" in Project.json)");
+				return Call.Fail("The project has no code");
+			}
+			return Editor.ReloadCode() || Call.Fail("Reloading failed; GetLog says why");
+		});
+
+	Add("Compile",
+		"Compiles the project's code, C++ and C#, waits for it, and loads it when it succeeds; the result has the "
+		"compilers' output",
+		Arguments(),
+		false,
+		[this](FAgentCall& Call)
+		{
+			if (!Editor.CanCompile())
+			{
+				return Call.Fail(
+					"The project has no code to compile: Project.json names no GameModule (CreateClass adds "
+					"one) and no ScriptProject");
 			}
 			const FEditorLog& Log = Editor.GetLog();
 			const size_t Since = Log.GetNumDropped() + Log.GetNumLines();
-			if (!Editor.BuildScripts())
+			if (!Editor.Compile())
 			{
-				return Call.Fail(Editor.IsBuildingScripts() ? "A build is already running"
-															: "The build could not be started; GetLog says why");
+				return Call.Fail(Editor.IsCompiling() ? "The code is being compiled already"
+													  : "The build could not be started; GetLog says why");
 			}
-			const bool bSucceeded = Editor.WaitForScriptBuild();
+			const bool bSucceeded = Editor.WaitForCompile();
 			size_t Next = 0;
 			Call.Result["Succeeded"] = bSucceeded;
 			Call.Result["Output"] = ReadLog(Log, Since, ELogVerbosity::Verbose, "Build", Next);
-			return bSucceeded || Call.Fail("The build failed; Output has the compiler's messages");
+			return bSucceeded || Call.Fail("Compiling failed; Output has the compilers' messages");
 		});
 
 	Add("ExportGame",
 		"Exports the project as a game that runs without the editor into Path, a new or empty folder or one an earlier "
-		"export wrote: the player named after the project, Project.json, the content and the built scripts. It exports "
-		"the files on disk, so save the scene and build the scripts first",
+		"export wrote: the player named after the project, Project.json, the content and the compiled code. It exports "
+		"the files on disk, so save the scene and compile first",
 		Arguments({{"Path", Property("string", "The folder, relative to the project folder or absolute")}}, {"Path"}),
 		false,
 		[this](FAgentCall& Call)

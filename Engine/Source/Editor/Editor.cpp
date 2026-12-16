@@ -3,6 +3,8 @@
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
+#include "Core/ProjectTemplate.h"
+#include "Gameplay/GameModule.h"
 #include "Graphics/RendererAssets.h"
 
 #include <imgui.h>
@@ -18,12 +20,12 @@ namespace
 constexpr const char* ConfirmPopupName = "Unsaved Changes";
 constexpr const char* PathPopupName = "Scene File";
 constexpr const char* ExportPopupName = "Export Game";
-
+constexpr const char* NewClassPopupName = "New C++ Class";
 } // namespace
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
-	: Device(InDevice), Assets(Desc.ProjectRoot), Viewport(Desc.TargetFormat), ContentBrowser(Desc.ProjectRoot),
-	  PlaySystems(Desc.PlaySystems), PlayerExecutable(Desc.PlayerExecutable)
+	: Device(InDevice), Assets(Desc.ProjectRoot), GameBuild(Desc.GameBuild), Viewport(Desc.TargetFormat),
+	  ContentBrowser(Desc.ProjectRoot), PlaySystems(Desc.PlaySystems), PlayerExecutable(Desc.PlayerExecutable)
 {
 }
 
@@ -71,17 +73,24 @@ FEditor::~FEditor()
 
 void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 {
-	UpdateScriptBuild();
+	UpdateCompile();
 
-	// A build that finished writing the script assemblies is picked up by itself.
-	SecondsSinceScriptWatch += DeltaSeconds;
-	if (Scripting != nullptr && SecondsSinceScriptWatch >= ScriptWatchSeconds)
+	// Code that was compiled outside the editor is picked up by itself. The editor's own build loads it when it is
+	// done.
+	SecondsSinceCodeWatch += DeltaSeconds;
+	if (SecondsSinceCodeWatch >= CodeWatchSeconds && !IsCompiling())
 	{
-		SecondsSinceScriptWatch = 0.0;
-		if (Scripting->HaveScriptsChanged())
+		SecondsSinceCodeWatch = 0.0;
+		FScene* const PlayScene = IsPlaying() ? &Session->GetScene() : nullptr;
+		if (Gameplay.HaveScriptsChanged())
+		{
+			PP_LOG(Editor, Log, "The C++ code changed on disk: loading it again");
+			Gameplay.ReloadScripts(PlayScene);
+		}
+		if (Scripting != nullptr && Scripting->HaveScriptsChanged())
 		{
 			PP_LOG(Editor, Log, "The script assemblies changed on disk: reloading them");
-			ReloadScripts();
+			Scripting->ReloadScripts(PlayScene);
 		}
 	}
 
@@ -99,7 +108,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	DrawMenuBar();
 	DrawDockSpace();
 	DrawHierarchyPanel(*Session, &Assets);
-	DrawInspectorPanel(*Session, &Assets, Scripting);
+	DrawInspectorPanel(*Session, &Assets, Scripting, &Gameplay);
 	Viewport.Draw(*Session, *Renderer, Device);
 	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw())
 	{
@@ -124,14 +133,13 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	{
 		RequestSceneFile(true);
 	}
-	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, ImGuiInputFlags_RouteGlobal) && Scripting != nullptr)
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, ImGuiInputFlags_RouteGlobal) && HasCode())
 	{
-		ReloadScripts();
+		ReloadCode();
 	}
-	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && CanBuildScripts() &&
-		!IsBuildingScripts())
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal) && CanCompile() && !IsCompiling())
 	{
-		BuildScripts();
+		Compile();
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_P, ImGuiInputFlags_RouteGlobal))
 	{
@@ -203,68 +211,135 @@ void FEditor::RequestQuit()
 	RunOrConfirm(EPendingAction::Quit);
 }
 
-bool FEditor::ReloadScripts()
+void FEditor::SetGameModule(const std::string& Name)
 {
-	if (Scripting == nullptr)
+	PP_CHECKF(!IsPlaying(), "The C++ code cannot change while the game plays");
+	GameModuleFile = GetGameModulePath(Name);
+	Gameplay.SetModule(Name.empty() ? std::filesystem::path() : Assets.GetProjectRoot() / GameModuleFile);
+}
+
+FClassTemplateResult FEditor::CreateClass(std::string_view Name, std::string_view Parent)
+{
+	FClassTemplateResult Result;
+	const std::filesystem::path& Root = Assets.GetProjectRoot();
+	// Before the project is prepared for a class it does not get.
+	Result.Error = CheckNewGameplayClass(Root / GameSourceFolder, Name, Parent, Gameplay.GetClasses());
+	if (!Result.Error.empty())
+	{
+		PP_LOG(Editor, Error, "Cannot create the class: %s", Result.Error.c_str());
+		return Result;
+	}
+	if (!Gameplay.HasModule())
+	{
+		std::string Module;
+		if (IsPlaying())
+		{
+			Result.Error = "Stop playing first: this is the project's first C++ class";
+		}
+		else
+		{
+			Result.Error = AddGameModuleToProject(Root, Module);
+		}
+		if (!Result.Error.empty())
+		{
+			PP_LOG(Editor, Error, "Cannot prepare the project for C++ code: %s", Result.Error.c_str());
+			return Result;
+		}
+		PP_LOG(Editor, Log, "Prepared the project for C++ code: CMakeLists.txt builds it");
+		SetGameModule(Module);
+	}
+	Result = CreateGameplayClass(Root / GameSourceFolder, Name, Parent, Gameplay.GetClasses());
+	if (!Result.bSuccess)
+	{
+		PP_LOG(Editor, Error, "Cannot create the class: %s", Result.Error.c_str());
+		return Result;
+	}
+	PP_LOG(Editor,
+		   Log,
+		   "Created %s: edit %s and %s",
+		   Result.CppName.c_str(),
+		   PathToUtf8(Result.Header).c_str(),
+		   PathToUtf8(Result.Source).c_str());
+	ContentBrowser.Refresh();
+	return Result;
+}
+
+bool FEditor::ReloadCode()
+{
+	if (!HasCode())
 	{
 		return false;
 	}
-	const bool bReloaded = Scripting->ReloadScripts(IsPlaying() ? &Session->GetScene() : nullptr);
-	if (bReloaded)
+	FScene* const PlayScene = IsPlaying() ? &Session->GetScene() : nullptr;
+	const bool bGameplayLoaded = Gameplay.ReloadScripts(PlayScene);
+	if (Scripting == nullptr)
+	{
+		return bGameplayLoaded;
+	}
+	const bool bScriptsLoaded = Scripting->ReloadScripts(PlayScene);
+	if (bScriptsLoaded)
 	{
 		PP_LOG(Editor, Log, "Reloaded the scripts");
 	}
-	return bReloaded;
+	return bGameplayLoaded && bScriptsLoaded;
 }
 
-bool FEditor::BuildScripts()
+bool FEditor::Compile()
 {
-	if (!CanBuildScripts() || IsBuildingScripts())
+	if (!CanCompile() || IsCompiling())
 	{
 		return false;
 	}
-	ScriptBuild = FScriptBuild::Start(ScriptBuildCommand);
-	if (!ScriptBuild)
+	std::vector<FProcessDesc> Commands;
+	if (CanCompileCpp())
+	{
+		Commands = MakeGameBuildCommands(GameBuild, Assets.GetProjectRoot());
+	}
+	if (!ScriptBuildCommand.Program.empty())
+	{
+		Commands.push_back(ScriptBuildCommand);
+	}
+	CodeBuild = FCodeBuild::Start(std::move(Commands));
+	if (!CodeBuild)
 	{
 		return false;
 	}
-	PP_LOG(Editor, Log, "Building the scripts");
+	PP_LOG(Editor, Log, "Compiling the game's code");
 	return true;
 }
 
-void FEditor::CancelScriptBuild()
+void FEditor::CancelCompile()
 {
-	if (ScriptBuild)
+	if (CodeBuild)
 	{
-		ScriptBuild->Cancel();
-		ScriptBuild->Poll();
-		ScriptBuild.reset();
-		bLastScriptBuildSucceeded = false;
-		PP_LOG(Editor, Warning, "Cancelled the script build");
+		CodeBuild->Cancel();
+		CodeBuild->Poll();
+		CodeBuild.reset();
+		bLastCompileSucceeded = false;
+		PP_LOG(Editor, Warning, "Cancelled compiling");
 	}
 }
 
-void FEditor::UpdateScriptBuild()
+void FEditor::UpdateCompile()
 {
-	if (!ScriptBuild)
+	if (!CodeBuild)
 	{
 		return;
 	}
-	const std::optional<int32> ExitCode = ScriptBuild->Poll();
+	const std::optional<int32> ExitCode = CodeBuild->Poll();
 	if (!ExitCode)
 	{
 		return;
 	}
-	ScriptBuild.reset();
-	bLastScriptBuildSucceeded = *ExitCode == 0;
+	CodeBuild.reset();
+	bLastCompileSucceeded = *ExitCode == 0;
 	if (*ExitCode != 0)
 	{
-		PP_LOG(
-			Editor, Error, "The script build failed (exit code %d): the scripts keep running as they were", *ExitCode);
+		PP_LOG(Editor, Error, "Compiling failed (exit code %d): the code stays as it was", *ExitCode);
 		return;
 	}
-	PP_LOG(Editor, Log, "The script build succeeded");
-	ReloadScripts();
+	PP_LOG(Editor, Log, "Compiling succeeded");
+	ReloadCode();
 }
 
 bool FEditor::Play()
@@ -295,6 +370,7 @@ bool FEditor::Stop()
 	bPaused = false;
 	bStepRequested = false;
 	PP_LOG(Editor, Log, "Stopped playing; the scene is back as it was");
+	Gameplay.OnPlayStopped();
 	return true;
 }
 
@@ -303,17 +379,17 @@ void FEditor::SetPaused(bool bInPaused)
 	bPaused = IsPlaying() && bInPaused;
 }
 
-bool FEditor::WaitForScriptBuild()
+bool FEditor::WaitForCompile()
 {
-	while (ScriptBuild)
+	while (CodeBuild)
 	{
-		UpdateScriptBuild();
-		if (ScriptBuild)
+		UpdateCompile();
+		if (CodeBuild)
 		{
 			std::this_thread::sleep_for(std::chrono::milliseconds(5));
 		}
 	}
-	return bLastScriptBuildSucceeded.value_or(false);
+	return bLastCompileSucceeded.value_or(false);
 }
 
 bool FEditor::RunPlayFrames(uint32 NumFrames, double DeltaSeconds)
@@ -335,7 +411,7 @@ void FEditor::TickPlay(double DeltaSeconds)
 	PlayLoop->Tick(Session->GetScene(), DeltaSeconds);
 	if (PlayLoop->IsQuitRequested())
 	{
-		PP_LOG(Editor, Log, "The game quit (Application.Quit), so play stopped");
+		PP_LOG(Editor, Log, "The game quit, so play stopped");
 		Stop();
 	}
 }
@@ -449,36 +525,29 @@ void FEditor::DrawMenuBar()
 		}
 		ImGui::EndMenu();
 	}
-	if (ImGui::BeginMenu("Scripts"))
+	if (ImGui::BeginMenu("Tools"))
 	{
-		if (ImGui::MenuItem("Reload Scripts", "Ctrl+R", false, Scripting != nullptr))
+		if (ImGui::MenuItem("New C++ Class...", nullptr, false, bEditing && GameBuild.CanBuild()))
 		{
-			ReloadScripts();
+			RequestNewClass();
 		}
-		if (Scripting == nullptr && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		ImGui::Separator();
+		if (IsCompiling())
 		{
-			ImGui::SetTooltip("This editor runs without C# scripting");
-		}
-		if (!IsBuildingScripts())
-		{
-			if (ImGui::MenuItem("Build Scripts", "Ctrl+B", false, CanBuildScripts()))
+			if (ImGui::MenuItem("Cancel Compiling"))
 			{
-				BuildScripts();
-			}
-			if (!CanBuildScripts() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-			{
-				ImGui::SetTooltip("The project names no script project (\"ScriptProject\" in Project.json)");
+				CancelCompile();
 			}
 		}
-		else if (ImGui::MenuItem("Cancel Build"))
+		else if (ImGui::MenuItem("Compile", "Ctrl+B", false, CanCompile()))
 		{
-			CancelScriptBuild();
+			Compile();
+		}
+		if (ImGui::MenuItem("Reload Code", "Ctrl+R", false, HasCode()))
+		{
+			ReloadCode();
 		}
 		ImGui::EndMenu();
-	}
-	if (IsBuildingScripts())
-	{
-		ImGui::TextDisabled("Building scripts...");
 	}
 	DrawPlayControls();
 	// The scene's file and whether it has unsaved changes, at the right end of the bar.
@@ -501,9 +570,23 @@ void FEditor::DrawPlayControls()
 	const auto ButtonWidth = [&Style](const char* Label)
 	{ return ImGui::CalcTextSize(Label).x + Style.FramePadding.x * 2.0f + Style.ItemSpacing.x; };
 	const char* PauseLabel = bPaused ? "Resume" : "Pause";
-	const float Width =
+	const char* CompileLabel = IsCompiling() ? "Compiling..." : "Compile";
+	const float PlayWidth =
 		IsPlaying() ? ButtonWidth("Stop") + ButtonWidth(PauseLabel) + ButtonWidth("Step") : ButtonWidth("Play");
+	const float Width = ButtonWidth(CompileLabel) + PlayWidth;
 	ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (ImGui::GetWindowWidth() - Width) * 0.5f));
+	ImGui::BeginDisabled(!CanCompile() || IsCompiling());
+	if (ImGui::Button(CompileLabel))
+	{
+		Compile();
+	}
+	ImGui::EndDisabled();
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+	{
+		ImGui::SetTooltip("%s",
+						  CanCompile() ? "Compile the game's code and load it (Ctrl+B)"
+									   : "The project has no code to compile yet: Tools > New C++ Class...");
+	}
 	if (!IsPlaying())
 	{
 		if (ImGui::Button("Play"))
@@ -576,6 +659,14 @@ void FEditor::DrawPopups()
 		ImGui::OpenPopup(ExportPopupName);
 		bOpenExportPrompt = false;
 	}
+	if (bOpenNewClass)
+	{
+		NewClassError.clear();
+		bFocusNewClassName = true;
+		ImGui::OpenPopup(NewClassPopupName);
+		bOpenNewClass = false;
+	}
+	DrawNewClassPopup();
 
 	if (ImGui::BeginPopupModal(ConfirmPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 	{
@@ -650,6 +741,66 @@ void FEditor::DrawPopups()
 		}
 		ImGui::EndPopup();
 	}
+}
+
+void FEditor::DrawNewClassPopup()
+{
+	if (!ImGui::BeginPopupModal(NewClassPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		return;
+	}
+	constexpr float FieldWidth = 420.0f;
+	ImGui::TextUnformatted("Derive from");
+	ImGui::SetNextItemWidth(FieldWidth);
+	if (ImGui::BeginCombo("##Parent", NewClassParent.c_str()))
+	{
+		for (const UClass* Class : Gameplay.GetClasses().GetClasses())
+		{
+			if (ImGui::Selectable(Class->GetName().c_str(), Class->GetName() == NewClassParent))
+			{
+				NewClassParent = Class->GetName();
+			}
+			if (!Class->GetDescription().empty() && ImGui::IsItemHovered())
+			{
+				ImGui::SetTooltip("%s", Class->GetDescription().c_str());
+			}
+		}
+		ImGui::EndCombo();
+	}
+	ImGui::TextUnformatted("Name, such as Door (C++ calls it ADoor, or UDoor if it is a component)");
+	if (bFocusNewClassName)
+	{
+		ImGui::SetKeyboardFocusHere();
+		bFocusNewClassName = false;
+	}
+	ImGui::SetNextItemWidth(FieldWidth);
+	bool bAccept = EditorInputText("##ClassName", NewClassName, ImGuiInputTextFlags_EnterReturnsTrue);
+	if (!NewClassError.empty())
+	{
+		ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + FieldWidth);
+		ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", NewClassError.c_str());
+		ImGui::PopTextWrapPos();
+	}
+	bAccept |= ImGui::Button("Create");
+	ImGui::SameLine();
+	if (ImGui::Button("Cancel"))
+	{
+		ImGui::CloseCurrentPopup();
+	}
+	else if (bAccept)
+	{
+		const FClassTemplateResult Result = CreateClass(NewClassName, NewClassParent);
+		NewClassError = Result.Error;
+		bFocusNewClassName = !Result.bSuccess;
+		if (Result.bSuccess)
+		{
+			NewClassName.clear();
+			ImGui::CloseCurrentPopup();
+			// So that the class can be used, and its file opens in a project that builds.
+			Compile();
+		}
+	}
+	ImGui::EndPopup();
 }
 
 void FEditor::RunOrConfirm(EPendingAction Action)
@@ -853,6 +1004,7 @@ FGameExportResult FEditor::ExportGame(const std::filesystem::path& Folder)
 		Desc.ProjectRoot = Assets.GetProjectRoot();
 		Desc.OutputFolder = Output;
 		Desc.PlayerExecutable = PlayerExecutable;
+		Desc.GameModule = GameModuleFile;
 		Result = ::ExportGame(Desc);
 	}
 	if (Result.bSuccess && Session->IsModified())

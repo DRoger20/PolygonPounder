@@ -54,9 +54,13 @@ void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets);
  * The selected entity's name and components, every reflected property editable with a widget for its type: numbers,
  * vectors (colour pickers for colours), rotations as Euler angles in degrees, text, enum menus, entity references
  * (drop an entity from the hierarchy), asset references (type a project path or drop a file; Assets resolves them)
- * and script lists with their fields. Components can be added and removed (except the Transform).
+ * and the lists of scripts and C++ classes with their fields (Scripting and Gameplay know which there are). Components
+ * can be added and removed (except the Transform).
  */
-void DrawInspectorPanel(FEditorSession& Session, FAssetManager* Assets, IEditorScripting* Scripting = nullptr);
+void DrawInspectorPanel(FEditorSession& Session,
+						FAssetManager* Assets,
+						IEditorScripting* Scripting = nullptr,
+						IEditorScripting* Gameplay = nullptr);
 
 /** How a field of a script entry shows in the inspector. */
 struct FScriptFieldRow
@@ -84,7 +88,7 @@ struct FScriptFieldRow
 std::vector<FScriptFieldRow> GetScriptFieldRows(const FScriptEntry& Entry, const std::vector<FScriptField>* Described);
 
 /**
- * The script classes there are, under a filter, for the inside of an open popup. Picking one sets ClassName and closes
+ * The classes there are, under a filter, for the inside of an open popup. Picking one sets ClassName and closes
  * the popup. True when a different class was picked.
  */
 bool DrawScriptClassPicker(IEditorScripting& Scripting, std::string& ClassName);

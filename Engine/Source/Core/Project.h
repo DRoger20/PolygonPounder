@@ -30,6 +30,7 @@ struct FProjectWindow
  *
  *     { "Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
  *       "StartScene": "Scenes/Main.scene.json",
+ *       "GameModule": "Pong",
  *       "ScriptProject": "Scripts/Pong.Scripts.csproj",
  *       "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"],
  *       "Window": { "Title": "Pong!", "Width": 1280, "Height": 720, "Fullscreen": false, "Resizable": true } }
@@ -47,7 +48,12 @@ struct FProject
 	std::string Name;
 	/** The scene a game and the editor open first, or empty for none. */
 	std::string StartScene;
-	/** The C# project that builds the script assemblies (the editor's Build Scripts builds it with dotnet), or empty.
+	/**
+	 * The name of the game's C++ code (FGameModule), or empty without any: the library its CMakeLists.txt builds into
+	 * Binaries (GetGameModulePath). An identifier.
+	 */
+	std::string GameModule;
+	/** The C# project that builds the script assemblies (the editor's Compile builds it with dotnet), or empty.
 	 */
 	std::string ScriptProject;
 	/** The game's C# script assemblies, loaded in this order. */

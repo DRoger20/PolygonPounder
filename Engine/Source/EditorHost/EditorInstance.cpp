@@ -141,7 +141,15 @@ void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 #if PP_EDITOR_WITH_SCRIPTING
 	ScriptHost = Scripts.get();
 #endif
-	AddGameSessionSystems(Scene, Loop, Editor->GetRenderer(), AudioEngine, ScriptHost);
+	FGameSessionDesc Desc;
+	Desc.Types = &Editor->GetTypes();
+	Desc.Assets = &Editor->GetAssets();
+	Desc.Renderer = &Editor->GetRenderer();
+	Desc.Input = &Editor->GetGameInput();
+	Desc.Audio = AudioEngine;
+	Desc.Gameplay = &Editor->GetGameplay().GetHost();
+	Desc.Scripts = ScriptHost;
+	AddGameSessionSystems(Scene, Loop, Desc);
 }
 
 FEditorInstance::FEditorInstance() : Impl(std::make_unique<FImpl>()) {}
@@ -165,6 +173,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	FImpl& State = *Impl;
 	FEditorDesc& EditorDesc = Desc.Editor;
 	EditorDesc.PlaySystems = [&State](FScene& Scene, FEngineLoop& Loop) { State.AddPlaySystems(Scene, Loop); };
+	EditorDesc.GameBuild.bKeepBuildServers = Desc.bKeepBuildServers;
 	FWindow* const Window = Desc.Window;
 	State.Editor = FEditor::Create(Device, Window, EditorDesc);
 	if (!State.Editor)
@@ -199,6 +208,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	// Created after the editor, so what goes wrong shows in its log panel.
 	const FProject Project = LoadProjectSettings(EditorDesc.ProjectRoot);
 	State.StartScene = Project.StartScene;
+	Editor.SetGameModule(Project.GameModule);
 #if PP_EDITOR_WITH_AUDIO
 	FAudioEngineDesc AudioDesc;
 	AudioDesc.bUseDevice = Desc.bAudible;
@@ -208,13 +218,17 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 		RegisterAudioAssets(Editor.GetAssets(), *State.Audio);
 	}
 #endif
+	const bool bHasScripts = !Project.ScriptProject.empty() || !Project.ScriptAssemblies.empty();
 #if PP_EDITOR_WITH_SCRIPTING
 	FScriptHostDesc ScriptDesc;
 	ScriptDesc.EngineAssemblyDirectory = Desc.EngineAssemblyDirectory;
 	ScriptDesc.Types = &Editor.GetTypes();
 	ScriptDesc.Assets = &Editor.GetAssets();
 	ScriptDesc.Input = &Editor.GetGameInput();
-	State.Scripts = FScriptHost::Create(ScriptDesc);
+	if (bHasScripts)
+	{
+		State.Scripts = FScriptHost::Create(ScriptDesc);
+	}
 	if (State.Scripts)
 	{
 		// Failures are logged; the scripts of other assemblies still run, and a rebuilt assembly is picked up. One that
@@ -230,7 +244,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 			}
 			else
 			{
-				PP_LOG(Editor, Log, "%s is not built yet: Build Scripts (Ctrl+B) builds it", Assembly.c_str());
+				PP_LOG(Editor, Log, "%s is not built yet: Compile (Ctrl+B) builds it", Assembly.c_str());
 			}
 		}
 		State.EditorScripting = std::make_unique<FHostScripting>(*State.Scripts, std::move(Assemblies));
@@ -261,7 +275,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 		}
 	}
 #else
-	if (!Project.ScriptAssemblies.empty())
+	if (bHasScripts)
 	{
 		PP_LOG(Editor, Warning, "This editor was built without C# scripting: the project's scripts will not run");
 	}

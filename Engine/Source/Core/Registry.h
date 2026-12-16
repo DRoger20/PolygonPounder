@@ -3,25 +3,12 @@
 #include "Core/Assert.h"
 #include "Core/CoreTypes.h"
 #include "Core/Entity.h"
+#include "Core/TypeIds.h"
 
 #include <memory>
 #include <tuple>
 #include <utility>
 #include <vector>
-
-/** Hands out process-wide unique ids for component types. */
-class FComponentTypeCounter
-{
-public:
-	static uint32 Next();
-};
-
-template <typename T>
-uint32 GetComponentTypeId()
-{
-	static const uint32 TypeId = FComponentTypeCounter::Next();
-	return TypeId;
-}
 
 /** Type erased interface so the registry can clean up components when an entity is destroyed. */
 class IComponentPool
@@ -99,6 +86,15 @@ private:
 	std::vector<T> Components;
 };
 
+/** The id of a component type: the same in the whole process, game modules included (see ITypeIdTable). */
+template <typename T>
+uint32 GetComponentTypeId()
+{
+	static const uint32 TypeId = FTypeIds::GetComponentTypeId(
+		typeid(T), []() -> std::unique_ptr<IComponentPool> { return std::make_unique<TComponentPool<T>>(); });
+	return TypeId;
+}
+
 /**
  * Owns entities and their components.
  *
@@ -170,6 +166,12 @@ public:
 			Pool->Remove(Entity);
 		}
 	}
+
+	/**
+	 * Removes every component whose type another image of the process brought (see ITypeIdTable), such as those only a
+	 * game module knows: before the module is unloaded, as their code goes with it.
+	 */
+	void RemoveForeignComponents();
 
 	/** Invokes Func(FEntity, T0&, T1&, ...) for every entity that has all of the listed components. */
 	template <typename... TComponents, typename TFunc>
@@ -248,7 +250,7 @@ private:
 		}
 		if (!Pools[TypeId])
 		{
-			Pools[TypeId] = std::make_unique<TComponentPool<T>>();
+			Pools[TypeId] = FTypeIds::MakeComponentPool(TypeId);
 		}
 		return *static_cast<TComponentPool<T>*>(Pools[TypeId].get());
 	}

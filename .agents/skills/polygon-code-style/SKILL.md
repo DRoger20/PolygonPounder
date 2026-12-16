@@ -7,8 +7,10 @@ description: Unreal Engine style C++ conventions for Polygon Pounder - naming, f
 
 ## Naming
 
-- Types are `PascalCase` with a prefix: `F` structs/classes, `E` enums, `I` interfaces (pure virtual), `T` templates.
-  `U`/`A` prefixes are not used (no UObject system).
+- Types are `PascalCase` with a prefix: `F` structs/classes, `E` enums, `I` interfaces (pure virtual), `T` templates,
+  and for gameplay classes (`Engine/Source/Gameplay`, games' code) `A` for actors (`AActor` and what derives from it)
+  and `U` for other `UObject`s (`UActorComponent`, `UWorld`, `UClass`). Scenes and the editor name those classes
+  without the prefix (`ADoor` is "Door").
 - Functions, methods, variables, members: `PascalCase` (`GetWorldMatrix`, `NumAlive`, `FrameDeltaSeconds`).
 - Constructor parameters that would shadow a member use an `In` prefix (`InFixedDeltaSeconds`).
 - Booleans read as questions where practical (`IsValid`, `HasComponent`).
@@ -31,7 +33,9 @@ description: Unreal Engine style C++ conventions for Polygon Pounder - naming, f
 
 - C++20. `[[nodiscard]]` where ignoring the result is a bug.
 - Use `PP_CHECK`/`PP_CHECKF` for programmer errors (invariants). Use return values for expected failures.
-- No exceptions in engine code. No RTTI.
+- No exceptions in engine code. No `dynamic_cast` and no `typeid` of objects: in gameplay code `Cast<T>` and `IsA` go
+  through `UClass`, which compares classes by name, because a game module and the program each have their own copy of
+  the engine's classes. (`FTypeIds` names static types with `typeid(T)` to give them the same id in every image.)
 - Prefer `const` correctness; mark single-argument constructors `explicit`.
 - No raw owning pointers - use `std::unique_ptr` or containers.
 - Document non-obvious contracts with `/** */` comments; do not narrate obvious code.

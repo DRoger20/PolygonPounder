@@ -7,6 +7,8 @@
 #include "Core/Reflection.h"
 #include "Core/SceneSerializer.h"
 #include "Core/System.h"
+#include "Gameplay/GameModule.h"
+#include "Gameplay/GameplayHost.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
 #include "Graphics/RendererAssets.h"
@@ -23,7 +25,7 @@
 #include <string>
 #include <utility>
 
-/** Members are destroyed in reverse order: the loop (and with it the scripts' OnDestroy) first, the types last. */
+/** Members are destroyed in reverse order: the loop (and with it the end of the game's code) first, the types last. */
 struct FGame::FImpl
 {
 	FProject Project;
@@ -33,6 +35,8 @@ struct FGame::FImpl
 	std::unique_ptr<FAudioEngine> Audio;
 #endif
 	std::unique_ptr<FAssetManager> Assets;
+	// Loaded from where it is: nothing compiles it while the game runs.
+	FGameplayHost Gameplay{false};
 	FScene Scene;
 #if PP_RUNTIME_WITH_SCRIPTING
 	std::unique_ptr<FScriptHost> Scripts;
@@ -88,6 +92,11 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 	}
 #endif
 
+	if (!State.Project.GameModule.empty())
+	{
+		// A failure is logged; entities then do without their C++ classes.
+		State.Gameplay.LoadModule(Desc.ProjectRoot / GetGameModulePath(State.Project.GameModule));
+	}
 	FScriptHost* Scripts = nullptr;
 	if (!State.Project.ScriptAssemblies.empty())
 	{
@@ -127,7 +136,15 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 			Game, Error, "Cannot load the start scene %s: %s", State.Project.StartScene.c_str(), Scene.Error.c_str());
 		return nullptr;
 	}
-	AddGameSessionSystems(State.Scene, State.Loop, *State.Renderer, Audio, Scripts);
+	FGameSessionDesc Session;
+	Session.Types = &State.Types;
+	Session.Assets = State.Assets.get();
+	Session.Renderer = State.Renderer.get();
+	Session.Input = Desc.Input;
+	Session.Audio = Audio;
+	Session.Gameplay = &State.Gameplay;
+	Session.Scripts = Scripts;
+	AddGameSessionSystems(State.Scene, State.Loop, Session);
 	return Game;
 }
 
@@ -154,6 +171,11 @@ FScene& FGame::GetScene()
 bool FGame::IsQuitRequested() const
 {
 	return Impl->Loop.IsQuitRequested();
+}
+
+bool FGame::HasGameModule() const
+{
+	return Impl->Gameplay.IsModuleLoaded();
 }
 
 bool FGame::HasScripting() const

@@ -33,6 +33,63 @@ if (PP_HEADLESS_PLATFORM)
 	target_compile_definitions(PolygonPounderPlatform PRIVATE PP_HEADLESS_PLATFORM=1)
 endif()
 
+# The header tool writes the code behind UCLASS and UPROPERTY, for the engine's own gameplay classes and for games.
+file(GLOB_RECURSE PP_HEADER_TOOL_SOURCES CONFIGURE_DEPENDS Source/HeaderTool/*.cpp)
+file(GLOB_RECURSE PP_HEADER_TOOL_HEADERS CONFIGURE_DEPENDS Source/HeaderTool/*.h)
+add_library(PolygonPounderHeaderToolLib STATIC ${PP_HEADER_TOOL_SOURCES} ${PP_HEADER_TOOL_HEADERS})
+target_link_libraries(PolygonPounderHeaderToolLib PUBLIC PolygonPounder::Core)
+PP_ApplyCompileOptions(PolygonPounderHeaderToolLib)
+add_executable(PolygonPounderHeaderTool Tools/HeaderTool/Main.cpp)
+add_executable(PolygonPounder::HeaderTool ALIAS PolygonPounderHeaderTool)
+target_link_libraries(PolygonPounderHeaderTool PRIVATE PolygonPounderHeaderToolLib)
+PP_ApplyCompileOptions(PolygonPounderHeaderTool)
+
+# C++ gameplay code: actors, their components and the world, and the loading of game modules, which link this library
+# too (cmake/PPGameModule.cmake).
+file(GLOB_RECURSE PP_GAMEPLAY_SOURCES CONFIGURE_DEPENDS Source/Gameplay/*.cpp)
+file(GLOB_RECURSE PP_GAMEPLAY_HEADERS CONFIGURE_DEPENDS Source/Gameplay/*.h)
+add_library(PolygonPounderGameplay STATIC ${PP_GAMEPLAY_SOURCES} ${PP_GAMEPLAY_HEADERS})
+add_library(PolygonPounder::Gameplay ALIAS PolygonPounderGameplay)
+set(PP_GENERATED_DIR "${CMAKE_CURRENT_BINARY_DIR}/Generated")
+PP_GenerateClasses(PolygonPounderGameplay
+	MODULE Gameplay
+	SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Source/Gameplay"
+	OUTPUT_DIR "${PP_GENERATED_DIR}/Gameplay"
+	INCLUDE_PREFIX "Gameplay/")
+target_include_directories(PolygonPounderGameplay PUBLIC "${PP_GENERATED_DIR}")
+target_link_libraries(PolygonPounderGameplay PUBLIC PolygonPounder::Core PolygonPounder::Platform)
+PP_ApplyCompileOptions(PolygonPounderGameplay)
+
+# The id by which programs refuse modules built with another engine (Gameplay/EngineBuildId.h): everything that modules
+# share with them goes into it.
+set(PP_BUILD_ID_SOURCES
+	${PP_CORE_SOURCES} ${PP_CORE_HEADERS} ${PP_PLATFORM_SOURCES} ${PP_PLATFORM_HEADERS}
+	${PP_GAMEPLAY_SOURCES} ${PP_GAMEPLAY_HEADERS} ${PP_HEADER_TOOL_SOURCES} ${PP_HEADER_TOOL_HEADERS}
+	"${PROJECT_SOURCE_DIR}/CMakeLists.txt" "${CMAKE_CURRENT_SOURCE_DIR}/CMakeLists.txt"
+	"${PROJECT_SOURCE_DIR}/cmake/PPGameModule.cmake" "${PROJECT_SOURCE_DIR}/cmake/PPSanitizers.cmake")
+set(PP_BUILD_ID_LIST "${CMAKE_CURRENT_BINARY_DIR}/EngineBuildIdSources.txt")
+string(REPLACE ";" "\n" PP_BUILD_ID_LINES "${PP_BUILD_ID_SOURCES}")
+file(CONFIGURE OUTPUT "${PP_BUILD_ID_LIST}" CONTENT "${PP_BUILD_ID_LINES}\n" @ONLY)
+set(PP_BUILD_ID_SOURCE "${CMAKE_CURRENT_BINARY_DIR}/EngineBuildId.cpp")
+set(PP_BUILD_ID_STAMP "${CMAKE_CURRENT_BINARY_DIR}/EngineBuildId.stamp")
+add_custom_command(
+	OUTPUT "${PP_BUILD_ID_STAMP}"
+	BYPRODUCTS "${PP_BUILD_ID_SOURCE}"
+	COMMAND "${CMAKE_COMMAND}" "-DOUTPUT=${PP_BUILD_ID_SOURCE}" "-DSOURCES=${PP_BUILD_ID_LIST}"
+		"-DSETTINGS=${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION} $<CONFIG> ${PP_ENABLE_SANITIZERS}"
+		-P "${PROJECT_SOURCE_DIR}/cmake/PPEngineBuildId.cmake"
+	COMMAND "${CMAKE_COMMAND}" -E touch "${PP_BUILD_ID_STAMP}"
+	DEPENDS ${PP_BUILD_ID_SOURCES} "${PP_BUILD_ID_LIST}" "${PROJECT_SOURCE_DIR}/cmake/PPEngineBuildId.cmake"
+	COMMENT "Identifying this build of the engine"
+	VERBATIM)
+add_custom_target(PolygonPounderBuildId DEPENDS "${PP_BUILD_ID_STAMP}")
+add_dependencies(PolygonPounderGameplay PolygonPounderBuildId)
+set_source_files_properties("${PP_BUILD_ID_SOURCE}" PROPERTIES GENERATED TRUE)
+target_sources(PolygonPounderGameplay PRIVATE "${PP_BUILD_ID_SOURCE}")
+
+# How games with C++ code are compiled against this build.
+include("${PROJECT_SOURCE_DIR}/cmake/PPGameBuild.cmake")
+
 if (PP_WITH_GRAPHICS)
 	file(GLOB_RECURSE PP_GRAPHICS_SOURCES CONFIGURE_DEPENDS Source/Graphics/*.cpp)
 	file(GLOB_RECURSE PP_GRAPHICS_HEADERS CONFIGURE_DEPENDS Source/Graphics/*.h)
@@ -59,7 +116,8 @@ if (PP_WITH_GRAPHICS)
 	file(GLOB_RECURSE PP_RUNTIME_HEADERS CONFIGURE_DEPENDS Source/Runtime/*.h)
 	add_library(PolygonPounderRuntime STATIC ${PP_RUNTIME_SOURCES} ${PP_RUNTIME_HEADERS})
 	add_library(PolygonPounder::Runtime ALIAS PolygonPounderRuntime)
-	target_link_libraries(PolygonPounderRuntime PUBLIC PolygonPounder::Graphics PolygonPounder::Platform)
+	target_link_libraries(PolygonPounderRuntime PUBLIC
+		PolygonPounder::Graphics PolygonPounder::Gameplay PolygonPounder::Platform)
 	if (PP_WITH_PHYSICS)
 		target_link_libraries(PolygonPounderRuntime PRIVATE PolygonPounder::Physics)
 		target_compile_definitions(PolygonPounderRuntime PRIVATE PP_RUNTIME_WITH_PHYSICS=1)
@@ -137,7 +195,8 @@ if (PP_WITH_EDITOR)
 	target_include_directories(PolygonPounderImGuizmo SYSTEM PUBLIC ${imguizmo_SOURCE_DIR}/src)
 	target_link_libraries(PolygonPounderImGuizmo PUBLIC PolygonPounderImGui)
 
-	target_link_libraries(PolygonPounderEditor PUBLIC PolygonPounder::Ui PolygonPounderImGuizmo)
+	target_link_libraries(PolygonPounderEditor PUBLIC
+		PolygonPounder::Ui PolygonPounder::Gameplay PolygonPounderImGuizmo)
 	PP_ApplyCompileOptions(PolygonPounderEditor)
 
 	# The editor with the optional modules the build has for play mode (FEditorInstance), as the app and the end to

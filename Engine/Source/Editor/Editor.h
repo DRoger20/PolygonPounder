@@ -4,10 +4,13 @@
 #include "Core/GameExport.h"
 #include "Core/Reflection.h"
 #include "Core/System.h"
+#include "Editor/CodeBuild.h"
+#include "Editor/EditorGameplay.h"
 #include "Editor/EditorLog.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
-#include "Editor/ScriptBuild.h"
+#include "Editor/GameBuild.h"
+#include "Gameplay/ClassTemplate.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
 #include "Platform/Input.h"
@@ -21,6 +24,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 
 class FWindow;
 
@@ -55,6 +59,8 @@ struct FEditorDesc
 	FPlaySystemsFactory PlaySystems;
 	/** The Player app a game export copies (Core/GameExport.h); without one, games cannot be exported. */
 	std::filesystem::path PlayerExecutable;
+	/** How to compile the game's C++ code; by default it cannot be compiled, only loaded. */
+	FGameBuildSettings GameBuild;
 };
 
 /**
@@ -67,11 +73,10 @@ struct FEditorDesc
  * otherwise, or when a dialog cannot be shown, by typing a project relative path. Changes are confirmed before they
  * would be lost.
  *
- * With a build command (SetScriptBuild), Ctrl+B builds the scripts in the background, logging the output, and reloads
- * them when the build succeeds.
- *
- * With scripting (SetScripting), the inspector lists each script's fields, and scripts reload when their assemblies
- * change on disk or on Ctrl+R (Scripts menu), also while playing.
+ * The game's code is C++ (SetGameModule), C# scripts (SetScripting, SetScriptBuild), or both. Ctrl+B compiles it in the
+ * background, logging the output, and loads it when that succeeds; it is also loaded when its files change on disk, and
+ * on Ctrl+R. While playing, scripts are replaced as they run, and C++ code once play stops (FEditorGameplay). The
+ * inspector lists the classes there are, and each one's properties.
  *
  * Play mode runs the scene's systems (FEditorDesc::PlaySystems) every frame, on the scene being edited, while the
  * panels keep showing and editing it live; Stop brings the scene back as it was (FEditorSession::BeginPlay). Files
@@ -148,18 +153,39 @@ public:
 	 */
 	bool WantsGameInput() const { return IsPlaying() && Viewport.IsFocused(); }
 
-	// ---- Scripting ----
+	// ---- The game's code ----
+
+	/**
+	 * Names the project's C++ code (FProject::GameModule; empty for none) and loads it, if it is compiled. Not while
+	 * playing.
+	 */
+	void SetGameModule(const std::string& Name);
+
+	/** The game's C++ code and the classes there are. */
+	FEditorGameplay& GetGameplay() { return Gameplay; }
+
+	/**
+	 * Writes a new C++ class into the project's source folder (CreateGameplayClass), after preparing the project for
+	 * C++ code if it has none yet (AddGameModuleToProject). Parent is the name of the class it derives from. The class
+	 * exists once the code is compiled. Problems are logged too.
+	 */
+	FClassTemplateResult CreateClass(std::string_view Name, std::string_view Parent);
+
+	/** Tools > New C++ Class...: asks for the name and the parent, creates the class, and compiles. */
+	void RequestNewClass() { bOpenNewClass = true; }
 
 	/** Connects C# scripting (null disconnects it); it must outlive the editor or be disconnected first. */
 	void SetScripting(IEditorScripting* InScripting) { Scripting = InScripting; }
 	IEditorScripting* GetScripting() const { return Scripting; }
 
-	/** Reloads the script assemblies (the running scripts too, while playing); false without scripting or on failure.
+	/**
+	 * Loads the game's code again: the C++ module and the script assemblies. While playing, running scripts are
+	 * replaced, and C++ code waits until play stops. False if some of it cannot be loaded, or if there is none.
 	 */
-	bool ReloadScripts();
+	bool ReloadCode();
 
-	/** How often the editor asks scripting whether the assemblies changed on disk, in seconds. */
-	static constexpr double ScriptWatchSeconds = 1.0;
+	/** How often the editor looks whether the game's code changed on disk, in seconds. */
+	static constexpr double CodeWatchSeconds = 1.0;
 
 	/**
 	 * The command that builds the game's script assemblies, such as dotnet build on the project's script project
@@ -167,27 +193,29 @@ public:
 	 */
 	void SetScriptBuild(FProcessDesc InCommand) { ScriptBuildCommand = std::move(InCommand); }
 
+	/** True if the project has code that this editor knows how to compile. */
+	bool CanCompile() const { return CanCompileCpp() || !ScriptBuildCommand.Program.empty(); }
+
+	/**
+	 * Starts compiling the game's code in the background (Ctrl+B), C++ first, then the scripts; later frames log the
+	 * output, and when it succeeds the code is loaded (ReloadCode). False if there is nothing to compile, it is being
+	 * compiled already, or the build cannot be started (logged).
+	 */
+	bool Compile();
+	bool IsCompiling() const { return CodeBuild != nullptr; }
+	void CancelCompile();
+
+	/**
+	 * Waits until the running build has finished (logging its output and loading the code as frames would), and returns
+	 * whether the last build succeeded; false if no build ever ran.
+	 */
+	bool WaitForCompile();
+
 	/**
 	 * The dialogs that choose scene files (both or neither). Without them, the default, Open and Save As ask for a
 	 * typed path. They are shown at the end of a frame, after it is drawn, since they block until the user is done.
 	 */
 	void SetFileDialogs(FEditorFileDialogs InDialogs) { FileDialogs = std::move(InDialogs); }
-	bool CanBuildScripts() const { return !ScriptBuildCommand.Program.empty(); }
-
-	/**
-	 * Starts building the scripts in the background (Ctrl+B); later frames log its output, and when it succeeds the
-	 * scripts reload (while playing, the running ones too). False if there is no build command, a build is running
-	 * already, or the command cannot be started (logged).
-	 */
-	bool BuildScripts();
-	bool IsBuildingScripts() const { return ScriptBuild != nullptr; }
-	void CancelScriptBuild();
-
-	/**
-	 * Waits for the running script build to finish (logging its output and reloading the scripts as frames would),
-	 * and returns whether the last build succeeded; false if no build ever ran.
-	 */
-	bool WaitForScriptBuild();
 
 	// ---- Game export ----
 
@@ -229,8 +257,11 @@ private:
 	void DrawMenuBar();
 	/** Runs one frame of the play systems; when the game asks to quit (FEngineLoop::RequestQuit), play stops. */
 	void TickPlay(double DeltaSeconds);
-	/** Logs what the running build wrote; reloads the scripts once it has succeeded. */
-	void UpdateScriptBuild();
+	bool HasCode() const { return Gameplay.HasModule() || Scripting != nullptr; }
+	bool CanCompileCpp() const { return Gameplay.HasModule() && GameBuild.CanBuild(); }
+	/** Logs what the running build wrote; loads the code once it has succeeded. */
+	void UpdateCompile();
+	void DrawNewClassPopup();
 	void DrawPlayControls();
 	void DrawDockSpace();
 	void DrawPopups();
@@ -257,6 +288,10 @@ private:
 	FAssetManager Assets;
 	std::unique_ptr<FRenderer> Renderer;
 	std::unique_ptr<FUiContext> Ui;
+	FEditorGameplay Gameplay;
+	FGameBuildSettings GameBuild;
+	/** The project's C++ code, relative to the project, or empty. */
+	std::filesystem::path GameModuleFile;
 	std::unique_ptr<FEditorSession> Session;
 	FViewportPanel Viewport;
 	FContentBrowser ContentBrowser;
@@ -267,10 +302,10 @@ private:
 	bool bStepRequested = false;
 	IEditorScripting* Scripting = nullptr;
 	FInputState GameInput;
-	double SecondsSinceScriptWatch = 0.0;
+	double SecondsSinceCodeWatch = 0.0;
 	FProcessDesc ScriptBuildCommand;
-	std::unique_ptr<FScriptBuild> ScriptBuild;
-	std::optional<bool> bLastScriptBuildSucceeded;
+	std::unique_ptr<FCodeBuild> CodeBuild;
+	std::optional<bool> bLastCompileSucceeded;
 
 	EPendingAction PendingAction = EPendingAction::None;
 	/** Popups to open this frame (ImGui opens popups from the same ID stack that draws them). */
@@ -289,5 +324,12 @@ private:
 	bool bOpenExportPrompt = false;
 	/** The typed export folder; it starts as the last folder exported to. */
 	std::string ExportPath = "Export";
+	/** The New C++ Class popup: whether to open it, what is typed and chosen, and why the last try failed. */
+	bool bOpenNewClass = false;
+	std::string NewClassName;
+	std::string NewClassParent = "Actor";
+	std::string NewClassError;
+	/** The name field gets the keyboard: when the window opens, and after a name was refused. */
+	bool bFocusNewClassName = false;
 	bool bWantsToQuit = false;
 };

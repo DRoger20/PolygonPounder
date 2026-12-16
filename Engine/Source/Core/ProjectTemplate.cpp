@@ -3,6 +3,7 @@
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
+#include "Core/PathUtf8.h"
 #include "Core/Scene.h"
 #include "Core/SceneSerializer.h"
 
@@ -10,6 +11,7 @@
 
 #include <algorithm>
 #include <fstream>
+#include <optional>
 #include <system_error>
 #include <utility>
 
@@ -17,9 +19,9 @@ namespace
 {
 constexpr size_t MaxProjectNameLength = 64;
 constexpr const char* StartScene = "Scenes/Main.scene.json";
-// Ids for the built-in meshes, only meaningful while the start scene is written.
-constexpr uint32 PlaneMeshId = 1;
-constexpr uint32 CubeMeshId = 2;
+constexpr const char* GameCMakeFile = "CMakeLists.txt";
+// The id of the built-in mesh, only meaningful while the start scene is written.
+constexpr uint32 CubeMeshId = 1;
 
 bool IsUpper(char Character)
 {
@@ -51,7 +53,7 @@ std::string Expand(std::string_view Text, std::string_view Name)
 constexpr std::string_view ScriptProjectText = R"(<Project Sdk="Microsoft.NET.Sdk">
 
   <!--
-    The game's C# scripts. The editor builds this project (Build Scripts, Ctrl+B) and loads bin/{Name}.Scripts.dll.
+    The game's C# scripts. The editor builds this project (Compile, Ctrl+B) and loads bin/{Name}.Scripts.dll.
     The engine's PolygonPounder.Scripting.dll is referenced, not copied: the engine provides it at run time. Its path
     comes from the PPEngineAssembly property, which the editor passes; to build elsewhere, pass
     -p:PPEngineAssembly=<the editor's folder>/Managed/PolygonPounder.Scripting.dll.
@@ -103,22 +105,87 @@ public sealed class Spin : Script
 }
 )";
 
-constexpr std::string_view GitIgnoreText =
-	R"(# The scripts' build output, the editor's window layout, and exported games.
+constexpr std::string_view GameCMakeText =
+	R"(# The game's C++ code: every .cpp file under Source. The editor compiles it (Compile, Ctrl+B) into Binaries/, from where
+# the editor and the exported game load it.
+cmake_minimum_required(VERSION 3.25)
+project({Name} LANGUAGES CXX)
+
+# The build of the engine to compile for: the PolygonPounder.cmake next to the editor, which passes it here.
+if (NOT PP_ENGINE)
+	message(FATAL_ERROR "Compile the game in the editor, or pass -DPP_ENGINE=<the editor's folder>/PolygonPounder.cmake")
+endif()
+include("${PP_ENGINE}")
+PP_AddGameModule({Name} SOURCE_DIR Source)
+)";
+
+constexpr std::string_view SpinnerHeaderText = R"(#pragma once
+
+#include "Gameplay/Actor.h"
+
+#include "Spinner.generated.h"
+
+/** Turns around the world's up axis. */
+UCLASS()
+class ASpinner : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	void Tick(float DeltaSeconds) override;
+
+	/** How fast it turns. Select an entity of this class in the editor to change it. */
+	UPROPERTY(EditAnywhere)
+	float DegreesPerSecond = 45.0f;
+};
+)";
+
+constexpr std::string_view SpinnerSourceText = R"(#include "Spinner.h"
+
+void ASpinner::Tick(float DeltaSeconds)
+{
+	Super::Tick(DeltaSeconds);
+
+	AddActorWorldRotation(FRotator(0.0f, DegreesPerSecond * DeltaSeconds, 0.0f));
+}
+)";
+
+constexpr std::string_view CppGitIgnoreText = R"(# What the C++ code is built into.
+Binaries/
+Intermediate/
+)";
+
+constexpr std::string_view CSharpGitIgnoreText = R"(# What the C# scripts are built into.
 Scripts/bin/
 Scripts/obj/
+)";
+
+constexpr std::string_view CommonGitIgnoreText = R"(# The editor's window layout, and exported games.
 Editor.ini
 Export/
 )";
 
-/** The start scene: something to look at, lit, and one script running. */
-FJson MakeStartScene(std::string_view Name)
+bool WriteTextFile(const std::filesystem::path& File, std::string_view Text)
+{
+	std::error_code Error;
+	std::filesystem::create_directories(File.parent_path(), Error);
+	std::ofstream Stream(File, std::ios::binary);
+	Stream << Text;
+	if (!Text.empty() && Text.back() != '\n')
+	{
+		Stream << '\n';
+	}
+	Stream.close();
+	return !Stream.fail();
+}
+
+/** The start scene: something to look at, lit, and the template's code turning it. */
+FJson MakeStartScene(std::string_view Name, EProjectLanguage Language)
 {
 	FTypeRegistry Types;
 	RegisterEngineTypes(Types);
 	// Built-in meshes are saved by name ("builtin:Cube"); the manager only translates ids, it loads nothing.
 	FAssetManager Assets{std::filesystem::path()};
-	Assets.Register(EAssetType::Mesh, "builtin:Plane", PlaneMeshId);
 	Assets.Register(EAssetType::Mesh, "builtin:Cube", CubeMeshId);
 
 	FScene Scene;
@@ -137,18 +204,29 @@ FJson MakeStartScene(std::string_view Name)
 		glm::quatLookAt(glm::normalize(glm::vec3(-0.4f, -1.0f, -0.6f)), Up);
 	Registry.AddComponent<FDirectionalLightComponent>(Sun);
 
+	// Solid, with its top at the height zero. A collider's default shape is the cube's.
 	const FEntity Ground = Scene.CreateEntity("Ground");
-	Registry.GetComponent<FTransformComponent>(Ground).Scale = glm::vec3(20.0f, 1.0f, 20.0f);
+	FTransformComponent& GroundTransform = Registry.GetComponent<FTransformComponent>(Ground);
+	GroundTransform.Position = glm::vec3(0.0f, -0.5f, 0.0f);
+	GroundTransform.Scale = glm::vec3(20.0f, 1.0f, 20.0f);
 	FMeshRendererComponent& GroundMesh = Registry.AddComponent<FMeshRendererComponent>(Ground);
-	GroundMesh.MeshId = PlaneMeshId;
+	GroundMesh.MeshId = CubeMeshId;
 	GroundMesh.BaseColor = glm::vec4(0.45f, 0.47f, 0.5f, 1.0f);
+	Registry.AddComponent<FColliderComponent>(Ground);
 
 	const FEntity Cube = Scene.CreateEntity("Cube");
 	Registry.GetComponent<FTransformComponent>(Cube).Position = glm::vec3(0.0f, 0.5f, 0.0f);
 	FMeshRendererComponent& CubeMesh = Registry.AddComponent<FMeshRendererComponent>(Cube);
 	CubeMesh.MeshId = CubeMeshId;
 	CubeMesh.BaseColor = glm::vec4(0.9f, 0.45f, 0.2f, 1.0f);
-	Registry.AddComponent<FScriptComponent>(Cube).Scripts.push_back(FScriptEntry{std::string(Name) + ".Spin", {}});
+	if (Language == EProjectLanguage::Cpp)
+	{
+		Registry.AddComponent<FActorClassComponent>(Cube).Classes.push_back(FScriptEntry{"Spinner", {}});
+	}
+	else
+	{
+		Registry.AddComponent<FScriptComponent>(Cube).Scripts.push_back(FScriptEntry{std::string(Name) + ".Spin", {}});
+	}
 
 	return FSceneSerializer(Types, &Assets).SaveScene(Scene);
 }
@@ -167,17 +245,18 @@ std::string CheckProjectName(std::string_view Name)
 	if (!IsUpper(Name.front()) || std::find_if_not(Name.begin(), Name.end(), IsIdentifierCharacter) != Name.end())
 	{
 		return "\"" + std::string(Name) +
-			   "\" is not a PascalCase name (an upper case letter, then letters, digits or underscores); it becomes "
-			   "the namespace of the game's C# scripts";
+			   "\" is not a PascalCase name (an upper case letter, then letters, digits or underscores); the game's "
+			   "code is named after it";
 	}
-	if (Name == "System" || Name == "PolygonPounder")
+	if (Name == "System" || Name == "PolygonPounder" || Name == "Gameplay")
 	{
-		return "\"" + std::string(Name) + "\" is a namespace scripts already use";
+		return "\"" + std::string(Name) + "\" is a name that the engine or .NET already use";
 	}
 	return {};
 }
 
-FProjectTemplateResult CreateProjectFromTemplate(const std::filesystem::path& Root, std::string_view Name)
+FProjectTemplateResult
+CreateProjectFromTemplate(const std::filesystem::path& Root, std::string_view Name, EProjectLanguage Language)
 {
 	FProjectTemplateResult Result;
 	Result.Error = CheckProjectName(Name);
@@ -200,32 +279,36 @@ FProjectTemplateResult CreateProjectFromTemplate(const std::filesystem::path& Ro
 		}
 	}
 
-	const std::string ScriptsName = std::string(Name) + ".Scripts";
-	Result.Project.Name = std::string(Name);
-	Result.Project.StartScene = StartScene;
-	Result.Project.ScriptProject = "Scripts/" + ScriptsName + ".csproj";
-	Result.Project.ScriptAssemblies = {"Scripts/bin/" + ScriptsName + ".dll"};
-
-	// Every file as a project relative path and its contents, JSON files printed the way SaveJsonFile prints them.
-	const std::pair<std::string, std::string> Files[] = {
-		{FProject::FileName, WriteJson(SaveProject(Result.Project))},
-		{StartScene, WriteJson(MakeStartScene(Name))},
-		{Result.Project.ScriptProject, Expand(ScriptProjectText, Name)},
-		{"Scripts/Spin.cs", Expand(SpinScriptText, Name)},
-		{".gitignore", std::string(GitIgnoreText)},
-	};
+	FProject& Project = Result.Project;
+	Project.Name = std::string(Name);
+	Project.StartScene = StartScene;
+	// The code's files as project relative paths and their contents, then everything else.
+	std::vector<std::pair<std::string, std::string>> Files;
+	std::string GitIgnore;
+	if (Language == EProjectLanguage::Cpp)
+	{
+		Project.GameModule = Project.Name;
+		Files.emplace_back(GameCMakeFile, Expand(GameCMakeText, Name));
+		Files.emplace_back(std::string(GameSourceFolder) + "/Spinner.h", SpinnerHeaderText);
+		Files.emplace_back(std::string(GameSourceFolder) + "/Spinner.cpp", SpinnerSourceText);
+		GitIgnore = CppGitIgnoreText;
+	}
+	else
+	{
+		const std::string ScriptsName = Project.Name + ".Scripts";
+		Project.ScriptProject = "Scripts/" + ScriptsName + ".csproj";
+		Project.ScriptAssemblies = {"Scripts/bin/" + ScriptsName + ".dll"};
+		Files.emplace_back(Project.ScriptProject, Expand(ScriptProjectText, Name));
+		Files.emplace_back("Scripts/Spin.cs", Expand(SpinScriptText, Name));
+		GitIgnore = CSharpGitIgnoreText;
+	}
+	// JSON files are printed the way SaveJsonFile prints them.
+	Files.emplace_back(FProject::FileName, WriteJson(SaveProject(Project)));
+	Files.emplace_back(StartScene, WriteJson(MakeStartScene(Name, Language)));
+	Files.emplace_back(".gitignore", GitIgnore + std::string(CommonGitIgnoreText));
 	for (const auto& [Path, Text] : Files)
 	{
-		const std::filesystem::path File = Root / std::filesystem::path(std::u8string(Path.begin(), Path.end()));
-		std::filesystem::create_directories(File.parent_path(), Error);
-		std::ofstream Stream(File, std::ios::binary);
-		Stream << Text;
-		if (!Text.empty() && Text.back() != '\n')
-		{
-			Stream << '\n';
-		}
-		Stream.close();
-		if (!Stream)
+		if (!WriteTextFile(Root / PathFromUtf8(Path), Text))
 		{
 			Result.Error = "Cannot write " + Path;
 			return Result;
@@ -234,4 +317,45 @@ FProjectTemplateResult CreateProjectFromTemplate(const std::filesystem::path& Ro
 	}
 	Result.bSuccess = true;
 	return Result;
+}
+
+std::string AddGameModuleToProject(const std::filesystem::path& Root, std::string& OutModule)
+{
+	const std::filesystem::path ProjectFile = Root / FProject::FileName;
+	std::string JsonError;
+	std::optional<FJson> Document = LoadJsonFile(ProjectFile, &JsonError);
+	FProjectLoadResult Loaded = Document ? LoadProject(*Document) : FProjectLoadResult{};
+	if (!Loaded.bSuccess)
+	{
+		return std::string("Cannot read ") + FProject::FileName + ": " + (Document ? Loaded.Error : JsonError);
+	}
+	if (!Loaded.Project.GameModule.empty())
+	{
+		return "The project has C++ code already: " + Loaded.Project.GameModule;
+	}
+	if (const std::string Problem = CheckProjectName(Loaded.Project.Name); !Problem.empty())
+	{
+		return std::string("The C++ code is named after the project, and the Name in ") + FProject::FileName +
+			   " cannot be used: " + Problem;
+	}
+	const std::filesystem::path CMakeFile = Root / GameCMakeFile;
+	std::error_code Error;
+	if (!std::filesystem::exists(CMakeFile, Error) &&
+		!WriteTextFile(CMakeFile, Expand(GameCMakeText, Loaded.Project.Name)))
+	{
+		return std::string("Cannot write ") + GameCMakeFile;
+	}
+	const std::filesystem::path GitIgnoreFile = Root / ".gitignore";
+	if (std::filesystem::exists(GitIgnoreFile, Error))
+	{
+		std::ofstream(GitIgnoreFile, std::ios::binary | std::ios::app) << '\n' << CppGitIgnoreText;
+	}
+	// Last, so that a project without its other files does not claim to have C++ code.
+	(*Document)["GameModule"] = Loaded.Project.Name;
+	if (!SaveJsonFile(ProjectFile, *Document))
+	{
+		return std::string("Cannot write ") + FProject::FileName;
+	}
+	OutModule = Loaded.Project.Name;
+	return {};
 }

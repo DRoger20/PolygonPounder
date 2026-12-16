@@ -11,6 +11,12 @@ using FAssertHandler = void (*)(const char* Expression, const char* File, int32 
 /** Replaces the active assert handler. Passing nullptr restores the default (log and abort). */
 void SetAssertHandler(FAssertHandler NewHandler);
 
+/**
+ * Calls the active handler, if there is one, without logging or aborting. For the checks of a loaded game module, which
+ * has its own copy of the engine's code but fails as the program it runs in does.
+ */
+void CallAssertHandler(const char* Expression, const char* File, int32 Line, const char* Message);
+
 /** Reports a failed check. Never returns. */
 [[noreturn]] void ReportAssertFailure(const char* Expression, const char* File, int32 Line, const char* Message);
 

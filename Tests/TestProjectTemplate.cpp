@@ -3,6 +3,7 @@
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
+#include "Core/Json.h"
 #include "Core/ProjectTemplate.h"
 #include "Core/Scene.h"
 #include "Core/SceneSerializer.h"
@@ -11,8 +12,10 @@
 
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <sstream>
 #include <string>
+#include <vector>
 
 namespace
 {
@@ -48,7 +51,7 @@ bool Contains(const std::string& Text, const char* Part)
 }
 } // namespace
 
-TEST_CASE("Project names must be PascalCase identifiers that scripts can use as their namespace")
+TEST_CASE("Project names must be PascalCase identifiers that can name the game's code")
 {
 	CHECK(CheckProjectName("BlockGame").empty());
 	CHECK(CheckProjectName("My_Game2").empty());
@@ -64,25 +67,71 @@ TEST_CASE("Project names must be PascalCase identifiers that scripts can use as 
 	CHECK(Contains(CheckProjectName("T\xC3\xA9tris"), "PascalCase"));
 	CHECK(Contains(CheckProjectName("System"), "already use"));
 	CHECK(Contains(CheckProjectName("PolygonPounder"), "already use"));
+	CHECK(Contains(CheckProjectName("Gameplay"), "already use"));
 }
 
-TEST_CASE("The project template writes a project whose files load without warnings")
+namespace
 {
-	FTempFolder Folder("pp_template_project");
-	const FProjectTemplateResult Result = CreateProjectFromTemplate(Folder.Path, "BlockGame");
-	REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
-	CHECK(Result.Files == std::vector<std::string>{"Project.json",
-												   "Scenes/Main.scene.json",
-												   "Scripts/BlockGame.Scripts.csproj",
-												   "Scripts/Spin.cs",
-												   ".gitignore"});
-	for (const std::string& File : Result.Files)
+/** Loads a template's start scene and checks what all of them have: a camera looking at a cube on solid ground. */
+FEntity CheckStartScene(const std::filesystem::path& Root, const FProject& Project, FScene& Scene)
+{
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	FAssetManager Assets(Root);
+	Assets.Register(EAssetType::Mesh, "builtin:Cube", 12);
+	const FSceneLoadResult Loaded = FSceneSerializer(Types, &Assets).LoadFromFile(Scene, Root / Project.StartScene);
+	REQUIRE(Loaded.bSuccess);
+	CHECK(Loaded.Warnings.empty());
+	REQUIRE(Loaded.Roots.size() == 4);
+	const FRegistry& Registry = Scene.GetRegistry();
+	const FEntity Camera = Loaded.Roots[0];
+	const FEntity Ground = Loaded.Roots[2];
+	const FEntity Cube = Loaded.Roots[3];
+	CHECK(Registry.GetComponent<FNameComponent>(Camera).Name == "Camera");
+	CHECK(Registry.HasComponent<FCameraComponent>(Camera));
+	CHECK(Registry.HasComponent<FDirectionalLightComponent>(Loaded.Roots[1]));
+	CHECK(Registry.GetComponent<FMeshRendererComponent>(Ground).MeshId == 12);
+	CHECK(Registry.HasComponent<FColliderComponent>(Ground));
+	// The ground's top is at the height zero, where the cube stands.
+	const FTransformComponent& GroundTransform = Registry.GetComponent<FTransformComponent>(Ground);
+	CHECK(GroundTransform.Position.y + GroundTransform.Scale.y * 0.5f == doctest::Approx(0.0f));
+	CHECK(Registry.GetComponent<FNameComponent>(Cube).Name == "Cube");
+	CHECK(Registry.GetComponent<FMeshRendererComponent>(Cube).MeshId == 12);
+	CHECK(Registry.GetComponent<FTransformComponent>(Cube).Position.y == doctest::Approx(0.5f));
+
+	const FTransformComponent& CameraTransform = Registry.GetComponent<FTransformComponent>(Camera);
+	const glm::vec3 Forward = CameraTransform.Rotation * glm::vec3(0.0f, 0.0f, -1.0f);
+	const glm::vec3 ToCube =
+		glm::normalize(Registry.GetComponent<FTransformComponent>(Cube).Position - CameraTransform.Position);
+	CHECK(glm::dot(Forward, ToCube) > 0.99f);
+	return Cube;
+}
+
+/** Checks what every file a template writes has. */
+void CheckFiles(const std::filesystem::path& Root, const std::vector<std::string>& Files)
+{
+	for (const std::string& File : Files)
 	{
-		const std::string Text = ReadText(Folder.Path / File);
+		const std::string Text = ReadText(Root / File);
 		CHECK_MESSAGE(!Text.empty(), File);
 		CHECK_MESSAGE(!Contains(Text, "{Name}"), File);
 		CHECK_MESSAGE(Text.back() == '\n', File);
 	}
+}
+} // namespace
+
+TEST_CASE("The project template writes a C++ project whose files load without warnings")
+{
+	FTempFolder Folder("pp_template_project");
+	const FProjectTemplateResult Result = CreateProjectFromTemplate(Folder.Path, "BlockGame");
+	REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
+	CHECK(Result.Files == std::vector<std::string>{"CMakeLists.txt",
+												   "Source/Spinner.h",
+												   "Source/Spinner.cpp",
+												   "Project.json",
+												   "Scenes/Main.scene.json",
+												   ".gitignore"});
+	CheckFiles(Folder.Path, Result.Files);
 
 	const FProjectLoadResult Project = LoadProjectFile(Folder.Path / FProject::FileName);
 	REQUIRE(Project.bSuccess);
@@ -90,46 +139,110 @@ TEST_CASE("The project template writes a project whose files load without warnin
 	CHECK(Project.Project == Result.Project);
 	CHECK(Project.Project.Name == "BlockGame");
 	CHECK(Project.Project.StartScene == "Scenes/Main.scene.json");
+	CHECK(Project.Project.GameModule == "BlockGame");
+	CHECK(Project.Project.ScriptProject.empty());
+	CHECK(Project.Project.ScriptAssemblies.empty());
+
+	FScene Scene;
+	const FEntity Cube = CheckStartScene(Folder.Path, Project.Project, Scene);
+	const FRegistry& Registry = Scene.GetRegistry();
+	CHECK_FALSE(Registry.HasComponent<FScriptComponent>(Cube));
+	REQUIRE(Registry.HasComponent<FActorClassComponent>(Cube));
+	REQUIRE(Registry.GetComponent<FActorClassComponent>(Cube).Classes.size() == 1);
+	CHECK(Registry.GetComponent<FActorClassComponent>(Cube).Classes[0].ClassName == "Spinner");
+
+	const std::string CMake = ReadText(Folder.Path / "CMakeLists.txt");
+	CHECK(Contains(CMake, "project(BlockGame LANGUAGES CXX)"));
+	CHECK(Contains(CMake, "PP_AddGameModule(BlockGame SOURCE_DIR Source)"));
+	CHECK(Contains(CMake, "include(\"${PP_ENGINE}\")"));
+	const std::string Header = ReadText(Folder.Path / "Source/Spinner.h");
+	CHECK(Contains(Header, "#include \"Spinner.generated.h\""));
+	CHECK(Contains(Header, "class ASpinner : public AActor"));
+	CHECK(Contains(ReadText(Folder.Path / "Source/Spinner.cpp"), "void ASpinner::Tick(float DeltaSeconds)"));
+	const std::string GitIgnore = ReadText(Folder.Path / ".gitignore");
+	CHECK(Contains(GitIgnore, "Binaries/"));
+	CHECK(Contains(GitIgnore, "Intermediate/"));
+	CHECK(Contains(GitIgnore, "Export/"));
+	CHECK_FALSE(Contains(GitIgnore, "Scripts/"));
+}
+
+TEST_CASE("The project template writes a C# project whose files load without warnings")
+{
+	FTempFolder Folder("pp_template_csharp");
+	const FProjectTemplateResult Result = CreateProjectFromTemplate(Folder.Path, "BlockGame", EProjectLanguage::CSharp);
+	REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
+	CHECK(Result.Files == std::vector<std::string>{"Scripts/BlockGame.Scripts.csproj",
+												   "Scripts/Spin.cs",
+												   "Project.json",
+												   "Scenes/Main.scene.json",
+												   ".gitignore"});
+	CheckFiles(Folder.Path, Result.Files);
+
+	const FProjectLoadResult Project = LoadProjectFile(Folder.Path / FProject::FileName);
+	REQUIRE(Project.bSuccess);
+	CHECK(Project.Warnings.empty());
+	CHECK(Project.Project == Result.Project);
+	CHECK(Project.Project.GameModule.empty());
 	CHECK(Project.Project.ScriptProject == "Scripts/BlockGame.Scripts.csproj");
 	CHECK(Project.Project.ScriptAssemblies == std::vector<std::string>{"Scripts/bin/BlockGame.Scripts.dll"});
 
-	FTypeRegistry Types;
-	RegisterEngineTypes(Types);
-	FAssetManager Assets(Folder.Path);
-	Assets.Register(EAssetType::Mesh, "builtin:Plane", 11);
-	Assets.Register(EAssetType::Mesh, "builtin:Cube", 12);
 	FScene Scene;
-	const FSceneLoadResult Loaded =
-		FSceneSerializer(Types, &Assets).LoadFromFile(Scene, Folder.Path / Project.Project.StartScene);
-	REQUIRE(Loaded.bSuccess);
-	CHECK(Loaded.Warnings.empty());
-	REQUIRE(Loaded.Roots.size() == 4);
+	const FEntity Cube = CheckStartScene(Folder.Path, Project.Project, Scene);
 	const FRegistry& Registry = Scene.GetRegistry();
-	const FEntity Camera = Loaded.Roots[0];
-	const FEntity Cube = Loaded.Roots[3];
-	CHECK(Registry.GetComponent<FNameComponent>(Camera).Name == "Camera");
-	CHECK(Registry.HasComponent<FCameraComponent>(Camera));
-	CHECK(Registry.HasComponent<FDirectionalLightComponent>(Loaded.Roots[1]));
-	CHECK(Registry.GetComponent<FMeshRendererComponent>(Loaded.Roots[2]).MeshId == 11);
-	CHECK(Registry.GetComponent<FNameComponent>(Cube).Name == "Cube");
-	CHECK(Registry.GetComponent<FMeshRendererComponent>(Cube).MeshId == 12);
+	CHECK_FALSE(Registry.HasComponent<FActorClassComponent>(Cube));
 	REQUIRE(Registry.GetComponent<FScriptComponent>(Cube).Scripts.size() == 1);
 	CHECK(Registry.GetComponent<FScriptComponent>(Cube).Scripts[0].ClassName == "BlockGame.Spin");
-
-	// The camera looks at the cube.
-	const FTransformComponent& CameraTransform = Registry.GetComponent<FTransformComponent>(Camera);
-	const glm::vec3 Forward = CameraTransform.Rotation * glm::vec3(0.0f, 0.0f, -1.0f);
-	const glm::vec3 ToCube =
-		glm::normalize(Registry.GetComponent<FTransformComponent>(Cube).Position - CameraTransform.Position);
-	CHECK(glm::dot(Forward, ToCube) > 0.99f);
 
 	const std::string ScriptProject = ReadText(Folder.Path / Project.Project.ScriptProject);
 	CHECK(Contains(ScriptProject, "<AssemblyName>BlockGame.Scripts</AssemblyName>"));
 	CHECK(Contains(ScriptProject, "<HintPath>$(PPEngineAssembly)</HintPath>"));
 	CHECK(Contains(ScriptProject, ScriptEngineAssemblyProperty));
 	CHECK(Contains(ReadText(Folder.Path / "Scripts/Spin.cs"), "namespace BlockGame;"));
-	CHECK(Contains(ReadText(Folder.Path / ".gitignore"), "Scripts/bin/"));
-	CHECK(Contains(ReadText(Folder.Path / ".gitignore"), "Export/"));
+	const std::string GitIgnore = ReadText(Folder.Path / ".gitignore");
+	CHECK(Contains(GitIgnore, "Scripts/bin/"));
+	CHECK(Contains(GitIgnore, "Export/"));
+	CHECK_FALSE(Contains(GitIgnore, "Binaries/"));
+}
+
+TEST_CASE("A project gets C++ code once, without losing its other settings")
+{
+	FTempFolder Folder("pp_template_add_module");
+	REQUIRE(CreateProjectFromTemplate(Folder.Path, "BlockGame", EProjectLanguage::CSharp).bSuccess);
+	std::string Module;
+	CHECK(AddGameModuleToProject(Folder.Path, Module).empty());
+	CHECK(Module == "BlockGame");
+	const FProjectLoadResult Project = LoadProjectFile(Folder.Path / FProject::FileName);
+	REQUIRE(Project.bSuccess);
+	CHECK(Project.Warnings.empty());
+	CHECK(Project.Project.GameModule == "BlockGame");
+	CHECK(Project.Project.ScriptProject == "Scripts/BlockGame.Scripts.csproj");
+	CHECK(Contains(ReadText(Folder.Path / "CMakeLists.txt"), "PP_AddGameModule(BlockGame SOURCE_DIR Source)"));
+	const std::string GitIgnore = ReadText(Folder.Path / ".gitignore");
+	CHECK(Contains(GitIgnore, "Scripts/bin/"));
+	CHECK(Contains(GitIgnore, "Intermediate/"));
+
+	// Not twice; and a CMakeLists.txt there is stays.
+	Module.clear();
+	CHECK(Contains(AddGameModuleToProject(Folder.Path, Module), "has C++ code already"));
+	CHECK(Module.empty());
+
+	FTempFolder Other("pp_template_add_module_other");
+	std::filesystem::create_directories(Other.Path);
+	CHECK(Contains(AddGameModuleToProject(Other.Path, Module), "Cannot read Project.json"));
+	std::ofstream(Other.Path / FProject::FileName) << R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Name": "my game" })";
+	CHECK(Contains(AddGameModuleToProject(Other.Path, Module), "Name in Project.json cannot be used"));
+	std::ofstream(Other.Path / FProject::FileName, std::ios::trunc) << R"({ "Format": "PolygonPounderProject",
+		"Version": 1, "Name": "Mine", "Custom": 5 })";
+	std::ofstream(Other.Path / "CMakeLists.txt", std::ios::binary) << "# My own\n";
+	CHECK(AddGameModuleToProject(Other.Path, Module).empty());
+	CHECK(ReadText(Other.Path / "CMakeLists.txt") == "# My own\n");
+	CHECK_FALSE(std::filesystem::exists(Other.Path / ".gitignore"));
+	// Settings the engine does not know stay in the file too.
+	const std::optional<FJson> Document = LoadJsonFile(Other.Path / FProject::FileName);
+	REQUIRE(Document.has_value());
+	CHECK((*Document)["Custom"] == 5);
+	CHECK((*Document)["GameModule"] == "Mine");
 }
 
 TEST_CASE("The project template only writes into a new or empty folder")

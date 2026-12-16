@@ -1,0 +1,704 @@
+#include "Gameplay/World.h"
+
+#include "Core/AudioTypes.h"
+#include "Core/Log.h"
+#include "Gameplay/ClassRegistry.h"
+#include "Platform/Input.h"
+
+#include <algorithm>
+#include <utility>
+
+UWorld::UWorld(FScene& InScene, FWorldDesc InDesc) : Scene(InScene), Desc(std::move(InDesc))
+{
+	PP_CHECKF(Desc.Classes != nullptr, "A world needs to know the classes there are");
+	// What happened before the world existed is not its business.
+	DeliveredStep = Desc.Physics != nullptr ? Desc.Physics->GetStepCount() : 0;
+}
+
+UWorld::~UWorld()
+{
+	bEnding = true;
+	for (size_t Index = 0; Index < Actors.size(); ++Index)
+	{
+		EndActor(*Actors[Index], EEndPlayReason::Quit);
+	}
+}
+
+// ---- Actors ----
+
+AActor* UWorld::SpawnActor(const UClass* Class, const FVector& Location, const FQuat& Rotation)
+{
+	const char* Problem = nullptr;
+	if (Class == nullptr)
+	{
+		Problem = "no class was given";
+	}
+	else if (!Class->IsChildOf(AActor::StaticClass()))
+	{
+		Problem = "its class is not an actor";
+	}
+	else if (Class->IsAbstract())
+	{
+		Problem = "its class is abstract";
+	}
+	else if (bEnding)
+	{
+		Problem = "the game is ending";
+	}
+	if (Problem != nullptr)
+	{
+		const std::string Name = Class != nullptr ? Class->GetName() : std::string("actor");
+		PP_LOG(Gameplay, Error, "Cannot spawn a %s: %s", Name.c_str(), Problem);
+		return nullptr;
+	}
+	const FEntity Entity = Scene.CreateEntity(Class->GetName());
+	FTransformComponent& Transform = Scene.GetRegistry().GetComponent<FTransformComponent>(Entity);
+	Transform.Position = Location;
+	Transform.Rotation = glm::normalize(Rotation);
+	Scene.GetRegistry().AddComponent<FActorClassComponent>(Entity).Classes.push_back({Class->GetName(), {}});
+	AActor& Actor = CreateActor(Entity);
+	StartNewObjects();
+	return &Actor;
+}
+
+AActor* UWorld::SpawnPrefab(std::string_view Path, const FVector& Location, const FQuat& Rotation)
+{
+	if (!Desc.Instantiate || bEnding)
+	{
+		PP_LOG(Gameplay,
+			   Error,
+			   "Cannot spawn '%s': %s",
+			   std::string(Path).c_str(),
+			   bEnding ? "the game is ending" : "the world has no prefabs");
+		return nullptr;
+	}
+	const std::vector<FEntity> Entities = Desc.Instantiate(Path);
+	if (Entities.empty())
+	{
+		return nullptr;
+	}
+	if (FTransformComponent* Transform = Scene.GetRegistry().FindComponent<FTransformComponent>(Entities.front()))
+	{
+		Transform->Position = Location;
+		Transform->Rotation = glm::normalize(Rotation);
+	}
+	for (const FEntity Entity : Entities)
+	{
+		if (Scene.GetRegistry().HasComponent<FActorClassComponent>(Entity) && !ActorsByEntity.contains(Entity))
+		{
+			CreateActor(Entity);
+		}
+	}
+	StartNewObjects();
+	return GetActor(Entities.front());
+}
+
+AActor* UWorld::GetActor(FEntity Entity)
+{
+	if (const auto Found = ActorsByEntity.find(Entity); Found != ActorsByEntity.end())
+	{
+		return Found->second;
+	}
+	if (!Scene.GetRegistry().IsValid(Entity) || bEnding)
+	{
+		return nullptr;
+	}
+	AActor& Actor = CreateActor(Entity);
+	if (!bSettingValues)
+	{
+		StartNewObjects();
+	}
+	return &Actor;
+}
+
+AActor* UWorld::FindActor(std::string_view Name)
+{
+	return GetActor(Scene.FindEntityByName(Name));
+}
+
+std::vector<AActor*> UWorld::GetAllActorsOfClass(const UClass* Class) const
+{
+	std::vector<AActor*> Found;
+	for (const std::unique_ptr<AActor>& Actor : Actors)
+	{
+		const bool bIsPlain = Actor->GetClass() == AActor::StaticClass();
+		if (!Actor->bPendingKill && !bIsPlain && Actor->IsA(Class))
+		{
+			Found.push_back(Actor.get());
+		}
+	}
+	return Found;
+}
+
+// ---- The game ----
+
+const FInputState& UWorld::GetInput() const
+{
+	static const FInputState Nothing;
+	return Desc.Input != nullptr ? *Desc.Input : Nothing;
+}
+
+void UWorld::QuitGame()
+{
+	if (Desc.Quit)
+	{
+		Desc.Quit();
+	}
+}
+
+// ---- Physics ----
+
+bool UWorld::LineTraceSingle(
+	FHitResult& OutHit, const FVector& Start, const FVector& End, const AActor* Ignored, uint32 Layers)
+{
+	OutHit = FHitResult();
+	const float Length = glm::distance(Start, End);
+	FRaycastHit Hit;
+	if (Desc.Physics == nullptr || Length <= 0.0f ||
+		!Desc.Physics->Raycast(
+			Start, End - Start, Length, Hit, Ignored != nullptr ? Ignored->GetEntity() : NullEntity, Layers))
+	{
+		return false;
+	}
+	OutHit = {GetActor(Hit.Entity), Hit.Position, Hit.Normal, Hit.Distance};
+	return true;
+}
+
+std::vector<AActor*> UWorld::SphereOverlapActors(const FVector& Center, float Radius, uint32 Layers)
+{
+	std::vector<AActor*> Found;
+	if (Desc.Physics != nullptr)
+	{
+		for (const FEntity Entity : Desc.Physics->OverlapSphere(Center, Radius, Layers))
+		{
+			if (AActor* Actor = GetActor(Entity))
+			{
+				Found.push_back(Actor);
+			}
+		}
+	}
+	return Found;
+}
+
+// ---- Sounds and other assets ----
+
+bool UWorld::PlaySound2D(FSoundAsset Sound, float Volume)
+{
+	return Desc.Audio != nullptr && Desc.Audio->PlayOneShot(Sound.Id, Volume);
+}
+
+bool UWorld::PlaySoundAtLocation(FSoundAsset Sound, const FVector& Location, float Volume)
+{
+	return Desc.Audio != nullptr && Desc.Audio->PlayOneShotAt(Sound.Id, Location, Volume);
+}
+
+uint32 UWorld::LoadAssetId(EAssetType Type, std::string_view Path)
+{
+	return Desc.LoadAsset ? Desc.LoadAsset(Type, Path) : InvalidAssetId;
+}
+
+// ---- What it is made of ----
+
+std::vector<FScriptEntry> UWorld::GetLiveClasses(FEntity Entity) const
+{
+	std::vector<FScriptEntry> Live;
+	const auto Found = ActorsByEntity.find(Entity);
+	if (Found == ActorsByEntity.end())
+	{
+		return Live;
+	}
+	const auto AddObject = [&Live](const UObject& Object)
+	{
+		FScriptEntry& Entry = Live.emplace_back();
+		Entry.ClassName = Object.GetClass()->GetName();
+		for (const FClassProperty* Property : Object.GetClass()->GetProperties())
+		{
+			if (Property->HasFlag(EClassPropertyFlags::Visible) && Property->Get != nullptr)
+			{
+				Entry.Fields.push_back({Property->Name, Property->Get(Object)});
+			}
+		}
+	};
+	const AActor& Actor = *Found->second;
+	if (Actor.GetClass() != AActor::StaticClass())
+	{
+		AddObject(Actor);
+	}
+	for (const std::unique_ptr<UActorComponent>& Component : Actor.Components)
+	{
+		if (!Component->bPendingKill)
+		{
+			AddObject(*Component);
+		}
+	}
+	return Live;
+}
+
+// ---- Running ----
+
+void UWorld::FixedUpdate(double FixedDeltaSeconds)
+{
+	FollowScene();
+	DeliverContacts();
+	const size_t NumActors = Actors.size();
+	for (size_t Index = 0; Index < NumActors; ++Index)
+	{
+		if (!Actors[Index]->bPendingKill)
+		{
+			Actors[Index]->FixedTick(static_cast<float>(FixedDeltaSeconds));
+		}
+	}
+	FreeEndedObjects();
+}
+
+void UWorld::Update(double InDeltaSeconds)
+{
+	DeltaSeconds = static_cast<float>(InDeltaSeconds);
+	TimeSeconds += InDeltaSeconds;
+	FollowScene();
+	// What is spawned from here on ticks from the next frame on.
+	const size_t NumActors = Actors.size();
+	for (size_t Index = 0; Index < NumActors; ++Index)
+	{
+		AActor& Actor = *Actors[Index];
+		float Seconds = 0.0f;
+		if (!Actor.bPendingKill && Actor.PrimaryActorTick.Advance(DeltaSeconds, Seconds))
+		{
+			Actor.Tick(Seconds);
+		}
+		for (size_t Part = 0; Part < Actor.Components.size() && !Actor.bPendingKill; ++Part)
+		{
+			UActorComponent& Component = *Actor.Components[Part];
+			if (!Component.bPendingKill && Component.PrimaryComponentTick.Advance(DeltaSeconds, Seconds))
+			{
+				Component.TickComponent(Seconds);
+			}
+		}
+	}
+	FreeEndedObjects();
+}
+
+void UWorld::FollowScene()
+{
+	FRegistry& Registry = Scene.GetRegistry();
+	const size_t NumActors = Actors.size();
+	for (size_t Index = 0; Index < NumActors; ++Index)
+	{
+		AActor& Actor = *Actors[Index];
+		if (Actor.bPendingKill)
+		{
+			continue;
+		}
+		if (!Registry.IsValid(Actor.Entity))
+		{
+			EndActor(Actor, EEndPlayReason::Destroyed);
+			continue;
+		}
+		const FScriptEntry* Entry = FindActorEntry(Actor.Entity);
+		if (Actor.Class->GetName() != (Entry != nullptr ? Entry->ClassName : AActor::StaticClass()->GetName()))
+		{
+			// The entity is another class of actor now, or none: it gets a new object below or when it is asked for.
+			EndActor(Actor, EEndPlayReason::RemovedFromWorld);
+			continue;
+		}
+		UpdateComponents(Actor);
+	}
+
+	std::vector<FEntity> NewEntities;
+	Registry.ForEach<FActorClassComponent>(
+		[this, &NewEntities](FEntity Entity, const FActorClassComponent& Classes)
+		{
+			if (!Classes.Classes.empty() && !ActorsByEntity.contains(Entity))
+			{
+				NewEntities.push_back(Entity);
+			}
+		});
+	// In the order of the scene, which created them in that order.
+	std::sort(NewEntities.begin(), NewEntities.end(), [](FEntity A, FEntity B) { return A.Index < B.Index; });
+	for (const FEntity Entity : NewEntities)
+	{
+		CreateActor(Entity);
+	}
+	StartNewObjects();
+}
+
+const FScriptEntry* UWorld::FindActorEntry(FEntity Entity)
+{
+	const FActorClassComponent* Component = Scene.GetRegistry().FindComponent<FActorClassComponent>(Entity);
+	if (Component == nullptr)
+	{
+		return nullptr;
+	}
+	const FScriptEntry* Found = nullptr;
+	for (const FScriptEntry& Entry : Component->Classes)
+	{
+		if (FindEntryClass(Entry, AActor::StaticClass()) == nullptr)
+		{
+			continue;
+		}
+		if (Found != nullptr)
+		{
+			WarnOnce("An entity is one actor, so one that is a " + Found->ClassName + " cannot be a " +
+					 Entry.ClassName + " too");
+			break;
+		}
+		Found = &Entry;
+	}
+	return Found;
+}
+
+const UClass* UWorld::FindEntryClass(const FScriptEntry& Entry, const UClass* Base)
+{
+	if (Entry.ClassName.empty())
+	{
+		return nullptr;
+	}
+	const UClass* Class = Desc.Classes->Find(Entry.ClassName);
+	if (Class == nullptr || Class->IsAbstract())
+	{
+		WarnOnce(Class == nullptr
+					 ? "The game has no C++ class called " + Entry.ClassName + ": the entities that have it do without"
+					 : "The C++ class " + Entry.ClassName + " is abstract: the entities that have it do without");
+		return nullptr;
+	}
+	return Class->IsChildOf(Base) ? Class : nullptr;
+}
+
+AActor& UWorld::CreateActor(FEntity Entity)
+{
+	const FScriptEntry* Entry = FindActorEntry(Entity);
+	const UClass* Class = Entry != nullptr ? Desc.Classes->Find(Entry->ClassName) : AActor::StaticClass();
+	AActor* Actor = static_cast<AActor*>(Class->CreateObject().release());
+	Actors.emplace_back(Actor);
+	NewObjects.push_back({Actor, Entry != nullptr ? Entry->Fields : std::vector<FScriptField>()});
+	Actor->World = this;
+	Actor->Scene = &Scene;
+	Actor->Entity = Entity;
+	ActorsByEntity[Entity] = Actor;
+	UpdateComponents(*Actor);
+	return *Actor;
+}
+
+void UWorld::UpdateComponents(AActor& Actor)
+{
+	// Each entry keeps the first object of its class that no earlier entry has, so the others go on undisturbed when
+	// one is added, removed or moved.
+	std::vector<UActorComponent*> Unclaimed;
+	for (const std::unique_ptr<UActorComponent>& Component : Actor.Components)
+	{
+		if (Component->bFromEntity && !Component->bPendingKill)
+		{
+			Unclaimed.push_back(Component.get());
+		}
+	}
+	if (const FActorClassComponent* Component = Actor.FindComponent<FActorClassComponent>().Get())
+	{
+		for (const FScriptEntry& Entry : Component->Classes)
+		{
+			const UClass* Class = FindEntryClass(Entry, UActorComponent::StaticClass());
+			if (Class == nullptr)
+			{
+				continue;
+			}
+			const auto Kept = std::find_if(Unclaimed.begin(),
+										   Unclaimed.end(),
+										   [&Entry](const UActorComponent* Candidate)
+										   { return Candidate->GetClass()->GetName() == Entry.ClassName; });
+			if (Kept != Unclaimed.end())
+			{
+				Unclaimed.erase(Kept);
+				continue;
+			}
+			UActorComponent* Added = Actor.AddNewComponent(Class, Class->GetName());
+			Added->bFromEntity = true;
+			NewObjects.push_back({Added, Entry.Fields});
+		}
+	}
+	for (UActorComponent* Component : Unclaimed)
+	{
+		EndComponent(*Component, EEndPlayReason::RemovedFromWorld);
+	}
+}
+
+void UWorld::ApplyFields(UObject& Object, const std::vector<FScriptField>& Fields)
+{
+	const UClass& Class = *Object.GetClass();
+	for (const FScriptField& Field : Fields)
+	{
+		const FClassProperty* Property = Class.FindProperty(Field.Name);
+		const bool bEditable = Property != nullptr && Property->HasFlag(EClassPropertyFlags::Edit);
+		if (!bEditable || Property->Set == nullptr || !Property->Set(Object, Field.Value, *this))
+		{
+			WarnOnce("The value saved for " + Class.GetName() + "'s " + Field.Name + " is not used: " +
+					 (bEditable ? "the property cannot hold it" : "the class has no editable property of that name"));
+		}
+	}
+}
+
+void UWorld::StartNewObjects()
+{
+	// First every object gets its values. They may name entities whose actors are made only now, and join the list.
+	bSettingValues = true;
+	for (size_t Index = 0; Index < NewObjects.size(); ++Index)
+	{
+		const std::vector<FScriptField> Fields = std::move(NewObjects[Index].Fields);
+		ApplyFields(*NewObjects[Index].Object, Fields);
+	}
+	bSettingValues = false;
+
+	// Then they begin to play. What they make while they do starts in calls of its own.
+	const std::vector<FNewObject> Starting = std::exchange(NewObjects, {});
+	for (const FNewObject& New : Starting)
+	{
+		if (AActor* Actor = Cast<AActor>(New.Object))
+		{
+			BeginActor(*Actor);
+		}
+		else if (UActorComponent* Component = Cast<UActorComponent>(New.Object);
+				 Component != nullptr && Component->Owner->bHasBegunPlay)
+		{
+			BeginComponent(*Component);
+		}
+	}
+}
+
+void UWorld::BeginActor(AActor& Actor)
+{
+	if (Actor.bHasBegunPlay || Actor.bPendingKill)
+	{
+		return;
+	}
+	Actor.bHasBegunPlay = true;
+	for (size_t Index = 0; Index < Actor.Components.size() && !Actor.bPendingKill; ++Index)
+	{
+		BeginComponent(*Actor.Components[Index]);
+	}
+	if (!Actor.bPendingKill)
+	{
+		Actor.BeginPlay();
+	}
+}
+
+void UWorld::BeginComponent(UActorComponent& Component)
+{
+	if (!Component.bHasBegunPlay && !Component.bPendingKill)
+	{
+		Component.bHasBegunPlay = true;
+		Component.BeginPlay();
+	}
+}
+
+// ---- Ending ----
+
+void UWorld::DestroyActor(AActor& Actor)
+{
+	if (Actor.bPendingKill)
+	{
+		return;
+	}
+	const FEntity Entity = Actor.Entity;
+	std::vector<FEntity> Entities{Entity};
+	for (size_t Index = 0; Index < Entities.size(); ++Index)
+	{
+		if (Scene.GetRegistry().IsValid(Entities[Index]))
+		{
+			const std::vector<FEntity>& Children = Scene.GetChildren(Entities[Index]);
+			Entities.insert(Entities.end(), Children.begin(), Children.end());
+		}
+	}
+	for (const FEntity Ended : Entities)
+	{
+		if (const auto Found = ActorsByEntity.find(Ended); Found != ActorsByEntity.end())
+		{
+			EndActor(*Found->second, EEndPlayReason::Destroyed);
+		}
+	}
+	if (Scene.GetRegistry().IsValid(Entity))
+	{
+		Scene.DestroyEntity(Entity);
+	}
+}
+
+void UWorld::EndActor(AActor& Actor, EEndPlayReason Reason)
+{
+	if (Actor.bPendingKill)
+	{
+		return;
+	}
+	Actor.bPendingKill = true;
+	bHasEndedObjects = true;
+	if (!bEnding)
+	{
+		// Physics reports the end of a contact after the entity is gone, when there is no actor to tell of any more.
+		std::vector<FContact> Ended;
+		std::erase_if(Contacts,
+					  [&Actor, &Ended](const FContact& Contact)
+					  {
+						  const bool bIsOne = Contact.A == Actor.Entity || Contact.B == Actor.Entity;
+						  if (bIsOne)
+						  {
+							  Ended.push_back(Contact);
+						  }
+						  return bIsOne;
+					  });
+		for (const FContact& Contact : Ended)
+		{
+			const auto Other = ActorsByEntity.find(Contact.A == Actor.Entity ? Contact.B : Contact.A);
+			if (Other != ActorsByEntity.end())
+			{
+				NotifyContact(*Other->second, Actor, Contact.bTrigger, false);
+			}
+		}
+	}
+	if (Actor.bHasBegunPlay)
+	{
+		Actor.EndPlay(Reason);
+	}
+	for (size_t Index = 0; Index < Actor.Components.size(); ++Index)
+	{
+		EndComponent(*Actor.Components[Index], Reason);
+	}
+	ActorsByEntity.erase(Actor.Entity);
+}
+
+void UWorld::EndComponent(UActorComponent& Component, EEndPlayReason Reason)
+{
+	if (Component.bPendingKill)
+	{
+		return;
+	}
+	Component.bPendingKill = true;
+	bHasEndedObjects = true;
+	if (Component.bHasBegunPlay)
+	{
+		Component.EndPlay(Reason);
+	}
+}
+
+void UWorld::FreeEndedObjects()
+{
+	if (!bHasEndedObjects)
+	{
+		return;
+	}
+	bHasEndedObjects = false;
+	const auto ClearPointers = [](UObject& Object)
+	{
+		for (const FClassProperty* Property : Object.GetClass()->GetProperties())
+		{
+			if (Property->ClearIfDestroyed != nullptr)
+			{
+				Property->ClearIfDestroyed(Object);
+			}
+		}
+	};
+	for (const std::unique_ptr<AActor>& Actor : Actors)
+	{
+		if (Actor->bPendingKill)
+		{
+			continue;
+		}
+		ClearPointers(*Actor);
+		for (const std::unique_ptr<UActorComponent>& Component : Actor->Components)
+		{
+			ClearPointers(*Component);
+		}
+		std::erase_if(Actor->Components, [](const auto& Component) { return Component->bPendingKill; });
+	}
+	std::erase_if(Actors, [](const std::unique_ptr<AActor>& Actor) { return Actor->bPendingKill; });
+}
+
+// ---- Contacts ----
+
+void UWorld::DeliverContacts()
+{
+	if (Desc.Physics == nullptr || Desc.Physics->GetStepCount() == DeliveredStep)
+	{
+		return;
+	}
+	DeliveredStep = Desc.Physics->GetStepCount();
+	for (const FCollisionEvent& Event : Desc.Physics->GetCollisionEvents())
+	{
+		if (Event.Type == ECollisionEventType::End)
+		{
+			EndContact(Event.EntityA, Event.EntityB);
+			continue;
+		}
+		// Two entities that are nothing to gameplay code stay that way.
+		if (!ActorsByEntity.contains(Event.EntityA) && !ActorsByEntity.contains(Event.EntityB))
+		{
+			continue;
+		}
+		AActor* ActorA = GetActor(Event.EntityA);
+		AActor* ActorB = GetActor(Event.EntityB);
+		if (ActorA == nullptr || ActorB == nullptr)
+		{
+			continue;
+		}
+		Contacts.push_back({Event.EntityA, Event.EntityB, Event.bTrigger});
+		NotifyContact(*ActorA, *ActorB, Event.bTrigger, true);
+		// The first may have destroyed either.
+		if (!ActorA->bPendingKill)
+		{
+			NotifyContact(*ActorB, *ActorA, Event.bTrigger, true);
+		}
+	}
+}
+
+void UWorld::EndContact(FEntity A, FEntity B)
+{
+	const auto Found =
+		std::find_if(Contacts.begin(),
+					 Contacts.end(),
+					 [A, B](const FContact& Contact)
+					 { return (Contact.A == A && Contact.B == B) || (Contact.A == B && Contact.B == A); });
+	if (Found == Contacts.end())
+	{
+		return;
+	}
+	const bool bTrigger = Found->bTrigger;
+	Contacts.erase(Found);
+	const auto ActorA = ActorsByEntity.find(A);
+	const auto ActorB = ActorsByEntity.find(B);
+	if (ActorA == ActorsByEntity.end() || ActorB == ActorsByEntity.end())
+	{
+		return;
+	}
+	AActor& First = *ActorA->second;
+	AActor& Second = *ActorB->second;
+	NotifyContact(First, Second, bTrigger, false);
+	NotifyContact(Second, First, bTrigger, false);
+}
+
+void UWorld::NotifyContact(AActor& Actor, AActor& Other, bool bTrigger, bool bBegin)
+{
+	const auto Notify = [&Other, bTrigger, bBegin](auto& Receiver)
+	{
+		if (Receiver.IsPendingKill())
+		{
+			return;
+		}
+		if (bTrigger)
+		{
+			bBegin ? Receiver.NotifyActorBeginOverlap(&Other) : Receiver.NotifyActorEndOverlap(&Other);
+		}
+		else
+		{
+			bBegin ? Receiver.NotifyHit(&Other) : Receiver.NotifyEndHit(&Other);
+		}
+	};
+	Notify(Actor);
+	for (size_t Index = 0; Index < Actor.Components.size() && !Actor.bPendingKill; ++Index)
+	{
+		Notify(*Actor.Components[Index]);
+	}
+}
+
+void UWorld::WarnOnce(std::string Message)
+{
+	const auto [Added, bNew] = Warnings.insert(std::move(Message));
+	if (bNew)
+	{
+		PP_LOG(Gameplay, Warning, "%s", Added->c_str());
+	}
+}

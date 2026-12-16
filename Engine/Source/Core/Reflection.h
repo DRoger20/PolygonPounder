@@ -38,7 +38,10 @@ enum class EPropertyType : uint8
 	Entity,
 	/** A uint32 runtime asset id (mesh, texture, ...), written as a stable path when an asset resolver is available. */
 	Asset,
-	/** The scripts of an entity: std::vector<FScriptEntry>, each a class name and its fields (FScriptField). */
+	/**
+	 * The scripts of an entity: std::vector<FScriptEntry>, each a class name and its fields (FScriptField). With
+	 * EPropertyFlags::Native the classes are C++ ones, otherwise C# ones.
+	 */
 	Scripts,
 };
 
@@ -71,7 +74,8 @@ struct FAssetRef
 };
 
 /**
- * A value whose type is chosen at run time, such as a field of a C# script. Each alternative is the storage type of
+ * A value whose type is chosen at run time, such as a field of a C# script or a UPROPERTY of a C++ class. Each
+ * alternative is the storage type of
  * one property type, in EPropertyType order: Bool, Int32, UInt32, Float, Vec2, Vec3, Vec4, Quat, String, Entity and
  * Asset. Enums and script fields have no dynamic form.
  */
@@ -96,6 +100,8 @@ enum class EPropertyFlags : uint8
 	Transient = 1 << 1,
 	/** A UInt32 that is a set of 32 things, one for each bit (editors show a list of them to tick). */
 	Bits = 1 << 2,
+	/** Scripts that are C++ gameplay classes (FActorClassComponent). */
+	Native = 1 << 3,
 };
 
 constexpr EPropertyFlags operator|(EPropertyFlags A, EPropertyFlags B)
@@ -125,17 +131,11 @@ template <> struct TPropertyTypeOf<std::string> { static constexpr EPropertyType
 template <> struct TPropertyTypeOf<FEntity> { static constexpr EPropertyType Value = EPropertyType::Entity; };
 // clang-format on
 
-/** Hands out process-wide ids for reflected non-component types (enums). */
-class FReflectedTypeCounter
-{
-public:
-	static uint32 Next();
-};
-
+/** The id of a reflected type that is not a component (an enum); as GetComponentTypeId, the same in every image. */
 template <typename T>
 uint32 GetReflectedTypeId()
 {
-	static const uint32 TypeId = FReflectedTypeCounter::Next();
+	static const uint32 TypeId = FTypeIds::GetReflectedTypeId(typeid(T));
 	return TypeId;
 }
 
@@ -409,6 +409,8 @@ TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Descri
 			  "Only Vec3 and Vec4 properties can be colours");
 	PP_CHECKF(!Property.HasFlag(EPropertyFlags::Bits) || Property.Type == EPropertyType::UInt32,
 			  "Only UInt32 properties can be sets of bits");
+	PP_CHECKF(!Property.HasFlag(EPropertyFlags::Native) || Property.Type == EPropertyType::Scripts,
+			  "Only Scripts properties can hold C++ classes");
 	return *this;
 }
 

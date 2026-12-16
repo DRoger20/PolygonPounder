@@ -443,11 +443,11 @@ TEST_CASE("Only one script host may exist at a time, but hosts can be created ag
 	CHECK(Second->HasScript(Entity));
 }
 
-TEST_CASE("A project made from the template builds, and its start scene runs its script")
+TEST_CASE("A C# project made from the template builds, and its start scene runs its script")
 {
 	const std::filesystem::path Root = std::filesystem::temp_directory_path() / "pp_template_scripts";
 	std::filesystem::remove_all(Root);
-	const FProjectTemplateResult Created = CreateProjectFromTemplate(Root, "TemplateGame");
+	const FProjectTemplateResult Created = CreateProjectFromTemplate(Root, "TemplateGame", EProjectLanguage::CSharp);
 	REQUIRE_MESSAGE(Created.bSuccess, Created.Error);
 
 	BuildScriptProject(Root, Created.Project.ScriptProject);

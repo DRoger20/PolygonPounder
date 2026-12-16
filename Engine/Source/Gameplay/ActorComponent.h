@@ -1,0 +1,79 @@
+#pragma once
+
+#include "Gameplay/Object.h"
+
+#include "Gameplay/ActorComponent.generated.h"
+
+class AActor;
+
+/** Why an actor and its components end. */
+enum class EEndPlayReason : uint8
+{
+	/** The actor was destroyed, or its entity was. */
+	Destroyed,
+	/** A component was taken off its actor, or the actor's class was changed. */
+	RemovedFromWorld,
+	/** The game ends, or the editor stops playing. */
+	Quit,
+};
+
+/** When an actor or component ticks. Set it in the constructor. */
+struct FTickFunction
+{
+	bool bCanEverTick = true;
+	/** Seconds between ticks, or 0 to tick every frame. Tick then gets the time since the last one. */
+	float TickInterval = 0.0f;
+
+private:
+	friend class UWorld;
+
+	/** A frame passes: true if it is time to tick, with the seconds since the last time. */
+	bool Advance(float DeltaSeconds, float& OutSeconds);
+
+	float SecondsSinceTick = 0.0f;
+};
+
+/**
+ * A reusable part of an actor's behaviour, such as health or an inventory. Actors make theirs in their constructor
+ * (CreateDefaultSubobject), and the editor adds more to single entities. Derive from it with UCLASS.
+ */
+UCLASS(Abstract)
+class UActorComponent : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	/** When the game starts, or the component's actor appears in it: before the actor's own BeginPlay. */
+	virtual void BeginPlay() {}
+
+	/** Every frame, after its actor's Tick. */
+	virtual void TickComponent(float DeltaSeconds) { (void)DeltaSeconds; }
+
+	/** When the component or its actor goes, or the game ends, after the actor's own EndPlay. */
+	virtual void EndPlay(EEndPlayReason Reason) { (void)Reason; }
+
+	/** The actor started to touch another, or stopped: see AActor. Other is never null. */
+	virtual void NotifyHit(AActor* Other) { (void)Other; }
+	virtual void NotifyEndHit(AActor* Other) { (void)Other; }
+	virtual void NotifyActorBeginOverlap(AActor* Other) { (void)Other; }
+	virtual void NotifyActorEndOverlap(AActor* Other) { (void)Other; }
+
+	/** The actor it is part of. Null in its constructor. */
+	AActor* GetOwner() const { return Owner; }
+	UWorld* GetWorld() const;
+
+	/** The name CreateDefaultSubobject gave it, or its class's. */
+	const std::string& GetName() const { return Name; }
+
+	FTickFunction PrimaryComponentTick;
+
+private:
+	friend class AActor;
+	friend class UWorld;
+
+	AActor* Owner = nullptr;
+	std::string Name;
+	/** Added by the entity's list of classes (FActorClassComponent), rather than by code. */
+	bool bFromEntity = false;
+	bool bHasBegunPlay = false;
+};

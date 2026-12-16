@@ -1,5 +1,5 @@
 [
-  { "Command": "BuildScripts" },
+  { "Command": "Compile" },
   { "Command": "DestroyEntity", "Args": { "Entity": "Cube" } },
   { "Command": "DestroyEntity", "Args": { "Entity": "Ground" } },
   { "Command": "SetComponents", "Args": { "Entity": "Camera", "Components": {

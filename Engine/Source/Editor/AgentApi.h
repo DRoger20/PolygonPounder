@@ -101,15 +101,18 @@ private:
 	void AddSceneCommands();
 	void AddEditCommands();
 	void AddFileAndPlayCommands();
-	void AddScriptCommands();
+	void AddCodeCommands();
 
 	/** Reads an entity argument: true with OutEntity set, or false with Call's error set. */
 	bool ReadEntity(FAgentCall& Call, const char* Name, FEntity& OutEntity, bool bAllowNone = false);
 
 	/** An entity, its name, path and components, as GetEntity returns it. */
 	FJson DescribeEntity(FEntity Entity);
-	/** Script entries as a Script component's "Scripts" list in scene files (typed field values). */
-	FJson FormatScripts(const std::vector<FScriptEntry>& Scripts) const;
+	/**
+	 * Entries as scene files have them (typed field values): the "Scripts" of a Script component, or for C++ classes
+	 * (bNative) the "Classes" of an Actor component.
+	 */
+	FJson FormatClasses(const std::vector<FScriptEntry>& Entries, bool bNative) const;
 
 	/** A project relative or absolute path argument, resolved against the project folder. */
 	std::filesystem::path ResolvePath(const std::string& Path) const;

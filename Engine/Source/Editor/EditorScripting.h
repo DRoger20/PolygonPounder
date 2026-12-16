@@ -8,8 +8,12 @@
 #include <vector>
 
 /**
- * What the editor uses C# scripting for. The application implements it over its FScriptHost when the build has
- * scripting, so the editor library itself does not depend on the scripting module (FEditor::SetScripting).
+ * What the editor uses code that entities run for, whatever its language: which classes there are, what their fields
+ * are, and loading them again after a build. Entities name the classes and keep field values in entries
+ * (FScriptEntry).
+ *
+ * For C# scripts the application implements it over its FScriptHost when the build has scripting, so the editor library
+ * itself does not depend on the scripting module (FEditor::SetScripting). FEditorGameplay is the one for C++ classes.
  */
 class IEditorScripting
 {

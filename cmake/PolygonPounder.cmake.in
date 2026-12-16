@@ -1,0 +1,35 @@
+# This build of Polygon Pounder, for games with C++ code. Written by the engine's build (cmake/PPGameBuild.cmake): do not
+# edit it. A game's CMakeLists.txt includes it through PP_ENGINE, which the editor passes:
+#
+#     cmake_minimum_required(VERSION 3.25)
+#     project(MyGame LANGUAGES CXX)
+#     include("${PP_ENGINE}")
+#     PP_AddGameModule(MyGame SOURCE_DIR Source)
+if (NOT CMAKE_CXX_COMPILER_ID STREQUAL "@CMAKE_CXX_COMPILER_ID@")
+	message(FATAL_ERROR "The engine was built with @CMAKE_CXX_COMPILER_ID@, and C++ code of other compilers does not fit it. "
+		"This project uses ${CMAKE_CXX_COMPILER_ID}.")
+endif()
+
+add_executable(PolygonPounder::HeaderTool IMPORTED)
+set_target_properties(PolygonPounder::HeaderTool PROPERTIES
+	IMPORTED_LOCATION "$<TARGET_FILE:PolygonPounderHeaderTool>")
+
+# The engine code games link. The order matters to some linkers: each library comes before those it uses.
+add_library(PolygonPounder::Gameplay INTERFACE IMPORTED)
+set(PP_ENGINE_INCLUDES "$<TARGET_PROPERTY:PolygonPounderGameplay,INTERFACE_INCLUDE_DIRECTORIES>")
+set(PP_ENGINE_DEFINITIONS "$<TARGET_PROPERTY:PolygonPounderGameplay,INTERFACE_COMPILE_DEFINITIONS>")
+list(REMOVE_ITEM PP_ENGINE_DEFINITIONS "")
+target_include_directories(PolygonPounder::Gameplay INTERFACE ${PP_ENGINE_INCLUDES})
+target_compile_definitions(PolygonPounder::Gameplay INTERFACE ${PP_ENGINE_DEFINITIONS})
+target_link_libraries(PolygonPounder::Gameplay INTERFACE
+	"$<TARGET_FILE:PolygonPounderGameplay>"
+	"$<TARGET_FILE:PolygonPounderPlatform>"
+	"$<TARGET_FILE:PolygonPounderCore>"
+	"$<TARGET_FILE:PolygonPounderUfbx>")
+if (WIN32)
+	target_compile_definitions(PolygonPounder::Gameplay INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
+endif()
+
+set(PP_ENABLE_SANITIZERS @PP_ENABLE_SANITIZERS@)
+include("@PROJECT_SOURCE_DIR@/cmake/PPSanitizers.cmake")
+include("@PROJECT_SOURCE_DIR@/cmake/PPGameModule.cmake")

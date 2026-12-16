@@ -10,6 +10,35 @@ file(GLOB PP_TEST_SOURCES CONFIGURE_DEPENDS *.cpp)
 add_executable(PolygonPounderTests ${PP_TEST_SOURCES})
 target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Core PolygonPounder::Platform doctest::doctest)
 
+# C++ gameplay classes: those in Gameplay/Classes are the tests' own.
+file(GLOB PP_GAMEPLAY_TEST_SOURCES CONFIGURE_DEPENDS Gameplay/*.cpp Gameplay/Classes/*.cpp)
+target_sources(PolygonPounderTests PRIVATE ${PP_GAMEPLAY_TEST_SOURCES})
+target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Gameplay PolygonPounderHeaderToolLib)
+set(PP_TEST_CLASSES_DIR "${CMAKE_CURRENT_BINARY_DIR}/Generated/TestGameplay")
+PP_GenerateClasses(PolygonPounderTests
+	MODULE TestGameplay
+	SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/Gameplay/Classes"
+	OUTPUT_DIR "${PP_TEST_CLASSES_DIR}")
+target_include_directories(PolygonPounderTests PRIVATE Gameplay/Classes "${PP_TEST_CLASSES_DIR}")
+
+# Two versions of a game module, which the module tests load and swap, and libraries that they must refuse.
+set(PP_TEST_GAME_MODULE_DIR "${CMAKE_CURRENT_BINARY_DIR}/GameModules")
+foreach (Version V1 V2)
+	PP_AddGameModule(Counter${Version} SOURCE_DIR GameModules/${Version} OUTPUT_DIR "${PP_TEST_GAME_MODULE_DIR}")
+	PP_ApplyCompileOptions(Counter${Version})
+	add_dependencies(PolygonPounderTests Counter${Version}Output)
+endforeach()
+foreach (Library WrongEngine NoModule)
+	add_library(${Library} MODULE GameModules/Other/${Library}.cpp)
+	target_link_libraries(${Library} PRIVATE PolygonPounder::Gameplay)
+	get_target_property(PP_MODULE_SUFFIX CounterV1 SUFFIX)
+	set_target_properties(${Library} PROPERTIES
+		PREFIX "" SUFFIX "${PP_MODULE_SUFFIX}" LIBRARY_OUTPUT_DIRECTORY "${PP_TEST_GAME_MODULE_DIR}")
+	PP_ApplyCompileOptions(${Library})
+	add_dependencies(PolygonPounderTests ${Library})
+endforeach()
+target_compile_definitions(PolygonPounderTests PRIVATE PP_TEST_GAME_MODULE_DIR="${PP_TEST_GAME_MODULE_DIR}")
+
 if (PP_WITH_GRAPHICS)
 	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
 	file(GLOB PP_GRAPHICS_TEST_SOURCES CONFIGURE_DEPENDS Graphics/*.cpp)
@@ -120,6 +149,9 @@ if (PP_WITH_SCRIPTING)
 		file(GLOB PP_SCRIPTING_EDITOR_TEST_SOURCES CONFIGURE_DEPENDS Scripting/Editor/*.cpp)
 		target_sources(PolygonPounderScriptingTests PRIVATE ${PP_SCRIPTING_EDITOR_TEST_SOURCES})
 		target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::EditorHost)
+		target_compile_definitions(PolygonPounderScriptingTests PRIVATE
+			PP_GAME_BUILD_FILE="$<TARGET_FILE_DIR:PolygonPounderHeaderTool>/GameBuild.json"
+			PP_TEST_GAMES_DIR="${CMAKE_CURRENT_BINARY_DIR}/Games")
 	endif()
 	PP_ApplyCompileOptions(PolygonPounderScriptingTests)
 	PP_AddSanitizerDefaults(PolygonPounderScriptingTests)

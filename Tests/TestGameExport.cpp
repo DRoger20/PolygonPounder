@@ -208,3 +208,58 @@ TEST_CASE("A game is not exported from a project that is not ready, or into a fo
 	std::filesystem::remove(Fixture.PlayerFolder / "Player.exe");
 	ExpectError(Fixture.Folder / "New", "The player");
 }
+
+TEST_CASE("A C++ game exports with its compiled code but without its sources and build files")
+{
+	FExportFixture Fixture;
+	Fixture.WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game",
+		"StartScene": "Scenes/Main.scene.json", "GameModule": "Game" })");
+	for (const char* File : {"Scripts/Game.Scripts.csproj",
+							 "Scripts/Spin.cs",
+							 "Scripts/Gameplay/Rules.cs",
+							 "Scripts/bin/Game.Scripts.dll",
+							 "Scripts/bin/Game.Scripts.pdb",
+							 "Scripts/bin/Unlisted.dll",
+							 "Scripts/obj/project.assets.json"})
+	{
+		std::filesystem::remove(Fixture.Project / File);
+	}
+	FExportFixture::Write(Fixture.Project / "CMakeLists.txt", "build");
+	FExportFixture::Write(Fixture.Project / "Source/Door.h", "source");
+	FExportFixture::Write(Fixture.Project / "Source/Door.cpp", "source");
+	FExportFixture::Write(Fixture.Project / "Intermediate/Debug/Game.obj", "build state");
+	FExportFixture::Write(Fixture.Project / "Binaries/Game.dll", "game code");
+	FExportFixture::Write(Fixture.Project / "Binaries/Game.pdb", "symbols");
+	// Only at the project's root are those folders the code's.
+	FExportFixture::Write(Fixture.Project / "Textures/Source/Grass.psd", "content");
+
+	FGameExportDesc Desc;
+	Desc.ProjectRoot = Fixture.Project;
+	Desc.OutputFolder = Fixture.Output;
+	Desc.PlayerExecutable = Fixture.PlayerFolder / "Player.exe";
+	CHECK(Contains(ExportGame(Desc).Error, "not compiled"));
+	Desc.GameModule = "Binaries/Game.dll";
+	const FGameExportResult Result = ExportGame(Desc);
+	INFO(Result.Error);
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Files == std::vector<std::string>{"Binaries/Game.dll",
+												   "Game.exe",
+												   "Managed/PolygonPounder.Scripting.dll",
+												   "Project.json",
+												   "Scenes/Main.scene.json",
+												   "Scripts/Levels.json",
+												   "Sounds/Hit.wav",
+												   "Textures/Grass.png",
+												   "Textures/Source/Grass.psd",
+												   "nethost.dll"});
+	CHECK(ReadText(Fixture.Output / "Binaries/Game.dll") == "game code");
+	const FProjectLoadResult Exported = LoadProjectFile(Fixture.Output / FProject::FileName);
+	REQUIRE(Exported.bSuccess);
+	CHECK(Exported.Project.GameModule == "Game");
+
+	// A module that is not there is not compiled.
+	Desc.GameModule = "Binaries/Missing.dll";
+	const FGameExportResult Missing = ExportGame(Desc);
+	CHECK_FALSE(Missing.bSuccess);
+	CHECK(Contains(Missing.Error, "Binaries/Missing.dll is missing"));
+}

@@ -1,0 +1,206 @@
+#pragma once
+
+#include "Core/Components.h"
+#include "Gameplay/ActorComponent.h"
+#include "Gameplay/ComponentRef.h"
+#include "Gameplay/GameTypes.h"
+#include "Gameplay/Object.h"
+
+#include <memory>
+#include <string_view>
+#include <vector>
+
+#include "Gameplay/Actor.generated.h"
+
+/**
+ * An entity of the scene as C++ gameplay code sees it, and the base of the classes that give entities behaviour. An
+ * entity gets its class in the editor (its Actor component) or by UWorld::SpawnActor. Entities without one are plain
+ * AActors, made when code first asks for them, so whatever an actor touches or finds is an actor.
+ *
+ * Derive from it with UCLASS, and override what is needed:
+ *
+ * - BeginPlay when the game starts or the actor appears in it. Constructors only set members and make components: the
+ *   actor has no entity yet there, so its position, the world and other actors are not available.
+ * - Tick every frame, FixedTick in step with physics.
+ * - EndPlay when it goes or the game ends.
+ *
+ * The scene keeps an actor's data, the components shown in the editor (Transform, MeshRenderer, RigidBody...), which
+ * FindComponent and its sisters give access to. UActorComponents, in contrast, are code.
+ */
+UCLASS()
+class AActor : public UObject
+{
+	GENERATED_BODY()
+
+public:
+	AActor();
+	~AActor() override;
+
+	// ---- What to override ----
+
+	/** When the game starts, or the actor appears in it. All actors of the scene exist, with their properties set. */
+	virtual void BeginPlay() {}
+
+	/** Every frame, unless PrimaryActorTick says otherwise. */
+	virtual void Tick(float DeltaSeconds) { (void)DeltaSeconds; }
+
+	/**
+	 * Every step of the physics simulation, right after it: 60 times a second on average, whatever the frame rate. For
+	 * forces that act over time.
+	 */
+	virtual void FixedTick(float FixedDeltaSeconds) { (void)FixedDeltaSeconds; }
+
+	/** When the actor or its entity is destroyed, or the game ends. Its entity may be gone already. */
+	virtual void EndPlay(EEndPlayReason Reason) { (void)Reason; }
+
+	/**
+	 * The actor started to touch another, or stopped, with colliders that are solid for each other. Other is never
+	 * null; when it was destroyed while it touched, it is told here one last time.
+	 */
+	virtual void NotifyHit(AActor* Other) { (void)Other; }
+	virtual void NotifyEndHit(AActor* Other) { (void)Other; }
+
+	/** The same when one of them is a trigger: Other came into this actor's collider, or left it. */
+	virtual void NotifyActorBeginOverlap(AActor* Other) { (void)Other; }
+	virtual void NotifyActorEndOverlap(AActor* Other) { (void)Other; }
+
+	// ---- The actor ----
+
+	/** The world it plays in. Null in its constructor. */
+	UWorld* GetWorld() const { return World; }
+
+	/** Its entity in the scene. */
+	FEntity GetEntity() const { return Entity; }
+
+	/** The entity's name, as the editor shows it. */
+	FString GetName() const;
+	void SetName(FString Name);
+
+	/**
+	 * Destroys the actor, its entity and the entity's children, which get their EndPlay now. The object stays until the
+	 * end of the update, so the function that called this can finish.
+	 */
+	void Destroy();
+
+	/** The actor of its entity's parent, or null. */
+	AActor* GetAttachParentActor() const;
+
+	/**
+	 * Moves the entity below another's, or to the top of the scene (null), keeping its place in the world. False if
+	 * Parent is the actor itself or below it.
+	 */
+	bool AttachToActor(AActor* Parent);
+
+	// ---- Where it is, in the world ----
+
+	FVector GetActorLocation() const;
+	FRotator GetActorRotation() const;
+	FQuat GetActorQuat() const;
+	FVector GetActorScale3D() const;
+
+	void SetActorLocation(const FVector& Location);
+	void SetActorRotation(const FRotator& Rotation);
+	void SetActorRotation(const FQuat& Rotation);
+	void SetActorLocationAndRotation(const FVector& Location, const FQuat& Rotation);
+	void SetActorScale3D(const FVector& Scale);
+
+	void AddActorWorldOffset(const FVector& Offset);
+	/** Moves along its own axes: -Z is forward, +X right, +Y up. */
+	void AddActorLocalOffset(const FVector& Offset);
+	/** Turns around the world's axes. */
+	void AddActorWorldRotation(const FRotator& Rotation);
+	/** Turns around its own axes. */
+	void AddActorLocalRotation(const FRotator& Rotation);
+
+	FVector GetActorForwardVector() const;
+	FVector GetActorRightVector() const;
+	FVector GetActorUpVector() const;
+
+	/** Metres between the two. */
+	float GetDistanceTo(const AActor* Other) const;
+
+	// ---- The components the scene keeps (structs, such as FRigidBodyComponent) ----
+
+	/** Finds one; false if the entity has none. */
+	template <typename T>
+	TComponentRef<T> FindComponent() const
+	{
+		return Scene != nullptr ? TComponentRef<T>(*Scene, Entity) : TComponentRef<T>();
+	}
+
+	/** Adds one unless the entity has it. */
+	template <typename T>
+	TComponentRef<T> AddComponent()
+	{
+		PP_CHECKF(HasEntity(), "The actor has no entity to add a component to (constructors run before it has one)");
+		if (!Scene->GetRegistry().HasComponent<T>(Entity))
+		{
+			Scene->GetRegistry().AddComponent<T>(Entity);
+		}
+		return TComponentRef<T>(*Scene, Entity);
+	}
+
+	template <typename T>
+	void RemoveComponent()
+	{
+		if (HasEntity())
+		{
+			Scene->GetRegistry().RemoveComponent<T>(Entity);
+		}
+	}
+
+	// ---- The components that are code (classes deriving from UActorComponent) ----
+
+	/** Makes a component every actor of this class has. Only in constructors. */
+	template <typename T>
+	T* CreateDefaultSubobject(std::string_view Name)
+	{
+		static_assert(std::is_base_of_v<UActorComponent, T>, "Only actor components can be part of an actor");
+		return static_cast<T*>(AddNewComponent(T::StaticClass(), Name));
+	}
+
+	/** Adds a component while the game plays; its BeginPlay runs before this returns. */
+	template <typename T>
+	T* AddComponentByClass()
+	{
+		static_assert(std::is_base_of_v<UActorComponent, T>, "Only actor components can be part of an actor");
+		return static_cast<T*>(AddComponentByClass(T::StaticClass()));
+	}
+	UActorComponent* AddComponentByClass(const UClass* Class);
+
+	/** The first component that is a T, or null. */
+	template <typename T>
+	T* FindComponentByClass() const
+	{
+		return static_cast<T*>(FindComponentByClass(T::StaticClass()));
+	}
+	UActorComponent* FindComponentByClass(const UClass* Class) const;
+
+	// ---- Physics ----
+
+	/**
+	 * Newtons, for the next physics step: call it in FixedTick to push steadily. Like AddImpulse it returns false if
+	 * the actor has no body that forces move.
+	 */
+	bool AddForce(const FVector& Force);
+	/** An instant change of momentum, in kg m/s. */
+	bool AddImpulse(const FVector& Impulse);
+
+	FTickFunction PrimaryActorTick;
+
+private:
+	friend class UWorld;
+
+	/** False in the constructor, and once the entity is gone: it then is nowhere, and changes do nothing. */
+	bool HasEntity() const;
+	/** The entity's own transform, relative to its parent, or null. */
+	FTransformComponent* FindTransform() const;
+	/** Makes a component object, which has not begun to play yet. */
+	UActorComponent* AddNewComponent(const UClass* ComponentClass, std::string_view Name);
+
+	UWorld* World = nullptr;
+	FScene* Scene = nullptr;
+	FEntity Entity = NullEntity;
+	std::vector<std::unique_ptr<UActorComponent>> Components;
+	bool bHasBegunPlay = false;
+};

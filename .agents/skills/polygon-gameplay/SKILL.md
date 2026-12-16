@@ -1,0 +1,93 @@
+---
+name: polygon-gameplay
+description: How to write a game's behaviour as C++ classes in Polygon Pounder (actors and components like Unreal's, UPROPERTYs, compiling and reloading in the editor), and how to extend the gameplay framework in Engine/Source/Gameplay.
+---
+
+# C++ gameplay
+
+Read the "C++ gameplay" section of `AGENTS.md` first. A game's code is classes like Unreal's, in the project's
+`Source` folder, compiled into a module that the editor and the exported game load.
+
+## Writing a class
+
+Start from the editor (Tools > New C++ Class..., or the agent API's `CreateClass { "Name": "Door", "Parent": "Actor" }`),
+which writes the header and the source file, then fill them in:
+
+```cpp
+#pragma once
+
+#include "Gameplay/Actor.h"
+
+#include "Door.generated.h"   // always the last include
+
+/** Swings open when something comes into its trigger. The editor shows this comment. */
+UCLASS()
+class ADoor : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	void BeginPlay() override;
+	void Tick(float DeltaSeconds) override;
+	void NotifyActorBeginOverlap(AActor* Other) override;
+
+	/** Degrees it opens by. */
+	UPROPERTY(EditAnywhere)
+	float OpenAngle = 90.0f;
+
+	/** Read live by tools while the game plays. */
+	UPROPERTY(VisibleAnywhere)
+	bool bOpen = false;
+
+	/** Becomes null when the actor goes. */
+	UPROPERTY()
+	AActor* Opener = nullptr;
+};
+```
+
+- Actors (`A`) are an entity's behaviour: one per entity, the first class of its Actor component that derives from
+  `AActor`. Components (`U`, deriving from `UActorComponent`) are reusable parts: as many as the entity lists, plus the
+  ones its actor makes in its constructor with `CreateDefaultSubobject<UHealth>("Health")`.
+- Constructors only set members and make components: there is no entity, world or position yet. Do the rest in
+  `BeginPlay`, when every object of the scene exists and has its saved values.
+- Override `Tick` (every frame; `PrimaryActorTick` can slow it down or turn it off), `FixedTick` (with physics, for
+  forces), `EndPlay`, `NotifyHit`/`NotifyEndHit` (colliders that touch) and `NotifyActorBeginOverlap`/`EndOverlap`
+  (triggers). Components have `TickComponent` and the same events through their owner.
+- Move and look with `GetActorLocation`, `SetActorLocation`, `AddActorWorldRotation(FRotator(Pitch, Yaw, Roll))`,
+  `GetActorForwardVector` (-Z) and the like; units are metres, +Y is up. The scene's data components (Transform,
+  MeshRenderer, RigidBody, Character, AudioSource...) are reached with `FindComponent<FRigidBodyComponent>()`, which
+  returns a `TComponentRef` that stays valid; `AddComponent<T>()` and `RemoveComponent<T>()` change them.
+- The world: `GetWorld()->SpawnActor<ABullet>(Location)`, `SpawnPrefab("Prefabs/Enemy.prefab.json", Location)`,
+  `FindActor("Player")`, `GetAllActorsOfClass<AEnemy>()`, `LineTraceSingle`, `SphereOverlapActors`,
+  `PlaySoundAtLocation(LoadAsset<FSoundAsset>("Sounds/Hit.wav"), Location)`, `GetInput()` (keys as C#'s `Key` names in
+  `Platform/Input.h`), `GetTimeSeconds()`, `QuitGame()`. `Destroy()` ends an actor and its children; `Cast<T>` and
+  `IsValid` work as in Unreal.
+- Properties: only `ObjectMacros.h`'s types (bool, int32, uint32, float, FVector2D, FVector, FVector4, FQuat, FRotator,
+  FString, FEntity, asset handles, actor and component pointers, TSubclassOf). Another type is a compile error on the
+  member's line. Renaming a property loses the values scenes saved for it (a warning names them).
+
+## Compiling and trying it
+
+- In the editor: Compile (Ctrl+B or the toolbar's button). Errors appear in the log with file and line; the code that
+  ran before stays loaded. Code compiled while playing is loaded when play stops.
+- Give an entity the class in the inspector (Actor component, Add Class) or through the agent API:
+  `"Actor": { "Classes": [ { "Class": "Door", "Fields": { "OpenAngle": { "Type": "Float", "Value": 120 } } } ] }`.
+  `DescribeClass` lists a class's fields in that format, and while playing `GetEntity`'s `RunningClasses` shows the
+  live values.
+- Outside the editor: `cmake -S <project> -B <project>/Intermediate/Manual -DPP_ENGINE=<build>/Engine/PolygonPounder.cmake`
+  and `cmake --build`; the module ends up in `Binaries/`.
+
+## Extending the framework (engine code)
+
+- Engine classes live in `Engine/Source/Gameplay` and use the same macros; the header tool reads that folder at build
+  time (`PP_GenerateClasses` in `Engine/CMakeLists.txt`). A new class there needs nothing else to be found by name.
+- Keep game modules in mind: engine code is compiled into every module too, so anything a process must have only one
+  of (a registry, a cache, a counter) goes through `FGameModuleHost` from the program, and classes are compared through
+  `UClass` (by name), never by address, `typeid` or `dynamic_cast`. A change to shared headers changes the engine
+  build id, so old modules are refused until they are compiled again.
+- Nothing made by a module may outlive it: objects end with their world, and component pools of types only the module
+  knows are removed by `FGameplayHost` before it unloads.
+- Tests: classes for tests are in `Tests/Gameplay/Classes` (read by the header tool like a game's), worlds are made with
+  `Tests/Gameplay/WorldFixture.h`, and module behaviour (loading, replacing, refusing) uses the two versions in
+  `Tests/GameModules`. `Tests/Scripting/Editor/TestCppGame.cpp` compiles a real project end to end: extend it when the
+  editor's handling of C++ code changes.

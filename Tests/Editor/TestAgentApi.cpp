@@ -337,31 +337,42 @@ TEST_CASE("Agents take screenshots through the editor camera or the scene's came
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
-TEST_CASE("Agents list and describe scripts, reload and build them")
+TEST_CASE("Agents list and describe classes, reload and compile the code")
 {
 	FAgentFixture Fixture;
 	REQUIRE_AGENT_FIXTURE(Fixture);
-	CHECK(Fixture.Error("ListScriptClasses") == "This editor runs without C# scripting");
-	CHECK(Contains(Fixture.Error("BuildScripts"), "names no script project"));
+	// Without code of its own a project has the engine's classes.
+	FJson Classes = Fixture.Ok("ListClasses");
+	CHECK(Classes["Scripts"] == FJson::array());
+	const auto Actor = std::find_if(Classes["Classes"].begin(),
+									Classes["Classes"].end(),
+									[](const FJson& Class) { return Class["Name"] == "Actor"; });
+	REQUIRE(Actor != Classes["Classes"].end());
+	CHECK((*Actor)["Parent"] == "Object");
+	CHECK((*Actor)["Header"] == "Gameplay/Actor.h");
+	CHECK(Fixture.Ok("DescribeClass", FJson{{"Class", "Actor"}})["Component"] == "Actor");
+	CHECK(Contains(Fixture.Error("ReloadCode"), "no code"));
+	CHECK(Contains(Fixture.Error("Compile"), "no code to compile"));
 
 	FFakeEditorScripting Scripting;
 	Fixture.Editor->SetScripting(&Scripting);
-	CHECK(Fixture.Ok("ListScriptClasses")["Classes"] == FJson{"Game.Enemy", "Game.Player"});
-	const FJson Player = Fixture.Ok("DescribeScript", FJson{{"Class", "Game.Player"}});
+	CHECK(Fixture.Ok("ListClasses")["Scripts"] == FJson{"Game.Enemy", "Game.Player"});
+	const FJson Player = Fixture.Ok("DescribeClass", FJson{{"Class", "Game.Player"}});
+	CHECK(Player["Component"] == "Script");
 	CHECK(Player["Fields"]["Speed"] == FJson{{"Type", "Float"}, {"Value", 2}});
 	CHECK(Player["Fields"]["Title"] == FJson{{"Type", "String"}, {"Value", "Hero"}});
-	CHECK(Contains(Fixture.Error("DescribeScript", FJson{{"Class", "Game.Nobody"}}), "ListScriptClasses"));
-	Fixture.Ok("ReloadScripts");
+	CHECK(Contains(Fixture.Error("DescribeClass", FJson{{"Class", "Game.Nobody"}}), "ListClasses"));
+	Fixture.Ok("ReloadCode");
 	CHECK(Scripting.NumReloads == 1);
 
 	Fixture.Editor->SetScriptBuild(MakeTestChild(0, {"Game -> Game.dll"}));
-	const FJson Built = Fixture.Ok("BuildScripts");
+	const FJson Built = Fixture.Ok("Compile");
 	CHECK(Built["Succeeded"] == true);
 	CHECK(Built["Output"][0]["Message"] == "Game -> Game.dll");
 	CHECK(Scripting.NumReloads == 2);
 
 	Fixture.Editor->SetScriptBuild(MakeTestChild(1, {"Game.cs(1,1): error CS1002: ; expected"}));
-	const FJson Failed = Fixture.Run("BuildScripts");
+	const FJson Failed = Fixture.Run("Compile");
 	CHECK(Failed["Ok"] == false);
 	CHECK(Failed["Result"]["Succeeded"] == false);
 	CHECK(Failed["Result"]["Output"][0]["Verbosity"] == "Error");

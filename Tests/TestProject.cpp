@@ -4,6 +4,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <string>
 
 namespace
 {
@@ -27,16 +28,17 @@ bool HasWarningContaining(const FProjectLoadResult& Result, const char* Text)
 }
 } // namespace
 
-TEST_CASE("A project file names the start scene and the script assemblies")
+TEST_CASE("A project file names the start scene, the C++ module and the script assemblies")
 {
 	const FProjectLoadResult Result = LoadProject(Parse(R"({
 		"Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
-		"StartScene": "Scenes/Main.scene.json", "ScriptProject": "Scripts\\Pong.Scripts.csproj",
+		"StartScene": "Scenes/Main.scene.json", "GameModule": "Pong_2", "ScriptProject": "Scripts\\Pong.Scripts.csproj",
 		"ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll", "./Plugins\\Extra.dll"] })"));
 	REQUIRE(Result.bSuccess);
 	CHECK(Result.Warnings.empty());
 	CHECK(Result.Project.Name == "Pong");
 	CHECK(Result.Project.StartScene == "Scenes/Main.scene.json");
+	CHECK(Result.Project.GameModule == "Pong_2");
 	CHECK(Result.Project.ScriptProject == "Scripts/Pong.Scripts.csproj");
 	// Paths are stored normalised.
 	CHECK(Result.Project.ScriptAssemblies ==
@@ -89,6 +91,18 @@ TEST_CASE("Wrong project settings are skipped with a warning that names them")
 		LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1, "ScriptAssemblies": "Game.dll" })"));
 	REQUIRE(NotAList.bSuccess);
 	CHECK(HasWarningContaining(NotAList, "ScriptAssemblies must be a list of paths"));
+
+	// The module names a file and a build target, so it is an identifier.
+	for (const char* Module : {R"("../Game")", R"("My Game")", R"("2Game")", R"("")", "7"})
+	{
+		CAPTURE(Module);
+		const FProjectLoadResult BadModule = LoadProject(
+			Parse((std::string(R"({ "Format": "PolygonPounderProject", "Version": 1, "GameModule": )") + Module + " }")
+					  .c_str()));
+		REQUIRE(BadModule.bSuccess);
+		CHECK(HasWarningContaining(BadModule, "GameModule must be a name"));
+		CHECK(BadModule.Project.GameModule.empty());
+	}
 }
 
 TEST_CASE("A project file sets up the game's window, and wrong window settings keep their defaults")
@@ -133,6 +147,8 @@ TEST_CASE("Projects save and load back, and project files are read from disk")
 	FProject Project;
 	Project.Name = "Saved";
 	Project.StartScene = "Main.scene.json";
+	CHECK_FALSE(SaveProject(Project).contains("GameModule"));
+	Project.GameModule = "Saved";
 	Project.ScriptProject = "Scripts/Game.csproj";
 	Project.ScriptAssemblies = {"A.dll", "Sub/B.dll"};
 	// The default window is left out of the file.

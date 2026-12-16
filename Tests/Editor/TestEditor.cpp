@@ -2,6 +2,7 @@
 
 #include "Core/Components.h"
 #include "Core/Json.h"
+#include "Core/Project.h"
 #include "Editor/Editor.h"
 
 #include "../TestChildProcess.h"
@@ -688,7 +689,7 @@ TEST_CASE("Scripts reload on Ctrl+R and when their assemblies change, the runnin
 	REQUIRE_EDITOR_FIXTURE(Fixture);
 	FFakeEditorScripting Scripting;
 	FEditor& Editor = *Fixture.Editor;
-	CHECK_FALSE(Editor.ReloadScripts());
+	CHECK_FALSE(Editor.ReloadCode());
 	Editor.SetScripting(&Scripting);
 	CHECK(Editor.GetScripting() == &Scripting);
 	Fixture.Frames(1);
@@ -760,16 +761,16 @@ TEST_CASE("While playing, the game gets the input when the viewport has focus, a
 
 namespace
 {
-/** Draws editor frames until the script build has finished, for at most 30 seconds. */
-bool FinishScriptBuild(FEditorFixture& Fixture)
+/** Draws editor frames until compiling has finished, for at most 30 seconds. */
+bool FinishCompile(FEditorFixture& Fixture)
 {
 	const auto Deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
-	while (Fixture.Editor->IsBuildingScripts() && std::chrono::steady_clock::now() < Deadline)
+	while (Fixture.Editor->IsCompiling() && std::chrono::steady_clock::now() < Deadline)
 	{
 		Fixture.Frames(1);
 		std::this_thread::sleep_for(std::chrono::milliseconds(2));
 	}
-	return !Fixture.Editor->IsBuildingScripts();
+	return !Fixture.Editor->IsCompiling();
 }
 
 /** The log panel's lines of a verbosity that contain Text. */
@@ -783,43 +784,43 @@ int32 CountLogLines(FEditor& Editor, ELogVerbosity Verbosity, std::string_view T
 }
 } // namespace
 
-TEST_CASE("Ctrl+B builds the scripts in the background and reloads them when the build succeeds")
+TEST_CASE("Ctrl+B compiles the code in the background and reloads it when that succeeds")
 {
 	REQUIRE_EDITOR_FIXTURE(Fixture);
 	FFakeEditorScripting Scripting;
 	FEditor& Editor = *Fixture.Editor;
 	Editor.SetScripting(&Scripting);
 	Fixture.Frames(1);
-	CHECK_FALSE(Editor.CanBuildScripts());
-	CHECK_FALSE(Editor.BuildScripts());
+	CHECK_FALSE(Editor.CanCompile());
+	CHECK_FALSE(Editor.Compile());
 
 	Editor.SetScriptBuild(MakeTestChild(0, {"Game -> Game.dll", "Game.cs(1,1): warning CS0168: unused"}));
-	CHECK(Editor.CanBuildScripts());
+	CHECK(Editor.CanCompile());
 	Fixture.PressCtrlShortcut(ImGuiKey_B);
-	REQUIRE(FinishScriptBuild(Fixture));
+	REQUIRE(FinishCompile(Fixture));
 	CHECK(Scripting.NumReloads == 1);
 	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Game -> Game.dll") == 1);
 	CHECK(CountLogLines(Editor, ELogVerbosity::Warning, "warning CS0168") == 1);
-	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "The script build succeeded") == 1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Compiling succeeded") == 1);
 
 	// A failed build reloads nothing: the scripts keep running as they were.
 	Editor.SetScriptBuild(MakeTestChild(1, {"Game.cs(2,3): error CS1002: ; expected"}));
-	REQUIRE(Editor.BuildScripts());
-	CHECK_FALSE(Editor.BuildScripts());
-	REQUIRE(FinishScriptBuild(Fixture));
+	REQUIRE(Editor.Compile());
+	CHECK_FALSE(Editor.Compile());
+	REQUIRE(FinishCompile(Fixture));
 	CHECK(Scripting.NumReloads == 1);
 	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "error CS1002") == 1);
-	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "The script build failed (exit code 1)") == 1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "Compiling failed (exit code 1)") == 1);
 
 	// A build can be cancelled, and the editor lets go of a running one.
 	Editor.SetScriptBuild(MakeTestChild(0, {"sleep"}));
-	REQUIRE(Editor.BuildScripts());
+	REQUIRE(Editor.Compile());
 	Fixture.Frames(2);
-	CHECK(Editor.IsBuildingScripts());
-	Editor.CancelScriptBuild();
-	CHECK_FALSE(Editor.IsBuildingScripts());
+	CHECK(Editor.IsCompiling());
+	Editor.CancelCompile();
+	CHECK_FALSE(Editor.IsCompiling());
 	CHECK(Scripting.NumReloads == 1);
-	REQUIRE(Editor.BuildScripts());
+	REQUIRE(Editor.Compile());
 	Editor.SetScripting(nullptr);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
@@ -830,8 +831,8 @@ TEST_CASE("A build command that cannot start is reported and leaves no build run
 	FProcessDesc Missing;
 	Missing.Program = "pp_there_is_no_such_build_tool";
 	Fixture.Editor->SetScriptBuild(Missing);
-	CHECK_FALSE(Fixture.Editor->BuildScripts());
-	CHECK_FALSE(Fixture.Editor->IsBuildingScripts());
+	CHECK_FALSE(Fixture.Editor->Compile());
+	CHECK_FALSE(Fixture.Editor->IsCompiling());
 	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Error, "pp_there_is_no_such_build_tool") == 1);
 }
 
@@ -1078,4 +1079,75 @@ TEST_CASE("When the game quits, play stops and the scene comes back as it was")
 	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "The game quit") == 2);
 	CHECK_FALSE(Editor.RunPlayFrames(1, FEditor::PlayFixedDeltaSeconds));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("New C++ Class prepares the project for C++ code and writes the class, or says what is wrong")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditor& Editor = *Fixture.Editor;
+	std::ofstream(Fixture.Project / "Project.json") << R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Name": "EditorGame", "StartScene": "Level.scene.json" })";
+	CHECK_FALSE(Editor.GetGameplay().HasModule());
+	CHECK_FALSE(Editor.CanCompile());
+	Fixture.Frames(1);
+
+	Editor.RequestNewClass();
+	Fixture.Frames(2);
+	CHECK(GetModalName() == "New C++ Class");
+	// A name a class has already is refused in the window, which stays open, and the project stays as it was.
+	ImGui::GetIO().AddInputCharactersUTF8("Actor");
+	Fixture.Frames(1);
+	Fixture.PressKey(ImGuiKey_Enter);
+	CHECK(GetModalName() == "New C++ Class");
+	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "There is a class called \"Actor\" already") == 1);
+	CHECK_FALSE(std::filesystem::exists(Fixture.Project / "CMakeLists.txt"));
+	CHECK_FALSE(Editor.GetGameplay().HasModule());
+
+	// The name field has the keyboard again, from the next frame on.
+	Fixture.Frames(1);
+	for (int32 Index = 0; Index < 5; ++Index)
+	{
+		Fixture.PressKey(ImGuiKey_Backspace);
+	}
+	ImGui::GetIO().AddInputCharactersUTF8("Door");
+	Fixture.Frames(1);
+	Fixture.PressKey(ImGuiKey_Enter);
+	Fixture.Frames(1);
+	CHECK(GetModalName().empty());
+	CHECK(std::filesystem::exists(Fixture.Project / "Source/Door.h"));
+	CHECK(std::filesystem::exists(Fixture.Project / "Source/Door.cpp"));
+	CHECK(std::filesystem::exists(Fixture.Project / "CMakeLists.txt"));
+	CHECK(Editor.GetGameplay().HasModule());
+	CHECK_FALSE(Editor.GetGameplay().IsModuleLoaded());
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Prepared the project for C++ code") == 1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Created ADoor") == 1);
+	const FProjectLoadResult Project = LoadProjectFile(Fixture.Project / "Project.json");
+	REQUIRE(Project.bSuccess);
+	CHECK(Project.Project.GameModule == "EditorGame");
+	CHECK(Project.Project.StartScene == "Level.scene.json");
+	// Without the engine build's settings there is no compiling; the editor does not try.
+	CHECK_FALSE(Editor.CanCompile());
+	CHECK_FALSE(Editor.IsCompiling());
+
+	// The second class goes into the same module, and a file that is there already is not written over.
+	CHECK(Editor.CreateClass("Health", "ActorComponent").bSuccess);
+	CHECK_FALSE(Editor.CreateClass("Door", "Actor").bSuccess);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "exists already") == 1);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("The first C++ class is not made while the game plays")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditor& Editor = *Fixture.Editor;
+	std::ofstream(Fixture.Project / "Project.json") << R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Name": "EditorGame" })";
+	Fixture.Frames(1);
+	REQUIRE(Editor.Play());
+	const FClassTemplateResult Result = Editor.CreateClass("Door", "Actor");
+	CHECK_FALSE(Result.bSuccess);
+	CHECK(Result.Error.find("Stop playing first") != std::string::npos);
+	CHECK_FALSE(std::filesystem::exists(Fixture.Project / "Source"));
+	Editor.Stop();
+	CHECK(Editor.CreateClass("Door", "Actor").bSuccess);
 }

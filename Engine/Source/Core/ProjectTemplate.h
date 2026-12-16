@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/CoreTypes.h"
 #include "Core/Project.h"
 
 #include <filesystem>
@@ -14,6 +15,13 @@
  */
 inline constexpr const char* ScriptEngineAssemblyProperty = "PPEngineAssembly";
 
+/** The language a new project's game code starts in. Projects can use both. */
+enum class EProjectLanguage : uint8
+{
+	Cpp,
+	CSharp,
+};
+
 struct FProjectTemplateResult
 {
 	/** False when the project could not be created; Error then says why. */
@@ -26,10 +34,10 @@ struct FProjectTemplateResult
 };
 
 /**
- * Checks a name for a new project. It becomes the C# namespace and assembly name of the game's scripts, so it must
- * be a PascalCase identifier: an upper case letter A-Z, then letters, digits or underscores, at most 64 characters,
- * and not a namespace scripts already use (System, PolygonPounder). Returns an empty string for a good name, or why
- * the name cannot be used.
+ * Checks a name for a new project. The game's C++ module is named after it, or the C# namespace and assembly of its
+ * scripts, so it must be a PascalCase identifier: an upper case letter A-Z, then letters, digits or underscores, at
+ * most 64 characters, and not a name that game code already sees (System, PolygonPounder, Gameplay). Returns an empty
+ * string for a good name, or why the name cannot be used.
  */
 std::string CheckProjectName(std::string_view Name);
 
@@ -37,12 +45,34 @@ std::string CheckProjectName(std::string_view Name);
  * Creates a game project from the built-in template in Root, which must be missing or an empty folder:
  *
  *     Project.json                     names everything below
- *     Scenes/Main.scene.json           the start scene: a camera, a sun, a ground plane and a cube running Spin
- *     Scripts/<Name>.Scripts.csproj    the game's C# scripts, built into Scripts/bin/<Name>.Scripts.dll
- *     Scripts/Spin.cs                  <Name>.Spin, a script that turns its entity
- *     .gitignore                       the scripts' build output and the editor's layout file
+ *     Scenes/Main.scene.json           the start scene: a camera, a sun, the ground and a cube that turns
+ *     .gitignore                       what is built from the project, and the editor's layout file
  *
- * The scripts compile once ScriptEngineAssemblyProperty is passed to the build. When a file cannot be written, the
- * ones written before it stay.
+ * and for C++ code, which makes the cube a Spinner:
+ *
+ *     CMakeLists.txt                   builds the game's module, Binaries/<Name>.dll (.so, .dylib), when the editor or
+ *                                      whoever runs it passes the engine to build for (PP_ENGINE)
+ *     Source/Spinner.h, Spinner.cpp    ASpinner, an actor that turns
+ *
+ * or for C# code, which gives the cube a script:
+ *
+ *     Scripts/<Name>.Scripts.csproj    the game's C# scripts, built into Scripts/bin/<Name>.Scripts.dll once
+ *                                      ScriptEngineAssemblyProperty is passed to the build
+ *     Scripts/Spin.cs                  <Name>.Spin, a script that turns its entity
+ *
+ * When a file cannot be written, the ones written before it stay.
  */
-FProjectTemplateResult CreateProjectFromTemplate(const std::filesystem::path& Root, std::string_view Name);
+FProjectTemplateResult CreateProjectFromTemplate(const std::filesystem::path& Root,
+												 std::string_view Name,
+												 EProjectLanguage Language = EProjectLanguage::Cpp);
+
+/**
+ * Prepares an existing project for C++ code: writes the CMakeLists.txt of the template (unless there is one), names the
+ * module after the project in Project.json, leaving its other settings as they are, and adds the build's folders to its
+ * .gitignore, if it has one. Returns an empty string, with the module's name in OutModule, or why it cannot. The
+ * project's code goes into GameSourceFolder.
+ */
+std::string AddGameModuleToProject(const std::filesystem::path& Root, std::string& OutModule);
+
+/** The folder of a project that holds its C++ code. */
+inline constexpr const char* GameSourceFolder = "Source";

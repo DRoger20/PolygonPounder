@@ -14,6 +14,14 @@ void SetAssertHandler(FAssertHandler NewHandler)
 	GAssertHandler = NewHandler;
 }
 
+void CallAssertHandler(const char* Expression, const char* File, int32 Line, const char* Message)
+{
+	if (GAssertHandler != nullptr)
+	{
+		GAssertHandler(Expression, File, Line, Message);
+	}
+}
+
 void ReportAssertFailure(const char* Expression, const char* File, int32 Line, const char* Message)
 {
 	FLog::Logf(ELogVerbosity::Fatal,
@@ -24,10 +32,6 @@ void ReportAssertFailure(const char* Expression, const char* File, int32 Line, c
 			   Line,
 			   Message != nullptr ? " - " : "",
 			   Message != nullptr ? Message : "");
-
-	if (GAssertHandler != nullptr)
-	{
-		GAssertHandler(Expression, File, Line, Message);
-	}
+	CallAssertHandler(Expression, File, Line, Message);
 	std::abort();
 }

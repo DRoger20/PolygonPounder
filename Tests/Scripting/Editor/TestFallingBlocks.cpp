@@ -1,18 +1,14 @@
-#include "../../Graphics/GraphicsTestUtils.h"
+#include "AgentGame.h"
 
 #include "Core/Json.h"
 #include "Core/ProjectTemplate.h"
-#include "Editor/AgentApi.h"
-#include "EditorHost/EditorInstance.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <filesystem>
-#include <memory>
 #include <optional>
 #include <string>
-#include <utility>
 #include <vector>
 
 // A whole game made the way an AI agent makes one: a new project, C# scripts written with the agent's own file tools,
@@ -23,78 +19,10 @@ namespace
 {
 const std::filesystem::path SampleFolder = std::filesystem::path(PP_SAMPLES_DIR) / "FallingBlocks";
 
-/** The editor as the Editor app runs it, on a project folder, and the agent API over it. */
-struct FGameFixture
+/** The game, and what its board shows. */
+struct FGameFixture : FAgentGame
 {
-	std::filesystem::path Root = std::filesystem::temp_directory_path() / "pp_falling_blocks";
-	std::unique_ptr<FRenderDevice> Device;
-	std::unique_ptr<FEditorInstance> Instance;
-	std::unique_ptr<FAgentApi> Api;
-
-	bool Init()
-	{
-		Device = CreateTestDevice();
-		if (!Device)
-		{
-			return false;
-		}
-		FEditorInstanceDesc Desc;
-		Desc.Editor.ProjectRoot = Root;
-		Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
-		Desc.DotNet = PP_DOTNET_EXECUTABLE;
-		Desc.bKeepBuildServers = false;
-		Instance = std::make_unique<FEditorInstance>();
-		REQUIRE(Instance->Create(*Device, std::move(Desc)));
-		REQUIRE(Instance->HasScripting());
-		REQUIRE(Instance->Get().OpenScene(Instance->GetStartScene()));
-		Api = std::make_unique<FAgentApi>(Instance->Get());
-		return true;
-	}
-
-	FGameFixture() = default;
-	FGameFixture(const FGameFixture&) = delete;
-	FGameFixture& operator=(const FGameFixture&) = delete;
-
-	~FGameFixture()
-	{
-		Api.reset();
-		Instance.reset();
-		std::error_code Error;
-		std::filesystem::remove_all(Root, Error);
-	}
-
-	/** Runs a request that must succeed without warnings, and returns its result. */
-	FJson Ok(const FJson& Request)
-	{
-		const FJson Response = Api->Execute(Request);
-		INFO(WriteJson(Response));
-		REQUIRE(Response["Ok"] == true);
-		CHECK_FALSE(Response.contains("Warnings"));
-		return Response["Result"];
-	}
-
-	FJson Ok(const char* Command, FJson Args = FJson::object())
-	{
-		return Ok(FJson{{"Command", Command}, {"Args", std::move(Args)}});
-	}
-
-	/** Presses a key for one frame, then lets it go for one more. */
-	void Tap(const char* Key)
-	{
-		Ok("SetInput", FJson{{"Keys", FJson::array({Key})}});
-		Ok("Step", FJson{{"Frames", 1}});
-		Ok("SetInput", FJson{{"Keys", FJson::array()}});
-		Ok("Step", FJson{{"Frames", 1}});
-	}
-
-	/** Taps a key Count times. */
-	void Tap(const char* Key, int32 Count)
-	{
-		for (int32 Index = 0; Index < Count; ++Index)
-		{
-			Tap(Key);
-		}
-	}
+	FGameFixture() : FAgentGame("FallingBlocks") {}
 
 	/** The board script's live fields, as GetEntity reads them while the game plays. */
 	FJson Board()
@@ -147,10 +75,10 @@ std::string EmptyGrid()
 TEST_CASE("An agent makes the FallingBlocks game through the agent API and plays it")
 {
 	FGameFixture Game;
-	std::filesystem::remove_all(Game.Root);
 
 	// 1. A new project from the template, as "Editor --new-project" makes it.
-	const FProjectTemplateResult Created = CreateProjectFromTemplate(Game.Root, "FallingBlocks");
+	const FProjectTemplateResult Created =
+		CreateProjectFromTemplate(Game.Root, "FallingBlocks", EProjectLanguage::CSharp);
 	REQUIRE_MESSAGE(Created.bSuccess, Created.Error);
 
 	// 2. The agent writes the game's scripts with its own file tools, in place of the template's starter script.
@@ -160,11 +88,11 @@ TEST_CASE("An agent makes the FallingBlocks game through the agent API and plays
 		std::filesystem::copy_file(SampleFolder / "Scripts" / Script, Game.Root / "Scripts" / Script);
 	}
 
-	if (!Game.Init())
+	if (!Game.OpenEditor())
 	{
-		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
 		return;
 	}
+	REQUIRE(Game.Instance->HasScripting());
 
 	// 3. Build.json: build the scripts, set up the scene and save it. Every command succeeds without warnings.
 	const std::optional<FJson> Commands = LoadJsonFile(SampleFolder / "Build.json");
@@ -173,13 +101,13 @@ TEST_CASE("An agent makes the FallingBlocks game through the agent API and plays
 	for (const FJson& Command : *Commands)
 	{
 		const FJson Result = Game.Ok(Command);
-		if (Command["Command"] == "BuildScripts")
+		if (Command["Command"] == "Compile")
 		{
 			INFO(WriteJson(Result));
 			REQUIRE(Result["Succeeded"] == true);
 		}
 	}
-	CHECK(Game.Ok("ListScriptClasses")["Classes"] == FJson::array({"FallingBlocks.Board"}));
+	CHECK(Game.Ok("ListClasses")["Scripts"] == FJson::array({"FallingBlocks.Board"}));
 
 	// The sample's scene is exactly what the commands make.
 	const std::optional<FJson> Saved = LoadJsonFile(Game.Root / Created.Project.StartScene);

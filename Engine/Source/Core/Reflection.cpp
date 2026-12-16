@@ -1,7 +1,6 @@
 #include "Core/Reflection.h"
 
 #include <algorithm>
-#include <atomic>
 
 const char* LexToString(EPropertyType Type)
 {
@@ -125,12 +124,6 @@ std::optional<FDynamicValue> MakeDynamicValue(EPropertyType Type, EAssetType Ass
 			break;
 	}
 	return std::nullopt;
-}
-
-uint32 FReflectedTypeCounter::Next()
-{
-	static std::atomic<uint32> Counter{0};
-	return Counter.fetch_add(1, std::memory_order_relaxed);
 }
 
 const FEnumEntry* FEnumInfo::FindByName(std::string_view EntryName) const

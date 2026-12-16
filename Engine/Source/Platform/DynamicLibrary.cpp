@@ -40,6 +40,17 @@ std::unique_ptr<FDynamicLibrary> FDynamicLibrary::Load(const std::filesystem::pa
 #endif
 }
 
+const char* FDynamicLibrary::GetFileExtension()
+{
+#if defined(_WIN32)
+	return ".dll";
+#elif defined(__APPLE__)
+	return ".dylib";
+#else
+	return ".so";
+#endif
+}
+
 FDynamicLibrary::~FDynamicLibrary()
 {
 #if defined(_WIN32)

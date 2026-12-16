@@ -21,6 +21,11 @@ struct FGameExportDesc
 	 * the engine's assembly) is copied with it, and the executable is named after the project, keeping its extension.
 	 */
 	std::filesystem::path PlayerExecutable;
+	/**
+	 * The project's compiled C++ code (GetGameModulePath), relative to the project; needed if its Project.json names a
+	 * GameModule. It must have been compiled for the player's build of the engine, which the player checks.
+	 */
+	std::filesystem::path GameModule;
 };
 
 struct FGameExportResult
@@ -42,12 +47,13 @@ inline constexpr const char* GameExportManifestName = "PolygonPounderExport.json
 /**
  * Exports a project as a game that runs without the editor. The output folder gets the Player, renamed after the
  * project, with its folder's libraries and Managed folder; Project.json without the C# project (its sources stay
- * behind); the project's content; and its built script assemblies, with their .pdb files.
+ * behind); the project's content; its compiled C++ code; and its built script assemblies, with their .pdb files.
  *
  * The content is every file of the project folder except hidden files and folders (names starting with '.'), the
  * editor's window layout (Editor.ini), the C# project's sources (.cs, .csproj and .sln files under its folder) and
- * build folders (bin and obj next to the .csproj), and the output folder or any other earlier export. It fails,
- * writing nothing, if the project has no usable name (CheckProjectName), names no start scene or one that does not
- * exist, has a script assembly that is not built, or has a file where the player has one of the same name.
+ * build folders (bin and obj next to the .csproj), the output folder or any other earlier export, and, in a project
+ * with C++ code, its CMakeLists.txt and the folders Source, Intermediate and Binaries. It fails, writing nothing, if
+ * the project has no usable name (CheckProjectName), names no start scene or one that does not exist, has C++ code or a
+ * script assembly that is not built, or has a file where the player has one of the same name.
  */
 FGameExportResult ExportGame(const FGameExportDesc& Desc);

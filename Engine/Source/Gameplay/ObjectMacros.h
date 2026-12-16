@@ -1,0 +1,49 @@
+#pragma once
+
+// The marks that make a C++ class known to the engine, after Unreal's. The header tool (PolygonPounderHeaderTool) reads
+// them in the headers of a module before it compiles, and writes the code behind them:
+//
+//     #include "Gameplay/Actor.h"
+//
+//     #include "Door.generated.h"
+//
+//     /** Opens when something comes near. */
+//     UCLASS()
+//     class ADoor : public AActor
+//     {
+//         GENERATED_BODY()
+//
+//     public:
+//         /** How far it opens, in degrees. */
+//         UPROPERTY(EditAnywhere)
+//         float Angle = 90.0f;
+//     };
+//
+// The comments become the descriptions the editor shows. To the compiler the marks themselves are nothing.
+
+/** Before a class deriving from UObject. UCLASS(Abstract) is a class only others derive from. */
+#define UCLASS(...)
+
+/**
+ * Before a data member of such a class.
+ *
+ * - UPROPERTY(EditAnywhere): the editor shows it, and scenes keep the values set there. Its type is bool, int32,
+ *   uint32, float, FVector2D, FVector, FVector4, FQuat, FRotator, FString, FEntity, an asset (FMeshAsset,
+ * FTextureAsset, FEnvironmentAsset, FSoundAsset), a pointer to an actor class, or TSubclassOf.
+ * - UPROPERTY(VisibleAnywhere): tools can read it while the game plays, but not set it.
+ * - Pointers to actors and components marked UPROPERTY(), with or without those, become null when what they point to is
+ *   destroyed. Others are left dangling.
+ */
+#define UPROPERTY(...)
+
+/** Accepted, as Unreal code has them; there is nothing to call functions by name yet. */
+#define UFUNCTION(...)
+
+#define PP_GENERATED_BODY_NAME_INNER(File, Line) File##_##Line##_GENERATED_BODY
+#define PP_GENERATED_BODY_NAME(File, Line) PP_GENERATED_BODY_NAME_INNER(File, Line)
+
+/**
+ * First in the body of every UCLASS: declares StaticClass, and Super and ThisClass as names for its base class and
+ * itself. The "<Header>.generated.h" the header includes last defines what it stands for. What follows is private.
+ */
+#define GENERATED_BODY() PP_GENERATED_BODY_NAME(PP_CURRENT_FILE, __LINE__)

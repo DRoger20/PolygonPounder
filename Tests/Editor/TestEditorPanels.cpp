@@ -296,6 +296,30 @@ TEST_CASE("The inspector asks scripting for a script's fields, but not while its
 	CHECK_FALSE(Session.HasUncommittedChanges());
 }
 
+TEST_CASE("The inspector asks the C++ classes about an Actor component, and scripting about a Script component")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Entity = Session.CreateEntity("Both");
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	Registry.AddComponent<FScriptComponent>(Entity).Scripts.push_back(FScriptEntry{"Game.Player", {}});
+	Registry.AddComponent<FActorClassComponent>(Entity).Classes = {FScriptEntry{"Game.Player", {}},
+																   FScriptEntry{"Door", {}}};
+	Session.Select(Entity);
+
+	FFakeEditorScripting Scripting;
+	FFakeEditorScripting Gameplay;
+	FHeadlessImGui Ui;
+	Ui.Frame([&] { DrawInspectorPanel(Session, nullptr, &Scripting, &Gameplay); });
+	CHECK(Scripting.NumDescribes == 1);
+	CHECK(Gameplay.NumDescribes == 2);
+
+	// Without them the saved values still show, and nothing is asked.
+	Ui.Frame([&] { DrawInspectorPanel(Session, nullptr, &Scripting); });
+	CHECK(Scripting.NumDescribes == 2);
+	CHECK(Gameplay.NumDescribes == 2);
+}
+
 TEST_CASE("The script class picker lists the classes under a filter and picks the one clicked")
 {
 	FFakeEditorScripting Scripting;
