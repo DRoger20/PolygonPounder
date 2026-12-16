@@ -109,6 +109,20 @@ function(PP_AddGameModule Name)
 			# Symbols that are unique in the process would keep the module from being unloaded.
 			target_compile_options(${Name} PRIVATE -fno-gnu-unique)
 		endif()
+		# The engine's static libraries are compiled with default visibility, so without this the module would export
+		# their symbols too. On macOS the system then shares their weak symbols (templates, inline functions) between the
+		# program and the module, and never unloads the module after that.
+		if (APPLE)
+			target_link_options(${Name} PRIVATE
+				"LINKER:-exported_symbol,_PolygonPounderModuleBuildId"
+				"LINKER:-exported_symbol,_PolygonPounderModuleStart")
+		else()
+			set(ExportsFile "${CMAKE_CURRENT_BINARY_DIR}/${Name}Exports.map")
+			file(WRITE "${ExportsFile}"
+				"{\n\tglobal:\n\t\tPolygonPounderModuleBuildId;\n\t\tPolygonPounderModuleStart;\n\tlocal:\n\t\t*;\n};\n")
+			target_link_options(${Name} PRIVATE "LINKER:--version-script=${ExportsFile}")
+			set_property(TARGET ${Name} APPEND PROPERTY LINK_DEPENDS "${ExportsFile}")
+		endif()
 		if (PP_ENABLE_SANITIZERS)
 			target_compile_options(${Name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
 			target_link_options(${Name} PRIVATE -fsanitize=address,undefined)

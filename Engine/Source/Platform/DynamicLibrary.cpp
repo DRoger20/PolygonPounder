@@ -51,6 +51,22 @@ const char* FDynamicLibrary::GetFileExtension()
 #endif
 }
 
+bool FDynamicLibrary::IsLoaded(const std::filesystem::path& Path)
+{
+#if defined(_WIN32)
+	return GetModuleHandleW(Path.c_str()) != nullptr;
+#else
+	// RTLD_NOLOAD finds a loaded library without loading it, and counts one more reference to it.
+	void* Module = dlopen(Path.c_str(), RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+	if (Module == nullptr)
+	{
+		return false;
+	}
+	dlclose(Module);
+	return true;
+#endif
+}
+
 FDynamicLibrary::~FDynamicLibrary()
 {
 #if defined(_WIN32)

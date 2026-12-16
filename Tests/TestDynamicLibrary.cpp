@@ -35,4 +35,10 @@ TEST_CASE("Loading a missing dynamic library fails with a reason")
 	CHECK(FDynamicLibrary::Load("pp_definitely_missing_library_42", &Error) == nullptr);
 	CHECK_FALSE(Error.empty());
 	CHECK(FDynamicLibrary::Load("pp_definitely_missing_library_42") == nullptr);
+	CHECK_FALSE(FDynamicLibrary::IsLoaded("pp_definitely_missing_library_42"));
+}
+
+TEST_CASE("A library the program uses is loaded")
+{
+	CHECK(FDynamicLibrary::IsLoaded(SystemLibrary));
 }

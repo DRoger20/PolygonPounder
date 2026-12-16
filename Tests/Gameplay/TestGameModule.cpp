@@ -5,6 +5,7 @@
 #include "Core/System.h"
 #include "Gameplay/GameModule.h"
 #include "Gameplay/GameplayHost.h"
+#include "Platform/DynamicLibrary.h"
 
 #include <doctest/doctest.h>
 
@@ -125,6 +126,28 @@ TEST_CASE("A game module's classes run in the program's scene")
 		CHECK(Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Entity).Position.x == 2.0f);
 	}
 	CHECK(Host.GetWorld() == nullptr);
+}
+
+TEST_CASE("A module is unloaded once its host lets go of it, and loads afresh")
+{
+	const std::filesystem::path File = GetModuleFile("CounterV1");
+	for (int Run = 0; Run < 2; ++Run)
+	{
+		CAPTURE(Run);
+		{
+			FGameplayFixture Fixture;
+			FGameplayHost Host(false);
+			REQUIRE(Host.LoadModule(File));
+			CHECK(FDynamicLibrary::IsLoaded(File));
+			const FEntity Entity = Fixture.AddEntity("Meter", "Counter");
+			std::unique_ptr<FGameplaySessionSystem> Session = Fixture.Play(Host);
+			Session->OnUpdate(Fixture.Scene, 0.1);
+			CHECK(GetLive(Host, Entity, "Count").has_value());
+		}
+		// Nothing of the module may stay behind: the program forgets its types when it goes (it exports only its entry
+		// points, so that no other image holds on to it).
+		CHECK_FALSE(FDynamicLibrary::IsLoaded(File));
+	}
 }
 
 TEST_CASE("A failed check in a module fails in the program")

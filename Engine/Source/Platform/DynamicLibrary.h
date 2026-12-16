@@ -14,6 +14,12 @@ public:
 	/** What the names of libraries end in on this system: ".dll", ".so" or ".dylib". */
 	static const char* GetFileExtension();
 
+	/**
+	 * The library at Path is loaded in the process. A library stays loaded after its last FDynamicLibrary goes when the
+	 * system will not unload it, such as on macOS when another image uses its weak symbols.
+	 */
+	static bool IsLoaded(const std::filesystem::path& Path);
+
 	~FDynamicLibrary();
 
 	FDynamicLibrary(const FDynamicLibrary&) = delete;
