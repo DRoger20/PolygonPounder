@@ -67,8 +67,10 @@ jobs:
       - name: Build
         run: cmake --build build
 
+      # Verbose, so that each test case's time is printed as it ends: two runs were stopped mid-test with a runner
+      # shutdown and no output at all, and the last name printed shows where.
       - name: Test
-        run: xvfb-run -a ctest --test-dir build --output-on-failure --timeout 600
+        run: xvfb-run -a ctest --test-dir build -V --timeout 300
 
       # Graphics tests skip themselves when no Vulkan device exists. lavapipe is installed here, so a skip means the
       # driver setup broke and the graphics code went untested.
