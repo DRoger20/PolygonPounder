@@ -59,6 +59,30 @@ void AActor::Destroy()
 	World->DestroyActor(*this);
 }
 
+void AActor::SetLifeSpan(float InLifespan)
+{
+	if (World == nullptr)
+	{
+		InitialLifeSpan = InLifespan;
+		return;
+	}
+	if (InLifespan > 0.0f)
+	{
+		World->GetTimerManager().SetTimer(LifeSpanTimer, this, &AActor::LifeSpanExpired, InLifespan);
+	}
+	else
+	{
+		World->GetTimerManager().ClearTimer(LifeSpanTimer);
+	}
+}
+
+float AActor::GetLifeSpan() const
+{
+	return World != nullptr && World->GetTimerManager().TimerExists(LifeSpanTimer)
+			   ? World->GetTimerManager().GetTimerRemaining(LifeSpanTimer)
+			   : 0.0f;
+}
+
 AActor* AActor::GetAttachParentActor() const
 {
 	return HasEntity() ? World->GetActor(Scene->GetParent(Entity)) : nullptr;
@@ -210,6 +234,19 @@ float AActor::GetDistanceTo(const AActor* Other) const
 	return Other != nullptr ? glm::distance(GetActorLocation(), Other->GetActorLocation()) : 0.0f;
 }
 
+FVector AActor::GetVelocity() const
+{
+	if (const FCharacterComponent* Character = FindComponent<FCharacterComponent>().Get())
+	{
+		return Character->Velocity;
+	}
+	if (const FRigidBodyComponent* Body = FindComponent<FRigidBodyComponent>().Get())
+	{
+		return Body->LinearVelocity;
+	}
+	return FVector(0.0f);
+}
+
 UActorComponent* AActor::AddNewComponent(const UClass* ComponentClass, std::string_view Name)
 {
 	PP_CHECKF(ComponentClass != nullptr && ComponentClass->IsChildOf(UActorComponent::StaticClass()),
@@ -237,7 +274,11 @@ UActorComponent* AActor::AddComponentByClass(const UClass* ComponentClass)
 		return nullptr;
 	}
 	UActorComponent* Component = AddNewComponent(ComponentClass, ComponentClass->GetName());
-	World->BeginComponent(*Component);
+	// Before the actor begins to play, its components wait for it.
+	if (bHasBegunPlay)
+	{
+		World->BeginComponent(*Component);
+	}
 	return Component;
 }
 

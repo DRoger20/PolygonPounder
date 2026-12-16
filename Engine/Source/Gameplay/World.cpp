@@ -3,6 +3,9 @@
 #include "Core/AudioTypes.h"
 #include "Core/Log.h"
 #include "Gameplay/ClassRegistry.h"
+#include "Gameplay/GameModeBase.h"
+#include "Gameplay/Pawn.h"
+#include "Gameplay/PlayerController.h"
 #include "Platform/Input.h"
 
 #include <algorithm>
@@ -13,11 +16,18 @@ UWorld::UWorld(FScene& InScene, FWorldDesc InDesc) : Scene(InScene), Desc(std::m
 	PP_CHECKF(Desc.Classes != nullptr, "A world needs to know the classes there are");
 	// What happened before the world existed is not its business.
 	DeliveredStep = Desc.Physics != nullptr ? Desc.Physics->GetStepCount() : 0;
+	std::vector<std::string> InputWarnings;
+	PlayerInput.AddMappings(Desc.PlayerInput, InputWarnings);
+	for (std::string& Warning : InputWarnings)
+	{
+		WarnOnce(std::move(Warning));
+	}
 }
 
 UWorld::~UWorld()
 {
 	bEnding = true;
+	TimerManager.ClearAllTimers();
 	for (size_t Index = 0; Index < Actors.size(); ++Index)
 	{
 		EndActor(*Actors[Index], EEndPlayReason::Quit);
@@ -138,6 +148,17 @@ const FInputState& UWorld::GetInput() const
 	return Desc.Input != nullptr ? *Desc.Input : Nothing;
 }
 
+APlayerController* UWorld::GetFirstPlayerController() const
+{
+	return PlayerControllers.empty() ? nullptr : PlayerControllers.front();
+}
+
+APawn* UWorld::GetPlayerPawn() const
+{
+	const APlayerController* Player = GetFirstPlayerController();
+	return Player != nullptr ? Player->GetPawn() : nullptr;
+}
+
 void UWorld::QuitGame()
 {
 	if (Desc.Quit)
@@ -256,6 +277,15 @@ void UWorld::Update(double InDeltaSeconds)
 	DeltaSeconds = static_cast<float>(InDeltaSeconds);
 	TimeSeconds += InDeltaSeconds;
 	FollowScene();
+	// Input first, so that pawns move in the frame their keys are pressed.
+	const std::vector<APlayerController*> Players = PlayerControllers;
+	for (APlayerController* Player : Players)
+	{
+		if (!Player->bPendingKill)
+		{
+			Player->TickPlayerInput();
+		}
+	}
 	// What is spawned from here on ticks from the next frame on.
 	const size_t NumActors = Actors.size();
 	for (size_t Index = 0; Index < NumActors; ++Index)
@@ -275,6 +305,7 @@ void UWorld::Update(double InDeltaSeconds)
 			}
 		}
 	}
+	TimerManager.Tick(DeltaSeconds);
 	FreeEndedObjects();
 }
 
@@ -319,7 +350,42 @@ void UWorld::FollowScene()
 	{
 		CreateActor(Entity);
 	}
+	if (!bHasStartedGame)
+	{
+		bHasStartedGame = true;
+		StartGame();
+	}
 	StartNewObjects();
+}
+
+void UWorld::StartGame()
+{
+	if (Desc.GameMode.empty())
+	{
+		return;
+	}
+	const UClass* Class = Desc.Classes->Find(Desc.GameMode);
+	if (Class == nullptr || !Class->IsChildOf(AGameModeBase::StaticClass()) || Class->IsAbstract())
+	{
+		WarnOnce("The game mode " + Desc.GameMode + " is " +
+				 (Class == nullptr ? "no C++ class of the game"
+								   : (Class->IsAbstract() ? "an abstract class" : "no game mode (AGameModeBase)")) +
+				 ": the game plays without one");
+		return;
+	}
+	// The scene's actors get their values first, so that the game mode sees which pawn the player is to have. Nothing
+	// begins to play before the player has a pawn.
+	bStartingGame = true;
+	StartNewObjects();
+	GameMode = static_cast<AGameModeBase*>(SpawnActor(Class));
+	if (GameMode != nullptr)
+	{
+		if (APlayerController* Player = GameMode->SpawnPlayerController())
+		{
+			GameMode->PostLogin(Player);
+		}
+	}
+	bStartingGame = false;
 }
 
 const FScriptEntry* UWorld::FindActorEntry(FEntity Entity)
@@ -375,6 +441,10 @@ AActor& UWorld::CreateActor(FEntity Entity)
 	Actor->Scene = &Scene;
 	Actor->Entity = Entity;
 	ActorsByEntity[Entity] = Actor;
+	if (APlayerController* Player = Cast<APlayerController>(Actor))
+	{
+		PlayerControllers.push_back(Player);
+	}
 	UpdateComponents(*Actor);
 	return *Actor;
 }
@@ -441,10 +511,14 @@ void UWorld::StartNewObjects()
 	bSettingValues = true;
 	for (size_t Index = 0; Index < NewObjects.size(); ++Index)
 	{
-		const std::vector<FScriptField> Fields = std::move(NewObjects[Index].Fields);
+		const std::vector<FScriptField> Fields = std::exchange(NewObjects[Index].Fields, {});
 		ApplyFields(*NewObjects[Index].Object, Fields);
 	}
 	bSettingValues = false;
+	if (bStartingGame)
+	{
+		return;
+	}
 
 	// Then they begin to play. What they make while they do starts in calls of its own.
 	const std::vector<FNewObject> Starting = std::exchange(NewObjects, {});
@@ -469,6 +543,10 @@ void UWorld::BeginActor(AActor& Actor)
 		return;
 	}
 	Actor.bHasBegunPlay = true;
+	if (Actor.InitialLifeSpan > 0.0f)
+	{
+		Actor.SetLifeSpan(Actor.InitialLifeSpan);
+	}
 	for (size_t Index = 0; Index < Actor.Components.size() && !Actor.bPendingKill; ++Index)
 	{
 		BeginComponent(*Actor.Components[Index]);
@@ -527,6 +605,7 @@ void UWorld::EndActor(AActor& Actor, EEndPlayReason Reason)
 	}
 	Actor.bPendingKill = true;
 	bHasEndedObjects = true;
+	TimerManager.ClearAllTimersForObject(&Actor);
 	if (!bEnding)
 	{
 		// Physics reports the end of a contact after the entity is gone, when there is no actor to tell of any more.
@@ -559,6 +638,11 @@ void UWorld::EndActor(AActor& Actor, EEndPlayReason Reason)
 		EndComponent(*Actor.Components[Index], Reason);
 	}
 	ActorsByEntity.erase(Actor.Entity);
+	std::erase_if(PlayerControllers, [&Actor](const APlayerController* Player) { return Player == &Actor; });
+	if (GameMode == &Actor)
+	{
+		GameMode = nullptr;
+	}
 }
 
 void UWorld::EndComponent(UActorComponent& Component, EEndPlayReason Reason)
@@ -569,6 +653,7 @@ void UWorld::EndComponent(UActorComponent& Component, EEndPlayReason Reason)
 	}
 	Component.bPendingKill = true;
 	bHasEndedObjects = true;
+	TimerManager.ClearAllTimersForObject(&Component);
 	if (Component.bHasBegunPlay)
 	{
 		Component.EndPlay(Reason);

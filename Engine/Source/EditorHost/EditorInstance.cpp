@@ -127,6 +127,7 @@ struct FEditorInstance::FImpl
 	std::unique_ptr<FHostScripting> EditorScripting;
 #endif
 	std::string StartScene;
+	std::filesystem::path ProjectRoot;
 	/** Declared last, so it is destroyed before the modules. */
 	std::unique_ptr<FEditor> Editor;
 };
@@ -148,6 +149,10 @@ void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 	Desc.Input = &Editor->GetGameInput();
 	Desc.Audio = AudioEngine;
 	Desc.Gameplay = &Editor->GetGameplay().GetHost();
+	// Read at each start, so that changes to the game mode and the input mappings count without starting again.
+	const FProject Project = LoadProjectSettings(ProjectRoot);
+	Desc.GameMode = Project.GameMode;
+	Desc.PlayerInput = Project.Input;
 	Desc.Scripts = ScriptHost;
 	AddGameSessionSystems(Scene, Loop, Desc);
 }
@@ -208,6 +213,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	// Created after the editor, so what goes wrong shows in its log panel.
 	const FProject Project = LoadProjectSettings(EditorDesc.ProjectRoot);
 	State.StartScene = Project.StartScene;
+	State.ProjectRoot = EditorDesc.ProjectRoot;
 	Editor.SetGameModule(Project.GameModule);
 #if PP_EDITOR_WITH_AUDIO
 	FAudioEngineDesc AudioDesc;

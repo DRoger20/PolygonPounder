@@ -1,10 +1,13 @@
 #pragma once
 
 #include "Core/PhysicsTypes.h"
+#include "Core/Project.h"
 #include "Core/Scene.h"
 #include "Gameplay/Actor.h"
 #include "Gameplay/GameTypes.h"
 #include "Gameplay/Object.h"
+#include "Gameplay/PlayerInput.h"
+#include "Gameplay/TimerManager.h"
 
 #include <functional>
 #include <memory>
@@ -14,6 +17,9 @@
 #include <unordered_set>
 #include <vector>
 
+class AGameModeBase;
+class APawn;
+class APlayerController;
 class FClassRegistry;
 class FInputState;
 class IAudioEngine;
@@ -38,6 +44,13 @@ struct FWorldDesc
 	std::function<std::vector<FEntity>(std::string_view Path)> Instantiate;
 	/** What QuitGame does. Optional. */
 	std::function<void()> Quit;
+	/**
+	 * The class of the game's rules (an AGameModeBase, named without its prefix), which the world makes when the game
+	 * starts, with the player's controller and pawn. Optional: without it, nothing is made for the player.
+	 */
+	std::string GameMode;
+	/** The project's input mappings, which the player's input components bind to. */
+	FProjectInput PlayerInput;
 };
 
 /** What a trace hit. */
@@ -131,6 +144,21 @@ public:
 	/** The keyboard and mouse. */
 	const FInputState& GetInput() const;
 
+	/** The names the game gives keys and mouse movements: the project's input mappings, and those the game adds. */
+	FPlayerInput& GetPlayerInput() { return PlayerInput; }
+	const FPlayerInput& GetPlayerInput() const { return PlayerInput; }
+
+	/** The game's rules, or null for a game without them (FWorldDesc::GameMode). */
+	AGameModeBase* GetAuthGameMode() const { return GameMode; }
+	/** The player's controller, or null. */
+	APlayerController* GetFirstPlayerController() const;
+	/** The pawn the player controls, or null. */
+	APawn* GetPlayerPawn() const;
+
+	/** Calls functions later, in game time. */
+	FTimerManager& GetTimerManager() { return TimerManager; }
+	const FTimerManager& GetTimerManager() const { return TimerManager; }
+
 	/** Ends the game; in the editor, stops playing. */
 	void QuitGame();
 
@@ -182,7 +210,10 @@ public:
 
 	/** After each physics step: starts what is new in the scene, tells who touched whom, and runs FixedTick. */
 	void FixedUpdate(double FixedDeltaSeconds);
-	/** Each frame: starts what is new in the scene and ticks. */
+	/**
+	 * Each frame: starts what is new in the scene (the game mode, the player's controller and pawn too, the first
+	 * time), passes the player's input on, ticks, and then calls the timers that are due.
+	 */
 	void Update(double InDeltaSeconds);
 
 private:
@@ -223,8 +254,11 @@ private:
 	/** The class of an entry that derives from Base, or null; says once when there is no such class at all. */
 	const UClass* FindEntryClass(const FScriptEntry& Entry, const UClass* Base);
 	void ApplyFields(UObject& Object, const std::vector<FScriptField>& Fields);
-	/** Gives new objects their saved values, then begins to play them. */
+	/** Gives new objects their saved values, then begins to play them, unless the game is starting. */
 	void StartNewObjects();
+	/** Makes the game mode, which makes the player's controller and pawn, after the scene's objects have their values.
+	 */
+	void StartGame();
 	void BeginActor(AActor& Actor);
 	void BeginComponent(UActorComponent& Component);
 
@@ -252,8 +286,16 @@ private:
 	std::vector<FNewObject> NewObjects;
 	std::vector<FContact> Contacts;
 	std::unordered_set<std::string> Warnings;
+	FTimerManager TimerManager;
+	FPlayerInput PlayerInput;
+	AGameModeBase* GameMode = nullptr;
+	/** In the order they were made; ended ones leave at once. */
+	std::vector<APlayerController*> PlayerControllers;
 	/** While saved values are set, actors that are made wait for the others. */
 	bool bSettingValues = false;
+	/** While the game starts, nothing begins to play: the game mode, controller and pawn begin with the scene's. */
+	bool bStartingGame = false;
+	bool bHasStartedGame = false;
 	bool bHasEndedObjects = false;
 	bool bEnding = false;
 	uint64 DeliveredStep = 0;

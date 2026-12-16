@@ -70,6 +70,8 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		GameplayDesc.Audio = AudioEngine;
 		GameplayDesc.Input = Desc.Input;
 		GameplayDesc.Loop = &Loop;
+		GameplayDesc.GameMode = Desc.GameMode;
+		GameplayDesc.PlayerInput = Desc.PlayerInput;
 		Loop.AddSystem(std::make_unique<FGameplaySessionSystem>(*Desc.Gameplay, Scene, GameplayDesc));
 	}
 #if PP_RUNTIME_WITH_SCRIPTING

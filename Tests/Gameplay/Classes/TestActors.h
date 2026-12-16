@@ -11,6 +11,8 @@
 
 /** What the test classes were told, in order: "Name Event". Tests take it, which empties it. */
 std::vector<std::string> TakeGameplayEvents();
+/** Adds "<the actor's name> <Event>" to it. */
+void RecordGameplayEvent(const AActor& Actor, const std::string& Event);
 
 /** Writes down what happens to it. */
 UCLASS()

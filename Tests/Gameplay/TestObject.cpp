@@ -108,14 +108,30 @@ TEST_CASE("The registry has the engine's classes, and finds others by name once 
 
 	std::vector<const UClass*> Classes;
 	GetTestGameplayClasses(Classes);
-	CHECK(Classes.size() == 4);
+	CHECK(Classes.size() == 8);
 	for (const UClass* Class : Classes)
 	{
 		CHECK(Registry.Add(Class));
 	}
 	CHECK(Registry.Find("TestActor") == ATestActor::StaticClass());
-	CHECK(Registry.GetPlaceableClasses() ==
-		  std::vector<std::string>{"Actor", "DerivedActor", "RecorderComponent", "TestActor"});
+	// Sorted by name, without the abstract ones.
+	CHECK(Registry.GetPlaceableClasses() == std::vector<std::string>{"Actor",
+																	 "Character",
+																	 "CharacterMovementComponent",
+																	 "Controller",
+																	 "DefaultPawn",
+																	 "DerivedActor",
+																	 "GameModeBase",
+																	 "InputComponent",
+																	 "Pawn",
+																	 "PlayerController",
+																	 "PlayerStart",
+																	 "RecorderComponent",
+																	 "TestActor",
+																	 "TestCharacter",
+																	 "TestGameMode",
+																	 "TestPawn",
+																	 "TestProjectile"});
 
 	// A second class of a name is refused, and the first stays.
 	const UClass Impostor("TestActor", "", "Test.h", AActor::StaticClass(), nullptr, {});

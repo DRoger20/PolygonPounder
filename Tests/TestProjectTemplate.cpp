@@ -7,6 +7,7 @@
 #include "Core/ProjectTemplate.h"
 #include "Core/Scene.h"
 #include "Core/SceneSerializer.h"
+#include "Gameplay/PlayerInput.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -142,6 +143,14 @@ TEST_CASE("The project template writes a C++ project whose files load without wa
 	CHECK(Project.Project.GameModule == "BlockGame");
 	CHECK(Project.Project.ScriptProject.empty());
 	CHECK(Project.Project.ScriptAssemblies.empty());
+	// Input mappings with Unreal's usual names, every key of them known.
+	CHECK(Project.Project.Input.Actions == std::vector<FInputActionKey>{{"Jump", "Space"}});
+	CHECK(Project.Project.Input.Axes.size() == 6);
+	FPlayerInput Mappings;
+	std::vector<std::string> KeyWarnings;
+	Mappings.AddMappings(Project.Project.Input, KeyWarnings);
+	CHECK(KeyWarnings.empty());
+	CHECK(Project.Project.GameMode.empty());
 
 	FScene Scene;
 	const FEntity Cube = CheckStartScene(Folder.Path, Project.Project, Scene);

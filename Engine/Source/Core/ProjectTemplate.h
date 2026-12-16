@@ -48,7 +48,8 @@ std::string CheckProjectName(std::string_view Name);
  *     Scenes/Main.scene.json           the start scene: a camera, a sun, the ground and a cube that turns
  *     .gitignore                       what is built from the project, and the editor's layout file
  *
- * and for C++ code, which makes the cube a Spinner:
+ * and for C++ code, which makes the cube a Spinner and gives Project.json input mappings to bind to (MoveForward and
+ * MoveRight on W, A, S and D, Turn and LookUp on the mouse, Jump on Space):
  *
  *     CMakeLists.txt                   builds the game's module, Binaries/<Name>.dll (.so, .dylib), when the editor or
  *                                      whoever runs it passes the engine to build for (PP_ENGINE)

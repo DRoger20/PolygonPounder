@@ -157,8 +157,9 @@ public:
 	FTransformGizmo& GetGizmo() { return Gizmo; }
 
 	/**
-	 * Shows the scene through its first camera entity, as the game sees it (a message says so if it has none), instead
-	 * of through the editor camera. The gizmo, picking and camera controls are off meanwhile. A toolbar button too.
+	 * Shows the scene through its camera (FScene::FindViewCamera), as the game sees it (a message says so if it has
+	 * none), instead of through the editor camera. The gizmo, picking and camera controls are off meanwhile. A toolbar
+	 * button too.
 	 */
 	void SetUseSceneCamera(bool bUse) { bSceneCamera = bUse; }
 	bool IsUsingSceneCamera() const { return bSceneCamera; }

@@ -288,6 +288,15 @@ CreateProjectFromTemplate(const std::filesystem::path& Root, std::string_view Na
 	if (Language == EProjectLanguage::Cpp)
 	{
 		Project.GameModule = Project.Name;
+		// Unreal's usual names, for a pawn's SetupPlayerInputComponent. Up is positive for LookUp, as for the mouse,
+		// where Unreal's pitch input looks down.
+		Project.Input.Actions = {{"Jump", "Space"}};
+		Project.Input.Axes = {{"MoveForward", "W", 1.0f},
+							  {"MoveForward", "S", -1.0f},
+							  {"MoveRight", "D", 1.0f},
+							  {"MoveRight", "A", -1.0f},
+							  {"Turn", "MouseX", 0.2f},
+							  {"LookUp", "MouseY", -0.2f}};
 		Files.emplace_back(GameCMakeFile, Expand(GameCMakeText, Name));
 		Files.emplace_back(std::string(GameSourceFolder) + "/Spinner.h", SpinnerHeaderText);
 		Files.emplace_back(std::string(GameSourceFolder) + "/Spinner.cpp", SpinnerSourceText);

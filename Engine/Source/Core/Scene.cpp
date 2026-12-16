@@ -101,6 +101,24 @@ glm::mat4 FScene::GetWorldMatrix(FEntity Entity) const
 	return World;
 }
 
+FEntity FScene::FindViewCamera() const
+{
+	if (Registry.IsValid(ActiveCamera) && Registry.HasComponent<FCameraComponent>(ActiveCamera))
+	{
+		return ActiveCamera;
+	}
+	FEntity First = NullEntity;
+	Registry.ForEach<FCameraComponent>(
+		[&First](FEntity Entity, const FCameraComponent&)
+		{
+			if (First.IsNull())
+			{
+				First = Entity;
+			}
+		});
+	return First;
+}
+
 FEntity FScene::FindEntityByName(std::string_view Name) const
 {
 	FEntity Result = NullEntity;

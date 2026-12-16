@@ -1,0 +1,88 @@
+#pragma once
+
+#include "Gameplay/Actor.h"
+
+#include "Gameplay/Pawn.generated.h"
+
+class AController;
+class UInputComponent;
+
+/**
+ * An actor that a controller moves, after Unreal's: the player's controller once it possesses it. Movement input added
+ * to it waits for what moves the pawn to use it, such as ACharacter's movement component; a plain pawn has nothing that
+ * does.
+ */
+UCLASS()
+class APawn : public AActor
+{
+	GENERATED_BODY()
+
+public:
+	/** The game mode gives it to the player when the game starts, rather than a pawn of its own (DefaultPawnClass). */
+	UPROPERTY(EditAnywhere)
+	bool bAutoPossessPlayer = false;
+
+	/** It turns with its controller: the control rotation's yaw. */
+	UPROPERTY(EditAnywhere)
+	bool bUseControllerRotationYaw = true;
+	/** It looks up and down with its controller. */
+	UPROPERTY(EditAnywhere)
+	bool bUseControllerRotationPitch = false;
+	UPROPERTY(EditAnywhere)
+	bool bUseControllerRotationRoll = false;
+
+	/**
+	 * A camera below it (an entity with a Camera component that its controller looks through) looks where the
+	 * controller looks, as a head does: it takes the control rotation in the world.
+	 */
+	UPROPERTY(EditAnywhere)
+	bool bCameraUsesControlRotation = true;
+
+	/** A player controller possessed it: bind its input here. Called at each possession, with no bindings left. */
+	virtual void SetupPlayerInputComponent(UInputComponent* PlayerInputComponent) { (void)PlayerInputComponent; }
+	/** A controller took control of it. */
+	virtual void PossessedBy(AController* NewController) { (void)NewController; }
+	/** Its controller let go of it. */
+	virtual void UnPossessed() {}
+
+	AController* GetController() const { return Controller; }
+	template <typename T>
+	T* GetController() const
+	{
+		return Cast<T>(Controller);
+	}
+	bool IsPlayerControlled() const;
+	/** What the player's input is bound to, while a player controller possesses it. */
+	UInputComponent* GetInputComponent() const { return InputComponent; }
+
+	/** Asks to move in a direction of the world, Scale times. What moves the pawn adds up a frame's input. */
+	void AddMovementInput(const FVector& WorldDirection, float ScaleValue = 1.0f);
+	FVector GetPendingMovementInputVector() const { return PendingMovementInput; }
+	/** For what moves the pawn: the frame's movement input, which starts over at 0. */
+	FVector ConsumeMovementInputVector();
+	/** What ConsumeMovementInputVector returned last. */
+	FVector GetLastMovementInputVector() const { return LastMovementInput; }
+
+	/**
+	 * Turns the player controller's control rotation, as Unreal's do: positive yaw turns right, positive pitch looks
+	 * down (so bind the mouse's Y with a negative scale), positive roll rolls clockwise. Nothing without one.
+	 */
+	void AddControllerYawInput(float Value);
+	void AddControllerPitchInput(float Value);
+	void AddControllerRollInput(float Value);
+	/** Where its controller looks; its own rotation without one. */
+	FRotator GetControlRotation() const;
+
+	/** Turns the pawn with its controller, as bUseControllerRotationYaw and its sisters say. Called every frame. */
+	virtual void FaceRotation(const FRotator& NewControlRotation);
+
+private:
+	friend class AController;
+
+	UPROPERTY()
+	AController* Controller = nullptr;
+	UPROPERTY()
+	UInputComponent* InputComponent = nullptr;
+	FVector PendingMovementInput{0.0f};
+	FVector LastMovementInput{0.0f};
+};

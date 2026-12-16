@@ -31,6 +31,11 @@ std::vector<std::string> TakeGameplayEvents()
 	return std::exchange(Events, {});
 }
 
+void RecordGameplayEvent(const AActor& Actor, const std::string& Event)
+{
+	Record(Actor, Event);
+}
+
 bool URecorderComponent::bRecordTicks = false;
 
 void URecorderComponent::BeginPlay()

@@ -182,3 +182,32 @@ TEST_CASE("Scene finds entities by name")
 	const FScene& ConstScene = Scene;
 	CHECK(ConstScene.FindEntityByName("Beta") == Beta);
 }
+
+TEST_CASE("The scene is seen through its active camera while it has one, else its first camera")
+{
+	FScene Scene;
+	CHECK(Scene.FindViewCamera().IsNull());
+	const FEntity Plain = Scene.CreateEntity("Plain");
+	const FEntity First = Scene.CreateEntity("First");
+	const FEntity Second = Scene.CreateEntity("Second");
+	Scene.GetRegistry().AddComponent<FCameraComponent>(First);
+	Scene.GetRegistry().AddComponent<FCameraComponent>(Second);
+	CHECK(Scene.GetActiveCamera().IsNull());
+	CHECK(Scene.FindViewCamera() == First);
+
+	Scene.SetActiveCamera(Second);
+	CHECK(Scene.GetActiveCamera() == Second);
+	CHECK(Scene.FindViewCamera() == Second);
+
+	// An active camera that is no camera, or is gone, counts as none.
+	Scene.SetActiveCamera(Plain);
+	CHECK(Scene.FindViewCamera() == First);
+	Scene.SetActiveCamera(Second);
+	Scene.GetRegistry().RemoveComponent<FCameraComponent>(Second);
+	CHECK(Scene.FindViewCamera() == First);
+	Scene.GetRegistry().AddComponent<FCameraComponent>(Second);
+	Scene.DestroyEntity(Second);
+	CHECK(Scene.FindViewCamera() == First);
+	Scene.SetActiveCamera(NullEntity);
+	CHECK(Scene.FindViewCamera() == First);
+}

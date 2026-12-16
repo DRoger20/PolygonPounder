@@ -241,14 +241,7 @@ struct FAudioEngine::FImpl
 			});
 		if (ListenerEntity.IsNull())
 		{
-			Registry.ForEach<FCameraComponent>(
-				[&ListenerEntity](FEntity Entity, const FCameraComponent&)
-				{
-					if (ListenerEntity.IsNull())
-					{
-						ListenerEntity = Entity;
-					}
-				});
+			ListenerEntity = Scene.FindViewCamera();
 		}
 
 		glm::vec3 Position{0.0f};

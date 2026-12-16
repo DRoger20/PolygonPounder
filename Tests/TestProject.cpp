@@ -142,6 +142,59 @@ TEST_CASE("A project file sets up the game's window, and wrong window settings k
 	CHECK(HasWarningContaining(NotAnObject, "Window must be an object"));
 }
 
+TEST_CASE("A project file names the game mode and the input mappings, and wrong ones are left out")
+{
+	const FProjectLoadResult Result = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"GameMode": "ShooterGameMode",
+		"Input": {
+			"Actions": [ { "Name": "Jump", "Key": "Space" }, { "Name": "Fire", "Key": "LeftMouseButton" } ],
+			"Axes": [ { "Name": "MoveForward", "Key": "W" }, { "Name": "Turn", "Key": "MouseX", "Scale": 0.25 } ] } })"));
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings.empty());
+	CHECK(Result.Project.GameMode == "ShooterGameMode");
+	CHECK(Result.Project.Input.Actions == std::vector<FInputActionKey>{{"Jump", "Space"}, {"Fire", "LeftMouseButton"}});
+	CHECK(Result.Project.Input.Axes ==
+		  std::vector<FInputAxisKey>{{"MoveForward", "W", 1.0f}, {"Turn", "MouseX", 0.25f}});
+
+	for (const char* GameMode : {R"("AGame Mode")", R"("")", "3", R"("../Mode")"})
+	{
+		CAPTURE(GameMode);
+		const FProjectLoadResult Bad = LoadProject(
+			Parse((std::string(R"({ "Format": "PolygonPounderProject", "Version": 1, "GameMode": )") + GameMode + " }")
+					  .c_str()));
+		REQUIRE(Bad.bSuccess);
+		CHECK(HasWarningContaining(Bad, "GameMode must be the name of a C++ class"));
+		CHECK(Bad.Project.GameMode.empty());
+	}
+
+	const FProjectLoadResult Wrong = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Input": {
+			"Actions": [ { "Name": "Jump" }, 5, { "Name": "Fire", "Key": "F", "Scale": 2 } ],
+			"Axes": [ { "Name": "", "Key": "W" }, { "Name": "Turn", "Key": "MouseX", "Scale": "fast" } ],
+			"Combos": [] } })"));
+	REQUIRE(Wrong.bSuccess);
+	// An entry with a name and a key stays. Keys are not checked here: the game says which it does not know.
+	CHECK(Wrong.Project.Input.Actions == std::vector<FInputActionKey>{{"Fire", "F"}});
+	CHECK(Wrong.Project.Input.Axes == std::vector<FInputAxisKey>{{"Turn", "MouseX", 1.0f}});
+	CHECK(Wrong.Warnings.size() == 6);
+	CHECK(HasWarningContaining(Wrong, "Input.Actions[0].Key must be a string that is not empty"));
+	CHECK(HasWarningContaining(Wrong, "Input.Actions[1] must be an object"));
+	CHECK(HasWarningContaining(Wrong, "Unknown setting 'Input.Actions[2].Scale'"));
+	CHECK(HasWarningContaining(Wrong, "Input.Axes[0].Name must be a string that is not empty"));
+	CHECK(HasWarningContaining(Wrong, "Input.Axes[1].Scale must be a number"));
+	CHECK(HasWarningContaining(Wrong, "Unknown setting 'Input.Combos'"));
+
+	for (const char* Input : {R"([])", R"({ "Actions": {} })"})
+	{
+		CAPTURE(Input);
+		const FProjectLoadResult Bad = LoadProject(Parse(
+			(std::string(R"({ "Format": "PolygonPounderProject", "Version": 1, "Input": )") + Input + " }").c_str()));
+		REQUIRE(Bad.bSuccess);
+		CHECK(Bad.Warnings.size() == 1);
+		CHECK(Bad.Project.Input == FProjectInput{});
+	}
+}
+
 TEST_CASE("Projects save and load back, and project files are read from disk")
 {
 	FProject Project;
@@ -156,6 +209,11 @@ TEST_CASE("Projects save and load back, and project files are read from disk")
 	Project.Window.Title = "Saved Game";
 	Project.Window.Width = 640;
 	Project.Window.bFullscreen = true;
+	CHECK_FALSE(SaveProject(Project).contains("GameMode"));
+	CHECK_FALSE(SaveProject(Project).contains("Input"));
+	Project.GameMode = "SavedGameMode";
+	Project.Input.Actions = {{"Jump", "Space"}};
+	Project.Input.Axes = {{"LookUp", "MouseY", -0.5f}};
 	const FProjectLoadResult Loaded = LoadProject(SaveProject(Project));
 	REQUIRE(Loaded.bSuccess);
 	CHECK(Loaded.Warnings.empty());

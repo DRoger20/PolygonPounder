@@ -29,6 +29,85 @@ bool IsIdentifier(const std::string& Text)
 	return !Text.empty() && Text.find_first_not_of(Allowed) == std::string::npos && (Text[0] < '0' || Text[0] > '9');
 }
 
+/** A string member of an object in a list setting, or nullptr after a warning. */
+const FJson*
+FindString(const FJson& Entry, const char* Name, const std::string& Setting, std::vector<std::string>& Warnings)
+{
+	const auto Found = Entry.find(Name);
+	if (Found == Entry.end() || !Found->is_string() || Found->get<std::string>().empty())
+	{
+		Warnings.push_back(Setting + "." + Name + " must be a string that is not empty");
+		return nullptr;
+	}
+	return &*Found;
+}
+
+/** Reads the "Input" setting into Out, leaving out the entries that are wrong. */
+void ReadInput(const FJson& Value, FProjectInput& Out, std::vector<std::string>& Warnings)
+{
+	if (!Value.is_object())
+	{
+		Warnings.push_back("Input must be an object");
+		return;
+	}
+	for (const auto& [Key, List] : Value.items())
+	{
+		if (Key != "Actions" && Key != "Axes")
+		{
+			Warnings.push_back("Unknown setting 'Input." + Key + "'");
+			continue;
+		}
+		if (!List.is_array())
+		{
+			Warnings.push_back("Input." + Key + " must be a list");
+			continue;
+		}
+		const bool bAxes = Key == "Axes";
+		for (size_t Index = 0; Index < List.size(); ++Index)
+		{
+			const FJson& Entry = List[Index];
+			const std::string Setting = "Input." + Key + "[" + std::to_string(Index) + "]";
+			if (!Entry.is_object())
+			{
+				Warnings.push_back(Setting + " must be an object");
+				continue;
+			}
+			for (const auto& [Member, MemberValue] : Entry.items())
+			{
+				if (Member != "Name" && Member != "Key" && (!bAxes || Member != "Scale"))
+				{
+					Warnings.push_back("Unknown setting '" + Setting + "." + Member + "'");
+				}
+			}
+			const FJson* Name = FindString(Entry, "Name", Setting, Warnings);
+			const FJson* KeyName = FindString(Entry, "Key", Setting, Warnings);
+			if (Name == nullptr || KeyName == nullptr)
+			{
+				continue;
+			}
+			if (!bAxes)
+			{
+				Out.Actions.push_back({Name->get<std::string>(), KeyName->get<std::string>()});
+				continue;
+			}
+			FInputAxisKey& Axis = Out.Axes.emplace_back();
+			Axis.Name = Name->get<std::string>();
+			Axis.Key = KeyName->get<std::string>();
+			if (const auto Scale = Entry.find("Scale"); Scale != Entry.end())
+			{
+				if (Scale->is_number())
+				{
+					Axis.Scale = Scale->get<float>();
+				}
+				else
+				{
+					Warnings.push_back(Setting + ".Scale must be a number");
+				}
+			}
+		}
+	}
+}
+
 /** Reads the "Window" setting into Out, keeping the default of each value that is missing or wrong. */
 void ReadWindow(const FJson& Value, FProjectWindow& Out, std::vector<std::string>& Warnings)
 {
@@ -147,6 +226,22 @@ FProjectLoadResult LoadProject(const FJson& Document)
 				Result.Warnings.push_back("GameModule must be a name of letters, digits and underscores");
 			}
 		}
+		else if (Key == "GameMode")
+		{
+			// A class name, without its prefix.
+			if (Value.is_string() && IsIdentifier(Value.get<std::string>()))
+			{
+				Project.GameMode = Value.get<std::string>();
+			}
+			else
+			{
+				Result.Warnings.push_back("GameMode must be the name of a C++ class");
+			}
+		}
+		else if (Key == "Input")
+		{
+			ReadInput(Value, Project.Input, Result.Warnings);
+		}
 		else if (Key == "ScriptProject")
 		{
 			if (std::optional<std::string> Path = ReadPath(Value, "ScriptProject", Result.Warnings))
@@ -208,6 +303,24 @@ FJson SaveProject(const FProject& Project)
 	if (!Project.GameModule.empty())
 	{
 		Document["GameModule"] = Project.GameModule;
+	}
+	if (!Project.GameMode.empty())
+	{
+		Document["GameMode"] = Project.GameMode;
+	}
+	if (!Project.Input.Actions.empty() || !Project.Input.Axes.empty())
+	{
+		FJson Actions = FJson::array();
+		for (const FInputActionKey& Action : Project.Input.Actions)
+		{
+			Actions.push_back({{"Name", Action.Name}, {"Key", Action.Key}});
+		}
+		FJson Axes = FJson::array();
+		for (const FInputAxisKey& Axis : Project.Input.Axes)
+		{
+			Axes.push_back({{"Name", Axis.Name}, {"Key", Axis.Key}, {"Scale", Axis.Scale}});
+		}
+		Document["Input"] = {{"Actions", std::move(Actions)}, {"Axes", std::move(Axes)}};
 	}
 	if (!Project.ScriptProject.empty())
 	{

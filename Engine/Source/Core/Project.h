@@ -25,14 +25,51 @@ struct FProjectWindow
 	bool operator==(const FProjectWindow&) const = default;
 };
 
+/** A key that sets off an action of the game while pressed, such as Jump on Space. */
+struct FInputActionKey
+{
+	std::string Name;
+	/** As gameplay code's FKey names them: "Space", "W", "LeftMouseButton". */
+	std::string Key;
+
+	bool operator==(const FInputActionKey&) const = default;
+};
+
+/**
+ * A key that moves an axis of the game while held, such as MoveForward by 1 on W and by -1 on S. Mouse movements
+ * ("MouseX", "MouseY", "MouseWheelAxis") move it by how far the mouse moved, times Scale.
+ */
+struct FInputAxisKey
+{
+	std::string Name;
+	std::string Key;
+	float Scale = 1.0f;
+
+	bool operator==(const FInputAxisKey&) const = default;
+};
+
+/**
+ * The names the game's code binds input to and the keys behind them (Project.json's "Input"), like Unreal's action and
+ * axis mappings: the code asks for "Jump", and the project says which keys jump.
+ */
+struct FProjectInput
+{
+	std::vector<FInputActionKey> Actions;
+	std::vector<FInputAxisKey> Axes;
+
+	bool operator==(const FProjectInput&) const = default;
+};
+
 /**
  * A game project's settings, kept in Project.json at the project's root folder:
  *
  *     { "Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
  *       "StartScene": "Scenes/Main.scene.json",
  *       "GameModule": "Pong",
- *       "ScriptProject": "Scripts/Pong.Scripts.csproj",
- *       "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"],
+ *       "GameMode": "PongGameMode",
+ *       "Input": { "Actions": [ { "Name": "Serve", "Key": "Space" } ],
+ *                  "Axes": [ { "Name": "MoveUp", "Key": "W", "Scale": 1 }, { "Name": "MoveUp", "Key": "S", "Scale": -1
+ * } ] }, "ScriptProject": "Scripts/Pong.Scripts.csproj", "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"],
  *       "Window": { "Title": "Pong!", "Width": 1280, "Height": 720, "Fullscreen": false, "Resizable": true } }
  *
  * Paths are relative to the project folder, with forward slashes, and may not lead out of it (see
@@ -53,6 +90,12 @@ struct FProject
 	 * Binaries (GetGameModulePath). An identifier.
 	 */
 	std::string GameModule;
+	/**
+	 * The C++ class, without its A, that rules the game (AGameModeBase or one deriving from it): it gives the player a
+	 * controller and a pawn when the game starts. Empty for none: the entities' classes and scripts run on their own.
+	 */
+	std::string GameMode;
+	FProjectInput Input;
 	/** The C# project that builds the script assemblies (the editor's Compile builds it with dotnet), or empty.
 	 */
 	std::string ScriptProject;

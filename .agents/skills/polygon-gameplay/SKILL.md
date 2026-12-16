@@ -66,6 +66,57 @@ public:
   FString, FEntity, asset handles, actor and component pointers, TSubclassOf). Another type is a compile error on the
   member's line. Renaming a property loses the values scenes saved for it (a warning names them).
 
+## The player: game mode, controller, pawn
+
+The game framework is Unreal's. Name a game mode in `Project.json` (`"GameMode": "ShooterGameMode"`, or the engine's
+`"GameModeBase"`), and the world makes it, the player's controller and the player's pawn when the game starts:
+
+```cpp
+UCLASS()
+class AShooterGameMode : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	AShooterGameMode() { DefaultPawnClass = AHero::StaticClass(); }
+};
+
+UCLASS()
+class AHero : public ACharacter
+{
+	GENERATED_BODY()
+
+public:
+	void SetupPlayerInputComponent(UInputComponent* Input) override
+	{
+		Super::SetupPlayerInputComponent(Input);
+		Input->BindAxis("MoveForward", this, &AHero::MoveForward);
+		Input->BindAxis("Turn", this, &APawn::AddControllerYawInput);
+		Input->BindAxis("LookUp", this, &APawn::AddControllerPitchInput);
+		Input->BindAction("Jump", IE_Pressed, this, &ACharacter::Jump);
+	}
+
+	void MoveForward(float Value) { AddMovementInput(GetActorForwardVector(), Value); }
+};
+```
+
+- The names bound are `Project.json`'s `Input` mappings, which the C++ template writes (MoveForward, MoveRight, Turn,
+  LookUp, Jump): `"Axes": [ { "Name": "Turn", "Key": "MouseX", "Scale": 0.2 } ]`, `"Actions": [ { "Name": "Jump", "Key":
+  "Space" } ]`. Keys are `Platform/Input.h`'s names, `LeftMouseButton` and its sisters, `MouseX`, `MouseY` (up is
+  positive) and `MouseWheelAxis`; a name the engine does not know is a warning when the game starts. `BindKey(EKey::Escape,
+  IE_Pressed, ...)` binds a key directly.
+- The pawn the player gets: a pawn of the scene with `AutoPossessPlayer` ticked, else a new `DefaultPawnClass` at the
+  first entity with the `PlayerStart` class. The player looks through the first camera at or below the pawn, which turns
+  with the controller (put a camera entity below a character as its head); `ADefaultPawn` is its own camera.
+- `ACharacter` walks with the engine's character physics: its `CharacterMovement` component adds a Character component
+  and a capsule (origin at the feet) if the entity has none, and sets `MaxWalkSpeed`, `JumpZVelocity` and
+  `bOrientRotationToMovement`. A plain `APawn` collects movement input (`ConsumeMovementInputVector`) for code of yours
+  to use.
+- Timers: `GetWorld()->GetTimerManager().SetTimer(Handle, this, &AHero::Reload, 2.0f)` calls a function in game time
+  (looping too), `SetLifeSpan(3.0f)` destroys an actor after a while, and `FMath` has Unreal's helpers (`Clamp`,
+  `FInterpTo`, `RandRange`, `UnwindDegrees`...).
+- `GetWorld()->GetAuthGameMode()`, `GetFirstPlayerController()` and `GetPlayerPawn()` find them from anywhere.
+
 ## Compiling and trying it
 
 - In the editor: Compile (Ctrl+B or the toolbar's button). Errors appear in the log with file and line; the code that
@@ -87,7 +138,10 @@ public:
   build id, so old modules are refused until they are compiled again.
 - Nothing made by a module may outlive it: objects end with their world, and component pools of types only the module
   knows are removed by `FGameplayHost` before it unloads.
+- Engine code runs in game modules too, so a module must export only its entry points (`PP_AddGameModule` sees to it):
+  on macOS, exported weak symbols are shared with the program, and the module is then never unloaded.
 - Tests: classes for tests are in `Tests/Gameplay/Classes` (read by the header tool like a game's), worlds are made with
-  `Tests/Gameplay/WorldFixture.h`, and module behaviour (loading, replacing, refusing) uses the two versions in
+  `Tests/Gameplay/WorldFixture.h` (`TestGameFramework.cpp` plays the framework with a test game mode and pawn), and
+  module behaviour (loading, replacing, refusing) uses the two versions in
   `Tests/GameModules`. `Tests/Scripting/Editor/TestCppGame.cpp` compiles a real project end to end: extend it when the
   editor's handling of C++ code changes.

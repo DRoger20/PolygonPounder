@@ -1,6 +1,9 @@
 #pragma once
 
+#include "Core/Project.h"
 #include "Core/System.h"
+
+#include <string>
 
 class FAssetManager;
 class FAudioEngine;
@@ -24,6 +27,9 @@ struct FGameSessionDesc
 	FAudioEngine* Audio = nullptr;
 	/** The game's C++ code. */
 	FGameplayHost* Gameplay = nullptr;
+	/** The project's game mode class and input mappings, for the C++ code (Project.json's GameMode and Input). */
+	std::string GameMode;
+	FProjectInput PlayerInput;
 	/** The game's C# scripts; null for none. */
 	FScriptHost* Scripts = nullptr;
 };

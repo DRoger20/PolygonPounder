@@ -572,6 +572,18 @@ TEST_CASE_FIXTURE(FAudioFixture, "The listener component positions the ears, fal
 	const FLevels FromCamera = MeasureSettledLevels(*Engine);
 	CHECK(FromCamera.Left > FromCamera.Right * 1.5f);
 
+	// The scene's active camera, such as the player's, comes before its first one: this one faces -Z.
+	const FEntity Player = Scene.CreateEntity("Player");
+	Scene.GetRegistry().AddComponent<FCameraComponent>(Player);
+	Scene.SetActiveCamera(Player);
+	Update();
+	const FLevels FromPlayer = MeasureSettledLevels(*Engine);
+	CHECK(FromPlayer.Right > FromPlayer.Left * 1.5f);
+	Scene.SetActiveCamera(Camera);
+	Update();
+	const FLevels FromCameraAgain = MeasureSettledLevels(*Engine);
+	CHECK(FromCameraAgain.Left > FromCameraAgain.Right * 1.5f);
+
 	// An explicit listener wins over the camera: standing at x = 4 facing -Z, the source is 1 m to its right.
 	const FEntity Listener = Scene.CreateEntity("Listener");
 	Scene.GetRegistry().AddComponent<FAudioListenerComponent>(Listener);

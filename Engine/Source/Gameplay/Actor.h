@@ -5,6 +5,7 @@
 #include "Gameplay/ComponentRef.h"
 #include "Gameplay/GameTypes.h"
 #include "Gameplay/Object.h"
+#include "Gameplay/TimerManager.h"
 
 #include <memory>
 #include <string_view>
@@ -82,6 +83,17 @@ public:
 	 */
 	void Destroy();
 
+	/**
+	 * Destroys the actor after some seconds of game time, or never for 0 (or less); a later call replaces an earlier
+	 * one. In the constructor, where there is no world yet, it sets InitialLifeSpan.
+	 */
+	void SetLifeSpan(float InLifespan);
+	/** Seconds until SetLifeSpan destroys the actor, or 0 if it does not. */
+	float GetLifeSpan() const;
+
+	/** Seconds the actor lives once it begins to play, or 0 for ever: set it in the constructor. */
+	float InitialLifeSpan = 0.0f;
+
 	/** The actor of its entity's parent, or null. */
 	AActor* GetAttachParentActor() const;
 
@@ -118,6 +130,9 @@ public:
 
 	/** Metres between the two. */
 	float GetDistanceTo(const AActor* Other) const;
+
+	/** Metres per second: its character's or rigid body's (FCharacterComponent, FRigidBodyComponent), or none. */
+	FVector GetVelocity() const;
 
 	// ---- The components the scene keeps (structs, such as FRigidBodyComponent) ----
 
@@ -159,7 +174,7 @@ public:
 		return static_cast<T*>(AddNewComponent(T::StaticClass(), Name));
 	}
 
-	/** Adds a component while the game plays; its BeginPlay runs before this returns. */
+	/** Adds a component. Its BeginPlay runs before this returns while the actor plays, or else with the actor's. */
 	template <typename T>
 	T* AddComponentByClass()
 	{
@@ -197,10 +212,12 @@ private:
 	FTransformComponent* FindTransform() const;
 	/** Makes a component object, which has not begun to play yet. */
 	UActorComponent* AddNewComponent(const UClass* ComponentClass, std::string_view Name);
+	void LifeSpanExpired() { Destroy(); }
 
 	UWorld* World = nullptr;
 	FScene* Scene = nullptr;
 	FEntity Entity = NullEntity;
 	std::vector<std::unique_ptr<UActorComponent>> Components;
+	FTimerHandle LifeSpanTimer;
 	bool bHasBegunPlay = false;
 };

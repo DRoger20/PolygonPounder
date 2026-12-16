@@ -951,7 +951,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 
 	const FRegistry& Registry = Scene.GetRegistry();
 
-	// The view: the caller's, or the scene's first camera.
+	// The view: the caller's, or the scene's (FScene::FindViewCamera).
 	bool bHasCamera = false;
 	FCameraComponent Camera;
 	glm::mat4 CameraToWorld(1.0f);
@@ -961,18 +961,11 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		Camera = ViewOverride->Camera;
 		CameraToWorld = ViewOverride->CameraToWorld;
 	}
-	else
+	else if (const FEntity ViewCamera = Scene.FindViewCamera(); !ViewCamera.IsNull())
 	{
-		Registry.ForEach<FCameraComponent>(
-			[&](FEntity Entity, const FCameraComponent& Component)
-			{
-				if (!bHasCamera)
-				{
-					bHasCamera = true;
-					Camera = Component;
-					CameraToWorld = Scene.GetWorldMatrix(Entity);
-				}
-			});
+		bHasCamera = true;
+		Camera = Registry.GetComponent<FCameraComponent>(ViewCamera);
+		CameraToWorld = Scene.GetWorldMatrix(ViewCamera);
 	}
 
 	nvrhi::IDevice* NvDevice = Device.GetDevice();

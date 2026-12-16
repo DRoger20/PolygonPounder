@@ -1,0 +1,75 @@
+#pragma once
+
+#include "Gameplay/Controller.h"
+#include "Gameplay/PlayerInput.h"
+
+#include "Gameplay/PlayerController.generated.h"
+
+class UInputComponent;
+
+/**
+ * The player's controller, after Unreal's: it passes the keyboard and mouse to its pawn's input bindings and its own,
+ * turns where it looks with the mouse (AddYawInput and its sisters), and shows the game through the camera of its view
+ * target, which is its pawn once it possesses one. The game mode makes it when the game starts.
+ */
+UCLASS()
+class APlayerController : public AController
+{
+	GENERATED_BODY()
+
+public:
+	APlayerController();
+
+	/** Degrees the control rotation turns per unit of AddYawInput, AddPitchInput and AddRollInput. */
+	UPROPERTY(EditAnywhere)
+	float InputYawScale = 1.0f;
+	UPROPERTY(EditAnywhere)
+	float InputPitchScale = 1.0f;
+	UPROPERTY(EditAnywhere)
+	float InputRollScale = 1.0f;
+
+	/** Bind the controller's own input here, such as a pause menu's key. Called once, in its first frame. */
+	virtual void SetupInputComponent() {}
+	UInputComponent* GetInputComponent() const { return InputComponent; }
+
+	/**
+	 * Turns the control rotation once input is processed in this frame, as Unreal's do: positive yaw turns right,
+	 * positive pitch looks down, positive roll rolls clockwise. Pitch stays between looking straight down and up.
+	 */
+	void AddYawInput(float Value) { RotationInput.Yaw += Value; }
+	void AddPitchInput(float Value) { RotationInput.Pitch += Value; }
+	void AddRollInput(float Value) { RotationInput.Roll += Value; }
+
+	bool IsInputKeyDown(FKey Key) const;
+	bool WasInputKeyJustPressed(FKey Key) const;
+	bool WasInputKeyJustReleased(FKey Key) const;
+	/** What a key gives this frame: 1 or 0, or for the mouse how far it moved (see FKey::GetValue). */
+	float GetInputKeyValue(FKey Key) const;
+
+	/**
+	 * Shows the game through an actor's camera: the first entity with a Camera component at the actor or below it,
+	 * found again each frame. Null, or an actor without one, shows the scene's first camera.
+	 */
+	void SetViewTarget(AActor* NewViewTarget) { ViewTarget = NewViewTarget; }
+	AActor* GetViewTarget() const { return ViewTarget; }
+
+	bool IsLocalPlayerController() const override { return true; }
+
+	/**
+	 * For the world, every frame before the actors tick: passes input to the pawn's input component and then its own,
+	 * turns the control rotation and the pawn, and points the scene's camera. Sets up its input the first time.
+	 */
+	void TickPlayerInput();
+
+private:
+	/** The entity with the camera to look through, or none. */
+	FEntity FindViewCamera() const;
+
+	UPROPERTY()
+	UInputComponent* InputComponent = nullptr;
+	UPROPERTY()
+	AActor* ViewTarget = nullptr;
+	/** What AddYawInput and its sisters asked for in this frame, in their units. */
+	FRotator RotationInput;
+	bool bInputSetUp = false;
+};

@@ -38,10 +38,21 @@ public:
 	/** Returns an entity with the given name, or NullEntity. If names are not unique, which one is unspecified. */
 	FEntity FindEntityByName(std::string_view Name) const;
 
+	/**
+	 * Chooses the camera the scene is seen and heard through, an entity with a Camera component, such as the player's
+	 * (APlayerController's view target); NullEntity for the first one. It is not saved.
+	 */
+	void SetActiveCamera(FEntity Entity) { ActiveCamera = Entity; }
+	FEntity GetActiveCamera() const { return ActiveCamera; }
+
+	/** The active camera while it exists and has a Camera component, else the first entity with one, else none. */
+	FEntity FindViewCamera() const;
+
 	FRegistry& GetRegistry() { return Registry; }
 
 	const FRegistry& GetRegistry() const { return Registry; }
 
 private:
 	FRegistry Registry;
+	FEntity ActiveCamera = NullEntity;
 };

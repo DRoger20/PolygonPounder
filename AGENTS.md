@@ -24,7 +24,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
-| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
+| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application); component classes are generated |
@@ -267,8 +267,26 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   values first), Tick/TickComponent, FixedTick, collision and trigger events, and EndPlay. It follows the scene:
   entities that appear, go or change classes are handled at the next update. `SpawnActor`, `SpawnPrefab`
   (`FPrefabSpawner`), traces, overlaps, sounds, assets, input and `QuitGame` go through `FWorldDesc`.
+- Game framework, after Unreal's: `Project.json`'s `GameMode` names an `AGameModeBase` class, which the world makes in
+  its first update, after the scene's objects have their values and before any begins to play. It makes the player's
+  controller (`PlayerControllerClass`) and `PostLogin` gives it a pawn: a scene pawn with `bAutoPossessPlayer`, else one
+  of `DefaultPawnClass` (`ADefaultPawn`, which flies and is a camera) at the first `APlayerStart`, facing its yaw. Without
+  a `GameMode` nothing is made for the player, so scenes without one play as before. `Possess` gives a player
+  controller's pawn a `UInputComponent` and calls `SetupPlayerInputComponent`. Every frame before the actors tick,
+  `APlayerController::TickPlayerInput` calls the pawn's bindings and then its own, turns the control rotation with
+  Unreal's signs (positive yaw input turns right, positive pitch input looks down; pitch stays within 89 degrees), turns
+  the pawn (`bUseControllerRotationYaw` and its sisters), and makes the camera of its view target (the pawn, or the first
+  entity below it with a Camera) the scene's active camera (`FScene::SetActiveCamera`), turned with the control rotation
+  when `bCameraUsesControlRotation`. The renderer and the audio listener look through `FScene::FindViewCamera`.
+  `Project.json`'s `Input` (`Actions` and `Axes` of key names that `FKey::FromName` knows; axes have a `Scale`, and the
+  mouse's are pixels per frame) is the world's `FPlayerInput`; the editor reads it and `GameMode` again at each play.
+  `ACharacter`'s `UCharacterMovementComponent` turns movement input into its Character component's `Move` and jumps from
+  the ground. `FTimerManager` (`GetWorld()->GetTimerManager()`) calls what is due after the ticks, and `SetLifeSpan` uses
+  it; `FMath` and `FRandomStream` are Unreal's math helpers.
 - Game modules: a game's code is a library of its own (`PP_AddGameModule`, `Binaries/<Name>.dll`/`.so`/`.dylib`,
-  `GetGameModulePath`) with its own copy of the engine's static libraries; the program exports nothing. The module gets
+  `GetGameModulePath`) with its own copy of the engine's static libraries; the program exports nothing, and the module
+  only its two entry points (an exported symbol list on macOS, a version script on Linux: otherwise macOS shares the
+  weak symbols of the engine's code between the two and never unloads the module). The module gets
   what a process has one of from the program (`FGameModuleHost`: the type id table, the log, the assert handler), so
   never add other process-wide state to Core or Gameplay without passing it the same way. C++ types are known by
   `FTypeIds`, one table per process, so components match across images; classes are compared by name, never by address
@@ -292,7 +310,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   (Tools > New C++ Class..., the agent API's `CreateClass`), which first prepares a project without C++ code
   (`AddGameModuleToProject`). Exports copy the module, not `Source`, `Intermediate`, `Binaries` or the CMakeLists.txt,
   and a game without `ScriptAssemblies` needs no .NET where it runs.
-- Tests: `Tests/Gameplay` (classes in `Tests/Gameplay/Classes`, `WorldFixture.h`), `Tests/GameModules` (loading,
+- Tests: `Tests/Gameplay` (classes in `Tests/Gameplay/Classes`, `WorldFixture.h`; `TestGameFramework.cpp` for game
+  modes, controllers, pawns and characters), `Tests/GameModules` (loading,
   replacing and refusing modules), `Tests/Editor/TestEditorGameplay.cpp`, and the end to end
   `Tests/Scripting/Editor/TestCppGame.cpp`, which compiles a template project with the real compiler, plays it, changes
   it while it plays, and runs the exported game.

@@ -143,6 +143,8 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 	Session.Input = Desc.Input;
 	Session.Audio = Audio;
 	Session.Gameplay = &State.Gameplay;
+	Session.GameMode = State.Project.GameMode;
+	Session.PlayerInput = State.Project.Input;
 	Session.Scripts = Scripts;
 	AddGameSessionSystems(State.Scene, State.Loop, Session);
 	return Game;

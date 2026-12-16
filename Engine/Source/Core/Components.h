@@ -386,8 +386,8 @@ struct FAudioSourceComponent
 
 /**
  * Marks the entity whose ears hear spatial sounds: its world position, its -Z forward and +Y up axes. Only one
- * listener is used (which one is unspecified if several exist). Without any, a camera entity is the listener, and
- * failing that the world origin looking down -Z.
+ * listener is used (which one is unspecified if several exist). Without any, the camera the scene is seen through
+ * (FScene::FindViewCamera) is the listener, and failing that the world origin looking down -Z.
  */
 struct FAudioListenerComponent
 {

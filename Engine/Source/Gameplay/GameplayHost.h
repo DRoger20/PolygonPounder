@@ -63,6 +63,9 @@ struct FGameplaySessionDesc
 	const FInputState* Input = nullptr;
 	/** The loop it runs in, which UWorld::QuitGame asks to quit. */
 	FEngineLoop* Loop = nullptr;
+	/** The project's game mode class and input mappings (see FWorldDesc). */
+	std::string GameMode;
+	FProjectInput PlayerInput;
 };
 
 /**
