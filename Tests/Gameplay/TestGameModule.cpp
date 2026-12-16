@@ -135,8 +135,18 @@ TEST_CASE("A failed check in a module fails in the program")
 	Fixture.AddEntity("Meter", "Counter", {{"Step", int32(1000)}});
 	FScopedLogCapture Log;
 	std::unique_ptr<FGameplaySessionSystem> Session = Fixture.Play(Host);
-	// The tests' handler throws, through the module back into the program.
-	CHECK_THROWS(Session->OnUpdate(Fixture.Scene, 0.1));
+	// The tests' handler throws the expression, through the module back into the program.
+	std::string Thrown;
+	try
+	{
+		Session->OnUpdate(Fixture.Scene, 0.1);
+	}
+	catch (const std::exception& Error)
+	{
+		Thrown = Error.what();
+	}
+	CHECK(Thrown == "Count < 0");
+	INFO("Logged: ", Log.GetErrors());
 	CHECK(Log.Count("The module's checks fail in the program") == 1);
 }
 

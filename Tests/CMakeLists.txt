@@ -73,7 +73,9 @@ target_compile_definitions(PolygonPounderTests PRIVATE PP_TEST_DATA_DIR="${CMAKE
 PP_ApplyCompileOptions(PolygonPounderTests)
 PP_AddSanitizerDefaults(PolygonPounderTests)
 
-add_test(NAME PolygonPounderTests COMMAND PolygonPounderTests)
+# Each test case's time is printed after it (and so shown when ctest reports a failure or a timeout): the last one names
+# where a run that never ends got stuck.
+add_test(NAME PolygonPounderTests COMMAND PolygonPounderTests --duration=true)
 
 if (PP_WITH_SCRIPTING)
 	# Scripting tests run in their own executable: the .NET runtime starts once per process and never unloads, so
@@ -156,5 +158,5 @@ if (PP_WITH_SCRIPTING)
 	PP_ApplyCompileOptions(PolygonPounderScriptingTests)
 	PP_AddSanitizerDefaults(PolygonPounderScriptingTests)
 	PP_CopyRuntimeDlls(PolygonPounderScriptingTests)
-	add_test(NAME PolygonPounderScriptingTests COMMAND PolygonPounderScriptingTests)
+	add_test(NAME PolygonPounderScriptingTests COMMAND PolygonPounderScriptingTests --duration=true)
 endif()

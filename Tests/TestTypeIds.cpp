@@ -21,11 +21,6 @@ std::unique_ptr<IComponentPool> MakeFirstPool()
 {
 	return std::make_unique<TComponentPool<FFirst>>();
 }
-
-std::unique_ptr<IComponentPool> MakeSecondPool()
-{
-	return std::make_unique<TComponentPool<FSecond>>();
-}
 } // namespace
 
 TEST_CASE("A type keeps its id, and reflected types count on their own")
@@ -51,8 +46,10 @@ TEST_CASE("The types of another image go with it, and what scenes keep of them")
 	};
 	// Stands for a module: this image asks for its types in its name, before asking for itself.
 	const int32 Module = 0;
+	const FMakeComponentPool MakeForeignPool = []() -> std::unique_ptr<IComponentPool>
+	{ return std::make_unique<TComponentPool<FForeign>>(); };
 	ITypeIdTable& Table = FTypeIds::GetTable();
-	const uint32 TypeId = Table.GetComponentTypeId(typeid(FForeign), &MakeSecondPool, &Module);
+	const uint32 TypeId = Table.GetComponentTypeId(typeid(FForeign), MakeForeignPool, &Module);
 	CHECK(GetComponentTypeId<FForeign>() == TypeId);
 	CHECK(Table.GetComponentTypeImage(TypeId) == &Module);
 
@@ -69,7 +66,7 @@ TEST_CASE("The types of another image go with it, and what scenes keep of them")
 	CHECK(Table.GetComponentTypeImage(TypeId) == nullptr);
 	CHECK_THROWS(Table.MakeComponentPool(TypeId));
 	// The next module with the type gets another id.
-	CHECK(Table.GetComponentTypeId(typeid(FForeign), &MakeSecondPool, &Module) != TypeId);
+	CHECK(Table.GetComponentTypeId(typeid(FForeign), MakeForeignPool, &Module) != TypeId);
 	Table.ForgetImage(&Module);
 }
 

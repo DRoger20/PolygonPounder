@@ -57,7 +57,7 @@ jobs:
       - name: Test
         run: |
           export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib"
-          ctest --test-dir build --output-on-failure
+          ctest --test-dir build --output-on-failure --timeout 600
 
       # Graphics tests skip themselves when no Vulkan device or window system exists. MoltenVK works on this
       # runner, so a skip means the setup broke and the graphics code went untested.
