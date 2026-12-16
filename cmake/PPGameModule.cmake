@@ -110,8 +110,8 @@ function(PP_AddGameModule Name)
 			target_compile_options(${Name} PRIVATE -fno-gnu-unique)
 		endif()
 		# The engine's static libraries are compiled with default visibility, so without this the module would export
-		# their symbols too. On macOS the system then shares their weak symbols (templates, inline functions) between the
-		# program and the module, and never unloads the module after that.
+		# their symbols too, and the system would bind weak ones (templates, inline functions) of the program and the
+		# module to one copy: the module's code would use the program's statics, or the program the module's.
 		if (APPLE)
 			target_link_options(${Name} PRIVATE
 				"LINKER:-exported_symbol,_PolygonPounderModuleBuildId"
@@ -124,7 +124,7 @@ function(PP_AddGameModule Name)
 			set_property(TARGET ${Name} APPEND PROPERTY LINK_DEPENDS "${ExportsFile}")
 		endif()
 		if (PP_ENABLE_SANITIZERS)
-			target_compile_options(${Name} PRIVATE -fsanitize=address,undefined -fno-omit-frame-pointer)
+			target_compile_options(${Name} PRIVATE ${PP_SANITIZER_COMPILE_OPTIONS})
 			target_link_options(${Name} PRIVATE -fsanitize=address,undefined)
 		elseif (NOT APPLE AND NOT WIN32)
 			# Missing functions are the build's problem, not the player's. (The sanitizers' own are the program's.)

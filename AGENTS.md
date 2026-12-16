@@ -105,7 +105,10 @@ Apple Clang builds with `PP_ENABLE_SANITIZERS=ON` (ASan/UBSan). Vulkan runs on M
 validation layer manifest and GLFW load their dylibs by bare name, so run the tests with
 `DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib"`, exported in the shell (macOS strips
 `DYLD_*` variables when it starts system binaries). Without it the validated test device and the swapchain tests skip,
-and the skip message says why. CI (`.github/workflows/macos.yml`) runs weekly and on demand only.
+and the skip message says why. ASan's instrumented global variables keep libraries loaded with `dlopen` from ever
+unloading on macOS (since the macOS 15 SDK), so a game module loaded again would keep its old statics: sanitizer builds
+compile without them there (`PP_SANITIZER_COMPILE_OPTIONS`, `cmake/PPSanitizers.cmake`). CI
+(`.github/workflows/macos.yml`) runs weekly and on demand only.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
 (`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`. Every program that creates a render device or
