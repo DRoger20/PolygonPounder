@@ -27,11 +27,12 @@
 inline constexpr const char* EditorDragEntity = "PP_ENTITY";
 inline constexpr const char* EditorDragAsset = "PP_ASSET";
 
-inline constexpr const char* HierarchyPanelName = "Hierarchy";
-inline constexpr const char* InspectorPanelName = "Inspector";
+// The panels' window names, which are Unreal's.
+inline constexpr const char* OutlinerPanelName = "Outliner";
+inline constexpr const char* DetailsPanelName = "Details";
 inline constexpr const char* ViewportPanelName = "Viewport";
-inline constexpr const char* ContentPanelName = "Content";
-inline constexpr const char* LogPanelName = "Log";
+inline constexpr const char* ContentBrowserPanelName = "Content Browser";
+inline constexpr const char* OutputLogPanelName = "Output Log";
 
 /** ImGui::InputText over a std::string, which grows as needed. */
 bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None);
@@ -43,24 +44,24 @@ bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags F
 bool EditorInputBits(const char* Label, uint32& Bits);
 
 /**
- * The entity tree. Click to select, drag an entity onto another to parent it (or onto the empty space below to make it
- * a root), drop a prefab file from the content browser to instantiate it, and use the context menus to create,
- * duplicate and delete. Problems (a prefab that fails to load) are logged. Dropped paths are relative to the root of
- * Assets (or to the working directory without one).
+ * The Outliner: the scene's entities as a tree. Click to select, drag an entity onto another to parent it (or onto the
+ * empty space below to make it a root), drop a prefab file from the content browser to instantiate it, and use the
+ * context menus to create, duplicate and delete. Problems (a prefab that fails to load) are logged. Dropped paths are
+ * relative to the root of Assets (or to the working directory without one).
  */
-void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets);
+void DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets);
 
 /**
- * The selected entity's name and components, every reflected property editable with a widget for its type: numbers,
- * vectors (colour pickers for colours), rotations as Euler angles in degrees, text, enum menus, entity references
- * (drop an entity from the hierarchy), asset references (type a project path or drop a file; Assets resolves them)
- * and the lists of scripts and C++ classes with their fields (Scripting and Gameplay know which there are). Components
- * can be added and removed (except the Transform).
+ * The Details panel: the selected entity's name and components, every reflected property editable with a widget for its
+ * type: numbers, vectors (colour pickers for colours), rotations as Euler angles in degrees, text, enum menus, entity
+ * references (drop an entity from the hierarchy), asset references (type a project path or drop a file; Assets resolves
+ * them) and the lists of scripts and C++ classes with their fields (Scripting and Gameplay know which there are).
+ * Components can be added and removed (except the Transform).
  */
-void DrawInspectorPanel(FEditorSession& Session,
-						FAssetManager* Assets,
-						IEditorScripting* Scripting = nullptr,
-						IEditorScripting* Gameplay = nullptr);
+void DrawDetailsPanel(FEditorSession& Session,
+					  FAssetManager* Assets,
+					  IEditorScripting* Scripting = nullptr,
+					  IEditorScripting* Gameplay = nullptr);
 
 /** How a field of a script entry shows in the inspector. */
 struct FScriptFieldRow
@@ -99,8 +100,8 @@ void SetScriptFieldValue(FScriptEntry& Entry, const std::string& Name, const FDy
 /** Removes the entry's saved value for a field, so new instances start with the class's own; false if it had none. */
 bool ResetScriptField(FScriptEntry& Entry, std::string_view Name);
 
-/** The log, coloured by verbosity, with a filter and a button to clear it. */
-void DrawLogPanel(FEditorLog& Log);
+/** The Output Log: the log, coloured by verbosity, with a filter and a button to clear it. */
+void DrawOutputLogPanel(FEditorLog& Log);
 
 /**
  * The project's files. Folders are browsed with a click, files can be dragged (EditorDragAsset), and double clicking a

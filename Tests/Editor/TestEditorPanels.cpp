@@ -23,7 +23,7 @@ FTypeRegistry MakeTypes()
 }
 } // namespace
 
-TEST_CASE("The hierarchy panel draws nested entities and deletes the selection with the Delete key")
+TEST_CASE("The Outliner draws nested entities and deletes the selection with the Delete key")
 {
 	const FTypeRegistry Types = MakeTypes();
 	FEditorSession Session(Types);
@@ -38,14 +38,14 @@ TEST_CASE("The hierarchy panel draws nested entities and deletes the selection w
 		[&Session]
 		{
 			ImGui::SetNextWindowFocus();
-			DrawHierarchyPanel(Session, nullptr);
+			DrawOutlinerPanel(Session, nullptr);
 		});
 	CHECK(Session.GetScene().GetRegistry().IsValid(Child));
 
 	ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, true);
-	Ui.Frame([&Session] { DrawHierarchyPanel(Session, nullptr); });
+	Ui.Frame([&Session] { DrawOutlinerPanel(Session, nullptr); });
 	ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
-	Ui.Frame([&Session] { DrawHierarchyPanel(Session, nullptr); });
+	Ui.Frame([&Session] { DrawOutlinerPanel(Session, nullptr); });
 
 	CHECK_FALSE(Session.GetScene().GetRegistry().IsValid(Child));
 	CHECK(Session.GetScene().GetRegistry().IsValid(Parent));
@@ -53,7 +53,7 @@ TEST_CASE("The hierarchy panel draws nested entities and deletes the selection w
 	CHECK(Session.GetSelection().IsNull());
 }
 
-TEST_CASE("The inspector draws every engine component and every kind of script field")
+TEST_CASE("The Details panel draws every engine component and every kind of script field")
 {
 	const FTypeRegistry Types = MakeTypes();
 	const std::filesystem::path Root = std::filesystem::temp_directory_path();
@@ -90,8 +90,8 @@ TEST_CASE("The inspector draws every engine component and every kind of script f
 	const FEditorSession& ConstSession = Session;
 	for (int32 Frame = 0; Frame < 3; ++Frame)
 	{
-		Ui.Frame([&Session, &Assets] { DrawInspectorPanel(Session, &Assets); });
-		Ui.Frame([&Session] { DrawInspectorPanel(Session, nullptr); });
+		Ui.Frame([&Session, &Assets] { DrawDetailsPanel(Session, &Assets); });
+		Ui.Frame([&Session] { DrawDetailsPanel(Session, nullptr); });
 	}
 	// Drawing alone changes nothing.
 	CHECK(Registry.GetComponent<FScriptComponent>(Entity).Scripts.size() == 2);
@@ -99,7 +99,7 @@ TEST_CASE("The inspector draws every engine component and every kind of script f
 	CHECK(ConstSession.GetScene().GetRegistry().IsValid(Entity));
 
 	Session.Select(NullEntity);
-	Ui.Frame([&Session, &Assets] { DrawInspectorPanel(Session, &Assets); });
+	Ui.Frame([&Session, &Assets] { DrawDetailsPanel(Session, &Assets); });
 }
 
 TEST_CASE("The log and content panels draw without input changing anything")
@@ -119,7 +119,7 @@ TEST_CASE("The log and content panels draw without input changing anything")
 		Ui.Frame(
 			[&]
 			{
-				DrawLogPanel(Log);
+				DrawOutputLogPanel(Log);
 				SceneToOpen = Browser.Draw();
 			});
 	}
@@ -273,7 +273,7 @@ TEST_CASE("Editing a script field saves a value for it, and resetting removes it
 	CHECK(Entry.Fields[0].Name == "Title");
 }
 
-TEST_CASE("The inspector asks scripting for a script's fields, but not while its class name is typed")
+TEST_CASE("The Details panel asks scripting for a script's fields, but not while its class name is typed")
 {
 	const FTypeRegistry Types = MakeTypes();
 	FEditorSession Session(Types);
@@ -288,7 +288,7 @@ TEST_CASE("The inspector asks scripting for a script's fields, but not while its
 	FHeadlessImGui Ui;
 	for (int32 Frame = 0; Frame < 3; ++Frame)
 	{
-		Ui.Frame([&] { DrawInspectorPanel(Session, nullptr, &Scripting); });
+		Ui.Frame([&] { DrawDetailsPanel(Session, nullptr, &Scripting); });
 	}
 	// Both named classes, every frame; the entry without a class is not looked up. Drawing changes nothing.
 	CHECK(Scripting.NumDescribes == 6);
@@ -296,7 +296,7 @@ TEST_CASE("The inspector asks scripting for a script's fields, but not while its
 	CHECK_FALSE(Session.HasUncommittedChanges());
 }
 
-TEST_CASE("The inspector asks the C++ classes about an Actor component, and scripting about a Script component")
+TEST_CASE("The Details panel asks the C++ classes about an Actor component, and scripting about a Script component")
 {
 	const FTypeRegistry Types = MakeTypes();
 	FEditorSession Session(Types);
@@ -310,12 +310,12 @@ TEST_CASE("The inspector asks the C++ classes about an Actor component, and scri
 	FFakeEditorScripting Scripting;
 	FFakeEditorScripting Gameplay;
 	FHeadlessImGui Ui;
-	Ui.Frame([&] { DrawInspectorPanel(Session, nullptr, &Scripting, &Gameplay); });
+	Ui.Frame([&] { DrawDetailsPanel(Session, nullptr, &Scripting, &Gameplay); });
 	CHECK(Scripting.NumDescribes == 1);
 	CHECK(Gameplay.NumDescribes == 2);
 
 	// Without them the saved values still show, and nothing is asked.
-	Ui.Frame([&] { DrawInspectorPanel(Session, nullptr, &Scripting); });
+	Ui.Frame([&] { DrawDetailsPanel(Session, nullptr, &Scripting); });
 	CHECK(Scripting.NumDescribes == 2);
 	CHECK(Gameplay.NumDescribes == 2);
 }

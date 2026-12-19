@@ -37,7 +37,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless); `Samples/FallingBlocks` is a game project made entirely through the editor's agent API (open it with `Editor --project Samples/FallingBlocks`) |
-| `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers; `PPGameModule.cmake`: `PP_GenerateClasses` and `PP_AddGameModule`, for the engine and for games; `PPGameBuild.cmake`: writes `GameBuild.json` and `PolygonPounder.cmake`; `PPEngineBuildId.cmake`; `PPSanitizers.cmake`) |
+| `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers; `PPGameModule.cmake`: `PP_GenerateClasses` and `PP_AddGameModule`, for the engine and for games; `PPGameBuild.cmake`: writes `GameBuild.json` and `PolygonPounder.cmake`; `PPEngineBuildId.cmake`; `PPSanitizers.cmake`; `PPEmbedFile.cmake`: a file's bytes as a C++ array) |
 | `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `EmbeddedFbx.h` writes FBX files with textures inside them; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable, and `Tests/Scripting/Editor` adds games made end to end through the agent API in the editor the app runs; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/Gameplay` tests the C++ gameplay classes (`Tests/Gameplay/Classes` are classes the header tool reads at build time), and `Tests/GameModules` builds two versions of a game module (`CounterV1`, `CounterV2`) and libraries that are no game modules; `Tests/BindGen` is the test game's binding generator |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
@@ -201,6 +201,7 @@ Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`), ImGuiz
 `5b473bc`; no recent release tags exist), nativefiledialog-extended v1.4.1 (editor only; xdg-desktop-portal on Linux,
 with X11 parent windows).
 The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`). ufbx v0.24.0 (FBX and OBJ mesh import, compiled as C in `PolygonPounderUfbx`).
+The editor's font is Roboto Medium (Apache License 2.0) from ImGui's `misc/fonts`.
 
 ## Reflection and JSON
 
@@ -479,6 +480,12 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   a drag is one step. A commit that leaves the scene as it was records nothing. `IsModified` compares the current
   state with the saved one, so undoing back to it clears the flag. History is capped at `MaxUndoSteps` and cleared
   by New and Open. Snapshots cost a full serialisation per step; switch to deltas if scenes outgrow that.
+- The editor looks and is laid out like Unreal's, and its panels have Unreal's names: the Outliner (the entity tree)
+  top right with the Details panel (the inspector) below it, the Content Browser and the Output Log along the bottom,
+  the viewport in the middle, and the main toolbar (Save, Compile, and icon buttons to play, pause, step and stop)
+  below the menus. `Editor/EditorStyle.h` gives ImGui Unreal's dark greys with a blue accent, and Roboto, which ImGui's
+  sources carry and `PP_EmbedFile` (`cmake/PPEmbedFile.cmake`) embeds at build time. The dock space is named after the
+  default layout's version (`EditorLayout.2`): change the name with the layout, or ini files keep the old one.
 - Panels (`Editor/EditorPanels.h`) draw one ImGui window each and change the scene only through the session; tree
   edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`) and
   `PP_ASSET` (a project relative path). The inspector is driven entirely by reflection, so a registered component

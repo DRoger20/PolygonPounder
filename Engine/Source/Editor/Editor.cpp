@@ -4,6 +4,7 @@
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
 #include "Core/ProjectTemplate.h"
+#include "Editor/EditorStyle.h"
 #include "Gameplay/GameModule.h"
 #include "Graphics/RendererAssets.h"
 
@@ -21,6 +22,62 @@ constexpr const char* ConfirmPopupName = "Unsaved Changes";
 constexpr const char* PathPopupName = "Scene File";
 constexpr const char* ExportPopupName = "Export Game";
 constexpr const char* NewClassPopupName = "New C++ Class";
+
+enum class EToolbarIcon : uint8
+{
+	Play,
+	Pause,
+	Step,
+	Stop,
+};
+
+/** A square button with an icon drawn on it, and a tooltip. Id names it, without showing. */
+bool ToolbarIconButton(const char* Id, EToolbarIcon Icon, const char* Tooltip, bool bEnabled = true)
+{
+	const float Size = ImGui::GetFrameHeight();
+	ImGui::BeginDisabled(!bEnabled);
+	const bool bClicked = ImGui::Button(Id, ImVec2(Size, Size));
+	ImGui::EndDisabled();
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+	{
+		ImGui::SetTooltip("%s", Tooltip);
+	}
+
+	const ImVec2 Min = ImGui::GetItemRectMin();
+	const ImVec2 Max = ImGui::GetItemRectMax();
+	const ImVec2 Center((Min.x + Max.x) * 0.5f, (Min.y + Max.y) * 0.5f);
+	const float Radius = Size * 0.27f;
+	ImU32 Color = ImGui::GetColorU32(bEnabled ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+	if (bEnabled && Icon == EToolbarIcon::Play)
+	{
+		Color = IM_COL32(90, 200, 90, 255);
+	}
+	else if (bEnabled && Icon == EToolbarIcon::Stop)
+	{
+		Color = IM_COL32(220, 75, 65, 255);
+	}
+	ImDrawList* DrawList = ImGui::GetWindowDrawList();
+	const auto At = [&Center](float X, float Y) { return ImVec2(Center.x + X, Center.y + Y); };
+	switch (Icon)
+	{
+		case EToolbarIcon::Play:
+			DrawList->AddTriangleFilled(
+				At(-Radius * 0.7f, -Radius), At(-Radius * 0.7f, Radius), At(Radius, 0.0f), Color);
+			break;
+		case EToolbarIcon::Pause:
+			DrawList->AddRectFilled(At(-Radius * 0.8f, -Radius), At(-Radius * 0.2f, Radius), Color);
+			DrawList->AddRectFilled(At(Radius * 0.2f, -Radius), At(Radius * 0.8f, Radius), Color);
+			break;
+		case EToolbarIcon::Step:
+			DrawList->AddTriangleFilled(At(-Radius, -Radius), At(-Radius, Radius), At(Radius * 0.5f, 0.0f), Color);
+			DrawList->AddRectFilled(At(Radius * 0.55f, -Radius), At(Radius, Radius), Color);
+			break;
+		case EToolbarIcon::Stop:
+			DrawList->AddRectFilled(At(-Radius * 0.85f, -Radius * 0.85f), At(Radius * 0.85f, Radius * 0.85f), Color);
+			break;
+	}
+	return bClicked;
+}
 } // namespace
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
@@ -60,6 +117,8 @@ std::unique_ptr<FEditor> FEditor::Create(FRenderDevice& Device, FWindow* Window,
 	{
 		return nullptr;
 	}
+	ApplyEditorStyle(ImGui::GetStyle());
+	AddEditorFont(*ImGui::GetIO().Fonts);
 	Editor->Session = std::make_unique<FEditorSession>(Editor->Types, &Editor->Assets);
 	return Editor;
 }
@@ -106,16 +165,18 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 				   glm::ivec2(static_cast<int32>(TargetDesc.width), static_cast<int32>(TargetDesc.height)));
 
 	DrawMenuBar();
+	DrawToolbar();
 	DrawDockSpace();
-	DrawHierarchyPanel(*Session, &Assets);
-	DrawInspectorPanel(*Session, &Assets, Scripting, &Gameplay);
+	DrawOutlinerPanel(*Session, &Assets);
+	DrawDetailsPanel(*Session, &Assets, Scripting, &Gameplay);
 	Viewport.Draw(*Session, *Renderer, Device);
+	// The log before the browser: of the windows sharing a dock node, the one created last comes to the front.
+	DrawOutputLogPanel(Log);
 	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw())
 	{
 		SceneToOpen = std::move(*Path);
 		RunOrConfirm(EPendingAction::Open);
 	}
-	DrawLogPanel(Log);
 
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
 	{
@@ -549,7 +610,6 @@ void FEditor::DrawMenuBar()
 		}
 		ImGui::EndMenu();
 	}
-	DrawPlayControls();
 	// The scene's file and whether it has unsaved changes, at the right end of the bar.
 	const std::filesystem::path& ScenePath = Session->GetScenePath();
 	std::string Title = ScenePath.empty() ? std::string("Untitled") : PathToUtf8(ScenePath.filename());
@@ -563,17 +623,41 @@ void FEditor::DrawMenuBar()
 	ImGui::EndMainMenuBar();
 }
 
-void FEditor::DrawPlayControls()
+void FEditor::DrawToolbar()
 {
-	// In the middle of the menu bar.
+	// Below the menus, as Unreal's main toolbar: the scene's file on the left, the code and the game in the middle.
 	const ImGuiStyle& Style = ImGui::GetStyle();
-	const auto ButtonWidth = [&Style](const char* Label)
-	{ return ImGui::CalcTextSize(Label).x + Style.FramePadding.x * 2.0f + Style.ItemSpacing.x; };
-	const char* PauseLabel = bPaused ? "Resume" : "Pause";
-	const char* CompileLabel = IsCompiling() ? "Compiling..." : "Compile";
-	const float PlayWidth =
-		IsPlaying() ? ButtonWidth("Stop") + ButtonWidth(PauseLabel) + ButtonWidth("Step") : ButtonWidth("Play");
-	const float Width = ButtonWidth(CompileLabel) + PlayWidth;
+	constexpr float Padding = 4.0f;
+	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(Style.WindowPadding.x, Padding));
+	const bool bOpen = ImGui::BeginViewportSideBar(MainToolbarName,
+												   ImGui::GetMainViewport(),
+												   ImGuiDir_Up,
+												   ImGui::GetFrameHeight() + Padding * 2.0f,
+												   ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+													   ImGuiWindowFlags_NoSavedSettings);
+	ImGui::PopStyleVar();
+	if (!bOpen)
+	{
+		ImGui::End();
+		return;
+	}
+	ImGui::BeginDisabled(IsPlaying());
+	if (ImGui::Button("Save"))
+	{
+		Save();
+	}
+	ImGui::EndDisabled();
+	if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+	{
+		ImGui::SetTooltip("Save the scene (Ctrl+S)");
+	}
+
+	// "###" keeps the button's id while its label changes.
+	const char* CompileLabel = IsCompiling() ? "Compiling...###Compile" : "Compile###Compile";
+	const float IconWidth = ImGui::GetFrameHeight() + Style.ItemSpacing.x;
+	const float Width = ImGui::CalcTextSize(CompileLabel, nullptr, true).x + Style.FramePadding.x * 2.0f +
+						Style.ItemSpacing.x + IconWidth * (IsPlaying() ? 3.0f : 1.0f);
+	ImGui::SameLine();
 	ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(), (ImGui::GetWindowWidth() - Width) * 0.5f));
 	ImGui::BeginDisabled(!CanCompile() || IsCompiling());
 	if (ImGui::Button(CompileLabel))
@@ -587,52 +671,56 @@ void FEditor::DrawPlayControls()
 						  CanCompile() ? "Compile the game's code and load it (Ctrl+B)"
 									   : "The project has no code to compile yet: Tools > New C++ Class...");
 	}
+	ImGui::SameLine();
 	if (!IsPlaying())
 	{
-		if (ImGui::Button("Play"))
+		if (ToolbarIconButton(ToolbarPlayId,
+							  EToolbarIcon::Play,
+							  "Play the scene in the viewport (Ctrl+P); Stop brings it back as it is now"))
 		{
 			Play();
 		}
-		if (ImGui::IsItemHovered())
-		{
-			ImGui::SetTooltip("Run the scene's systems (Ctrl+P); Stop brings the scene back as it is now");
-		}
+		ImGui::End();
 		return;
 	}
-	if (ImGui::Button("Stop"))
-	{
-		Stop();
-		return;
-	}
-	if (ImGui::Button(PauseLabel))
+	if (bPaused ? ToolbarIconButton(ToolbarResumeId, EToolbarIcon::Play, "Resume (Ctrl+Shift+P)")
+				: ToolbarIconButton(ToolbarPauseId, EToolbarIcon::Pause, "Pause (Ctrl+Shift+P)"))
 	{
 		SetPaused(!bPaused);
 	}
-	ImGui::BeginDisabled(!bPaused);
-	if (ImGui::Button("Step"))
+	ImGui::SameLine();
+	if (ToolbarIconButton(ToolbarStepId, EToolbarIcon::Step, "Advance the paused game by one frame", bPaused))
 	{
 		StepFrame();
 	}
-	ImGui::EndDisabled();
+	ImGui::SameLine();
+	if (ToolbarIconButton(ToolbarStopId, EToolbarIcon::Stop, "Stop playing (Ctrl+P)"))
+	{
+		Stop();
+	}
+	ImGui::End();
 }
 
 void FEditor::DrawDockSpace()
 {
 	const ImGuiViewport* MainViewport = ImGui::GetMainViewport();
-	const ImGuiID DockSpaceId = ImHashStr("EditorDockSpace");
-	// The default layout, unless the ini file brought one: tree left, inspector right, files and log below.
+	// Named after the default layout's version, so that ini files saved with an older layout get this one.
+	const ImGuiID DockSpaceId = ImHashStr("EditorLayout.2");
+	// The default layout, unless the ini file brought one. Unreal's: the Outliner top right with the Details below it,
+	// the Content Browser and the log along the bottom, the viewport in the middle.
 	if (ImGui::DockBuilderGetNode(DockSpaceId) == nullptr)
 	{
 		ImGui::DockBuilderAddNode(DockSpaceId, ImGuiDockNodeFlags_DockSpace);
 		ImGui::DockBuilderSetNodeSize(DockSpaceId, MainViewport->WorkSize);
 		ImGuiID Center = DockSpaceId;
-		const ImGuiID Left = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Left, 0.2f, nullptr, &Center);
-		const ImGuiID Right = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Right, 0.28f, nullptr, &Center);
+		ImGuiID Details = 0;
+		const ImGuiID Right = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Right, 0.25f, nullptr, &Center);
+		const ImGuiID Outliner = ImGui::DockBuilderSplitNode(Right, ImGuiDir_Up, 0.4f, nullptr, &Details);
 		const ImGuiID Bottom = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Down, 0.28f, nullptr, &Center);
-		ImGui::DockBuilderDockWindow(HierarchyPanelName, Left);
-		ImGui::DockBuilderDockWindow(InspectorPanelName, Right);
-		ImGui::DockBuilderDockWindow(ContentPanelName, Bottom);
-		ImGui::DockBuilderDockWindow(LogPanelName, Bottom);
+		ImGui::DockBuilderDockWindow(OutlinerPanelName, Outliner);
+		ImGui::DockBuilderDockWindow(DetailsPanelName, Details);
+		ImGui::DockBuilderDockWindow(ContentBrowserPanelName, Bottom);
+		ImGui::DockBuilderDockWindow(OutputLogPanelName, Bottom);
 		ImGui::DockBuilderDockWindow(ViewportPanelName, Center);
 		ImGui::DockBuilderFinish(DockSpaceId);
 	}

@@ -619,9 +619,9 @@ bool EditorInputBits(const char* Label, uint32& Bits)
 	return Bits != Before;
 }
 
-void DrawHierarchyPanel(FEditorSession& Session, const FAssetManager* Assets)
+void DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets)
 {
-	if (!ImGui::Begin(HierarchyPanelName))
+	if (!ImGui::Begin(OutlinerPanelName))
 	{
 		ImGui::End();
 		return;
@@ -765,12 +765,12 @@ bool ResetScriptField(FScriptEntry& Entry, std::string_view Name)
 	return std::erase_if(Entry.Fields, [Name](const FScriptField& Field) { return Field.Name == Name; }) > 0;
 }
 
-void DrawInspectorPanel(FEditorSession& Session,
-						FAssetManager* Assets,
-						IEditorScripting* Scripting,
-						IEditorScripting* Gameplay)
+void DrawDetailsPanel(FEditorSession& Session,
+					  FAssetManager* Assets,
+					  IEditorScripting* Scripting,
+					  IEditorScripting* Gameplay)
 {
-	if (!ImGui::Begin(InspectorPanelName))
+	if (!ImGui::Begin(DetailsPanelName))
 	{
 		ImGui::End();
 		return;
@@ -879,9 +879,9 @@ void DrawInspectorPanel(FEditorSession& Session,
 	ImGui::End();
 }
 
-void DrawLogPanel(FEditorLog& Log)
+void DrawOutputLogPanel(FEditorLog& Log)
 {
-	if (!ImGui::Begin(LogPanelName))
+	if (!ImGui::Begin(OutputLogPanelName))
 	{
 		ImGui::End();
 		return;
@@ -969,7 +969,7 @@ void FContentBrowser::Refresh()
 std::optional<std::filesystem::path> FContentBrowser::Draw()
 {
 	std::optional<std::filesystem::path> SceneToOpen;
-	if (!ImGui::Begin(ContentPanelName))
+	if (!ImGui::Begin(ContentBrowserPanelName))
 	{
 		ImGui::End();
 		return SceneToOpen;

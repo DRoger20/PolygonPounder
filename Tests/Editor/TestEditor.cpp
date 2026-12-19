@@ -14,6 +14,8 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <optional>
+#include <string>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -139,6 +141,29 @@ struct FEditorFixture
 		Frames(1);
 	}
 
+	/**
+	 * Where a button of the main toolbar is (Id as in Editor.h), found by moving the mouse along the toolbar until it
+	 * hovers the button. The play buttons are in the middle third.
+	 */
+	std::optional<glm::vec2> FindToolbarButton(const char* Id)
+	{
+		const ImGuiWindow* Toolbar = ImGui::FindWindowByName(MainToolbarName);
+		REQUIRE(Toolbar != nullptr);
+		const ImGuiID Button = ImHashStr(Id, 0, Toolbar->ID);
+		const float Y = Toolbar->Pos.y + Toolbar->Size.y * 0.5f;
+		for (float X = Toolbar->Pos.x + Toolbar->Size.x / 3.0f; X < Toolbar->Pos.x + Toolbar->Size.x * 2.0f / 3.0f;
+			 X += 5.0f)
+		{
+			MoveMouse(glm::vec2(X, Y));
+			// This frame's: ImGui::GetHoveredID() would also answer with the last frame's.
+			if (ImGui::GetCurrentContext()->HoveredId == Button)
+			{
+				return glm::vec2(X, Y);
+			}
+		}
+		return std::nullopt;
+	}
+
 	/** The screen rectangle the viewport shows the scene in. */
 	ImRect GetViewportRect() const
 	{
@@ -177,7 +202,7 @@ struct FEditorFixture
 	}
 } // namespace
 
-TEST_CASE("The editor draws its docked panels with the scene in the viewport, without validation errors")
+TEST_CASE("The editor draws Unreal's layout with the scene in the viewport, without validation errors")
 {
 	REQUIRE_EDITOR_FIXTURE(Fixture);
 	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
@@ -194,14 +219,37 @@ TEST_CASE("The editor draws its docked panels with the scene in the viewport, wi
 	REQUIRE(SceneTexture != nullptr);
 	CHECK(SceneTexture->getDesc().width == static_cast<uint32>(Viewport->ContentRegionRect.GetWidth()));
 	CHECK(SceneTexture->getDesc().height == static_cast<uint32>(Viewport->ContentRegionRect.GetHeight()));
-	CHECK(Viewport->Pos.x > 0.0f);
-	CHECK(Viewport->Pos.x + Viewport->Size.x < static_cast<float>(Width));
-	for (const char* Panel : {HierarchyPanelName, InspectorPanelName, ContentPanelName, LogPanelName})
+	for (const char* Panel : {OutlinerPanelName, DetailsPanelName, ContentBrowserPanelName, OutputLogPanelName})
 	{
 		const ImGuiWindow* Window = ImGui::FindWindowByName(Panel);
 		REQUIRE(Window != nullptr);
 		CHECK(Window->DockIsActive);
 	}
+	// The toolbar runs along the top, below the menus; the Outliner is top right with the Details below it, and the
+	// Content Browser and the log are along the bottom, with the browser in front.
+	const ImGuiWindow* Toolbar = ImGui::FindWindowByName(MainToolbarName);
+	REQUIRE(Toolbar != nullptr);
+	CHECK(Toolbar->Pos.y > 0.0f);
+	CHECK(Toolbar->Pos.y + Toolbar->Size.y <= Viewport->Pos.y);
+	CHECK(Toolbar->Size.x == static_cast<float>(Width));
+	const ImGuiWindow* Outliner = ImGui::FindWindowByName(OutlinerPanelName);
+	const ImGuiWindow* Details = ImGui::FindWindowByName(DetailsPanelName);
+	CHECK(Outliner->Pos.x >= Viewport->Pos.x + Viewport->Size.x);
+	CHECK(Outliner->Pos.x + Outliner->Size.x == static_cast<float>(Width));
+	CHECK(Outliner->Pos.y == Viewport->Pos.y);
+	CHECK(Details->Pos.x == Outliner->Pos.x);
+	CHECK(Details->Pos.y >= Outliner->Pos.y + Outliner->Size.y);
+	const ImGuiWindow* ContentBrowser = ImGui::FindWindowByName(ContentBrowserPanelName);
+	CHECK(ContentBrowser->Pos.y >= Viewport->Pos.y + Viewport->Size.y);
+	CHECK(ContentBrowser->Pos.x + ContentBrowser->Size.x <= Outliner->Pos.x);
+	CHECK(ContentBrowser->DockTabIsVisible);
+	CHECK_FALSE(static_cast<bool>(ImGui::FindWindowByName(OutputLogPanelName)->DockTabIsVisible));
+	CHECK(ImGui::FindWindowByName(OutputLogPanelName)->DockNode == ContentBrowser->DockNode);
+	// The editor's font is Roboto, and its panels a dark grey.
+	CHECK(std::string(ImGui::GetFont()->GetDebugName()) == "Roboto Medium");
+	const ImVec4 Panel = ImGui::GetStyle().Colors[ImGuiCol_WindowBg];
+	CHECK(Panel.x == Panel.z);
+	CHECK(Panel.x < 0.2f);
 
 	// The frame shows the scene texture where the viewport is: its top left corner is the clear colour.
 	std::vector<uint8> Scene;
@@ -584,6 +632,55 @@ TEST_CASE("Play runs the play systems on the scene, and Stop brings the scene ba
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("The main toolbar's buttons play, pause, step, resume and stop the game")
+{
+	FMoveMeshesSystem::FLife Life;
+	REQUIRE_PLAYING_EDITOR_FIXTURE(Fixture, Life);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	const auto BoxX = [&Fixture]
+	{
+		return Fixture.Editor->GetSession()
+			.GetScene()
+			.GetRegistry()
+			.GetComponent<FTransformComponent>(Fixture.Find("Box"))
+			.Position.x;
+	};
+	Fixture.Frames(1);
+	// Only the buttons that do something now are there.
+	CHECK_FALSE(Fixture.FindToolbarButton(ToolbarStopId).has_value());
+
+	const std::optional<glm::vec2> Play = Fixture.FindToolbarButton(ToolbarPlayId);
+	REQUIRE(Play.has_value());
+	Fixture.Click(*Play);
+	REQUIRE(Fixture.Editor->IsPlaying());
+	CHECK_FALSE(Fixture.FindToolbarButton(ToolbarPlayId).has_value());
+
+	const std::optional<glm::vec2> Pause = Fixture.FindToolbarButton(ToolbarPauseId);
+	REQUIRE(Pause.has_value());
+	Fixture.Click(*Pause);
+	CHECK(Fixture.Editor->IsPaused());
+
+	const std::optional<glm::vec2> Step = Fixture.FindToolbarButton(ToolbarStepId);
+	REQUIRE(Step.has_value());
+	const float Before = BoxX();
+	Fixture.Click(*Step);
+	Fixture.Frames(1);
+	CHECK(BoxX() == doctest::Approx(Before + static_cast<float>(FEditor::PlayFixedDeltaSeconds)));
+	CHECK(Fixture.Editor->IsPaused());
+
+	const std::optional<glm::vec2> Resume = Fixture.FindToolbarButton(ToolbarResumeId);
+	REQUIRE(Resume.has_value());
+	Fixture.Click(*Resume);
+	CHECK_FALSE(Fixture.Editor->IsPaused());
+
+	const std::optional<glm::vec2> Stop = Fixture.FindToolbarButton(ToolbarStopId);
+	REQUIRE(Stop.has_value());
+	Fixture.Click(*Stop);
+	CHECK_FALSE(Fixture.Editor->IsPlaying());
+	CHECK(BoxX() == 0.0f);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("Play mode pauses, steps one fixed update at a time, and answers to Ctrl+P and Ctrl+Shift+P")
 {
 	FMoveMeshesSystem::FLife Life;
@@ -745,7 +842,7 @@ TEST_CASE("While playing, the game gets the input when the viewport has focus, a
 	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Translate);
 
 	// Another panel takes the focus: the game no longer gets input.
-	const ImGuiWindow* Hierarchy = ImGui::FindWindowByName(HierarchyPanelName);
+	const ImGuiWindow* Hierarchy = ImGui::FindWindowByName(OutlinerPanelName);
 	REQUIRE(Hierarchy != nullptr);
 	Fixture.Click(glm::vec2(Hierarchy->InnerRect.GetCenter().x, Hierarchy->InnerRect.Max.y - 10.0f));
 	CHECK_FALSE(Editor.GetViewport().IsFocused());

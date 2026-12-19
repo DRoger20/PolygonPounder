@@ -234,6 +234,7 @@ function(PP_AddSanitizerDefaults Target)
 endfunction()
 
 include(cmake/PPGameModule.cmake)
+include(cmake/PPEmbedFile.cmake)
 add_subdirectory(Engine)
 
 if (PP_WITH_GRAPHICS)

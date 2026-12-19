@@ -35,6 +35,18 @@ class FWindow;
  */
 using FPlaySystemsFactory = std::function<void(FScene& Scene, FEngineLoop& Loop)>;
 
+/**
+ * The main toolbar, a bar of its own below the menus (an ImGui window of this name): Save, then Compile and the play
+ * buttons in the middle. The play buttons are icons, with these ImGui ids in the toolbar's window: Play, or while
+ * playing Pause (Resume while paused), Step and Stop.
+ */
+inline constexpr const char* MainToolbarName = "##MainToolbar";
+inline constexpr const char* ToolbarPlayId = "##Play";
+inline constexpr const char* ToolbarPauseId = "##Pause";
+inline constexpr const char* ToolbarResumeId = "##Resume";
+inline constexpr const char* ToolbarStepId = "##Step";
+inline constexpr const char* ToolbarStopId = "##Stop";
+
 /** Shows a file dialog (blocking until the user is done), such as ShowOpenFileDialog. */
 using FFileDialogFunction = std::function<FFileDialogChoice(const FFileDialogDesc& Desc)>;
 
@@ -262,7 +274,7 @@ private:
 	/** Logs what the running build wrote; loads the code once it has succeeded. */
 	void UpdateCompile();
 	void DrawNewClassPopup();
-	void DrawPlayControls();
+	void DrawToolbar();
 	void DrawDockSpace();
 	void DrawPopups();
 	/** Runs Action now, or after asking when the scene has unsaved changes. */
