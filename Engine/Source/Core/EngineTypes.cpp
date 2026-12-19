@@ -51,7 +51,8 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 
 	Types.RegisterComponent<FTransformComponent>("Transform", "Position, rotation and scale relative to the parent")
 		.Property<&FTransformComponent::Position>("Position", "Metres")
-		.Property<&FTransformComponent::Rotation>("Rotation", "Unit quaternion")
+		.Property<&FTransformComponent::Rotation>(
+			"Rotation", "Unit quaternion; the editor shows it as pitch, yaw and roll, around X, Y and Z")
 		.Property<&FTransformComponent::Scale>("Scale");
 
 	Types.RegisterComponent<FCameraComponent>("Camera", "Perspective camera looking down its local -Z axis")

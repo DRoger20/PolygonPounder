@@ -4,6 +4,7 @@
 #include "Core/Log.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
+#include "Gameplay/GameTypes.h"
 
 #include "FakeEditorScripting.h"
 #include "HeadlessImGui.h"
@@ -156,6 +157,78 @@ TEST_CASE("EditorInputText edits a std::string of any length")
 	// Focusing from code may select the old text, so typing replaces it or appends to it.
 	CHECK(Text.size() >= Long.size());
 	CHECK(Text.find(Long) != std::string::npos);
+}
+
+TEST_CASE("EditorInputRotation edits pitch, yaw and roll, and keeps its angles while dragging past 90 degrees")
+{
+	FHeadlessImGui Ui;
+	glm::quat Rotation = FRotator(80.0f, 30.0f, 0.0f).Quaternion();
+	int32 NumChanges = 0;
+	const auto Draw = [&]
+	{
+		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+		ImGui::SetNextWindowSize(ImVec2(400.0f, 100.0f));
+		ImGui::Begin("Host");
+		ImGui::SetNextItemWidth(300.0f);
+		NumChanges += EditorInputRotation("##Rotation", Rotation) ? 1 : 0;
+		ImGui::End();
+	};
+	const auto Move = [&](const ImVec2& Position)
+	{
+		ImGui::GetIO().AddMousePosEvent(Position.x, Position.y);
+		Ui.Frame(Draw);
+	};
+	const auto SetButton = [&](bool bDown)
+	{
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, bDown);
+		Ui.Frame(Draw);
+	};
+	// A drag of Steps times 4 pixels to the right, at half a degree a pixel.
+	const auto DragField = [&](const ImVec2& From, int32 Steps)
+	{
+		Move(From);
+		SetButton(true);
+		for (int32 Step = 1; Step <= Steps; ++Step)
+		{
+			Move(ImVec2(From.x + 4.0f * static_cast<float>(Step), From.y));
+		}
+		SetButton(false);
+	};
+	// The same rotation, either way round.
+	const auto Same = [](const glm::quat& A, const glm::quat& B) { return std::abs(glm::dot(A, B)) > 0.99999f; };
+	Ui.Frame(Draw);
+	Ui.Frame(Draw);
+
+	// Pitch, yaw and roll side by side, as the X, Y and Z of a vector.
+	const ImGuiWindow* Host = ImGui::FindWindowByName("Host");
+	REQUIRE(Host != nullptr);
+	const ImVec2 Start = Host->DC.CursorStartPos;
+	const float Spacing = ImGui::GetStyle().ItemInnerSpacing.x;
+	const float FieldWidth = (300.0f - Spacing * 2.0f) / 3.0f;
+	const auto Field = [&](int32 Index)
+	{
+		return ImVec2(Start.x + (FieldWidth + Spacing) * static_cast<float>(Index) + FieldWidth * 0.5f,
+					  Start.y + ImGui::GetFrameHeight() * 0.5f);
+	};
+	const ImGuiID Widget = ImHashStr("##Rotation", 0, Host->ID);
+	Move(Field(0));
+	CHECK(ImGui::GetCurrentContext()->HoveredId == ImHashStr("##Pitch", 0, Widget));
+	Move(Field(2));
+	CHECK(ImGui::GetCurrentContext()->HoveredId == ImHashStr("##Roll", 0, Widget));
+	CHECK(NumChanges == 0);
+
+	// 20 degrees more pitch, through looking straight up, which other angles would describe with yaw and roll.
+	DragField(Field(0), 10);
+	CHECK(NumChanges > 0);
+	CHECK(Same(Rotation, FRotator(100.0f, 30.0f, 0.0f).Quaternion()));
+
+	// Changed from elsewhere, the rotation shows its own angles again.
+	Rotation = FRotator(0.0f, 45.0f, 0.0f).Quaternion();
+	Ui.Frame(Draw);
+	DragField(Field(2), 5);
+	CHECK(Same(Rotation, FRotator(0.0f, 45.0f, 10.0f).Quaternion()));
+	DragField(Field(1), 5);
+	CHECK(Same(Rotation, FRotator(0.0f, 55.0f, 10.0f).Quaternion()));
 }
 
 TEST_CASE("EditorInputBits shows the bits that are set and changes them by ticking")

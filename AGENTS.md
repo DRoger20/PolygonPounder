@@ -497,8 +497,11 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   in front of the camera (`FEditorCamera::GetGroundPoint`), and `Lift` makes things stand on it.
 - Panels (`Editor/EditorPanels.h`) draw one ImGui window each and change the scene only through the session; tree
   edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`),
-  `PP_ASSET` (a project relative path) and `PP_PLACE_ACTOR` (a prefab document as text). The inspector is driven entirely by reflection, so a registered component
-  needs no editor code; transient properties are shown read-only.
+  `PP_ASSET` (a project relative path) and `PP_PLACE_ACTOR` (a prefab document as text). The inspector is driven
+  entirely by reflection, so a registered component needs no editor code; transient properties are shown read-only.
+  Rotations show as Unreal's pitch, yaw and roll (`EditorInputRotation`, `FRotator`'s angles around X, Y and Z), and
+  the angles set there are kept in ImGui's state storage while the rotation stays the one they make, so a drag past
+  90 degrees goes on as it started.
 - The viewport renders the scene with `FEditorCamera` (a camera that is not in the scene) through `FRenderView` into a
   texture of the panel's size, sRGB when the frame is sRGB. Its controls are Unreal's: the right button looks around
   and flies with WASD, Q and E (`Look`, `Fly`; the wheel sets the speed), Alt and the left button orbit, Alt and the

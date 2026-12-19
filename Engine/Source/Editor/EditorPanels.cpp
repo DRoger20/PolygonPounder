@@ -4,15 +4,18 @@
 #include "Core/Log.h"
 #include "Core/Prefab.h"
 #include "Editor/PlaceActors.h"
+#include "Gameplay/GameTypes.h"
 #include "Ui/ImGuiRenderer.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
 
+#include <glm/gtc/epsilon.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cfloat>
 #include <cstring>
 #include <string_view>
@@ -261,16 +264,9 @@ bool EditVector(float* Values, int Count, bool bColor)
 	return ImGui::DragScalarN("##Value", ImGuiDataType_Float, Values, Count, 0.05f);
 }
 
-/** A rotation as Euler angles in degrees (pitch, yaw, roll about X, Y and Z). */
 bool EditRotation(glm::quat& Rotation)
 {
-	glm::vec3 Degrees = glm::degrees(glm::eulerAngles(Rotation));
-	if (!ImGui::DragFloat3("##Value", glm::value_ptr(Degrees), 0.5f, 0.0f, 0.0f, "%.1f"))
-	{
-		return false;
-	}
-	Rotation = glm::normalize(glm::quat(glm::radians(Degrees)));
-	return true;
+	return EditorInputRotation("##Value", Rotation);
 }
 
 /** An entity reference: shows the entity's name, accepts an entity dropped from the hierarchy, clears from its menu. */
@@ -578,6 +574,62 @@ bool EditProperty(const FEditorSession& Session,
 bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags, const char* Hint)
 {
 	return InputString(Label, Text, Flags, Hint);
+}
+
+bool EditorInputRotation(const char* Label, glm::quat& Rotation)
+{
+	ImGui::PushID(Label);
+	// The angles last set here and the rotation they made, kept with the widget: x, y, z, w, pitch, yaw, roll.
+	ImGuiStorage& Storage = *ImGui::GetStateStorage();
+	std::array<ImGuiID, 7> Keys;
+	std::array<float, 7> Kept;
+	for (int32 Index = 0; Index < 7; ++Index)
+	{
+		Keys[static_cast<size_t>(Index)] = ImGui::GetID(Index);
+		Kept[static_cast<size_t>(Index)] = Storage.GetFloat(Keys[static_cast<size_t>(Index)], 0.0f);
+	}
+	const ImGuiID HasKept = ImGui::GetID("##Kept");
+	const glm::vec4 Current(Rotation.x, Rotation.y, Rotation.z, Rotation.w);
+	const bool bKept = Storage.GetBool(HasKept) &&
+					   glm::all(glm::epsilonEqual(Current, glm::vec4(Kept[0], Kept[1], Kept[2], Kept[3]), 1e-6f));
+	const FRotator Angles = bKept ? FRotator(Kept[4], Kept[5], Kept[6]) : FRotator(Rotation);
+	float Values[3] = {Angles.Pitch, Angles.Yaw, Angles.Roll};
+
+	// Three fields, under the X, Y and Z of a vector above them.
+	constexpr std::array<const char*, 3> Ids = {"##Pitch", "##Yaw", "##Roll"};
+	constexpr std::array<const char*, 3> Tooltips = {
+		"Pitch: degrees around X; positive looks up",
+		"Yaw: degrees around Y; positive turns left",
+		"Roll: degrees around Z; positive tilts to the left",
+	};
+	bool bChanged = false;
+	ImGui::BeginGroup();
+	ImGui::PushMultiItemsWidths(3, ImGui::CalcItemWidth());
+	for (size_t Index = 0; Index < 3; ++Index)
+	{
+		if (Index > 0)
+		{
+			ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+		}
+		bChanged |= ImGui::DragFloat(Ids[Index], &Values[Index], 0.5f, 0.0f, 0.0f, "%.1f\xC2\xB0");
+		ImGui::SetItemTooltip("%s", Tooltips[Index]);
+		ImGui::PopItemWidth();
+	}
+	ImGui::EndGroup();
+
+	if (bChanged)
+	{
+		Rotation = glm::normalize(FRotator(Values[0], Values[1], Values[2]).Quaternion());
+		const std::array<float, 7> Store = {
+			Rotation.x, Rotation.y, Rotation.z, Rotation.w, Values[0], Values[1], Values[2]};
+		for (size_t Index = 0; Index < Store.size(); ++Index)
+		{
+			Storage.SetFloat(Keys[Index], Store[Index]);
+		}
+		Storage.SetBool(HasKept, true);
+	}
+	ImGui::PopID();
+	return bChanged;
 }
 
 bool EditorInputBits(const char* Label, uint32& Bits)

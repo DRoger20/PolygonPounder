@@ -43,6 +43,14 @@ bool EditorInputText(const char* Label,
 					 const char* Hint = nullptr);
 
 /**
+ * A rotation as Unreal shows one: pitch, yaw and roll in degrees (FRotator's: around X, Y and Z). The angles set here
+ * are kept with the widget while the rotation stays the one they make, so dragging one past 90 or 180 degrees goes on
+ * as it started, rather than turning into another set of angles for the same rotation. Returns true in the frame it
+ * changes the rotation.
+ */
+bool EditorInputRotation(const char* Label, glm::quat& Rotation);
+
+/**
  * A set of 32 things, one for each bit: shows the numbers (from 0) of those in it, and opens a list of all to tick.
  * Returns true in the frame the set changes.
  */
@@ -58,10 +66,10 @@ void DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets);
 
 /**
  * The Details panel: the selected entity's name and components, every reflected property editable with a widget for its
- * type: numbers, vectors (colour pickers for colours), rotations as Euler angles in degrees, text, enum menus, entity
- * references (drop an entity from the hierarchy), asset references (type a project path or drop a file; Assets resolves
- * them) and the lists of scripts and C++ classes with their fields (Scripting and Gameplay know which there are).
- * Components can be added and removed (except the Transform).
+ * type: numbers, vectors (colour pickers for colours), rotations as pitch, yaw and roll (EditorInputRotation), text,
+ * enum menus, entity references (drop an entity from the hierarchy), asset references (type a project path or drop a
+ * file; Assets resolves them) and the lists of scripts and C++ classes with their fields (Scripting and Gameplay know
+ * which there are). Components can be added and removed (except the Transform).
  */
 void DrawDetailsPanel(FEditorSession& Session,
 					  FAssetManager* Assets,
