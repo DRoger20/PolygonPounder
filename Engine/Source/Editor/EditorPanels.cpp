@@ -1175,6 +1175,12 @@ void FViewportPanel::Draw(FEditorSession& Session,
 						  const FAssetManager* Assets)
 {
 	Gizmo.BeginFrame();
+	bSceneClicked = false;
+	if (bFocusRequested)
+	{
+		ImGui::SetNextWindowFocus();
+		bFocusRequested = false;
+	}
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
 	const bool bVisible =
 		ImGui::Begin(ViewportPanelName, nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
@@ -1338,6 +1344,8 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		}
 	}
 
+	bSceneClicked =
+		bHovered && !Gizmo.IsHovered() && !ImGui::IsAnyItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
 	// Clicks on the scene itself (not on a handle or the toolbar): camera drags, or picking with the left button.
 	if (!bSceneCamera && bHovered && DragMode == EDragMode::None && !Gizmo.IsHovered() && !ImGui::IsAnyItemHovered())
 	{

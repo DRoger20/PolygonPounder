@@ -990,6 +990,120 @@ TEST_CASE("While playing, the game gets the input when the viewport has focus, a
 
 namespace
 {
+/** Stands in for a game mode: makes the player's camera in its first frame, and asks for the mouse or not. */
+class FMouseGameSystem : public FSystem
+{
+public:
+	FMouseGameSystem(FEngineLoop& InLoop, const bool& bInWantsMouse) : Loop(InLoop), bWantsMouse(bInWantsMouse) {}
+
+	void OnUpdate(FScene& Scene, double) override
+	{
+		if (!bCameraMade)
+		{
+			bCameraMade = true;
+			Scene.GetRegistry().AddComponent<FCameraComponent>(Scene.CreateEntity("Player Camera"));
+		}
+		Loop.SetWantsMouseCapture(bWantsMouse);
+	}
+
+private:
+	FEngineLoop& Loop;
+	const bool& bWantsMouse;
+	bool bCameraMade = false;
+};
+} // namespace
+
+TEST_CASE("Playing looks through the game's camera and gives it the mouse, which Shift+F1 frees and a click gives back")
+{
+	bool bWantsMouse = true;
+	FEditorFixture Fixture;
+	Fixture.PlaySystems = [&bWantsMouse](FScene&, FEngineLoop& Loop)
+	{ Loop.AddSystem(std::make_unique<FMouseGameSystem>(Loop, bWantsMouse)); };
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditor& Editor = *Fixture.Editor;
+	FViewportPanel& Viewport = Editor.GetViewport();
+	REQUIRE(Editor.OpenScene("Level.scene.json"));
+	Fixture.Frames(3);
+	const ImGuiWindow* Outliner = ImGui::FindWindowByName(OutlinerPanelName);
+	REQUIRE(Outliner != nullptr);
+	Fixture.Click(glm::vec2(Outliner->InnerRect.GetCenter().x, Outliner->InnerRect.Max.y - 10.0f));
+	CHECK_FALSE(Viewport.IsFocused());
+	const auto LogSays = [&Editor](const char* Text)
+	{
+		bool bFound = false;
+		Editor.GetLog().ForEach([&](const FEditorLogLine& Line)
+								{ bFound |= Line.Message.find(Text) != std::string::npos; });
+		return bFound;
+	};
+	const auto UiIgnoresMouse = [] { return (ImGui::GetIO().ConfigFlags & ImGuiConfigFlags_NoMouse) != 0; };
+
+	// The viewport takes the keyboard, looks through the camera the game made, and the game takes the mouse.
+	REQUIRE(Editor.Play());
+	Fixture.Frames(1);
+	CHECK(Viewport.IsFocused());
+	CHECK(Viewport.IsUsingSceneCamera());
+	CHECK(Editor.WantsMouseCapture());
+	CHECK(Editor.WantsGameInput());
+	CHECK(LogSays("Shift+F1 frees it"));
+	Fixture.Frames(1);
+	CHECK(UiIgnoresMouse());
+
+	// Shift+F1 frees it, and the game hears nothing until a click in the viewport gives the mouse back.
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+	Fixture.Frames(1);
+	Fixture.PressKey(ImGuiKey_F1);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+	Fixture.Frames(1);
+	CHECK_FALSE(Editor.WantsMouseCapture());
+	CHECK_FALSE(Editor.WantsGameInput());
+	CHECK_FALSE(UiIgnoresMouse());
+	Fixture.Click(Fixture.GetViewportCenter());
+	CHECK(Editor.WantsMouseCapture());
+	CHECK(Editor.WantsGameInput());
+
+	// A game that shows the cursor has the input without the mouse, and takes the mouse again when it hides it.
+	bWantsMouse = false;
+	Fixture.Frames(1);
+	CHECK_FALSE(Editor.WantsMouseCapture());
+	CHECK(Editor.WantsGameInput());
+	bWantsMouse = true;
+	Fixture.Frames(1);
+	CHECK(Editor.WantsMouseCapture());
+
+	// The window losing focus, pausing and looking through the editor camera free the mouse.
+	ImGui::GetIO().AddFocusEvent(false);
+	Fixture.Frames(1);
+	CHECK_FALSE(Editor.WantsMouseCapture());
+	ImGui::GetIO().AddFocusEvent(true);
+	Fixture.Frames(1);
+	Fixture.Click(Fixture.GetViewportCenter());
+	CHECK(Editor.WantsMouseCapture());
+	Editor.SetPaused(true);
+	CHECK_FALSE(Editor.WantsMouseCapture());
+	Editor.SetPaused(false);
+	CHECK_FALSE(Editor.WantsMouseCapture());
+	Fixture.Click(Fixture.GetViewportCenter());
+	CHECK(Editor.WantsMouseCapture());
+	Viewport.SetUseSceneCamera(false);
+	CHECK_FALSE(Editor.WantsMouseCapture());
+
+	// Stopping frees it, and the viewport looks through the editor camera again, as before playing.
+	Viewport.SetUseSceneCamera(true);
+	CHECK(Editor.WantsMouseCapture());
+	REQUIRE(Editor.Stop());
+	CHECK_FALSE(Editor.WantsMouseCapture());
+	CHECK_FALSE(Viewport.IsUsingSceneCamera());
+	Fixture.Frames(1);
+	CHECK_FALSE(UiIgnoresMouse());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+namespace
+{
 /** Draws editor frames until compiling has finished, for at most 30 seconds. */
 bool FinishCompile(FEditorFixture& Fixture)
 {

@@ -110,6 +110,22 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	REQUIRE(Running.size() == 1);
 	CHECK(Running[0]["Class"] == "Spinner");
 	CHECK(Running[0]["Fields"]["Ticks"]["Value"] == 30);
+	// The template's game mode gives the player a default pawn at the Player Start, which flies where it faces.
+	const auto GetPawnPosition = [&Game]
+	{
+		const FJson Position =
+			Game.Ok("GetEntity", FJson{{"Entity", "DefaultPawn"}})["Components"]["Transform"]["Position"];
+		return glm::vec3(Position[0].get<float>(), Position[1].get<float>(), Position[2].get<float>());
+	};
+	const glm::vec3 Start = GetPawnPosition();
+	CHECK(glm::distance(Start, glm::vec3(3.0f, 1.5f, 5.0f)) < 0.001f);
+	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "DefaultPawn"}})["Components"].contains("Camera"));
+	Game.Ok("SetInput", FJson{{"Keys", FJson::array({"W"})}});
+	Game.Ok("Step", FJson{{"Frames", 10}});
+	Game.Ok("SetInput", FJson{{"Keys", FJson::array()}});
+	const glm::vec3 Moved = GetPawnPosition();
+	CHECK(Moved.y == doctest::Approx(Start.y));
+	CHECK(glm::length(Moved) < glm::length(Start) - 0.5f);
 	Game.Ok("Stop");
 
 	// 3. Mistakes are reported where they are, by the header tool and by the compiler, and the code there is stays.

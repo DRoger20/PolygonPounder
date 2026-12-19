@@ -57,6 +57,15 @@ public:
 	bool SetFullscreen(bool bFullscreen);
 	bool IsFullscreen() const;
 
+	/**
+	 * Captures the mouse, for a game that turns its view with it: the cursor is hidden and held in the window, so the
+	 * mouse moves without end and only its movement counts (FInputState::GetCursorDelta), unaccelerated where the
+	 * system can say. Or shows the cursor again where it was. The cursor jumps when this changes, which is not
+	 * reported as movement. The system frees the cursor while the window is not focused.
+	 */
+	void SetCursorCaptured(bool bCaptured);
+	bool IsCursorCaptured() const { return bCursorCaptured; }
+
 	const FInputState& GetInput() const { return Input; }
 
 	GLFWwindow* GetNativeHandle() const { return Handle; }
@@ -78,4 +87,5 @@ private:
 	/** Where the window was before it went fullscreen, to go back to. */
 	glm::ivec2 WindowedPosition{0, 0};
 	glm::ivec2 WindowedSize{0, 0};
+	bool bCursorCaptured = false;
 };

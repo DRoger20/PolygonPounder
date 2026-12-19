@@ -202,6 +202,7 @@ int RunWindowed(const FArguments& Arguments)
 		const double Now = FWindow::GetTimeSeconds();
 		Game->Update(Now - LastTime);
 		LastTime = Now;
+		Window->SetCursorCaptured(Game->WantsMouseCapture());
 		// Skipped while the window is minimised: there is no backbuffer to draw into.
 		if (Device->BeginFrame())
 		{

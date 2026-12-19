@@ -74,6 +74,19 @@ TEST_CASE("Input cursor delta ignores the first sample and accumulates per frame
 	CHECK(Input.GetCursorPosition() == glm::dvec2(115.0, 95.0));
 }
 
+TEST_CASE("Input forgets where the cursor was, so a jump is no movement")
+{
+	FInputState Input;
+	Input.SetCursorPosition(glm::dvec2(100.0, 100.0));
+	Input.SetCursorPosition(glm::dvec2(104.0, 100.0));
+	Input.ForgetCursorPosition();
+	Input.SetCursorPosition(glm::dvec2(640.0, 360.0));
+	CHECK(Input.GetCursorDelta() == glm::dvec2(4.0, 0.0));
+	CHECK(Input.GetCursorPosition() == glm::dvec2(640.0, 360.0));
+	Input.SetCursorPosition(glm::dvec2(642.0, 361.0));
+	CHECK(Input.GetCursorDelta() == glm::dvec2(6.0, 1.0));
+}
+
 TEST_CASE("Input scroll accumulates and resets")
 {
 	FInputState Input;

@@ -144,6 +144,18 @@ TEST_CASE("Systems can modify the scene during updates")
 	CHECK(Scene.GetRegistry().Num() == 2);
 }
 
+TEST_CASE("A mouse capture request is kept for the loop's owner until it changes")
+{
+	FEngineLoop Loop;
+	CHECK_FALSE(Loop.WantsMouseCapture());
+	Loop.SetWantsMouseCapture(true);
+	FScene Scene;
+	Loop.Tick(Scene, 0.016);
+	CHECK(Loop.WantsMouseCapture());
+	Loop.SetWantsMouseCapture(false);
+	CHECK_FALSE(Loop.WantsMouseCapture());
+}
+
 TEST_CASE("A quit request is kept for the loop's owner, and the loop still ticks")
 {
 	FEngineLoop Loop;

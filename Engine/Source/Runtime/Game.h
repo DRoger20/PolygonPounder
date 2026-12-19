@@ -68,6 +68,11 @@ public:
 	/** True once the game asked to end (UWorld::QuitGame, or Application.Quit in a script); whoever runs it closes it.
 	 */
 	bool IsQuitRequested() const;
+	/**
+	 * True while the game wants the mouse captured (its player controller does not show the cursor): whoever runs it
+	 * hides the cursor and holds it in the window (FWindow::SetCursorCaptured).
+	 */
+	bool WantsMouseCapture() const;
 
 private:
 	FGame();

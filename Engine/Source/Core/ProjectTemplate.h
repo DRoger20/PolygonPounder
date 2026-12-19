@@ -45,14 +45,18 @@ std::string CheckProjectName(std::string_view Name);
  * Creates a game project from the built-in template in Root, which must be missing or an empty folder:
  *
  *     Project.json                     names everything below
- *     Scenes/Main.scene.json           the start scene: a camera, a sun, the ground and a cube that turns
+ *     Scenes/Main.scene.json           the start scene: a sun, the ground and a cube that turns, seen from a Player
+ *                                      Start (C++) or a camera (C#)
  *     .gitignore                       what is built from the project, and the editor's layout file
  *
- * and for C++ code, which makes the cube a Spinner and gives Project.json input mappings to bind to (MoveForward and
- * MoveRight on W, A, S and D, Turn and LookUp on the mouse, Jump on Space):
+ * and for C++ code, which makes the cube a Spinner, names the game mode in Project.json and gives it input mappings to
+ * bind to (MoveForward and MoveRight on W, A, S and D, Turn and LookUp on the mouse, Jump on Space):
  *
  *     CMakeLists.txt                   builds the game's module, Binaries/<Name>.dll (.so, .dylib), when the editor or
  *                                      whoever runs it passes the engine to build for (PP_ENGINE)
+ *     Source/<Name>GameModeBase.h, .cpp
+ *                                      A<Name>GameModeBase, the game mode, whose default pawn (ADefaultPawn) flies
+ *                                      and looks around with the mouse
  *     Source/Spinner.h, Spinner.cpp    ASpinner, an actor that turns
  *
  * or for C# code, which gives the cube a script:

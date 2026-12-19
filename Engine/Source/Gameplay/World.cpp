@@ -286,6 +286,11 @@ void UWorld::Update(double InDeltaSeconds)
 			Player->TickPlayerInput();
 		}
 	}
+	if (Desc.CaptureMouse)
+	{
+		const APlayerController* Player = GetFirstPlayerController();
+		Desc.CaptureMouse(Player != nullptr && !Player->bPendingKill && !Player->bShowMouseCursor);
+	}
 	// What is spawned from here on ticks from the next frame on.
 	const size_t NumActors = Actors.size();
 	for (size_t Index = 0; Index < NumActors; ++Index)

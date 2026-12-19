@@ -24,13 +24,13 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
-| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
+| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
 | `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it |
-| `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
+| `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`), and captures the mouse while the game asks for it (`FGame::WantsMouseCapture`, `FWindow::SetCursorCaptured`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
 | `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME [--csharp]]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` compiles the code and exports the game without a window. It reads the project's `Project.json` (start scene, C++ module, script assemblies), compiles C++ code that is not compiled for it when it opens a window, and gives play mode the physics, audio and scripting modules the build has; `GameBuild.json` and `PolygonPounder.cmake` next to it say how games compile against this build |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
@@ -286,7 +286,11 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   Unreal's signs (positive yaw input turns right, positive pitch input looks down; pitch stays within 89 degrees), turns
   the pawn (`bUseControllerRotationYaw` and its sisters), and makes the camera of its view target (the pawn, or the first
   entity below it with a Camera) the scene's active camera (`FScene::SetActiveCamera`), turned with the control rotation
-  when `bCameraUsesControlRotation`. The renderer and the audio listener look through `FScene::FindViewCamera`.
+  when `bCameraUsesControlRotation` (not one on a spring arm: `USpringArmComponent`, on an entity between the pawn and
+  the camera, turns with the controller and puts the camera `TargetArmLength` behind it, nearer when a trace from it
+  hits something). The renderer and the audio listener look through `FScene::FindViewCamera`. After the controllers,
+  the world asks for the mouse (`FWorldDesc::CaptureMouse`) unless the player's controller has `bShowMouseCursor`, and
+  `FGameplayHost` passes that to the loop (`FEngineLoop::SetWantsMouseCapture`), which the Player and the editor read.
   `Project.json`'s `Input` (`Actions` and `Axes` of key names that `FKey::FromName` knows; axes have a `Scale`, and the
   mouse's are pixels per frame) is the world's `FPlayerInput`; the editor reads it and `GameMode` again at each play.
   `ACharacter`'s `UCharacterMovementComponent` turns movement input into its Character component's `Move` and jumps from
@@ -315,7 +319,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   and the end to end tests keep their projects in the build folder (`PP_TEST_GAMES_DIR`). Paths in `GameBuild.json`
   are this machine's: a packaged engine install is on the roadmap.
 - Projects: `Project.json`'s `GameModule` names the module, and the template (`EProjectLanguage::Cpp`, the default)
-  writes `CMakeLists.txt`, `Source/Spinner.h/.cpp` and a cube that runs it. New classes come from `CreateGameplayClass`
+  writes `CMakeLists.txt`, `Source/<Name>GameModeBase.h/.cpp` (the game mode Project.json names, whose default pawn
+  flies from the scene's Player Start), `Source/Spinner.h/.cpp` and a cube that runs it. New classes come from `CreateGameplayClass`
   (Tools > New C++ Class..., the agent API's `CreateClass`), which first prepares a project without C++ code
   (`AddGameModuleToProject`). Exports copy the module, not `Source`, `Intermediate`, `Binaries` or the CMakeLists.txt,
   and a game without `ScriptAssemblies` needs no .NET where it runs.
@@ -527,7 +532,12 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `FEditorInstance` supplies the systems, `AddGameSessionSystems` (`Runtime/GameSystems.h`), the same ones an exported
   game (`FGame`) runs, so a game plays alike in both; the audio engine lives as long as the editor because sound
   assets load through it, and each session resets it. Files cannot be saved, opened or created while
-  playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then.
+  playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then. Play
+  focuses the viewport and, once the game has a camera to look through, switches to it (Stop restores the earlier
+  choice). The game then has the mouse as in Unreal (`FEditor::WantsMouseCapture`, which the app passes to
+  `FWindow::SetCursorCaptured`, and ImGui ignores the mouse): while playing unpaused, through the scene camera, with
+  the game asking for it. Shift+F1, pausing and the window losing focus free it, and a click in the viewport gives it
+  back.
 - Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene, the game's C++ module and its
   script assemblies, as project relative paths, and how the game's window opens (`Window`: Title, Width, Height, Fullscreen,
   Resizable; `FProjectWindow`, which the editor ignores); it loads forgivingly, like scene files. Fullscreen covers the
@@ -540,9 +550,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   private to the library, so nothing that includes its header can see a different class layout. An assembly that does
   not exist yet is loaded by the first reload after it appears (`FScriptHost::IsAssemblyLoaded` tells the two apart), so
   a new project's scripts run after their first build.
-- New projects: `CreateProjectFromTemplate` (`Core/ProjectTemplate.h`) writes Project.json, a start scene (camera, sun,
-  solid ground, a cube that turns), the game's code (C++: CMakeLists.txt and `Source/Spinner.h/.cpp`; C#: a script
-  project with `Spin.cs`) and a .gitignore into a new or empty folder; the name (`CheckProjectName`, PascalCase) names
+- New projects: `CreateProjectFromTemplate` (`Core/ProjectTemplate.h`) writes Project.json, a start scene (a Player
+  Start for C++ or a camera for C#, sun, solid ground, a cube that turns), the game's code (C++: CMakeLists.txt, the game
+  mode and `Source/Spinner.h/.cpp`; C#: a script project with `Spin.cs`) and a .gitignore into a new or empty folder; the name (`CheckProjectName`, PascalCase) names
   the module, or the scripts' namespace and assembly. `Editor --project DIR --new-project NAME [--csharp]` runs it
   unless DIR already has a Project.json, so an MCP client's command line can always carry
   it. Script projects find the engine's assembly through the `PPEngineAssembly` MSBuild property
@@ -582,7 +592,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   (which compiles the code first). It exports the files on disk and warns when the scene has unsaved changes. A game with
   scripts still needs the .NET runtime installed where it runs (only the engine's assembly is in its Managed folder).
 - Game input: the game's code reads an `FInputState` that `Follow`s the window only while `FEditor::WantsGameInput()` (playing,
-  viewport focused); the viewport's own keys are off while playing.
+  viewport focused, the camera not flying, and the game has the mouse unless it shows the cursor); the viewport's own
+  keys are off while playing.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
   editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
   paste, duplicate) are global shortcuts unless a text field is typed in; Delete works in the hierarchy and viewport.

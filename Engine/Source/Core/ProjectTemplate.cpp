@@ -119,6 +119,38 @@ include("${PP_ENGINE}")
 PP_AddGameModule({Name} SOURCE_DIR Source)
 )";
 
+constexpr std::string_view GameModeHeaderText = R"(#pragma once
+
+#include "Gameplay/GameModeBase.h"
+
+#include "{Name}GameModeBase.generated.h"
+
+/**
+ * The game's rules: what the player plays as, and how. Project.json's GameMode names it, so the game makes one when it
+ * starts, and the player's pawn starts at the scene's Player Start.
+ */
+UCLASS()
+class A{Name}GameModeBase : public AGameModeBase
+{
+	GENERATED_BODY()
+
+public:
+	A{Name}GameModeBase();
+};
+)";
+
+constexpr std::string_view GameModeSourceText = R"(#include "{Name}GameModeBase.h"
+
+#include "Gameplay/DefaultPawn.h"
+
+A{Name}GameModeBase::A{Name}GameModeBase()
+{
+	// The player flies (W, A, S, D, E and Q) and looks around with the mouse. To play as a pawn of your own, make its
+	// class (Tools > New C++ Class..., with Pawn or Character as the parent) and name it here.
+	DefaultPawnClass = ADefaultPawn::StaticClass();
+}
+)";
+
 constexpr std::string_view SpinnerHeaderText = R"(#pragma once
 
 #include "Gameplay/Actor.h"
@@ -179,7 +211,10 @@ bool WriteTextFile(const std::filesystem::path& File, std::string_view Text)
 	return !Stream.fail();
 }
 
-/** The start scene: something to look at, lit, and the template's code turning it. */
+/**
+ * The start scene: something to look at, lit, and the template's code turning it. C++ games look at it from where the
+ * game mode puts the player, C# games through a camera.
+ */
 FJson MakeStartScene(std::string_view Name, EProjectLanguage Language)
 {
 	FTypeRegistry Types;
@@ -192,12 +227,24 @@ FJson MakeStartScene(std::string_view Name, EProjectLanguage Language)
 	FRegistry& Registry = Scene.GetRegistry();
 	const glm::vec3 Up(0.0f, 1.0f, 0.0f);
 
-	const FEntity Camera = Scene.CreateEntity("Camera");
-	FTransformComponent& CameraTransform = Registry.GetComponent<FTransformComponent>(Camera);
-	CameraTransform.Position = glm::vec3(3.0f, 2.5f, 5.0f);
-	CameraTransform.Rotation =
-		glm::quatLookAt(glm::normalize(glm::vec3(0.0f, 0.5f, 0.0f) - CameraTransform.Position), Up);
-	Registry.AddComponent<FCameraComponent>(Camera);
+	if (Language == EProjectLanguage::Cpp)
+	{
+		// Upright, as the player's pawn starts, facing the cube.
+		const FEntity Start = Scene.CreateEntity("Player Start");
+		FTransformComponent& StartTransform = Registry.GetComponent<FTransformComponent>(Start);
+		StartTransform.Position = glm::vec3(3.0f, 1.5f, 5.0f);
+		StartTransform.Rotation = glm::quatLookAt(glm::normalize(glm::vec3(-3.0f, 0.0f, -5.0f)), Up);
+		Registry.AddComponent<FActorClassComponent>(Start).Classes.push_back(FScriptEntry{"PlayerStart", {}});
+	}
+	else
+	{
+		const FEntity Camera = Scene.CreateEntity("Camera");
+		FTransformComponent& CameraTransform = Registry.GetComponent<FTransformComponent>(Camera);
+		CameraTransform.Position = glm::vec3(3.0f, 2.5f, 5.0f);
+		CameraTransform.Rotation =
+			glm::quatLookAt(glm::normalize(glm::vec3(0.0f, 0.5f, 0.0f) - CameraTransform.Position), Up);
+		Registry.AddComponent<FCameraComponent>(Camera);
+	}
 
 	const FEntity Sun = Scene.CreateEntity("Sun");
 	Registry.GetComponent<FTransformComponent>(Sun).Rotation =
@@ -288,6 +335,7 @@ CreateProjectFromTemplate(const std::filesystem::path& Root, std::string_view Na
 	if (Language == EProjectLanguage::Cpp)
 	{
 		Project.GameModule = Project.Name;
+		Project.GameMode = Project.Name + "GameModeBase";
 		// Unreal's usual names, for a pawn's SetupPlayerInputComponent. Up is positive for LookUp, as for the mouse,
 		// where Unreal's pitch input looks down.
 		Project.Input.Actions = {{"Jump", "Space"}};
@@ -298,6 +346,9 @@ CreateProjectFromTemplate(const std::filesystem::path& Root, std::string_view Na
 							  {"Turn", "MouseX", 0.2f},
 							  {"LookUp", "MouseY", -0.2f}};
 		Files.emplace_back(GameCMakeFile, Expand(GameCMakeText, Name));
+		const std::string GameMode = std::string(GameSourceFolder) + "/" + Project.GameMode;
+		Files.emplace_back(GameMode + ".h", Expand(GameModeHeaderText, Name));
+		Files.emplace_back(GameMode + ".cpp", Expand(GameModeSourceText, Name));
 		Files.emplace_back(std::string(GameSourceFolder) + "/Spinner.h", SpinnerHeaderText);
 		Files.emplace_back(std::string(GameSourceFolder) + "/Spinner.cpp", SpinnerSourceText);
 		GitIgnore = CppGitIgnoreText;

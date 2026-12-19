@@ -2,6 +2,7 @@
 #include "Gameplay/CharacterMovementComponent.h"
 #include "Gameplay/DefaultPawn.h"
 #include "Gameplay/PlayerStart.h"
+#include "Gameplay/SpringArmComponent.h"
 #include "TestFramework.h"
 #include "WorldFixture.h"
 
@@ -104,6 +105,36 @@ TEST_CASE("The game mode gives the player a pawn at the player start before anyt
 	CHECK(IndexOf(Events, "Door BeginPlay") < IndexOf(Events, "TestGameMode BeginPlay"));
 	CHECK(IndexOf(Events, "TestGameMode BeginPlay") < IndexOf(Events, "TestPawn BeginPlay"));
 	CHECK(IndexOf(Events, "TestPawn BeginPlay") < Events.size());
+}
+
+TEST_CASE("The player's controller captures the mouse unless it shows the cursor, and without one nobody does")
+{
+	std::vector<bool> Requests;
+	{
+		FWorldFixture Fixture;
+		Fixture.Desc.CaptureMouse = [&Requests](bool bCaptured) { Requests.push_back(bCaptured); };
+		Fixture.Start();
+		Fixture.Tick();
+		CHECK(Requests == std::vector<bool>{false});
+	}
+	Requests.clear();
+	FGameFixture Fixture;
+	Fixture.Desc.CaptureMouse = [&Requests](bool bCaptured) { Requests.push_back(bCaptured); };
+	Fixture.Start();
+	Fixture.Tick();
+	CHECK(Requests == std::vector<bool>{true});
+	APlayerController* Player = Fixture.World->GetFirstPlayerController();
+	REQUIRE(Player != nullptr);
+	Player->bShowMouseCursor = true;
+	Fixture.Tick();
+	CHECK(Requests == std::vector<bool>{true, false});
+	Player->bShowMouseCursor = false;
+	Fixture.Tick();
+	CHECK(Requests == std::vector<bool>{true, false, true});
+	// A controller that goes leaves nobody to want it.
+	Player->Destroy();
+	Fixture.Tick();
+	CHECK(Requests.back() == false);
 }
 
 TEST_CASE("A pawn of the scene that is to be the player's is possessed instead of a new one")
@@ -235,6 +266,88 @@ TEST_CASE("The mouse turns the control rotation and the pawn, and the camera bel
 	Fixture.Tick();
 	CHECK(Player->GetControlRotation().Yaw == doctest::Approx(0.0f).epsilon(0.001));
 	CHECK(Pawn->GetActorRotation().Yaw == doctest::Approx(-50.0f));
+}
+
+TEST_CASE("A spring arm holds the camera behind the pawn, turning with the controller, shortened by walls")
+{
+	FGameFixture Fixture;
+	Fixture.Desc.GameMode = "GameModeBase";
+	FScene& Scene = Fixture.Scene;
+	const FEntity Hero = Fixture.AddEntity("Hero", {{"TestPawn", {{"AutoPossessPlayer", true}}}});
+	Scene.GetRegistry().GetComponent<FTransformComponent>(Hero).Position = FVector(2.0f, 0.0f, 0.0f);
+	const FEntity Boom = Fixture.AddEntity(
+		"Boom", {{"SpringArmComponent", {{"TargetArmLength", 4.0f}, {"UsePawnControlRotation", true}}}});
+	Scene.SetParent(Boom, Hero);
+	Scene.GetRegistry().GetComponent<FTransformComponent>(Boom).Position = FVector(0.0f, 1.5f, 0.0f);
+	const FEntity Camera = Scene.CreateEntity("Camera");
+	Scene.SetParent(Camera, Boom);
+	Scene.GetRegistry().AddComponent<FCameraComponent>(Camera);
+	const FEntity Wall = Scene.CreateEntity("Wall");
+	Fixture.Start();
+	Fixture.Tick();
+
+	AActor* BoomActor = Fixture.World->GetActor(Boom);
+	AActor* CameraActor = Fixture.World->GetActor(Camera);
+	USpringArmComponent* Arm = BoomActor->FindComponentByClass<USpringArmComponent>();
+	REQUIRE(Arm != nullptr);
+	CHECK(Arm->GetOwningPawn() == Fixture.World->GetActor(Hero));
+	CHECK(Scene.GetActiveCamera() == Camera);
+	// Behind the boom (+Z, as cameras look along -Z), looking at it.
+	CheckNear(CameraActor->GetActorLocation(), FVector(2.0f, 1.5f, 4.0f));
+	CHECK(Arm->GetArmLength() == doctest::Approx(4.0f));
+	// Nothing in the way: the trace went the arm's length, ignoring the pawn.
+	CheckNear(Fixture.Physics.RayEnd, FVector(2.0f, 1.5f, 4.0f));
+	CHECK(Fixture.Physics.RayIgnored == Hero);
+
+	// The mouse turns the arm around the boom, and the camera turns with it rather than with the controller.
+	Fixture.MoveMouse(30.0, -20.0);
+	Fixture.Tick();
+	// The mouse moves no more from here on.
+	Fixture.Input.BeginFrame();
+	const FRotator Control = Fixture.World->GetFirstPlayerController()->GetControlRotation();
+	CHECK(Control.Yaw == doctest::Approx(-30.0f));
+	CHECK(Control.Pitch == doctest::Approx(20.0f));
+	const FVector BoomLocation(2.0f, 1.5f, 0.0f);
+	CheckNear(CameraActor->GetActorLocation(), BoomLocation + Control.Quaternion() * FVector(0.0f, 0.0f, 4.0f));
+	CheckNear(Arm->GetSocketLocation(), CameraActor->GetActorLocation());
+	CHECK(CameraActor->GetActorRotation().Yaw == doctest::Approx(-30.0f));
+	CHECK(CameraActor->GetActorRotation().Pitch == doctest::Approx(20.0f));
+
+	// A wall 2.5 m behind the boom: the camera stays in front of it by the probe's size.
+	Fixture.Physics.Hit.Entity = Wall;
+	Fixture.Physics.Hit.Distance = 2.5f;
+	Fixture.Tick();
+	CHECK(Arm->GetArmLength() == doctest::Approx(2.5f - Arm->ProbeSize));
+	CHECK(glm::distance(CameraActor->GetActorLocation(), BoomLocation) == doctest::Approx(2.5f - Arm->ProbeSize));
+	Arm->bDoCollisionTest = false;
+	Fixture.Tick();
+	CHECK(Arm->GetArmLength() == doctest::Approx(4.0f));
+	Fixture.Physics.Hit.Entity = NullEntity;
+
+	// Over the shoulder: the end of the arm moves along the boom's own axes.
+	Arm->SocketOffset = FVector(0.5f, 0.25f, 0.0f);
+	Fixture.Tick();
+	CheckNear(CameraActor->GetActorLocation(), BoomLocation + Control.Quaternion() * FVector(0.5f, 0.25f, 4.0f));
+	Arm->SocketOffset = FVector(0.0f);
+
+	// Without the controller's rotation, the boom keeps its own below the pawn.
+	Arm->bUsePawnControlRotation = false;
+	BoomActor->SetActorRotation(FRotator(0.0f, 90.0f, 0.0f));
+	Fixture.Tick();
+	CheckNear(CameraActor->GetActorLocation(), BoomLocation + FVector(4.0f, 0.0f, 0.0f));
+
+	// A lagging camera follows the pawn's moves smoothly.
+	Arm->bEnableCameraLag = true;
+	Arm->CameraLagSpeed = 5.0f;
+	Fixture.Tick(0.1);
+	Fixture.World->GetActor(Hero)->AddActorWorldOffset(FVector(0.0f, 0.0f, -10.0f));
+	Fixture.Tick(0.1);
+	CheckNear(CameraActor->GetActorLocation(), BoomLocation + FVector(4.0f, 0.0f, -5.0f));
+	for (int32 Frame = 0; Frame < 30; ++Frame)
+	{
+		Fixture.Tick(0.1);
+	}
+	CheckNear(CameraActor->GetActorLocation(), BoomLocation + FVector(4.0f, 0.0f, -10.0f));
 }
 
 TEST_CASE("Controllers possess pawns, let go of them, and take them from one another")

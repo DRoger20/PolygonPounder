@@ -61,7 +61,7 @@ struct FGameplaySessionDesc
 	IPhysicsWorld* Physics = nullptr;
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
-	/** The loop it runs in, which UWorld::QuitGame asks to quit. */
+	/** The loop it runs in, which UWorld::QuitGame asks to quit and the player's controller to capture the mouse. */
 	FEngineLoop* Loop = nullptr;
 	/** The project's game mode class and input mappings (see FWorldDesc). */
 	std::string GameMode;

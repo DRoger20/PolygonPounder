@@ -161,6 +161,26 @@ TEST_CASE("A game without a usable project or start scene is not created, and sa
 	CHECK_FALSE(Game->HasScripting());
 	CHECK(Game->GetScene().FindEntityByName("Cube") != NullEntity);
 	Game->Update(FrameSeconds);
+	// Without a game mode there is no player controller to capture the mouse.
+	CHECK_FALSE(Game->WantsMouseCapture());
+}
+
+TEST_CASE("A game whose player controller does not show the cursor wants the mouse captured")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	Project.Write("Main.scene.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [] })");
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "Main.scene.json", "GameMode": "GameModeBase" })");
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	FScopedLogCapture Capture;
+	std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	CHECK_FALSE(Game->WantsMouseCapture());
+	Game->Update(FrameSeconds);
+	CHECK(Game->WantsMouseCapture());
+	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
 }
 
 #if PP_TEST_WITH_PHYSICS

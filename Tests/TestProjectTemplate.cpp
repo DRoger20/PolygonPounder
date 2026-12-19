@@ -73,7 +73,10 @@ TEST_CASE("Project names must be PascalCase identifiers that can name the game's
 
 namespace
 {
-/** Loads a template's start scene and checks what all of them have: a camera looking at a cube on solid ground. */
+/**
+ * Loads a template's start scene and checks what all of them have: a view of a cube on solid ground, from a Player
+ * Start (C++, upright, as pawns start) or a camera (C#).
+ */
 FEntity CheckStartScene(const std::filesystem::path& Root, const FProject& Project, FScene& Scene)
 {
 	FTypeRegistry Types;
@@ -85,11 +88,23 @@ FEntity CheckStartScene(const std::filesystem::path& Root, const FProject& Proje
 	CHECK(Loaded.Warnings.empty());
 	REQUIRE(Loaded.Roots.size() == 4);
 	const FRegistry& Registry = Scene.GetRegistry();
-	const FEntity Camera = Loaded.Roots[0];
+	const FEntity View = Loaded.Roots[0];
 	const FEntity Ground = Loaded.Roots[2];
 	const FEntity Cube = Loaded.Roots[3];
-	CHECK(Registry.GetComponent<FNameComponent>(Camera).Name == "Camera");
-	CHECK(Registry.HasComponent<FCameraComponent>(Camera));
+	const bool bFromPlayerStart = !Project.GameMode.empty();
+	if (bFromPlayerStart)
+	{
+		CHECK(Registry.GetComponent<FNameComponent>(View).Name == "Player Start");
+		REQUIRE(Registry.HasComponent<FActorClassComponent>(View));
+		CHECK(Registry.GetComponent<FActorClassComponent>(View).Classes ==
+			  std::vector<FScriptEntry>{FScriptEntry{"PlayerStart", {}}});
+		CHECK_FALSE(Registry.HasComponent<FCameraComponent>(View));
+	}
+	else
+	{
+		CHECK(Registry.GetComponent<FNameComponent>(View).Name == "Camera");
+		CHECK(Registry.HasComponent<FCameraComponent>(View));
+	}
 	CHECK(Registry.HasComponent<FDirectionalLightComponent>(Loaded.Roots[1]));
 	CHECK(Registry.GetComponent<FMeshRendererComponent>(Ground).MeshId == 12);
 	CHECK(Registry.HasComponent<FColliderComponent>(Ground));
@@ -100,11 +115,17 @@ FEntity CheckStartScene(const std::filesystem::path& Root, const FProject& Proje
 	CHECK(Registry.GetComponent<FMeshRendererComponent>(Cube).MeshId == 12);
 	CHECK(Registry.GetComponent<FTransformComponent>(Cube).Position.y == doctest::Approx(0.5f));
 
-	const FTransformComponent& CameraTransform = Registry.GetComponent<FTransformComponent>(Camera);
-	const glm::vec3 Forward = CameraTransform.Rotation * glm::vec3(0.0f, 0.0f, -1.0f);
-	const glm::vec3 ToCube =
-		glm::normalize(Registry.GetComponent<FTransformComponent>(Cube).Position - CameraTransform.Position);
-	CHECK(glm::dot(Forward, ToCube) > 0.99f);
+	const FTransformComponent& ViewTransform = Registry.GetComponent<FTransformComponent>(View);
+	const glm::vec3 Forward = ViewTransform.Rotation * glm::vec3(0.0f, 0.0f, -1.0f);
+	glm::vec3 ToCube = Registry.GetComponent<FTransformComponent>(Cube).Position - ViewTransform.Position;
+	if (bFromPlayerStart)
+	{
+		// Above the ground and facing the cube, level: the pawn takes only the start's yaw.
+		CHECK(ViewTransform.Position.y > 1.0f);
+		CHECK(Forward.y == doctest::Approx(0.0f));
+		ToCube.y = 0.0f;
+	}
+	CHECK(glm::dot(Forward, glm::normalize(ToCube)) > 0.99f);
 	return Cube;
 }
 
@@ -127,6 +148,8 @@ TEST_CASE("The project template writes a C++ project whose files load without wa
 	const FProjectTemplateResult Result = CreateProjectFromTemplate(Folder.Path, "BlockGame");
 	REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
 	CHECK(Result.Files == std::vector<std::string>{"CMakeLists.txt",
+												   "Source/BlockGameGameModeBase.h",
+												   "Source/BlockGameGameModeBase.cpp",
 												   "Source/Spinner.h",
 												   "Source/Spinner.cpp",
 												   "Project.json",
@@ -150,7 +173,7 @@ TEST_CASE("The project template writes a C++ project whose files load without wa
 	std::vector<std::string> KeyWarnings;
 	Mappings.AddMappings(Project.Project.Input, KeyWarnings);
 	CHECK(KeyWarnings.empty());
-	CHECK(Project.Project.GameMode.empty());
+	CHECK(Project.Project.GameMode == "BlockGameGameModeBase");
 
 	FScene Scene;
 	const FEntity Cube = CheckStartScene(Folder.Path, Project.Project, Scene);
@@ -168,6 +191,11 @@ TEST_CASE("The project template writes a C++ project whose files load without wa
 	CHECK(Contains(Header, "#include \"Spinner.generated.h\""));
 	CHECK(Contains(Header, "class ASpinner : public AActor"));
 	CHECK(Contains(ReadText(Folder.Path / "Source/Spinner.cpp"), "void ASpinner::Tick(float DeltaSeconds)"));
+	const std::string GameModeHeader = ReadText(Folder.Path / "Source/BlockGameGameModeBase.h");
+	CHECK(Contains(GameModeHeader, "#include \"BlockGameGameModeBase.generated.h\""));
+	CHECK(Contains(GameModeHeader, "class ABlockGameGameModeBase : public AGameModeBase"));
+	CHECK(Contains(ReadText(Folder.Path / "Source/BlockGameGameModeBase.cpp"),
+				   "DefaultPawnClass = ADefaultPawn::StaticClass();"));
 	const std::string GitIgnore = ReadText(Folder.Path / ".gitignore");
 	CHECK(Contains(GitIgnore, "Binaries/"));
 	CHECK(Contains(GitIgnore, "Intermediate/"));

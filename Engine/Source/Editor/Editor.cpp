@@ -159,10 +159,35 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 		TickPlay(bStepRequested ? PlayFixedDeltaSeconds : DeltaSeconds);
 		bStepRequested = false;
 	}
+	if (bPossessPending && IsPlaying() && !Session->GetScene().FindViewCamera().IsNull())
+	{
+		// The game has a camera to look through now (a game mode's pawn makes one in the first frame).
+		bPossessPending = false;
+		Viewport.SetUseSceneCamera(true);
+	}
+	if (WantsMouseCapture() && !bMouseCaptureAnnounced)
+	{
+		bMouseCaptureAnnounced = true;
+		PP_LOG(Editor, Log, "The game has the mouse: Shift+F1 frees it, and a click in the viewport gives it back");
+	}
 
+	// While the game has the mouse, the editor's UI does not see it.
+	ImGuiIO& Io = ImGui::GetIO();
+	if (WantsMouseCapture())
+	{
+		Io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+	}
+	else
+	{
+		Io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+	}
 	const nvrhi::TextureDesc& TargetDesc = Target->getDesc();
 	Ui->BeginFrame(DeltaSeconds,
 				   glm::ivec2(static_cast<int32>(TargetDesc.width), static_cast<int32>(TargetDesc.height)));
+	if (Io.AppFocusLost)
+	{
+		bMouseCaptured = false;
+	}
 
 	DrawMenuBar();
 	DrawToolbar();
@@ -176,6 +201,10 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 			*Session, *Clicked, Viewport.GetPlacementPoint(Viewport.GetImageSize() * 0.5f), "the actor");
 	}
 	Viewport.Draw(*Session, *Renderer, Device, &Assets);
+	if (IsPlaying() && Viewport.IsUsingSceneCamera() && Viewport.WasSceneClicked())
+	{
+		bMouseCaptured = true;
+	}
 	// The log before the browser: of the windows sharing a dock node, the one created last comes to the front.
 	DrawOutputLogPanel(Log);
 	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw())
@@ -222,6 +251,10 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_P, ImGuiInputFlags_RouteGlobal) && IsPlaying())
 	{
 		SetPaused(!bPaused);
+	}
+	if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_F1, ImGuiInputFlags_RouteGlobal))
+	{
+		bMouseCaptured = false;
 	}
 	// Text fields take Ctrl+Z for themselves (their routes win over global ones). A gesture in progress keeps its
 	// changes until it ends.
@@ -422,6 +455,12 @@ bool FEditor::Play()
 	}
 	bPaused = false;
 	bStepRequested = false;
+	// As Unreal's Play In Editor: the viewport gets the keyboard and the mouse, and looks through the game's camera.
+	bMouseCaptured = true;
+	bMouseCaptureAnnounced = false;
+	bPossessPending = true;
+	bSceneCameraBeforePlay = Viewport.IsUsingSceneCamera();
+	Viewport.RequestFocus();
 	PP_LOG(Editor, Log, "Playing");
 	return true;
 }
@@ -436,6 +475,9 @@ bool FEditor::Stop()
 	Session->EndPlay();
 	bPaused = false;
 	bStepRequested = false;
+	bMouseCaptured = false;
+	bPossessPending = false;
+	Viewport.SetUseSceneCamera(bSceneCameraBeforePlay);
 	PP_LOG(Editor, Log, "Stopped playing; the scene is back as it was");
 	Gameplay.OnPlayStopped();
 	return true;
@@ -444,6 +486,21 @@ bool FEditor::Stop()
 void FEditor::SetPaused(bool bInPaused)
 {
 	bPaused = IsPlaying() && bInPaused;
+	if (bPaused)
+	{
+		bMouseCaptured = false;
+	}
+}
+
+bool FEditor::WantsGameInput() const
+{
+	return IsPlaying() && Viewport.IsFocused() && !Viewport.IsFlying() &&
+		   (WantsMouseCapture() || !PlayLoop->WantsMouseCapture());
+}
+
+bool FEditor::WantsMouseCapture() const
+{
+	return IsPlaying() && !bPaused && bMouseCaptured && Viewport.IsUsingSceneCamera() && PlayLoop->WantsMouseCapture();
 }
 
 bool FEditor::WaitForCompile()

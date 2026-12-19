@@ -110,7 +110,14 @@ public:
   IE_Pressed, ...)` binds a key directly.
 - The pawn the player gets: a pawn of the scene with `AutoPossessPlayer` ticked, else a new `DefaultPawnClass` at the
   first entity with the `PlayerStart` class. The player looks through the first camera at or below the pawn, which turns
-  with the controller (put a camera entity below a character as its head); `ADefaultPawn` is its own camera.
+  with the controller (put a camera entity below a character as its head); `ADefaultPawn` is its own camera. The C++
+  template's game mode (`<Name>GameModeBase`) is where to name a pawn class of the game's own.
+- Third person: an entity below the pawn at the point to look at (the camera boom) with a `SpringArmComponent`
+  (`TargetArmLength`, `bUsePawnControlRotation`, `SocketOffset`, `bDoCollisionTest`, `bEnableCameraLag`), and the camera's
+  entity below that. The arm turns the boom and puts the camera behind it, nearer when something is in between; the
+  camera turns with the arm, not with the controller.
+- The game has the mouse while it plays (hidden, held in the window); set `bShowMouseCursor` on the player's controller
+  for menus. In the editor Shift+F1 frees the mouse and a click in the viewport gives it back.
 - `ACharacter` walks with the engine's character physics: its `CharacterMovement` component adds a Character component
   and a capsule (origin at the feet) if the entity has none, and sets `MaxWalkSpeed`, `JumpZVelocity` and
   `bOrientRotationToMovement`. A plain `APawn` collects movement input (`ConsumeMovementInputVector`) for code of yours

@@ -79,6 +79,29 @@ TEST_CASE("A window fills the monitor when fullscreen, and goes back to its size
 	CHECK(Window->IsFullscreen());
 }
 
+TEST_CASE("A window captures the mouse and lets it go")
+{
+	FWindowDesc Desc;
+	Desc.Width = 320;
+	Desc.Height = 200;
+	Desc.bVisible = false;
+	std::unique_ptr<FWindow> Window = TryCreateWindow(Desc);
+	if (!Window)
+	{
+		MESSAGE("No windowing system available - skipped");
+		return;
+	}
+	CHECK_FALSE(Window->IsCursorCaptured());
+	Window->SetCursorCaptured(true);
+	CHECK(Window->IsCursorCaptured());
+	Window->PollEvents();
+	CHECK(Window->GetInput().GetCursorDelta() == glm::dvec2(0.0));
+	Window->SetCursorCaptured(true);
+	CHECK(Window->IsCursorCaptured());
+	Window->SetCursorCaptured(false);
+	CHECK_FALSE(Window->IsCursorCaptured());
+}
+
 TEST_CASE("Windows can be created again after all were destroyed")
 {
 	FWindowDesc Desc;

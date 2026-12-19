@@ -65,6 +65,15 @@ public:
 	void RequestQuit() { bQuitRequested = true; }
 	bool IsQuitRequested() const { return bQuitRequested; }
 
+	/**
+	 * Asks whoever drives the loop to capture the mouse for the game, or to let it go: the cursor hidden and held in
+	 * the window, so the mouse turns the view without end (FWindow::SetCursorCaptured). A game's world asks every
+	 * frame, as its player controller's bShowMouseCursor says. The owner captures the mouse only while the game has the
+	 * keyboard and mouse; nobody asks for it at first.
+	 */
+	void SetWantsMouseCapture(bool bWants) { bWantsMouseCapture = bWants; }
+	bool WantsMouseCapture() const { return bWantsMouseCapture; }
+
 	uint32 GetNumSystems() const { return static_cast<uint32>(Systems.size()); }
 
 	double GetFixedAlpha() const { return Clock.GetAlpha(); }
@@ -74,4 +83,5 @@ private:
 	std::vector<std::unique_ptr<FSystem>> Systems;
 	uint64 FrameCount = 0;
 	bool bQuitRequested = false;
+	bool bWantsMouseCapture = false;
 };

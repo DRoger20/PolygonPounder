@@ -185,6 +185,10 @@ public:
 
 	/** True when the viewport had keyboard focus in the last frame drawn. */
 	bool IsFocused() const { return bFocused; }
+	/** Gives the viewport the keyboard focus in the next frame drawn, as starting to play does. */
+	void RequestFocus() { bFocusRequested = true; }
+	/** True when the last frame drawn had a left click on the scene's image, not on the toolbar or a gizmo handle. */
+	bool WasSceneClicked() const { return bSceneClicked; }
 
 	/** True while the right mouse button flies the camera, which then has the keyboard. */
 	bool IsFlying() const { return DragMode == EDragMode::Look; }
@@ -226,4 +230,6 @@ private:
 	EDragMode DragMode = EDragMode::None;
 	bool bSceneCamera = false;
 	bool bFocused = false;
+	bool bFocusRequested = false;
+	bool bSceneClicked = false;
 };

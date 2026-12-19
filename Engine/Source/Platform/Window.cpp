@@ -123,6 +123,21 @@ bool FWindow::IsFullscreen() const
 	return glfwGetWindowMonitor(Handle) != nullptr;
 }
 
+void FWindow::SetCursorCaptured(bool bCaptured)
+{
+	if (bCaptured == bCursorCaptured)
+	{
+		return;
+	}
+	bCursorCaptured = bCaptured;
+	glfwSetInputMode(Handle, GLFW_CURSOR, bCaptured ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
+	if (glfwRawMouseMotionSupported() == GLFW_TRUE)
+	{
+		glfwSetInputMode(Handle, GLFW_RAW_MOUSE_MOTION, bCaptured ? GLFW_TRUE : GLFW_FALSE);
+	}
+	Input.ForgetCursorPosition();
+}
+
 FWindow::~FWindow()
 {
 	if (Handle != nullptr)

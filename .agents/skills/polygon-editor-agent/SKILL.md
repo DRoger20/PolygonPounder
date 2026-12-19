@@ -17,9 +17,10 @@ claude mcp add polygon-editor -- <build>/Engine/Editor --project <MyGame> --new-
 ```
 
 `--new-project MyGame` creates the project from the template the first time (Project.json, `Scenes/Main.scene.json`,
-`CMakeLists.txt`, `Source/Spinner.h` and `Source/Spinner.cpp`) and opens it as it is every time after. The name is
-PascalCase: it names the game's C++ module. Run `Compile` before anything that needs the code; the start scene's cube
-runs the `Spinner` class once it is compiled. With `--csharp` the project has C# scripts instead (`Scripts/Spin.cs`,
+`CMakeLists.txt`, `Source/MyGameGameModeBase.h/.cpp` and `Source/Spinner.h/.cpp`) and opens it as it is every time
+after. The name is PascalCase: it names the game's C++ module. Run `Compile` before anything that needs the code; the
+start scene's cube runs the `Spinner` class once it is compiled, and the game mode (Project.json's `GameMode`) gives the
+player a `DefaultPawn` at the Player Start. With `--csharp` the project has C# scripts instead (`Scripts/Spin.cs`,
 whose class is `MyGame.Spin`); the `polygon-gameplay` skill is about the C++ side.
 
 `--mcp` speaks JSON-RPC 2.0 over standard input and output (`Editor/McpServer.h`). Each tool's input schema is the

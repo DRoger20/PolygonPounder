@@ -152,6 +152,7 @@ TEST_CASE("The registry has the engine's classes, and finds others by name once 
 																	 "PlacedAgainActor",
 																	 "PlayerStart",
 																	 "RecorderComponent",
+																	 "SpringArmComponent",
 																	 "TestActor",
 																	 "TestCharacter",
 																	 "TestPawn",

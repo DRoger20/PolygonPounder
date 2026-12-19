@@ -33,7 +33,8 @@ public:
 
 	/**
 	 * A camera below it (an entity with a Camera component that its controller looks through) looks where the
-	 * controller looks, as a head does: it takes the control rotation in the world.
+	 * controller looks, as a head does: it takes the control rotation in the world. Not one on a spring arm
+	 * (USpringArmComponent), which turns with the arm.
 	 */
 	UPROPERTY(EditAnywhere)
 	bool bCameraUsesControlRotation = true;

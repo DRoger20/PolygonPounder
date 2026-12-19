@@ -45,6 +45,12 @@ struct FWorldDesc
 	/** What QuitGame does. Optional. */
 	std::function<void()> Quit;
 	/**
+	 * Captures the mouse for the game or lets it go (FEngineLoop::SetWantsMouseCapture): called every frame, after the
+	 * input is processed, with whether the player's controller wants it, as its bShowMouseCursor says. Without a player
+	 * controller nobody wants it. Optional.
+	 */
+	std::function<void(bool bCaptured)> CaptureMouse;
+	/**
 	 * The class of the game's rules (an AGameModeBase, named without its prefix), which the world makes when the game
 	 * starts, with the player's controller and pawn. Optional: without it, nothing is made for the player.
 	 */

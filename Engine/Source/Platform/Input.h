@@ -118,6 +118,8 @@ public:
 	void SetKey(EKey Key, bool bDown);
 	void SetMouseButton(EMouseButton Button, bool bDown);
 	void SetCursorPosition(const glm::dvec2& NewPosition);
+	/** The next cursor position only sets where the cursor is, as the first one does: the jump to it is no movement. */
+	void ForgetCursorPosition() { bHasCursorPosition = false; }
 	void AddScroll(const glm::dvec2& Offset);
 
 	bool IsKeyDown(EKey Key) const;

@@ -434,6 +434,7 @@ int RunWindowed(const FArguments& Arguments)
 		}
 		Editor.Frame(DeltaSeconds, Device->GetBackBuffer());
 		Device->Present();
+		Window->SetCursorCaptured(Editor.WantsMouseCapture());
 	}
 	return EXIT_SUCCESS;
 }

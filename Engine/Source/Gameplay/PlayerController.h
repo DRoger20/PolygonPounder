@@ -28,6 +28,14 @@ public:
 	UPROPERTY(EditAnywhere)
 	float InputRollScale = 1.0f;
 
+	/**
+	 * Shows the mouse cursor, for games played with it, such as one with menus. Otherwise, as in Unreal, the game
+	 * captures the mouse: the cursor is hidden and held in the window, so the mouse turns the view without end. (In the
+	 * editor, Shift+F1 frees it and a click in the viewport captures it again.)
+	 */
+	UPROPERTY(EditAnywhere)
+	bool bShowMouseCursor = false;
+
 	/** Bind the controller's own input here, such as a pause menu's key. Called once, in its first frame. */
 	virtual void SetupInputComponent() {}
 	UInputComponent* GetInputComponent() const { return InputComponent; }

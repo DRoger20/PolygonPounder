@@ -73,6 +73,7 @@ FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& In
 	if (Desc.Loop != nullptr)
 	{
 		WorldDesc.Quit = [Loop = Desc.Loop]() { Loop->RequestQuit(); };
+		WorldDesc.CaptureMouse = [Loop = Desc.Loop](bool bCaptured) { Loop->SetWantsMouseCapture(bCaptured); };
 	}
 	World = std::make_unique<UWorld>(Scene, std::move(WorldDesc));
 	Host.World = World.get();

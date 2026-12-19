@@ -3,9 +3,29 @@
 #include "Gameplay/InputComponent.h"
 #include "Gameplay/MathUtility.h"
 #include "Gameplay/Pawn.h"
+#include "Gameplay/SpringArmComponent.h"
 #include "Gameplay/World.h"
 
 #include <vector>
+
+namespace
+{
+/** A spring arm holds the camera: one is on an entity between it and the pawn. */
+bool IsOnSpringArm(UWorld& PlayWorld, FEntity Camera, FEntity Pawn)
+{
+	const FScene& PlayScene = PlayWorld.GetScene();
+	for (FEntity Entity = PlayScene.GetParent(Camera); !Entity.IsNull() && Entity != Pawn;
+		 Entity = PlayScene.GetParent(Entity))
+	{
+		const AActor* Actor = PlayWorld.GetActor(Entity);
+		if (Actor != nullptr && Actor->FindComponentByClass<USpringArmComponent>() != nullptr)
+		{
+			return true;
+		}
+	}
+	return false;
+}
+} // namespace
 
 APlayerController::APlayerController()
 {
@@ -76,7 +96,8 @@ void APlayerController::TickPlayerInput()
 	FScene& PlayScene = PlayWorld->GetScene();
 	PlayScene.SetActiveCamera(Camera);
 	if (IsValid(CurrentPawn) && CurrentPawn->bCameraUsesControlRotation && !Camera.IsNull() &&
-		PlayScene.IsAncestorOf(CurrentPawn->GetEntity(), Camera))
+		PlayScene.IsAncestorOf(CurrentPawn->GetEntity(), Camera) &&
+		!IsOnSpringArm(*PlayWorld, Camera, CurrentPawn->GetEntity()))
 	{
 		if (AActor* CameraActor = PlayWorld->GetActor(Camera))
 		{

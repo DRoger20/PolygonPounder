@@ -175,6 +175,11 @@ bool FGame::IsQuitRequested() const
 	return Impl->Loop.IsQuitRequested();
 }
 
+bool FGame::WantsMouseCapture() const
+{
+	return Impl->Loop.WantsMouseCapture();
+}
+
 bool FGame::HasGameModule() const
 {
 	return Impl->Gameplay.IsModuleLoaded();

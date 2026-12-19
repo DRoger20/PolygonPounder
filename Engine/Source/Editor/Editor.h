@@ -162,10 +162,19 @@ public:
 
 	/**
 	 * True while the game should get keyboard and mouse input: it plays and the viewport has focus (the editor's own
-	 * keys stand aside meanwhile), and the editor camera is not flying. Applications pass input to the game only then
-	 * (FInputState::Follow).
+	 * keys stand aside meanwhile), the editor camera is not flying, and the mouse is captured if the game wants it so.
+	 * Applications pass input to the game only then (FInputState::Follow).
 	 */
-	bool WantsGameInput() const { return IsPlaying() && Viewport.IsFocused() && !Viewport.IsFlying(); }
+	bool WantsGameInput() const;
+
+	/**
+	 * True while the mouse is the game's, as in Unreal's Play In Editor: the game asks for it (its player controller
+	 * does not show the cursor), it plays unpaused, and the viewport looks through its camera. Starting to play
+	 * captures the mouse, Shift+F1 frees it, and a click in the viewport captures it again; pausing, stopping, looking
+	 * through the editor camera and the window losing focus free it too. Applications capture the window's cursor
+	 * meanwhile (FWindow::SetCursorCaptured); the editor's UI ignores the mouse.
+	 */
+	bool WantsMouseCapture() const;
 
 	// ---- The game's code ----
 
@@ -316,6 +325,14 @@ private:
 	std::unique_ptr<FEngineLoop> PlayLoop;
 	bool bPaused = false;
 	bool bStepRequested = false;
+	/** While playing: the mouse is the game's if it wants it (WantsMouseCapture). */
+	bool bMouseCaptured = false;
+	/** While playing: the viewport is to look through the scene's camera once it has one. */
+	bool bPossessPending = false;
+	/** Whether the viewport looked through the scene's camera before playing, to go back to. */
+	bool bSceneCameraBeforePlay = false;
+	/** Whether the log said how to free the mouse in this play session. */
+	bool bMouseCaptureAnnounced = false;
 	IEditorScripting* Scripting = nullptr;
 	FInputState GameInput;
 	double SecondsSinceCodeWatch = 0.0;
