@@ -161,9 +161,10 @@ public:
 
 	/**
 	 * True while the game should get keyboard and mouse input: it plays and the viewport has focus (the editor's own
-	 * keys stand aside meanwhile). Applications pass input to scripts only then (FInputState::Follow).
+	 * keys stand aside meanwhile), and the editor camera is not flying. Applications pass input to the game only then
+	 * (FInputState::Follow).
 	 */
-	bool WantsGameInput() const { return IsPlaying() && Viewport.IsFocused(); }
+	bool WantsGameInput() const { return IsPlaying() && Viewport.IsFocused() && !Viewport.IsFlying(); }
 
 	// ---- The game's code ----
 

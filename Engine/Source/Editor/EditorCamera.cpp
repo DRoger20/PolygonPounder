@@ -32,6 +32,34 @@ void FEditorCamera::Zoom(float Steps)
 	Distance = std::clamp(Distance * std::pow(0.85f, Steps), MinDistance, MaxDistance);
 }
 
+void FEditorCamera::Look(float DeltaYaw, float DeltaPitch)
+{
+	const glm::vec3 Position = GetPosition();
+	Orbit(DeltaYaw, DeltaPitch);
+	// The rotation is turned; the camera goes back where it was, with the target in front of it.
+	const glm::vec3 Forward = -glm::vec3(GetCameraToWorld()[2]);
+	Target = Position + Forward * Distance;
+}
+
+void FEditorCamera::Fly(const glm::vec3& Direction, float DeltaSeconds)
+{
+	glm::vec3 Clamped = Direction;
+	if (const float Length = glm::length(Clamped); Length > 1.0f)
+	{
+		Clamped /= Length;
+	}
+	const glm::mat4 CameraToWorld = GetCameraToWorld();
+	const glm::vec3 Move = glm::vec3(CameraToWorld[0]) * Clamped.x + glm::vec3(0.0f, 1.0f, 0.0f) * Clamped.y +
+						   glm::vec3(CameraToWorld[2]) * Clamped.z;
+	// The camera keeps its distance from the target, so both move.
+	Target += Move * FlySpeed * DeltaSeconds;
+}
+
+void FEditorCamera::ChangeFlySpeed(float Steps)
+{
+	FlySpeed = std::clamp(FlySpeed * std::pow(1.25f, Steps), MinFlySpeed, MaxFlySpeed);
+}
+
 void FEditorCamera::Frame(const glm::vec3& Center, float Radius)
 {
 	Target = Center;

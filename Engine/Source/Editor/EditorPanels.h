@@ -141,10 +141,11 @@ private:
 /**
  * The scene as the editor camera sees it, rendered into a texture the size of the panel. Click to select what is under
  * the mouse (nothing clears the selection), and drag the selection's gizmo handles to move, rotate or scale it (W, E
- * and R, or the toolbar, switch between them; hold Ctrl to snap). Delete deletes the selection. Drag with the right
- * mouse button (or Alt and the left) to orbit, with the middle button to pan, and scroll to zoom. The selection and its
- * children are outlined, and F frames their meshes. While the scene plays, the keyboard belongs to the game when the
- * viewport has focus.
+ * and R, or the toolbar, switch between them; hold Ctrl to snap). Delete deletes the selection. The camera works as
+ * Unreal's: hold the right mouse button to look around and fly with W, A, S and D (Q and E go down and up, the wheel
+ * changes the speed); drag with Alt and the left button to orbit, with Alt and the right to come closer or go away, and
+ * with the middle button to pan; scroll to zoom. The selection and its children are outlined, and F frames their
+ * meshes. While the scene plays, the keyboard belongs to the game when the viewport has focus, unless the camera flies.
  */
 class FViewportPanel
 {
@@ -168,6 +169,9 @@ public:
 	/** True when the viewport had keyboard focus in the last frame drawn. */
 	bool IsFocused() const { return bFocused; }
 
+	/** True while the right mouse button flies the camera, which then has the keyboard. */
+	bool IsFlying() const { return DragMode == EDragMode::Look; }
+
 	/** The texture the scene was last rendered into (null before the first frame). */
 	nvrhi::ITexture* GetSceneTexture() const { return SceneTexture; }
 
@@ -176,7 +180,13 @@ private:
 	enum class EDragMode : uint8
 	{
 		None,
+		/** The right button: looking around and flying. */
+		Look,
+		/** Alt and the left button. */
 		Orbit,
+		/** Alt and the right button. */
+		Dolly,
+		/** The middle button. */
 		Pan,
 	};
 

@@ -494,24 +494,39 @@ TEST_CASE("The viewport outlines the selection and frames its meshes with F")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
-TEST_CASE("The viewport orbits, pans and zooms with the mouse, and switches gizmo modes with W, E and R")
+TEST_CASE("The viewport camera looks with the right button, orbits, dollies, pans and zooms, and W, E and R switch "
+		  "gizmo modes")
 {
 	REQUIRE_EDITOR_FIXTURE(Fixture);
 	Fixture.Frames(3);
 	FEditorCamera& Camera = Fixture.Editor->GetViewport().GetCamera();
 	const glm::vec2 Center = Fixture.GetViewportCenter();
 
+	// The right button turns the camera where it stands.
 	const float Yaw = Camera.GetYaw();
+	const glm::vec3 Position = Camera.GetPosition();
 	Fixture.Drag(ImGuiMouseButton_Right, Center, Center + glm::vec2(60.0f, 0.0f));
 	CHECK(Camera.GetYaw() != doctest::Approx(Yaw));
+	CHECK(glm::length(Camera.GetPosition() - Position) < 1e-3f);
 
-	// Alt and the left button orbit too, without picking.
+	// Alt and the left button orbit around the target, without picking.
 	const float Pitch = Camera.GetPitch();
+	const glm::vec3 OrbitTarget = Camera.GetTarget();
 	ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
 	Fixture.Drag(ImGuiMouseButton_Left, Center, Center + glm::vec2(0.0f, 40.0f));
 	ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
 	Fixture.Frames(1);
 	CHECK(Camera.GetPitch() != doctest::Approx(Pitch));
+	CHECK(Camera.GetTarget() == OrbitTarget);
+
+	// Alt and the right button come closer when dragged right.
+	const float DollyFrom = Camera.GetDistance();
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, true);
+	Fixture.Drag(ImGuiMouseButton_Right, Center, Center + glm::vec2(40.0f, 0.0f));
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Alt, false);
+	Fixture.Frames(1);
+	CHECK(Camera.GetDistance() < DollyFrom);
+	CHECK(Camera.GetTarget() == OrbitTarget);
 
 	const glm::vec3 Target = Camera.GetTarget();
 	Fixture.Drag(ImGuiMouseButton_Middle, Center, Center + glm::vec2(30.0f, 30.0f));
@@ -541,6 +556,79 @@ TEST_CASE("The viewport orbits, pans and zooms with the mouse, and switches gizm
 	CHECK(YawAfter != doctest::Approx(YawBefore));
 	Fixture.MoveMouse(Center);
 	CHECK(Camera.GetYaw() == doctest::Approx(YawAfter));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Holding the right button flies the viewport camera with W, A, S, D, Q and E, and the wheel sets its speed")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	Fixture.Frames(3);
+	FEditorCamera& Camera = Fixture.Editor->GetViewport().GetCamera();
+	FTransformGizmo& Gizmo = Fixture.Editor->GetViewport().GetGizmo();
+	const glm::vec2 Center = Fixture.GetViewportCenter();
+	const auto HoldKey = [&Fixture](ImGuiKey Key, int32 NumFrames)
+	{
+		ImGui::GetIO().AddKeyEvent(Key, true);
+		Fixture.Frames(NumFrames);
+		ImGui::GetIO().AddKeyEvent(Key, false);
+		Fixture.Frames(1);
+	};
+
+	// Without the button, W is the gizmo's and the camera stays.
+	Fixture.MoveMouse(Center);
+	Fixture.PressKey(ImGuiKey_E);
+	REQUIRE(Gizmo.Operation == EGizmoOperation::Rotate);
+	const glm::vec3 Start = Camera.GetPosition();
+	HoldKey(ImGuiKey_W, 10);
+	CHECK(Gizmo.Operation == EGizmoOperation::Translate);
+	CHECK(Camera.GetPosition() == Start);
+
+	Fixture.MoveMouse(Center);
+	Fixture.SetButton(ImGuiMouseButton_Right, true);
+	CHECK(Fixture.Editor->GetViewport().IsFlying());
+	const glm::vec3 Forward = -glm::vec3(Camera.GetCameraToWorld()[2]);
+	const float Distance = Camera.GetDistance();
+
+	// W flies forwards (frames of 1/60 s, so 30 frames are half a second), and the gizmo keys stand aside.
+	glm::vec3 Before = Camera.GetPosition();
+	HoldKey(ImGuiKey_W, 30);
+	const glm::vec3 Moved = Camera.GetPosition() - Before;
+	CHECK(glm::dot(Moved, Forward) > 0.9f * glm::length(Moved));
+	CHECK(glm::length(Moved) == doctest::Approx(FEditorCamera::DefaultFlySpeed * 0.5f).epsilon(0.1));
+	CHECK(Camera.GetDistance() == doctest::Approx(Distance));
+	CHECK(Gizmo.Operation == EGizmoOperation::Translate);
+
+	// E flies up, and is no gizmo key now.
+	Before = Camera.GetPosition();
+	HoldKey(ImGuiKey_E, 10);
+	CHECK(Camera.GetPosition().y > Before.y);
+	CHECK(Gizmo.Operation == EGizmoOperation::Translate);
+
+	// S and A fly back and left; Q down.
+	Before = Camera.GetPosition();
+	HoldKey(ImGuiKey_S, 10);
+	CHECK(glm::dot(Camera.GetPosition() - Before, Forward) < 0.0f);
+	Before = Camera.GetPosition();
+	HoldKey(ImGuiKey_A, 10);
+	CHECK(glm::dot(Camera.GetPosition() - Before, glm::vec3(Camera.GetCameraToWorld()[0])) < 0.0f);
+	Before = Camera.GetPosition();
+	HoldKey(ImGuiKey_Q, 10);
+	CHECK(Camera.GetPosition().y < Before.y);
+
+	// The wheel changes the speed, not the distance.
+	ImGui::GetIO().AddMouseWheelEvent(0.0f, 2.0f);
+	Fixture.Frames(1);
+	CHECK(Camera.GetFlySpeed() == doctest::Approx(FEditorCamera::DefaultFlySpeed * 1.5625f));
+	CHECK(Camera.GetDistance() == doctest::Approx(Distance));
+
+	// Letting go ends the flight: W is the gizmo's again.
+	Fixture.SetButton(ImGuiMouseButton_Right, false);
+	CHECK_FALSE(Fixture.Editor->GetViewport().IsFlying());
+	Fixture.PressKey(ImGuiKey_R);
+	Before = Camera.GetPosition();
+	HoldKey(ImGuiKey_W, 10);
+	CHECK(Camera.GetPosition() == Before);
+	CHECK(Gizmo.Operation == EGizmoOperation::Translate);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
@@ -840,6 +928,14 @@ TEST_CASE("While playing, the game gets the input when the viewport has focus, a
 	CHECK(Editor.WantsGameInput());
 	Fixture.PressKey(ImGuiKey_E);
 	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Translate);
+
+	// While the right button flies the editor camera, the keys are the camera's.
+	Fixture.MoveMouse(Fixture.GetViewportCenter());
+	Fixture.SetButton(ImGuiMouseButton_Right, true);
+	CHECK(Editor.GetViewport().IsFlying());
+	CHECK_FALSE(Editor.WantsGameInput());
+	Fixture.SetButton(ImGuiMouseButton_Right, false);
+	CHECK(Editor.WantsGameInput());
 
 	// Another panel takes the focus: the game no longer gets input.
 	const ImGuiWindow* Hierarchy = ImGui::FindWindowByName(OutlinerPanelName);

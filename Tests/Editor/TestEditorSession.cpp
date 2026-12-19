@@ -946,6 +946,83 @@ TEST_CASE("Panning moves camera and target together so the scene follows the cur
 	CHECK(Camera.GetTarget() == Before);
 }
 
+TEST_CASE("Looking turns the editor camera where it stands, taking its target along")
+{
+	FEditorCamera Camera;
+	Camera.Frame(glm::vec3(1.0f, 2.0f, 3.0f), 1.0f);
+	const glm::vec3 Position = Camera.GetPosition();
+	const float Distance = Camera.GetDistance();
+	const float Yaw = Camera.GetYaw();
+
+	Camera.Look(0.5f, 0.2f);
+	CHECK(Near(Camera.GetPosition(), Position));
+	CHECK(Camera.GetDistance() == doctest::Approx(Distance));
+	CHECK(Camera.GetYaw() == doctest::Approx(Yaw + 0.5f));
+	// The target is still straight ahead.
+	const glm::vec3 Forward = -glm::vec3(Camera.GetCameraToWorld()[2]);
+	CHECK(Near(glm::normalize(Camera.GetTarget() - Camera.GetPosition()), Forward));
+
+	// Looking up past the limit stops there, still without moving.
+	Camera.Look(0.0f, 10.0f);
+	CHECK(Camera.GetPitch() == doctest::Approx(FEditorCamera::PitchLimit));
+	CHECK(Near(Camera.GetPosition(), Position));
+}
+
+TEST_CASE("Flying moves the editor camera along its own axes at its speed, up and down along the world's")
+{
+	FEditorCamera Camera;
+	Camera.Orbit(-Camera.GetYaw(), -Camera.GetPitch());
+	// Turned to the right (negative yaw) and looking down a little, so the camera's axes are not the world's.
+	Camera.Look(-glm::half_pi<float>(), -0.3f);
+	const glm::mat4 CameraToWorld = Camera.GetCameraToWorld();
+	const glm::vec3 Right = glm::vec3(CameraToWorld[0]);
+	const glm::vec3 Forward = -glm::vec3(CameraToWorld[2]);
+	const float Speed = Camera.GetFlySpeed();
+	CHECK(Speed == doctest::Approx(FEditorCamera::DefaultFlySpeed));
+
+	// W: forwards, where the camera looks, downwards too.
+	glm::vec3 Before = Camera.GetPosition();
+	const glm::vec3 Offset = Camera.GetPosition() - Camera.GetTarget();
+	Camera.Fly(glm::vec3(0.0f, 0.0f, -1.0f), 0.5f);
+	CHECK(Near(Camera.GetPosition() - Before, Forward * Speed * 0.5f));
+	CHECK(Camera.GetPosition().y < Before.y);
+	CHECK(Near(Camera.GetPosition() - Camera.GetTarget(), Offset));
+
+	// D: to the right. E: straight up, whatever the pitch.
+	Before = Camera.GetPosition();
+	Camera.Fly(glm::vec3(1.0f, 0.0f, 0.0f), 1.0f);
+	CHECK(Near(Camera.GetPosition() - Before, Right * Speed));
+	Before = Camera.GetPosition();
+	Camera.Fly(glm::vec3(0.0f, 1.0f, 0.0f), 1.0f);
+	CHECK(Near(Camera.GetPosition() - Before, glm::vec3(0.0f, Speed, 0.0f)));
+
+	// Two keys at once go no faster than one.
+	Before = Camera.GetPosition();
+	Camera.Fly(glm::vec3(1.0f, 0.0f, -1.0f), 1.0f);
+	CHECK(glm::length(Camera.GetPosition() - Before) == doctest::Approx(Speed));
+
+	// Nothing held, or no time, moves nothing.
+	Before = Camera.GetPosition();
+	Camera.Fly(glm::vec3(0.0f), 1.0f);
+	Camera.Fly(glm::vec3(1.0f, 0.0f, 0.0f), 0.0f);
+	CHECK(Camera.GetPosition() == Before);
+}
+
+TEST_CASE("The editor camera's flying speed changes in steps, within limits")
+{
+	FEditorCamera Camera;
+	Camera.ChangeFlySpeed(1.0f);
+	CHECK(Camera.GetFlySpeed() == doctest::Approx(FEditorCamera::DefaultFlySpeed * 1.25f));
+	Camera.ChangeFlySpeed(-2.0f);
+	CHECK(Camera.GetFlySpeed() == doctest::Approx(FEditorCamera::DefaultFlySpeed / 1.25f));
+	Camera.ChangeFlySpeed(0.0f);
+	CHECK(Camera.GetFlySpeed() == doctest::Approx(FEditorCamera::DefaultFlySpeed / 1.25f));
+	Camera.ChangeFlySpeed(1000.0f);
+	CHECK(Camera.GetFlySpeed() == doctest::Approx(FEditorCamera::MaxFlySpeed));
+	Camera.ChangeFlySpeed(-1000.0f);
+	CHECK(Camera.GetFlySpeed() == doctest::Approx(FEditorCamera::MinFlySpeed));
+}
+
 // ---- Log ----
 
 TEST_CASE("The editor log keeps the most recent lines")

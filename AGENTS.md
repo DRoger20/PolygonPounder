@@ -490,14 +490,17 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`) and
   `PP_ASSET` (a project relative path). The inspector is driven entirely by reflection, so a registered component
   needs no editor code; transient properties are shown read-only.
-- The viewport renders the scene with `FEditorCamera` (an orbit camera that is not in the scene) through
-  `FRenderView` into a texture of the panel's size, sRGB when the frame is sRGB.
+- The viewport renders the scene with `FEditorCamera` (a camera that is not in the scene) through `FRenderView` into a
+  texture of the panel's size, sRGB when the frame is sRGB. Its controls are Unreal's: the right button looks around
+  and flies with WASD, Q and E (`Look`, `Fly`; the wheel sets the speed), Alt and the left button orbit, Alt and the
+  right dolly, the middle button pans, the wheel zooms.
 - `FEditor` owns the type registry, the project's `FAssetManager`, a renderer, the UI context and the session, and routes
   `FLog` into its log panel while it exists (warnings and errors also go to stderr). The default dock layout is
   built with ImGui's DockBuilder when the ini file has none. New, Open and Quit confirm before unsaved changes are lost;
   closing the window is a quit request (`FWindow::CancelClose`).
 - Viewport input: the scene image is not an ImGui item, because ImGuizmo only starts a drag when no item is hovered.
-  Camera drags are tracked by the panel (`EDragMode`) and last while their button is held. A left click picks only
+  Camera drags are tracked by the panel (`EDragMode`) and last while their button is held; while the camera flies
+  (`IsFlying`) the keyboard is the camera's, not the gizmo's or the game's (`WantsGameInput`). A left click picks only
   when it is not on a gizmo handle or the toolbar. The gizmo (`FTransformGizmo`, the only code that talks to ImGuizmo)
   edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
   (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped). The selection and its

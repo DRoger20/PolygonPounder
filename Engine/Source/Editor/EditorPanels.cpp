@@ -1099,34 +1099,60 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 
 	// Camera drags continue while their button is held, even outside the panel.
 	const glm::vec2 Delta(Io.MouseDelta.x, Io.MouseDelta.y);
-	if (DragMode == EDragMode::Orbit)
+	constexpr float RadiansPerPixel = 0.008f;
+	switch (DragMode)
 	{
-		if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || ImGui::IsMouseDown(ImGuiMouseButton_Left))
-		{
-			Camera.Orbit(-Delta.x * 0.008f, -Delta.y * 0.008f);
-		}
-		else
-		{
-			DragMode = EDragMode::None;
-		}
-	}
-	else if (DragMode == EDragMode::Pan)
-	{
-		if (ImGui::IsMouseDown(ImGuiMouseButton_Middle))
-		{
+		case EDragMode::None:
+			break;
+		case EDragMode::Look:
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Right))
+			{
+				DragMode = EDragMode::None;
+				break;
+			}
+			Camera.Look(-Delta.x * RadiansPerPixel, -Delta.y * RadiansPerPixel);
+			{
+				const auto Axis = [](ImGuiKey Positive, ImGuiKey Negative)
+				{ return (ImGui::IsKeyDown(Positive) ? 1.0f : 0.0f) - (ImGui::IsKeyDown(Negative) ? 1.0f : 0.0f); };
+				Camera.Fly(
+					glm::vec3(Axis(ImGuiKey_D, ImGuiKey_A), Axis(ImGuiKey_E, ImGuiKey_Q), Axis(ImGuiKey_S, ImGuiKey_W)),
+					Io.DeltaTime);
+			}
+			Camera.ChangeFlySpeed(Io.MouseWheel);
+			break;
+		case EDragMode::Orbit:
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			{
+				DragMode = EDragMode::None;
+				break;
+			}
+			Camera.Orbit(-Delta.x * RadiansPerPixel, -Delta.y * RadiansPerPixel);
+			break;
+		case EDragMode::Dolly:
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Right))
+			{
+				DragMode = EDragMode::None;
+				break;
+			}
+			// Right or up comes closer.
+			Camera.Zoom((Delta.x - Delta.y) * 0.02f);
+			break;
+		case EDragMode::Pan:
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+			{
+				DragMode = EDragMode::None;
+				break;
+			}
 			Camera.Pan(Delta, Size.y);
-		}
-		else
-		{
-			DragMode = EDragMode::None;
-		}
+			break;
 	}
 
 	// Shortcuts, unless a text field has the keyboard, a Ctrl (Cmd) shortcut is meant, or the game playing in here has
 	// it.
 	bFocused = ImGui::IsWindowFocused();
 	FEntity Selected = Session.GetSelection();
-	if ((bHovered || bFocused) && !Io.WantTextInput && !Io.KeyCtrl && !Session.IsPlaying() && !Gizmo.IsUsing())
+	if ((bHovered || bFocused) && !Io.WantTextInput && !Io.KeyCtrl && !Session.IsPlaying() && !Gizmo.IsUsing() &&
+		DragMode != EDragMode::Look)
 	{
 		if (ImGui::IsKeyPressed(ImGuiKey_W, false))
 		{
@@ -1207,8 +1233,11 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 	// Clicks on the scene itself (not on a handle or the toolbar): camera drags, or picking with the left button.
 	if (!bSceneCamera && bHovered && DragMode == EDragMode::None && !Gizmo.IsHovered() && !ImGui::IsAnyItemHovered())
 	{
-		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) ||
-			(ImGui::IsMouseClicked(ImGuiMouseButton_Left) && Io.KeyAlt))
+		if (ImGui::IsMouseClicked(ImGuiMouseButton_Right))
+		{
+			DragMode = Io.KeyAlt ? EDragMode::Dolly : EDragMode::Look;
+		}
+		else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && Io.KeyAlt)
 		{
 			DragMode = EDragMode::Orbit;
 		}
@@ -1221,7 +1250,8 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 			const glm::vec2 Pixel(Io.MousePos.x - Origin.x, Io.MousePos.y - Origin.y);
 			Session.Select(Renderer.Pick(Session.GetScene(), View, glm::uvec2(Width, Height), Pixel));
 		}
-		if (Io.MouseWheel != 0.0f)
+		// While flying, the wheel changes the speed instead.
+		if (DragMode != EDragMode::Look && Io.MouseWheel != 0.0f)
 		{
 			Camera.Zoom(Io.MouseWheel);
 		}
