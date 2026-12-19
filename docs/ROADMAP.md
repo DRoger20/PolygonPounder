@@ -41,7 +41,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] HDR pipeline (RGBA16F scene buffer) with exposure, Reinhard and ACES tonemapping, sRGB output encode
 
 ## Phase 4 - Physics and audio
-- [x] Physics: Jolt 5.3.0 behind `FPhysicsWorld`; rigid body + collider components (box, sphere, capsule), static/kinematic/dynamic, triggers, friction/restitution, forces and impulses, raycast and sphere overlap, collision begin/end events, hierarchy-aware write back
+- [x] Physics: Jolt 5.3.0 behind `FPhysicsWorld`; rigid body + collider components (box, sphere, capsule), static/kinematic/dynamic (a collider without a rigid body is static), triggers, friction/restitution, forces and impulses, raycast and sphere overlap, collision begin/end events, hierarchy-aware write back
 - [x] Physics: convex hull and triangle mesh colliders from any mesh asset or the mesh the entity draws, scaled and mirrored with it, one contact event per pair of entities, and fast bodies swept so they do not pass through thin surfaces
 - [x] Physics: collision layers, 32 per collider as bit masks (`Layers`, `CollidesWith`) that can change while bodies live, for collisions, triggers, raycasts and overlaps, in the inspector and from C#; bodies at rest wake when what holds them changes, and still touch while they sleep
 - [x] Physics: joints between bodies or to the world (`Joint`: fixed, ball, hinge, slider, distance) with limits, springs and motors, several per body through child entities, with the joint's angle or position readable by scripts

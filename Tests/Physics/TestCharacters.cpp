@@ -900,8 +900,10 @@ TEST_CASE("A Character takes the place of a RigidBody")
 	Fixture.Step(30);
 	CHECK(Fixture.GetFeet(Player).z > 2.0f);
 	Fixture.Scene.GetRegistry().RemoveComponent<FRigidBodyComponent>(Player);
-	Fixture.Step();
-	CHECK_FALSE(Fixture.World->HasBody(Player));
+	const glm::vec3 Feet = Fixture.GetFeet(Player);
+	Fixture.Step(30);
+	CHECK(Fixture.World->HasBody(Player));
+	CHECK(Fixture.GetFeet(Player) == Feet);
 	Fixture.Scene.GetRegistry().AddComponent<FCharacterComponent>(Player);
 	Fixture.Step();
 	CHECK(Fixture.World->HasBody(Player));
@@ -931,9 +933,10 @@ TEST_CASE("Characters without a usable shape, or without room in the world, say 
 	Desc.MaxBodies = 1;
 	const std::unique_ptr<FPhysicsWorld> Small = FPhysicsWorld::Create(Desc);
 	REQUIRE(Small != nullptr);
-	Fixture.Scene.GetRegistry().RemoveComponent<FCharacterComponent>(Player);
+	const FColliderComponent Collider = Fixture.Collider(Player);
+	Fixture.Scene.GetRegistry().RemoveComponent<FColliderComponent>(Player);
 	Small->Step(Fixture.Scene, FixedStep);
-	Fixture.Scene.GetRegistry().AddComponent<FCharacterComponent>(Player);
+	Fixture.Scene.GetRegistry().AddComponent<FColliderComponent>(Player) = Collider;
 	Small->Step(Fixture.Scene, FixedStep);
 	CHECK(Warnings.TakeOnly("Out of physics bodies"));
 	CHECK_FALSE(Small->HasBody(Player));

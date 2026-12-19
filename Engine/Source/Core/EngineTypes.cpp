@@ -142,7 +142,7 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FMeshRendererComponent::AlphaCutoff>("AlphaCutoff", "The alpha a Cutout surface starts at")
 		.Property<&FMeshRendererComponent::bDoubleSided>("DoubleSided", "Draws the back of the surface too");
 
-	Types.RegisterComponent<FColliderComponent>("Collider", "Collision shape; needs a RigidBody to simulate")
+	Types.RegisterComponent<FColliderComponent>("Collider", "Collision shape: solid; a RigidBody makes it move")
 		.Property<&FColliderComponent::Shape>(
 			"Shape", "ConvexHull wraps a mesh; Mesh uses its triangles, for static and kinematic bodies")
 		.Property<&FColliderComponent::HalfExtents>(

@@ -201,8 +201,10 @@ enum class EColliderShape : uint8
 inline constexpr uint32 AllCollisionLayers = 0xFFFFFFFFu;
 
 /**
- * Collision shape. Together with an FRigidBodyComponent or an FCharacterComponent it creates a physics body; the
- * entity's world scale at creation time is applied to the dimensions (changing the scale later rebuilds the body).
+ * Collision shape. By itself it is solid and stays where it is, as ground and walls do; with an FRigidBodyComponent
+ * or an FCharacterComponent it moves. Below an entity with one of those it needs an FRigidBodyComponent of its own to
+ * have a physics body. The entity's world scale at creation time is applied to the dimensions (changing the scale later
+ * rebuilds the body).
  */
 struct FColliderComponent
 {

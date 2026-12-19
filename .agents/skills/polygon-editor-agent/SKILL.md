@@ -55,8 +55,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 
 - Collider shapes besides `Box`, `Sphere` and `Capsule` come from a mesh: the Collider's `"Mesh"`, or the one the
   entity's MeshRenderer draws. `"Shape": "ConvexHull"` wraps it tightly, for things that move (rocks, crates);
-  `"Shape": "Mesh"` is its exact triangles, for level geometry, with `"RigidBody": { "Type": "Static" }` (or
-  `Kinematic`). If an entity falls through or does not move, `GetLog` says why it has no physics body.
+  `"Shape": "Mesh"` is its exact triangles, for level geometry, which does not move (or only as a `Kinematic` body).
+  If an entity falls through or does not move, `GetLog` says why it has no physics body.
+- Ground, walls and trigger volumes need only a Collider: by itself it is solid and stays where it is. Add a `RigidBody`
+  to what falls (the default `Type`, `Dynamic`) and to what your code moves (`Kinematic`).
 - Things that hang, swing or slide have a `Joint` next to their `RigidBody` and `Collider`: `"Type"` is `Fixed`, `Ball`,
   `Hinge`, `Slider` or `Distance`, `"Connected"` the entity that holds it (leave it out for the world), `"Anchor"` and
   `"Axis"` are in the entity's own space (before its scale). The pose in the scene is the joint's zero, so place things
@@ -67,7 +69,7 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   "Capsule", "HalfExtents": [0.3, 0.6, 0.3] }, "Character": {}` is a person of 1.8 m, whose position is 0.9 m above the
   feet. A script sets `Character.Move` to the velocity to walk with, adds to `Character.Velocity` to jump when
   `OnGround`, and turns the entity itself. To look one over without a script, set `"Move"` in the scene, play, and read
-  `Velocity`, `OnGround` and `Ground` with `GetEntity`. What it walks on needs a Collider and a RigidBody too.
+  `Velocity`, `OnGround` and `Ground` with `GetEntity`. What it walks on needs a Collider too.
 - What collides with what: a Collider's `"Layers"` and `"CollidesWith"` are sums of bits (layer 0 is 1, layer 1 is 2,
   layer 2 is 4, ...; all of them is 4294967295, the default of `CollidesWith`). Two colliders meet only if each is in a
   layer the other collides with: `"Layers": 2, "CollidesWith": 4294967293` is a thing in layer 1 that passes through its

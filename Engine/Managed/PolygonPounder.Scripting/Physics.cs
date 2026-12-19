@@ -29,8 +29,8 @@ public readonly struct RaycastHit
 }
 
 /// <summary>
-/// Queries and forces on the physics world. Bodies exist for entities with a Collider and either a RigidBody or a
-/// Character component; one added this frame gets its body in the next physics step. Every member throws
+/// Queries and forces on the physics world. Entities with a Collider have a body there, which moves with a RigidBody or
+/// a Character component; one added this frame gets its body in the next physics step. Every member throws
 /// <see cref="InvalidOperationException"/> if the game runs without physics, and <see cref="ArgumentException"/> for
 /// values that are not finite.
 /// </summary>

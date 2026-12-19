@@ -460,7 +460,7 @@ TEST_CASE("Destroying an entity removes its body and reports the contact ending"
 	CHECK(Fixture.World->GetNumBodies() == 1);
 }
 
-TEST_CASE("Removing a component removes the body, and adding it back creates a new one")
+TEST_CASE("Removing a RigidBody leaves the body standing, and adding it back lets it fall on")
 {
 	FPhysicsFixture Fixture;
 	const FEntity Box = Fixture.MakeBox(glm::vec3(0.0f, 4.0f, 0.0f));
@@ -469,7 +469,7 @@ TEST_CASE("Removing a component removes the body, and adding it back creates a n
 
 	Fixture.Scene.GetRegistry().RemoveComponent<FRigidBodyComponent>(Box);
 	Fixture.Step(1);
-	CHECK_FALSE(Fixture.World->HasBody(Box));
+	CHECK(Fixture.World->HasBody(Box));
 	const float Frozen = Fixture.Transform(Box).Position.y;
 	Fixture.StepSeconds(0.5);
 	CHECK(Fixture.Transform(Box).Position.y == doctest::Approx(Frozen));
@@ -478,6 +478,54 @@ TEST_CASE("Removing a component removes the body, and adding it back creates a n
 	Fixture.StepSeconds(0.5);
 	CHECK(Fixture.World->HasBody(Box));
 	CHECK(Fixture.Transform(Box).Position.y < Frozen - 0.5f);
+
+	Fixture.Scene.GetRegistry().RemoveComponent<FColliderComponent>(Box);
+	Fixture.Step(1);
+	CHECK_FALSE(Fixture.World->HasBody(Box));
+}
+
+TEST_CASE("A collider without a RigidBody is solid and stays where it is")
+{
+	FPhysicsFixture Fixture(false);
+	FRegistry& Registry = Fixture.Scene.GetRegistry();
+	const auto MakeCollider = [&](const char* Name, const glm::vec3& Position, const glm::vec3& Scale)
+	{
+		const FEntity Entity = Fixture.Scene.CreateEntity(Name);
+		Fixture.Transform(Entity).Position = Position;
+		Fixture.Transform(Entity).Scale = Scale;
+		Registry.AddComponent<FColliderComponent>(Entity);
+		return Entity;
+	};
+	const FEntity Ground = MakeCollider("Ground", glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(20.0f, 1.0f, 20.0f));
+	const FEntity Trigger = MakeCollider("Trigger", glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(1.0f));
+	Fixture.Collider(Trigger).bIsTrigger = true;
+	const FEntity Box = Fixture.MakeBox(glm::vec3(0.0f, 4.0f, 0.0f));
+	// A collider on a part of the box is no body of its own, which would be in the box's way.
+	const FEntity Part = MakeCollider("Part", glm::vec3(0.0f, -0.2f, 0.0f), glm::vec3(1.0f));
+	const FEntity Holder = Fixture.Scene.CreateEntity("Holder");
+	REQUIRE(Fixture.Scene.SetParent(Holder, Box));
+	REQUIRE(Fixture.Scene.SetParent(Part, Holder));
+	bool bEntered = false;
+	for (int32 Step = 0; Step < 120; ++Step)
+	{
+		Fixture.Step();
+		bEntered = bEntered || HasEvent(Fixture.World->GetCollisionEvents(), ECollisionEventType::Begin, Trigger, Box);
+	}
+	CHECK(bEntered);
+	CHECK(Fixture.World->GetNumBodies() == 3);
+	CHECK_FALSE(Fixture.World->HasBody(Part));
+	CHECK(Fixture.Transform(Box).Position.y == doctest::Approx(0.5f).epsilon(0.02));
+	CHECK(Fixture.Transform(Ground).Position.y == -0.5f);
+	CHECK_FALSE(Fixture.World->AddImpulse(Ground, glm::vec3(0.0f, 10.0f, 0.0f)));
+
+	// Moved, it takes its place there, and what it held up falls.
+	Fixture.Transform(Ground).Position.y = -2.5f;
+	Fixture.StepSeconds(2.0);
+	CHECK(Fixture.Transform(Box).Position.y == doctest::Approx(-1.5f).epsilon(0.02));
+	// On its own again, the part is solid.
+	REQUIRE(Fixture.Scene.SetParent(Part, NullEntity));
+	Fixture.Step();
+	CHECK(Fixture.World->HasBody(Part));
 }
 
 TEST_CASE("Raycasts hit the nearest solid body and report position, normal and entity")

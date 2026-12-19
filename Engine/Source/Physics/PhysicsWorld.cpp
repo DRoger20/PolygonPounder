@@ -502,6 +502,20 @@ bool SameShape(const FColliderComponent& A, const FColliderComponent& B)
 		   A.bIsTrigger == B.bIsTrigger;
 }
 
+/** An entity above this one has a physics body that moves it along, or could. */
+bool HasBodyAbove(const FScene& Scene, FEntity Entity)
+{
+	const FRegistry& Registry = Scene.GetRegistry();
+	for (FEntity Above = Scene.GetParent(Entity); !Above.IsNull(); Above = Scene.GetParent(Above))
+	{
+		if (Registry.HasComponent<FRigidBodyComponent>(Above) || Registry.HasComponent<FCharacterComponent>(Above))
+		{
+			return true;
+		}
+	}
+	return false;
+}
+
 FBodyState ReadBodyState(const FScene& Scene, FEntity Entity)
 {
 	const FRegistry& Registry = Scene.GetRegistry();
@@ -511,9 +525,13 @@ FBodyState ReadBodyState(const FScene& Scene, FEntity Entity)
 	{
 		State.Body.Type = EBodyType::Kinematic;
 	}
+	else if (const FRigidBodyComponent* Body = Registry.FindComponent<FRigidBodyComponent>(Entity))
+	{
+		State.Body = *Body;
+	}
 	else
 	{
-		State.Body = Registry.GetComponent<FRigidBodyComponent>(Entity);
+		State.Body.Type = EBodyType::Static;
 	}
 	State.Collider = Registry.GetComponent<FColliderComponent>(Entity);
 	if (State.Collider.Shape != EColliderShape::ConvexHull && State.Collider.Shape != EColliderShape::Mesh)
@@ -1204,10 +1222,11 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 	Registry.ForEach<FCharacterComponent, FColliderComponent>(
 		[&](FEntity Entity, FCharacterComponent&, FColliderComponent&) { Characters.push_back(Entity); });
 	std::vector<FEntity> Active = Characters;
-	Registry.ForEach<FRigidBodyComponent, FColliderComponent>(
-		[&](FEntity Entity, FRigidBodyComponent&, FColliderComponent&)
+	Registry.ForEach<FColliderComponent>(
+		[&](FEntity Entity, FColliderComponent&)
 		{
-			if (!Registry.HasComponent<FCharacterComponent>(Entity))
+			if (!Registry.HasComponent<FCharacterComponent>(Entity) &&
+				(Registry.HasComponent<FRigidBodyComponent>(Entity) || !HasBodyAbove(Scene, Entity)))
 			{
 				Active.push_back(Entity);
 			}

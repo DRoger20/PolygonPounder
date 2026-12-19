@@ -506,6 +506,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 
 - Jolt is hidden behind the `FPhysicsWorld` pimpl in `Engine/Source/Physics`; no Jolt header may appear in a public
   header or outside that directory. Jolt is built with RTTI and exceptions enabled to match the engine.
+- A collider by itself is a static body, as in Unreal; a RigidBody or a Character makes it move. Only below an entity
+  with one of those it has no body unless it has a RigidBody of its own: it would be in the way of the one above.
 - Gameplay only edits `FRigidBodyComponent` / `FCharacterComponent` / `FColliderComponent`. `FPhysicsWorld::Step`
   creates, rebuilds and destroys bodies to match the scene, so never talk to Jolt directly.
 - Dynamic bodies write their world pose back to the transform (in the parent's space for children) and their velocities
