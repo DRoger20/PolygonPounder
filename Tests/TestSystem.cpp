@@ -13,6 +13,8 @@ class FRecordingSystem : public FSystem
 public:
 	FRecordingSystem(std::string InName, std::vector<std::string>& InLog) : Name(std::move(InName)), Log(InLog) {}
 
+	void OnBeginFrame(FScene&) override { Log.push_back(Name + ":begin"); }
+
 	void OnFixedUpdate(FScene&, double FixedDeltaSeconds) override
 	{
 		Log.push_back(Name + ":fixed");
@@ -38,7 +40,7 @@ class FNoOpSystem : public FSystem
 };
 } // namespace
 
-TEST_CASE("Engine loop runs fixed steps then a single update, in system order")
+TEST_CASE("Engine loop begins a frame, runs fixed steps and then a single update, in system order")
 {
 	std::vector<std::string> Log;
 	FEngineLoop Loop(0.01, 8);
@@ -48,7 +50,8 @@ TEST_CASE("Engine loop runs fixed steps then a single update, in system order")
 
 	Loop.Tick(Scene, 0.025);
 
-	const std::vector<std::string> Expected{"A:fixed", "B:fixed", "A:fixed", "B:fixed", "A:update", "B:update"};
+	const std::vector<std::string> Expected{
+		"A:begin", "B:begin", "A:fixed", "B:fixed", "A:fixed", "B:fixed", "A:update", "B:update"};
 	CHECK(Log == Expected);
 	CHECK(Loop.GetFrameCount() == 1);
 }
@@ -68,7 +71,7 @@ TEST_CASE("Engine loop passes deltas to systems and carries the remainder")
 
 	Log.clear();
 	Loop.Tick(Scene, 0.004); // 0.006 + 0.004 reaches one full step.
-	CHECK(Log.size() == 2);
+	CHECK(Log.size() == 3);
 }
 
 TEST_CASE("Engine loop runs update even when no fixed step is due, and clamps negative deltas")
@@ -80,8 +83,7 @@ TEST_CASE("Engine loop runs update even when no fixed step is due, and clamps ne
 	FScene Scene;
 
 	Loop.Tick(Scene, -5.0);
-	REQUIRE(Log.size() == 1);
-	CHECK(Log[0] == "A:update");
+	CHECK(Log == std::vector<std::string>{"A:begin", "A:update"});
 	CHECK(System->LastDelta == 0.0);
 }
 

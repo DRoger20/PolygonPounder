@@ -17,6 +17,10 @@ class FSystem
 public:
 	virtual ~FSystem() = default;
 
+	/** Called once per frame, before its fixed updates. Put what those need to know of the frame here, such as input.
+	 */
+	virtual void OnBeginFrame(FScene& Scene) { (void)Scene; }
+
 	/** Called zero or more times per frame at a fixed rate. Put simulation (physics, gameplay) here. */
 	virtual void OnFixedUpdate(FScene& Scene, double FixedDeltaSeconds)
 	{
@@ -53,7 +57,7 @@ public:
 	/** Removes and destroys the system. Returns false if it is not registered. */
 	bool RemoveSystem(const FSystem* System);
 
-	/** Runs one frame: N fixed updates, then one variable update. */
+	/** Runs one frame: every system's begin, N fixed updates, then one variable update. */
 	void Tick(FScene& Scene, double FrameDeltaSeconds);
 
 	uint64 GetFrameCount() const { return FrameCount; }

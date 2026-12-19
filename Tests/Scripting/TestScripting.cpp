@@ -5,6 +5,7 @@
 #include "Core/Log.h"
 #include "Core/ProjectTemplate.h"
 #include "Core/SceneSerializer.h"
+#include "Core/WidgetInput.h"
 #include "Platform/Input.h"
 #include "Scripting/ScriptHost.h"
 #include "BuiltSample.h"
@@ -734,7 +735,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "A session's script system connects its physic
 #endif
 	{
 		FEngineLoop Loop;
-		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, Physics, nullptr));
+		FScriptSessionDesc Session;
+		Session.Physics = Physics;
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, Session));
 		Loop.Tick(Scene, 1.0 / 60.0);
 		CHECK(Host->GetNumScripts() == 2);
 		CHECK(Scene.FindEntityByName("Destroyed One").IsNull());
@@ -757,7 +760,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "Application.Quit asks the session's loop to q
 	const FEntity Quitter = AddScripted("Quitter", "TestScripts.QuitGame");
 	{
 		FEngineLoop Loop;
-		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, nullptr, nullptr, &Loop));
+		FScriptSessionDesc Session;
+		Session.Loop = &Loop;
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, Session));
 		CHECK_FALSE(Loop.IsQuitRequested());
 		Loop.Tick(Scene, 1.0 / 60.0);
 		CHECK(Loop.IsQuitRequested());
@@ -769,6 +774,61 @@ TEST_CASE_FIXTURE(FScriptFixture, "Application.Quit asks the session's loop to q
 	Update();
 	CHECK(NameOf(Scene, Quitter) == "Nobody to quit");
 	CHECK(CountLog(ELogVerbosity::Warning, "Application.Quit was called, but nothing runs this session") == 1);
+	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Scripts of a button and of what is above it hear what the mouse does to it")
+{
+	// A menu with a button in it, beside a script that has nothing to do with either.
+	const FEntity Menu = AddScripted("Menu", "TestScripts.ButtonLogger");
+	AddScripted("Other", "TestScripts.ButtonLogger");
+	const FEntity Play = AddScripted("Play", "TestScripts.ButtonLogger");
+	REQUIRE(Scene.SetParent(Play, Menu));
+	Scene.GetRegistry().AddComponent<FWidgetComponent>(Play).Size = glm::vec2(100.0f);
+	Scene.GetRegistry().AddComponent<FButtonComponent>(Play);
+
+	FWidgetInput WidgetInput;
+	FWidgetPointer Pointer;
+	Pointer.ScreenSize = glm::vec2(1080.0f);
+	Pointer.Position = glm::vec2(50.0f);
+	Host->SetWidgetInput(&WidgetInput);
+	const auto Frame = [&](bool bDown)
+	{
+		Pointer.bPressed = bDown && !Pointer.bDown;
+		Pointer.bReleased = !bDown && Pointer.bDown;
+		Pointer.bDown = bDown;
+		Log.clear();
+		WidgetInput.Update(Scene, Pointer);
+		Update();
+		std::vector<std::string> Messages;
+		for (const FLogLine& Line : Log)
+		{
+			Messages.push_back(Line.Message);
+		}
+		return Messages;
+	};
+	using FLines = std::vector<std::string>;
+	CHECK(Frame(false) == FLines{"Play: Hovered Play", "Menu: Hovered Play"});
+	CHECK(Frame(true) == FLines{"Play: Pressed Play", "Menu: Pressed Play"});
+	CHECK(Frame(false) ==
+		  FLines{"Play: Released Play", "Menu: Released Play", "Play: Clicked Play", "Menu: Clicked Play"});
+	// Each update is told once, however often the scripts run.
+	Log.clear();
+	Update();
+	CHECK(Log.empty());
+	Pointer.Position.reset();
+	CHECK(Frame(false) == FLines{"Play: Unhovered Play", "Menu: Unhovered Play"});
+
+	// A script that destroys the button it hears of: the menu still hears of it.
+	ScriptOf(Play).ClassName = "TestScripts.DestroyClicked";
+	Pointer.Position = glm::vec2(50.0f);
+	Frame(false);
+	Frame(true);
+	CHECK(Frame(false) == FLines{"Menu: Released Play", "Menu: Clicked (gone)"});
+	CHECK_FALSE(Scene.GetRegistry().IsValid(Play));
+
+	Host->SetWidgetInput(nullptr);
+	CHECK(Frame(true).empty());
 	CHECK(CountErrors() == 0);
 }
 

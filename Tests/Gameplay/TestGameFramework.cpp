@@ -224,6 +224,39 @@ TEST_CASE("The player's keys reach the pawn's bindings through the project's map
 	CHECK_FALSE(Player->WasInputKeyJustPressed(FKey(EMouseButton::Left)));
 }
 
+TEST_CASE("A pawn whose input is disabled hears nothing, while its controller's own bindings go on")
+{
+	FGameFixture Fixture;
+	Fixture.Start();
+	Fixture.Tick();
+	ATestPawn* Pawn = Cast<ATestPawn>(Fixture.World->GetPlayerPawn());
+	APlayerController* Player = Fixture.World->GetFirstPlayerController();
+	REQUIRE(Pawn != nullptr);
+	REQUIRE(Player->GetInputComponent() != nullptr);
+	int32 NumClosed = 0;
+	Player->GetInputComponent()->BindKey(EKey::Space, IE_Pressed, [&NumClosed]() { ++NumClosed; });
+	CHECK(Pawn->InputEnabled());
+	Pawn->DisableInput(Player);
+	CHECK_FALSE(Pawn->InputEnabled());
+	Fixture.Input.SetKey(EKey::W, true);
+	Fixture.Input.SetKey(EKey::Space, true);
+	Fixture.Tick();
+	CHECK(Pawn->LastForward == 0.0f);
+	CHECK(Pawn->NumFired == 0);
+	CHECK(NumClosed == 1);
+
+	Pawn->EnableInput(nullptr);
+	Fixture.Input.BeginFrame();
+	Fixture.Tick();
+	CHECK(Pawn->LastForward == 1.0f);
+
+	// Only the controller that has the pawn decides.
+	APlayerController* Other = Fixture.World->SpawnActor<APlayerController>(FVector(0.0f));
+	REQUIRE(Other != nullptr);
+	Pawn->DisableInput(Other);
+	CHECK(Pawn->InputEnabled());
+}
+
 TEST_CASE("The mouse turns the control rotation and the pawn, and the camera below the pawn looks along")
 {
 	FGameFixture Fixture;

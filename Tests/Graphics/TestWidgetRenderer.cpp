@@ -141,6 +141,29 @@ TEST_CASE("Images fill their widget to the pixel, later ones over earlier ones")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("A button's image has the colour of its state")
+{
+	REQUIRE_WIDGET_FIXTURE(Fixture);
+	const FEntity Widget = Fixture.AddWidget(glm::vec2(50.0f), glm::vec2(60.0f, 40.0f));
+	Fixture.AddImage(Widget, Red);
+	FButtonComponent& Button = Fixture.Scene.GetRegistry().AddComponent<FButtonComponent>(Widget);
+	Button.HoveredColor = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+	Button.PressedColor = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+	Button.DisabledColor = glm::vec4(1.0f, 1.0f, 1.0f, 0.5f);
+	Fixture.Render();
+	CHECK(PixelNear(Fixture.At(80, 70), 255, 0, 0, 1));
+	Button.State = EButtonState::Hovered;
+	Fixture.Render();
+	CHECK(PixelNear(Fixture.At(80, 70), 0, 255, 0, 1));
+	Button.State = EButtonState::Pressed;
+	Fixture.Render();
+	CHECK(PixelNear(Fixture.At(80, 70), 0, 0, 255, 1));
+	Button.bEnabled = false;
+	Fixture.Render();
+	CHECK(PixelNear(Fixture.At(80, 70), 128, 128, 128, 1));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("Images show their texture upright, tinted, and as its file looks on every target")
 {
 	REQUIRE_WIDGET_FIXTURE(Fixture);

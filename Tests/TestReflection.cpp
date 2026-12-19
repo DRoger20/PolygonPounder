@@ -273,9 +273,10 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 											"Widget",
 											"TextBlock",
 											"Image",
+											"Button",
 											"Script",
 											"Actor"});
-	CHECK(Types.GetEnums().size() == 8);
+	CHECK(Types.GetEnums().size() == 9);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);
 
@@ -324,6 +325,8 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	CHECK(Types.FindComponentType("TextBlock")->FindProperty("VerticalAlignment")->Enum->Entries.size() == 3);
 	CHECK(Types.FindComponentType("Image")->FindProperty("Texture")->AssetType == EAssetType::Texture);
 	CHECK(Types.FindComponentType("Image")->FindProperty("Color")->HasFlag(EPropertyFlags::Color));
+	CHECK(Types.FindComponentType("Button")->FindProperty("HoveredColor")->HasFlag(EPropertyFlags::Color));
+	CHECK(Types.FindComponentType("Button")->FindProperty("State")->HasFlag(EPropertyFlags::Transient));
 	const FComponentTypeInfo& Script = *Types.FindComponentType("Script");
 	REQUIRE(Script.Properties.size() == 1);
 	CHECK(Script.FindProperty("Scripts")->Type == EPropertyType::Scripts);

@@ -41,6 +41,10 @@ bool FEngineLoop::RemoveSystem(const FSystem* System)
 
 void FEngineLoop::Tick(FScene& Scene, double FrameDeltaSeconds)
 {
+	for (const std::unique_ptr<FSystem>& System : Systems)
+	{
+		System->OnBeginFrame(Scene);
+	}
 	const int32 Steps = Clock.Advance(FrameDeltaSeconds);
 	for (int32 Step = 0; Step < Steps; ++Step)
 	{

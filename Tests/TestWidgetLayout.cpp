@@ -181,4 +181,21 @@ TEST_CASE("The widget at a point is the topmost that shows something there")
 	CHECK(Find(160.0f, 160.0f) == Panel);
 	Registry.GetComponent<FImageComponent>(Frame).Color.a = 0.5f;
 	CHECK(Find(160.0f, 160.0f) == Frame);
+
+	// A button can be one without showing it, as one that lights up when the cursor comes.
+	Registry.GetComponent<FImageComponent>(Frame).Color.a = 0.0f;
+	CHECK(Find(160.0f, 160.0f) == Panel);
+	Registry.AddComponent<FButtonComponent>(Frame);
+	CHECK(Find(160.0f, 160.0f) == Frame);
+}
+
+TEST_CASE("A scene has a user interface once it has a widget, visible or not")
+{
+	FScene Scene;
+	CHECK_FALSE(HasWidgets(Scene));
+	const FEntity Widget = AddWidget(Scene, FWidgetComponent{});
+	Scene.GetRegistry().GetComponent<FWidgetComponent>(Widget).bVisible = false;
+	CHECK(HasWidgets(Scene));
+	Scene.DestroyEntity(Widget);
+	CHECK_FALSE(HasWidgets(Scene));
 }

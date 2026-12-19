@@ -4,6 +4,7 @@
 #include "Core/Components.h"
 #include "Core/Log.h"
 #include "Core/PrefabSpawner.h"
+#include "Core/WidgetInput.h"
 #include "Platform/DynamicLibrary.h"
 #include "Platform/Input.h"
 #include "Scripting/ScriptNativeApi.h"
@@ -37,6 +38,24 @@ static_assert(sizeof(intptr_t) == 8, "C# scripting supports 64-bit targets only"
 namespace
 {
 using FDotNetString = std::basic_string<char_t>;
+
+EScriptEvent ToScriptEvent(EButtonEvent Event)
+{
+	switch (Event)
+	{
+		case EButtonEvent::Hovered:
+			return EScriptEvent::ButtonHovered;
+		case EButtonEvent::Unhovered:
+			return EScriptEvent::ButtonUnhovered;
+		case EButtonEvent::Pressed:
+			return EScriptEvent::ButtonPressed;
+		case EButtonEvent::Released:
+			return EScriptEvent::ButtonReleased;
+		case EButtonEvent::Clicked:
+			break;
+	}
+	return EScriptEvent::ButtonClicked;
+}
 
 std::string ToUtf8(const std::filesystem::path& Path)
 {
@@ -1239,6 +1258,9 @@ struct FScriptHost::FImpl
 	int64 FrameCount = 0;
 	/** The physics step whose collision events were delivered last, so each step's events go out exactly once. */
 	uint64 DeliveredStep = 0;
+	const FWidgetInput* WidgetInput = nullptr;
+	/** The same for its updates. */
+	uint64 DeliveredWidgetInput = 0;
 	/** Every assembly LoadAssembly loaded (UTF-8 absolute paths, each once), in order, for ReloadAssemblies. */
 	std::vector<std::string> AssemblyPaths;
 
@@ -1485,12 +1507,39 @@ struct FScriptHost::FImpl
 			const EScriptEvent ScriptEvent =
 				Event.bTrigger ? (bBegin ? EScriptEvent::TriggerEnter : EScriptEvent::TriggerExit)
 							   : (bBegin ? EScriptEvent::CollisionEnter : EScriptEvent::CollisionExit);
-			DeliverCollision(Scene, Event.EntityA, ScriptEvent, Event.EntityB);
-			DeliverCollision(Scene, Event.EntityB, ScriptEvent, Event.EntityA);
+			CallWithEntity(Scene, Event.EntityA, ScriptEvent, Event.EntityB);
+			CallWithEntity(Scene, Event.EntityB, ScriptEvent, Event.EntityA);
 		}
 	}
 
-	void DeliverCollision(FScene& Scene, FEntity Entity, EScriptEvent Event, FEntity Other)
+	/** Passes what the mouse did to buttons in this frame to the scripts of each and of the entities above it. */
+	void DeliverButtonEvents(FScene& Scene)
+	{
+		if (WidgetInput == nullptr || WidgetInput->GetUpdateCount() == DeliveredWidgetInput)
+		{
+			return;
+		}
+		DeliveredWidgetInput = WidgetInput->GetUpdateCount();
+		for (const FButtonEvent& Event : WidgetInput->GetEvents())
+		{
+			const EScriptEvent ScriptEvent = ToScriptEvent(Event.Type);
+			// Found first: what hears of the event may take the button or what is above it away.
+			std::vector<FEntity> Entities;
+			for (FEntity Entity = Scene.GetRegistry().IsValid(Event.Button) ? Event.Button : NullEntity;
+				 !Entity.IsNull();
+				 Entity = Scene.GetParent(Entity))
+			{
+				Entities.push_back(Entity);
+			}
+			for (const FEntity Entity : Entities)
+			{
+				CallWithEntity(Scene, Entity, ScriptEvent, Event.Button);
+			}
+		}
+	}
+
+	/** Runs an event about another entity on an entity's started scripts. */
+	void CallWithEntity(FScene& Scene, FEntity Entity, EScriptEvent Event, FEntity Other)
 	{
 		const FRegistry& Registry = Scene.GetRegistry();
 		for (intptr_t Handle : GetStartedHandles(Entity))
@@ -1498,7 +1547,7 @@ struct FScriptHost::FImpl
 			// An earlier handler may have destroyed the entity or removed its scripts; they are cleaned up next Sync.
 			if (Registry.IsValid(Entity) && Registry.HasComponent<FScriptComponent>(Entity))
 			{
-				ManagedApi.CallScriptCollision(Handle, static_cast<int32>(Event), ToHandle(Other));
+				ManagedApi.CallScriptWithEntity(Handle, static_cast<int32>(Event), ToHandle(Other));
 			}
 		}
 	}
@@ -1619,6 +1668,12 @@ struct FScriptHost::FImpl
 	{
 		Context.Physics = Physics;
 		DeliveredStep = Physics != nullptr ? Physics->GetStepCount() : 0;
+	}
+
+	void UseWidgetInput(const FWidgetInput* Input)
+	{
+		WidgetInput = Input;
+		DeliveredWidgetInput = Input != nullptr ? Input->GetUpdateCount() : 0;
 	}
 
 	void PublishTime(float DeltaSeconds)
@@ -1769,6 +1824,7 @@ void FScriptHost::Update(FScene& Scene, double DeltaSeconds)
 	const FImpl::FSceneScope Scope(Impl->Context, Scene);
 	Impl->PublishTime(static_cast<float>(DeltaSeconds));
 	Impl->Sync(Scene);
+	Impl->DeliverButtonEvents(Scene);
 	Impl->Broadcast(Scene, EScriptEvent::Update, static_cast<float>(DeltaSeconds));
 	Impl->TotalSeconds += DeltaSeconds;
 	++Impl->FrameCount;
@@ -1797,6 +1853,11 @@ void FScriptHost::SetInput(const FInputState* Input)
 void FScriptHost::SetPhysics(IPhysicsWorld* Physics)
 {
 	Impl->UsePhysics(Physics);
+}
+
+void FScriptHost::SetWidgetInput(const FWidgetInput* WidgetInput)
+{
+	Impl->UseWidgetInput(WidgetInput);
 }
 
 void FScriptHost::SetAudio(IAudioEngine* Audio)
@@ -1886,23 +1947,26 @@ std::optional<std::vector<FScriptField>> FScriptHost::DescribeScript(std::string
 	return std::move(Described.Fields);
 }
 
-FScriptSessionSystem::FScriptSessionSystem(
-	FScriptHost& InHost, FScene& InScene, IPhysicsWorld* Physics, IAudioEngine* Audio, FEngineLoop* Loop)
+FScriptSessionSystem::FScriptSessionSystem(FScriptHost& InHost, FScene& InScene, const FScriptSessionDesc& Desc)
 	: FScriptSystem(InHost), SessionHost(InHost), Scene(InScene)
 {
-	SessionHost.SetPhysics(Physics);
-	SessionHost.SetAudio(Audio);
-	if (Loop != nullptr)
+	SessionHost.SetPhysics(Desc.Physics);
+	SessionHost.SetAudio(Desc.Audio);
+	SessionHost.SetInput(Desc.Input);
+	SessionHost.SetWidgetInput(Desc.WidgetInput);
+	if (Desc.Loop != nullptr)
 	{
-		SessionHost.SetQuitHandler([Loop] { Loop->RequestQuit(); });
+		SessionHost.SetQuitHandler([Loop = Desc.Loop] { Loop->RequestQuit(); });
 	}
 }
 
 FScriptSessionSystem::~FScriptSessionSystem()
 {
-	// OnDestroy may still use physics and audio, so they are disconnected only afterwards.
+	// OnDestroy may still use what the session has, so it is disconnected only afterwards.
 	SessionHost.DestroyAllScripts(Scene);
 	SessionHost.SetPhysics(nullptr);
 	SessionHost.SetAudio(nullptr);
+	SessionHost.SetInput(nullptr);
+	SessionHost.SetWidgetInput(nullptr);
 	SessionHost.SetQuitHandler(nullptr);
 }

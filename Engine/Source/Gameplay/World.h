@@ -22,6 +22,7 @@ class APawn;
 class APlayerController;
 class FClassRegistry;
 class FInputState;
+class FWidgetInput;
 class IAudioEngine;
 
 /** What a world works with. Everything must outlive it. */
@@ -35,6 +36,8 @@ struct FWorldDesc
 	IAudioEngine* Audio = nullptr;
 	/** The keyboard and mouse. Optional: without it, nothing is pressed. */
 	const FInputState* Input = nullptr;
+	/** What the mouse does to the buttons of the user interface. Optional: without it, nothing. */
+	const FWidgetInput* WidgetInput = nullptr;
 	/** Loads an asset of the project: its id, or InvalidAssetId after logging why. Optional. */
 	std::function<uint32(EAssetType Type, std::string_view Path)> LoadAsset;
 	/**
@@ -218,7 +221,8 @@ public:
 	void FixedUpdate(double FixedDeltaSeconds);
 	/**
 	 * Each frame: starts what is new in the scene (the game mode, the player's controller and pawn too, the first
-	 * time), passes the player's input on, ticks, and then calls the timers that are due.
+	 * time), tells of the buttons the mouse used, passes the player's input on, ticks, and then calls the timers that
+	 * are due.
 	 */
 	void Update(double InDeltaSeconds);
 
@@ -281,6 +285,9 @@ private:
 	/** Tells an actor and its components that it started or stopped to touch another. */
 	void NotifyContact(AActor& Actor, AActor& Other, bool bTrigger, bool bBegin);
 
+	/** Calls the events of the actors whose buttons the mouse used in this frame. */
+	void DeliverButtonEvents();
+
 	/** Logs a warning unless the world has logged it before. */
 	void WarnOnce(std::string Message);
 
@@ -305,6 +312,7 @@ private:
 	bool bHasEndedObjects = false;
 	bool bEnding = false;
 	uint64 DeliveredStep = 0;
+	uint64 DeliveredWidgetInput = 0;
 	double TimeSeconds = 0.0;
 	float DeltaSeconds = 0.0f;
 };

@@ -55,6 +55,13 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											   {"Bottom", EVerticalAlignment::Bottom},
 										   });
 
+	Types.RegisterEnum<EButtonState>("ButtonState",
+									 {
+										 {"Normal", EButtonState::Normal},
+										 {"Hovered", EButtonState::Hovered},
+										 {"Pressed", EButtonState::Pressed},
+									 });
+
 	Types.RegisterEnum<EAlphaMode>("AlphaMode",
 								   {
 									   {"Opaque", EAlphaMode::Opaque},
@@ -235,6 +242,20 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.AssetProperty<&FImageComponent::TextureId>("Texture", EAssetType::Texture, "None draws a rectangle of Color")
 		.Property<&FImageComponent::Color>(
 			"Color", "Multiplies the texture; authored for display", EPropertyFlags::Color);
+
+	Types
+		.RegisterComponent<FButtonComponent>("Button",
+											 "Makes the entity's widget, with those below it, a button: clicks call "
+											 "its actor's OnClicked, and OnButtonClicked of scripts on it or above it")
+		.Property<&FButtonComponent::bEnabled>("Enabled", "Otherwise nothing happens to it")
+		.Property<&FButtonComponent::HoveredColor>(
+			"HoveredColor", "Its Image's colour while the cursor is on it", EPropertyFlags::Color)
+		.Property<&FButtonComponent::PressedColor>(
+			"PressedColor", "Its Image's colour while it is held down", EPropertyFlags::Color)
+		.Property<&FButtonComponent::DisabledColor>(
+			"DisabledColor", "Its Image's colour while it is not enabled", EPropertyFlags::Color)
+		.Property<&FButtonComponent::State>(
+			"State", "What the mouse does to it while the game plays", EPropertyFlags::Transient);
 
 	Types.RegisterComponent<FScriptComponent>("Script", "Runs C# script classes on the entity")
 		.Property<&FScriptComponent::Scripts>(

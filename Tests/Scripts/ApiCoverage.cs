@@ -139,6 +139,12 @@ public sealed class ApiCoverage : Script
 		Image image = Entity.AddComponent<Image>();
 		image.Color = new Vector4(0, 0, 0, 0.5f);
 		Check(image.Color.W == 0.5f && !image.Texture.IsValid, "an image's settings");
+		Button button = Entity.AddComponent<Button>();
+		Check(button.Enabled && button.State == ButtonState.Normal, "a new button is enabled, and nothing is on it");
+		button.HoveredColor = new Vector4(1, 1, 0, 1);
+		button.Enabled = false;
+		Check(button.HoveredColor.Z == 0 && !button.Enabled, "a button's settings");
+		Entity.RemoveComponent<Button>();
 		Entity.RemoveComponent<Image>();
 		Entity.RemoveComponent<TextBlock>();
 		Entity.RemoveComponent<Widget>();

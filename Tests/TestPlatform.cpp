@@ -5,6 +5,8 @@
 #include "Platform/ExecutablePath.h"
 #include "Platform/Window.h"
 
+#include <GLFW/glfw3.h>
+
 #include <string>
 
 namespace
@@ -48,6 +50,7 @@ TEST_CASE("Window opens, reports its size and closes on request")
 	CHECK_FALSE(Window->ShouldClose());
 	Window->PollEvents();
 	CHECK_FALSE(Window->GetInput().IsKeyDown(EKey::A));
+	CHECK(Window->GetInput().GetScreenSize() == glm::dvec2(320.0, 200.0));
 
 	Window->RequestClose();
 	CHECK(Window->ShouldClose());
@@ -100,6 +103,39 @@ TEST_CASE("A window captures the mouse and lets it go")
 	CHECK(Window->IsCursorCaptured());
 	Window->SetCursorCaptured(false);
 	CHECK_FALSE(Window->IsCursorCaptured());
+}
+
+TEST_CASE("A press says where the cursor is, and losing the focus lets go of the mouse without a place to click")
+{
+	FWindowDesc Desc;
+	Desc.bVisible = false;
+	std::unique_ptr<FWindow> Window = TryCreateWindow(Desc);
+	if (!Window)
+	{
+		MESSAGE("No windowing system available - skipped");
+		return;
+	}
+	// What GLFW calls.
+	GLFWwindow* Handle = Window->GetNativeHandle();
+	const GLFWmousebuttonfun OnMouseButton = glfwSetMouseButtonCallback(Handle, nullptr);
+	const GLFWwindowfocusfun OnFocus = glfwSetWindowFocusCallback(Handle, nullptr);
+	const FInputState& Input = Window->GetInput();
+	CHECK_FALSE(Input.HasCursorPosition());
+	OnMouseButton(Handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+	CHECK(Input.IsMouseButtonDown(EMouseButton::Left));
+	CHECK(Input.HasCursorPosition());
+	CHECK(Input.GetCursorDelta() == glm::dvec2(0.0));
+
+	// GLFW tells of the buttons it lets go of after the focus.
+	OnFocus(Handle, GLFW_FALSE);
+	OnMouseButton(Handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_RELEASE, 0);
+	CHECK(Input.WasMouseButtonReleased(EMouseButton::Left));
+	CHECK_FALSE(Input.HasCursorPosition());
+
+	// A captured mouse is nowhere on the screen.
+	Window->SetCursorCaptured(true);
+	OnMouseButton(Handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
+	CHECK_FALSE(Input.HasCursorPosition());
 }
 
 TEST_CASE("Windows can be created again after all were destroyed")

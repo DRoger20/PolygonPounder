@@ -186,8 +186,8 @@ public:
 
 	/**
 	 * Shows the scene through its camera (FScene::FindViewCamera), as the game sees it (a message says so if it has
-	 * none), instead of through the editor camera. The gizmo, picking and camera controls are off meanwhile. A toolbar
-	 * button too.
+	 * neither one nor a user interface), instead of through the editor camera. The gizmo, picking and camera controls
+	 * are off meanwhile. A toolbar button too.
 	 */
 	void SetUseSceneCamera(bool bUse) { bSceneCamera = bUse; }
 	bool IsUsingSceneCamera() const { return bSceneCamera; }
@@ -204,6 +204,8 @@ public:
 
 	/** The size of the scene's image in the last frame drawn, in pixels. */
 	const glm::vec2& GetImageSize() const { return ImageSize; }
+	/** Its top left in the window. */
+	const glm::vec2& GetImageOrigin() const { return ImageOrigin; }
 
 	/**
 	 * Where something put at a pixel of the scene's image (from its top left) goes: in the world, where the editor
@@ -246,6 +248,7 @@ private:
 
 	nvrhi::Format TargetFormat;
 	nvrhi::TextureHandle SceneTexture;
+	glm::vec2 ImageOrigin{0.0f};
 	glm::vec2 ImageSize{1.0f};
 	FEditorCamera Camera;
 	FTransformGizmo Gizmo;

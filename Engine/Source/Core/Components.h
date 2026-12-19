@@ -463,6 +463,33 @@ struct FImageComponent
 	glm::vec4 Color{1.0f};
 };
 
+/** What the mouse does to a button. */
+enum class EButtonState : uint8
+{
+	Normal,
+	/** The cursor is on it. */
+	Hovered,
+	/** The left mouse button holds it down, with the cursor on it. */
+	Pressed,
+};
+
+/**
+ * Makes the entity's widget (FWidgetComponent) a button, after Unreal's, with the widgets below it, such as its text.
+ * The game's code hears of clicks: C++ from the actor's OnClicked, C# in OnButtonClicked of the scripts on it or above
+ * it. Its Image shows what the mouse does to it: these colours take the place of the Image's own, which is the one it
+ * has when nothing happens.
+ */
+struct FButtonComponent
+{
+	/** Otherwise nothing happens to it. */
+	bool bEnabled = true;
+	glm::vec4 HoveredColor{0.85f, 0.85f, 0.85f, 1.0f};
+	glm::vec4 PressedColor{0.65f, 0.65f, 0.65f, 1.0f};
+	glm::vec4 DisabledColor{1.0f, 1.0f, 1.0f, 0.4f};
+	/** Kept up to date while the game plays (FWidgetInput). */
+	EButtonState State = EButtonState::Normal;
+};
+
 /** A saved value for one public field (or settable property) of a C# script, or one UPROPERTY of a C++ class. */
 struct FScriptField
 {

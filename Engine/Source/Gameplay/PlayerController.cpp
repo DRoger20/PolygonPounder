@@ -68,7 +68,8 @@ void APlayerController::TickPlayerInput()
 	// The pawn's bindings come first, as they do in Unreal.
 	const FInputState& Input = PlayWorld->GetInput();
 	const FPlayerInput& Mappings = PlayWorld->GetPlayerInput();
-	if (APawn* CurrentPawn = GetPawn(); IsValid(CurrentPawn) && IsValid(CurrentPawn->GetInputComponent()))
+	if (const APawn* CurrentPawn = GetPawn();
+		IsValid(CurrentPawn) && CurrentPawn->InputEnabled() && IsValid(CurrentPawn->GetInputComponent()))
 	{
 		CurrentPawn->GetInputComponent()->ProcessInput(Input, Mappings);
 	}

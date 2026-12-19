@@ -70,6 +70,13 @@ public:
   `GetWorld()->FindActor("Score")->FindComponent<FTextBlockComponent>()->Text = "Score: " + std::to_string(Score);`, and
   `FindComponent<FWidgetComponent>()->bVisible = false` hides a widget with everything below it. Find the actor once, in
   `BeginPlay`, and keep it in a `UPROPERTY()` pointer.
+- Buttons (Place Actors > User Interface > Button) are widgets with a Button component. Bind their actor's events in
+  `BeginPlay`, as a `UButton`'s: `GetWorld()->FindActor("Play")->OnClicked.AddDynamic(this, &AMenu::StartGame);`, and
+  `OnPressed`, `OnReleased`, `OnHovered` and `OnUnhovered` alike. `AddWeakLambda(this, [this]() { ... })` takes any
+  function, such as one that knows which button it is for. A click on a button is not in `GetInput()` nor in the pawn's
+  bindings. Setting the Button component's `bEnabled` to false greys it out.
+- Events of your own: a member `TMulticastDelegate<int32> OnScoreChanged;`, others `AddDynamic` to it, and
+  `OnScoreChanged.Broadcast(Score)` calls them. Bindings end with the object they were added for.
 - Properties: only `ObjectMacros.h`'s types (bool, int32, uint32, float, FVector2D, FVector, FVector4, FQuat, FRotator,
   FString, FEntity, asset handles, actor and component pointers, TSubclassOf). Another type is a compile error on the
   member's line. Renaming a property loses the values scenes saved for it (a warning names them).
@@ -121,8 +128,12 @@ public:
   (`TargetArmLength`, `bUsePawnControlRotation`, `SocketOffset`, `bDoCollisionTest`, `bEnableCameraLag`), and the camera's
   entity below that. The arm turns the boom and puts the camera behind it, nearer when something is in between; the
   camera turns with the arm, not with the controller.
-- The game has the mouse while it plays (hidden, held in the window); set `bShowMouseCursor` on the player's controller
-  for menus. In the editor Shift+F1 frees the mouse and a click in the viewport gives it back.
+- The game has the mouse while it plays (hidden, held in the window), and buttons need the cursor: to open a menu, show
+  its widget (`bVisible`), set `bShowMouseCursor` on the player's controller and call the pawn's
+  `DisableInput(Controller)`; to close it, the reverse with `EnableInput`. The controller's own bindings
+  (`SetupInputComponent`) go on meanwhile, so bind the menu's key there. A game that starts with a scene of nothing but
+  widgets needs no camera, and without a game mode it never captures the mouse. In the editor Shift+F1 frees the mouse
+  and a click in the viewport gives it back.
 - `ACharacter` walks with the engine's character physics: its `CharacterMovement` component adds a Character component
   and a capsule (origin at the feet) if the entity has none, and sets `MaxWalkSpeed`, `JumpZVelocity` and
   `bOrientRotationToMovement`. A plain `APawn` collects movement input (`ConsumeMovementInputVector`) for code of yours

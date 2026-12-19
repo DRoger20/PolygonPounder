@@ -168,11 +168,23 @@ public:
 	/** True once the object is being destroyed. It still exists until the end of the update. */
 	bool IsPendingKill() const { return bPendingKill; }
 
+	/** Expires when the object is freed, for those who keep a pointer to it that may outlive it, as delegates do. */
+	std::weak_ptr<const void> GetLifetime() const
+	{
+		if (Lifetime == nullptr)
+		{
+			Lifetime = std::make_shared<const uint8>(uint8{0});
+		}
+		return Lifetime;
+	}
+
 private:
 	friend class UClass;
 	friend class UWorld;
 
 	const UClass* Class = nullptr;
+	/** Made for the first who asks. */
+	mutable std::shared_ptr<const void> Lifetime;
 	bool bPendingKill = false;
 };
 

@@ -966,11 +966,22 @@ TEST_CASE("While playing, the game gets the input when the viewport has focus, a
 	Fixture.PressKey(ImGuiKey_E);
 	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Translate);
 
+	// The viewport's image is the game's screen, as a window is an exported game's.
+	FInputState Window;
+	Window.SetScreenSize(glm::dvec2(1920.0, 1080.0));
+	Window.SetCursorPosition(glm::dvec2(Inside));
+	Editor.UpdateGameInput(Window);
+	const glm::vec2 Size = Editor.GetViewport().GetImageSize();
+	CHECK(Editor.GetGameInput().GetScreenSize() == glm::dvec2(Size));
+	CHECK(Editor.GetGameInput().GetCursorPosition() == glm::dvec2(Size - 10.0f));
+
 	// While the right button flies the editor camera, the keys are the camera's.
 	Fixture.MoveMouse(Fixture.GetViewportCenter());
 	Fixture.SetButton(ImGuiMouseButton_Right, true);
 	CHECK(Editor.GetViewport().IsFlying());
 	CHECK_FALSE(Editor.WantsGameInput());
+	Editor.UpdateGameInput(Window);
+	CHECK_FALSE(Editor.GetGameInput().HasCursorPosition());
 	Fixture.SetButton(ImGuiMouseButton_Right, false);
 	CHECK(Editor.WantsGameInput());
 
@@ -986,6 +997,23 @@ TEST_CASE("While playing, the game gets the input when the viewport has focus, a
 	Fixture.PressKey(ImGuiKey_E);
 	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Rotate);
 	CHECK_FALSE(Editor.WantsGameInput());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Playing a menu without a camera shows it as the game does")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditor& Editor = *Fixture.Editor;
+	FScene& Scene = Editor.GetSession().GetScene();
+	const FEntity Button = Editor.GetSession().CreateEntity("Play");
+	Scene.GetRegistry().AddComponent<FWidgetComponent>(Button);
+	REQUIRE(Scene.FindViewCamera().IsNull());
+	Fixture.Frames(2);
+	REQUIRE(Editor.Play());
+	Fixture.Frames(1);
+	CHECK(Editor.GetViewport().IsUsingSceneCamera());
+	REQUIRE(Editor.Stop());
+	CHECK_FALSE(Editor.GetViewport().IsUsingSceneCamera());
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

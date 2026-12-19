@@ -58,6 +58,7 @@ FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& In
 	WorldDesc.Physics = Desc.Physics;
 	WorldDesc.Audio = Desc.Audio;
 	WorldDesc.Input = Desc.Input;
+	WorldDesc.WidgetInput = Desc.WidgetInput;
 	WorldDesc.GameMode = Desc.GameMode;
 	WorldDesc.PlayerInput = Desc.PlayerInput;
 	if (Desc.Assets != nullptr)

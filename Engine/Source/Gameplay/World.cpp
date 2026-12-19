@@ -2,6 +2,7 @@
 
 #include "Core/AudioTypes.h"
 #include "Core/Log.h"
+#include "Core/WidgetInput.h"
 #include "Gameplay/ClassRegistry.h"
 #include "Gameplay/GameModeBase.h"
 #include "Gameplay/Pawn.h"
@@ -16,6 +17,7 @@ UWorld::UWorld(FScene& InScene, FWorldDesc InDesc) : Scene(InScene), Desc(std::m
 	PP_CHECKF(Desc.Classes != nullptr, "A world needs to know the classes there are");
 	// What happened before the world existed is not its business.
 	DeliveredStep = Desc.Physics != nullptr ? Desc.Physics->GetStepCount() : 0;
+	DeliveredWidgetInput = Desc.WidgetInput != nullptr ? Desc.WidgetInput->GetUpdateCount() : 0;
 	std::vector<std::string> InputWarnings;
 	PlayerInput.AddMappings(Desc.PlayerInput, InputWarnings);
 	for (std::string& Warning : InputWarnings)
@@ -277,6 +279,7 @@ void UWorld::Update(double InDeltaSeconds)
 	DeltaSeconds = static_cast<float>(InDeltaSeconds);
 	TimeSeconds += InDeltaSeconds;
 	FollowScene();
+	DeliverButtonEvents();
 	// Input first, so that pawns move in the frame their keys are pressed.
 	const std::vector<APlayerController*> Players = PlayerControllers;
 	for (APlayerController* Player : Players)
@@ -781,6 +784,43 @@ void UWorld::NotifyContact(AActor& Actor, AActor& Other, bool bTrigger, bool bBe
 	for (size_t Index = 0; Index < Actor.Components.size() && !Actor.bPendingKill; ++Index)
 	{
 		Notify(*Actor.Components[Index]);
+	}
+}
+
+void UWorld::DeliverButtonEvents()
+{
+	if (Desc.WidgetInput == nullptr || Desc.WidgetInput->GetUpdateCount() == DeliveredWidgetInput)
+	{
+		return;
+	}
+	DeliveredWidgetInput = Desc.WidgetInput->GetUpdateCount();
+	for (const FButtonEvent& Event : Desc.WidgetInput->GetEvents())
+	{
+		// Without an actor, nobody has asked for the button's events.
+		const auto Found = ActorsByEntity.find(Event.Button);
+		if (Found == ActorsByEntity.end() || Found->second->bPendingKill)
+		{
+			continue;
+		}
+		const AActor& Button = *Found->second;
+		switch (Event.Type)
+		{
+			case EButtonEvent::Hovered:
+				Button.OnHovered.Broadcast();
+				break;
+			case EButtonEvent::Unhovered:
+				Button.OnUnhovered.Broadcast();
+				break;
+			case EButtonEvent::Pressed:
+				Button.OnPressed.Broadcast();
+				break;
+			case EButtonEvent::Released:
+				Button.OnReleased.Broadcast();
+				break;
+			case EButtonEvent::Clicked:
+				Button.OnClicked.Broadcast();
+				break;
+		}
 	}
 }
 

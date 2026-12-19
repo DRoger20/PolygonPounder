@@ -169,7 +169,61 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	Game.Ok("Stop");
 	Game.Ok("SaveScene");
 
-	// 5. The exported game has the compiled code but not its source, and runs without any part of .NET.
+	// 5. A menu: its class frees the mouse, keeps the pawn still and starts the game once its button is clicked.
+	Game.Ok("CreateClass", FJson{{"Name", "MainMenu"}, {"Parent", "Actor"}});
+	const std::filesystem::path MenuSource = Game.Root / "Source/MainMenu.cpp";
+	ReplaceInFile(Game.Root / "Source/MainMenu.h",
+				  "	void BeginPlay() override;",
+				  "	void BeginPlay() override;\n\n	void StartGame();\n\n	UPROPERTY(VisibleAnywhere)\n"
+				  "	bool bStarted = false;");
+	ReplaceInFile(MenuSource,
+				  "#include \"MainMenu.h\"",
+				  "#include \"MainMenu.h\"\n\n#include \"Gameplay/Pawn.h\"\n"
+				  "#include \"Gameplay/PlayerController.h\"\n#include \"Gameplay/World.h\"");
+	ReplaceInFile(MenuSource,
+				  "	Super::BeginPlay();\n}",
+				  "	Super::BeginPlay();\n"
+				  "	GetWorld()->FindActor(\"Play\")->OnClicked.AddDynamic(this, &AMainMenu::StartGame);\n"
+				  "	GetWorld()->GetFirstPlayerController()->bShowMouseCursor = true;\n"
+				  "	GetWorld()->GetPlayerPawn()->DisableInput(GetWorld()->GetFirstPlayerController());\n}\n\n"
+				  "void AMainMenu::StartGame()\n{\n"
+				  "	bStarted = true;\n"
+				  "	FindComponent<FWidgetComponent>()->bVisible = false;\n"
+				  "	GetWorld()->GetFirstPlayerController()->bShowMouseCursor = false;\n"
+				  "	GetWorld()->GetPlayerPawn()->EnableInput(GetWorld()->GetFirstPlayerController());\n}");
+	Game.Ok("Compile");
+	Game.Ok("CreateEntity",
+			FJson{{"Name", "Menu"},
+				  {"Components",
+				   {{"Widget", {{"AnchorMax", {1, 1}}, {"Size", {0, 0}}}},
+					{"Actor", {{"Classes", FJson::array({FJson{{"Class", "MainMenu"}}})}}}}}});
+	Game.Ok("CreateEntity",
+			FJson{{"Name", "Play"},
+				  {"Parent", "Menu"},
+				  {"Components",
+				   {{"Widget", {{"Position", {100, 100}}, {"Size", {300, 80}}}},
+					{"Image", FJson::object()},
+					{"Button", FJson::object()}}}});
+	Game.Ok("Play");
+	Game.Ok("SetInput", FJson{{"Keys", {"W"}}, {"MouseOver", "Menu/Play"}});
+	Game.Ok("Step", FJson{{"Frames", 2}});
+	const FEditor& Editor = Game.Instance->Get();
+	CHECK_FALSE(Editor.WantsMouseCapture());
+	CHECK(GetPawnPosition() == Start);
+	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Menu/Play"}})["Components"]["Button"]["State"] == "Hovered");
+	Game.Ok("SetInput", FJson{{"Keys", {"W"}}, {"MouseButtons", {"Left"}}});
+	Game.Ok("Step");
+	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Menu"}})["RunningClasses"][0]["Fields"]["Started"]["Value"] == false);
+	Game.Ok("SetInput", FJson{{"Keys", {"W"}}});
+	Game.Ok("Step", FJson{{"Frames", 10}});
+	const FJson Menu = Game.Ok("GetEntity", FJson{{"Entity", "Menu"}});
+	CHECK(Menu["RunningClasses"][0]["Fields"]["Started"]["Value"] == true);
+	CHECK(Menu["Components"]["Widget"]["Visible"] == false);
+	CHECK(GetPawnPosition() != Start);
+	Game.Ok("Stop");
+	Game.Ok("SaveScene");
+
+	// 6. The exported game has the compiled code but not its source, and runs without any part of .NET.
 	const FJson Exported = Game.Ok("ExportGame", FJson{{"Path", "Export"}});
 	for (const FJson& File : Exported["Files"])
 	{

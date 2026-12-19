@@ -5,6 +5,7 @@
 #include "Gameplay/Pawn.generated.h"
 
 class AController;
+class APlayerController;
 class UInputComponent;
 
 /**
@@ -56,6 +57,15 @@ public:
 	/** What the player's input is bound to, while a player controller possesses it. */
 	UInputComponent* GetInputComponent() const { return InputComponent; }
 
+	/**
+	 * Keeps its controller's input from its bindings until EnableInput, such as while a menu is open. The controller's
+	 * own bindings go on, so a key bound there can close the menu. Null stands for its controller; another one's input
+	 * does not reach it anyway.
+	 */
+	void DisableInput(const APlayerController* PlayerController);
+	void EnableInput(const APlayerController* PlayerController);
+	bool InputEnabled() const { return bInputEnabled; }
+
 	/** Asks to move in a direction of the world, Scale times. What moves the pawn adds up a frame's input. */
 	void AddMovementInput(const FVector& WorldDirection, float ScaleValue = 1.0f);
 	FVector GetPendingMovementInputVector() const { return PendingMovementInput; }
@@ -84,6 +94,7 @@ private:
 	AController* Controller = nullptr;
 	UPROPERTY()
 	UInputComponent* InputComponent = nullptr;
+	bool bInputEnabled = true;
 	FVector PendingMovementInput{0.0f};
 	FVector LastMovementInput{0.0f};
 };

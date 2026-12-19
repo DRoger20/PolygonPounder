@@ -11,7 +11,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeApi
 {
-	public const uint CurrentVersion = 6;
+	public const uint CurrentVersion = 7;
 
 	public uint StructSize;
 	public uint Version;

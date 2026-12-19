@@ -1,4 +1,5 @@
 #include "../LogCapture.h"
+#include "Core/WidgetInput.h"
 #include "WorldFixture.h"
 
 #include <algorithm>
@@ -530,4 +531,65 @@ TEST_CASE("Gameplay code changes the user interface, whose entities are actors w
 	Actor->FindComponent<FWidgetComponent>()->bVisible = false;
 	CHECK(Fixture.Scene.GetRegistry().GetComponent<FTextBlockComponent>(Score).Text == "Score: 10");
 	CHECK_FALSE(Fixture.Scene.GetRegistry().GetComponent<FWidgetComponent>(Score).bVisible);
+}
+
+TEST_CASE("What the mouse does to a button calls the events of its actor, in the frame it happens in")
+{
+	FWorldFixture Fixture;
+	const FEntity Play = Fixture.Scene.CreateEntity("Play");
+	Fixture.Scene.GetRegistry().AddComponent<FWidgetComponent>(Play).Size = FVector2D(100.0f);
+	Fixture.Scene.GetRegistry().AddComponent<FButtonComponent>(Play);
+	const FEntity Menu = Fixture.AddEntity("Menu", {{"TestActor", {}}});
+	FWidgetInput Mouse;
+	FWidgetPointer Pointer;
+	Pointer.ScreenSize = FVector2D(1080.0f);
+	Pointer.Position = FVector2D(50.0f);
+	Fixture.Desc.WidgetInput = &Mouse;
+	Fixture.Start();
+	const auto Frame = [&](bool bDown)
+	{
+		Pointer.bPressed = bDown && !Pointer.bDown;
+		Pointer.bReleased = !bDown && Pointer.bDown;
+		Pointer.bDown = bDown;
+		Mouse.Update(Fixture.Scene, Pointer);
+		Fixture.Tick();
+	};
+	// Nobody listens yet.
+	Frame(false);
+	Pointer.Position.reset();
+	Frame(false);
+
+	std::string Happened;
+	const auto Listen = [&Happened](const AActor* Owner, TMulticastDelegate<>& Event, const char* Name)
+	{ Event.AddWeakLambda(Owner, [&Happened, Name]() { Happened += std::string(Name) + " "; }); };
+	AActor* Button = Fixture.World->FindActor("Play");
+	AActor* MenuActor = Fixture.World->FindActor("Menu");
+	REQUIRE(Button != nullptr);
+	REQUIRE(MenuActor != nullptr);
+	Listen(MenuActor, Button->OnHovered, "Hovered");
+	Listen(MenuActor, Button->OnUnhovered, "Unhovered");
+	Listen(MenuActor, Button->OnPressed, "Pressed");
+	Listen(MenuActor, Button->OnReleased, "Released");
+	Listen(MenuActor, Button->OnClicked, "Clicked");
+	Pointer.Position = FVector2D(50.0f);
+	Frame(false);
+	CHECK(std::exchange(Happened, "") == "Hovered ");
+	Frame(true);
+	CHECK(std::exchange(Happened, "") == "Pressed ");
+	// Each is told once, also when the world runs without a new frame of the mouse.
+	Fixture.Tick();
+	CHECK(Happened.empty());
+	Frame(false);
+	CHECK(std::exchange(Happened, "") == "Released Clicked ");
+
+	// The events end with the actor that listens, and stop when the button goes.
+	Fixture.Scene.DestroyEntity(Menu);
+	Frame(true);
+	CHECK(Happened.empty());
+	Button->OnReleased.AddDynamic(Button, &AActor::Destroy);
+	Listen(Button, Button->OnClicked, "Clicked");
+	Frame(false);
+	CHECK(Happened.empty());
+	CHECK_FALSE(Fixture.Scene.GetRegistry().IsValid(Play));
+	Frame(false);
 }

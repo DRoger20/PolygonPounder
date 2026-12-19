@@ -132,6 +132,7 @@ TEST_CASE("Input that follows another mirrors it while passing, and otherwise re
 	CHECK(Game.WasKeyReleased(EKey::W));
 	CHECK(Game.WasMouseButtonReleased(EMouseButton::Left));
 	CHECK(Game.GetCursorPosition() == glm::dvec2(10.0, 10.0));
+	CHECK_FALSE(Game.HasCursorPosition());
 	CHECK(Game.GetCursorDelta() == glm::dvec2(0.0));
 	CHECK(Game.GetScroll() == glm::dvec2(0.0));
 
@@ -147,6 +148,48 @@ TEST_CASE("Input that follows another mirrors it while passing, and otherwise re
 	CHECK(Game.IsKeyDown(EKey::A));
 	CHECK(Game.IsKeyDown(EKey::W));
 	CHECK(Game.GetCursorPosition() == glm::dvec2(30.0, 40.0));
+	CHECK(Game.HasCursorPosition());
+}
+
+TEST_CASE("The cursor has a position once it has moved, on a screen that can be a part of another")
+{
+	FInputState Input;
+	CHECK_FALSE(Input.HasCursorPosition());
+	CHECK(Input.GetScreenSize() == glm::dvec2(0.0));
+	Input.SetScreenSize(glm::dvec2(1920.0, 1080.0));
+	Input.SetCursorPosition(glm::dvec2(500.0, 300.0));
+	CHECK(Input.HasCursorPosition());
+	Input.BeginFrame();
+	CHECK(Input.HasCursorPosition());
+	CHECK(Input.GetScreenSize() == glm::dvec2(1920.0, 1080.0));
+
+	FInputState Part;
+	Input.SetCursorPosition(glm::dvec2(510.0, 300.0));
+	Part.Follow(Input, true);
+	Part.CropScreen(glm::dvec2(400.0, 200.0), glm::dvec2(800.0, 600.0));
+	CHECK(Part.GetCursorPosition() == glm::dvec2(110.0, 100.0));
+	CHECK(Part.GetCursorDelta() == glm::dvec2(10.0, 0.0));
+	CHECK(Part.GetScreenSize() == glm::dvec2(800.0, 600.0));
+
+	Input.ForgetCursorPosition();
+	CHECK_FALSE(Input.HasCursorPosition());
+}
+
+TEST_CASE("An ignored mouse button reads as untouched, and the others as they are")
+{
+	FInputState Input;
+	Input.SetMouseButton(EMouseButton::Left, true);
+	Input.SetMouseButton(EMouseButton::Right, true);
+	Input.IgnoreMouseButton(EMouseButton::Left);
+	CHECK_FALSE(Input.IsMouseButtonDown(EMouseButton::Left));
+	CHECK_FALSE(Input.WasMouseButtonPressed(EMouseButton::Left));
+	CHECK(Input.IsMouseButtonDown(EMouseButton::Right));
+	CHECK(Input.WasMouseButtonPressed(EMouseButton::Right));
+	Input.BeginFrame();
+	Input.SetMouseButton(EMouseButton::Right, false);
+	Input.IgnoreMouseButton(EMouseButton::Right);
+	CHECK_FALSE(Input.WasMouseButtonReleased(EMouseButton::Right));
+	Input.IgnoreMouseButton(EMouseButton::Count);
 }
 
 TEST_CASE("Keys and mouse buttons have names that read back")

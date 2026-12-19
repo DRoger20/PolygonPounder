@@ -4,6 +4,7 @@
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
 #include "Core/ProjectTemplate.h"
+#include "Core/WidgetLayout.h"
 #include "Editor/EditorStyle.h"
 #include "Gameplay/GameModule.h"
 #include "Graphics/RendererAssets.h"
@@ -159,9 +160,11 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 		TickPlay(bStepRequested ? PlayFixedDeltaSeconds : DeltaSeconds);
 		bStepRequested = false;
 	}
-	if (bPossessPending && IsPlaying() && !Session->GetScene().FindViewCamera().IsNull())
+	if (bPossessPending && IsPlaying() &&
+		(!Session->GetScene().FindViewCamera().IsNull() || HasWidgets(Session->GetScene())))
 	{
-		// The game has a camera to look through now (a game mode's pawn makes one in the first frame).
+		// The game has a camera to look through now (a game mode's pawn makes one in the first frame), or is a menu
+		// that needs none.
 		bPossessPending = false;
 		Viewport.SetUseSceneCamera(true);
 	}
@@ -495,6 +498,16 @@ bool FEditor::WantsGameInput() const
 {
 	return IsPlaying() && Viewport.IsFocused() && !Viewport.IsFlying() &&
 		   (WantsMouseCapture() || !PlayLoop->WantsMouseCapture());
+}
+
+void FEditor::UpdateGameInput(const FInputState& WindowInput)
+{
+	const bool bPass = WantsGameInput();
+	GameInput.Follow(WindowInput, bPass);
+	if (bPass)
+	{
+		GameInput.CropScreen(glm::dvec2(Viewport.GetImageOrigin()), glm::dvec2(Viewport.GetImageSize()));
+	}
 }
 
 bool FEditor::WantsMouseCapture() const

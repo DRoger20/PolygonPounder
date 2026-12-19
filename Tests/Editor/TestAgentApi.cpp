@@ -571,6 +571,45 @@ TEST_CASE("Agents hold keys for the game, which sees each press and release in o
 	Fixture.Ok("Stop");
 }
 
+TEST_CASE("Agents put the cursor over a widget, on a screen of any shape")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	// 200 x 100 in the bottom right corner.
+	const FJson Corner = {1, 1};
+	Fixture.Ok(
+		"CreateEntity",
+		FJson{{"Name", "Play"},
+			  {"Components",
+			   {{"Widget",
+				 {{"AnchorMin", Corner}, {"AnchorMax", Corner}, {"Alignment", Corner}, {"Size", {200, 100}}}}}}});
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Rock"}});
+	const FInputState& Input = Fixture.Editor->GetGameInput();
+
+	// The screen of a screenshot, unless another is named.
+	const FJson First = Fixture.Ok("SetInput", FJson{{"MouseOver", "Play"}, {"MouseButtons", {"Left"}}});
+	const double Scale = 450.0 / 1080.0;
+	CHECK(First["MousePosition"][0].get<double>() == doctest::Approx(800.0 - 100.0 * Scale));
+	CHECK(First["MousePosition"][1].get<double>() == doctest::Approx(450.0 - 50.0 * Scale));
+	CHECK(Input.GetScreenSize() == glm::dvec2(800.0, 450.0));
+	CHECK(Input.IsMouseButtonDown(EMouseButton::Left));
+	Fixture.Ok("SetInput", FJson{{"MouseOver", "Play"}, {"ScreenSize", {1080, 2160}}});
+	CHECK(Input.GetCursorPosition() == glm::dvec2(980.0, 2110.0));
+	Fixture.Ok("SetInput");
+	CHECK(Input.GetCursorPosition() == glm::dvec2(980.0, 2110.0));
+	CHECK(Input.GetScreenSize() == glm::dvec2(1080.0, 2160.0));
+
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"MouseOver", "Rock"}}), "a Widget that is visible"));
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"MouseOver", "Nobody"}}), "Nobody"));
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"ScreenSize", {0, 100}}}), "at least [1, 1]"));
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"ScreenSize", 100}}), "two numbers"));
+
+	// A menu needs no camera to be looked at.
+	Fixture.Ok("Screenshot", FJson{{"Path", "Menu.png"}, {"Camera", "Scene"}, {"Width", 64}, {"Height", 64}});
+	Fixture.Ok("DestroyEntity", FJson{{"Entity", "Play"}});
+	CHECK(Contains(Fixture.Error("Screenshot", FJson{{"Path", "Empty.png"}, {"Camera", "Scene"}}), "no camera"));
+}
+
 TEST_CASE("While playing, agents read what an entity's running scripts hold")
 {
 	FAgentFixture Fixture;

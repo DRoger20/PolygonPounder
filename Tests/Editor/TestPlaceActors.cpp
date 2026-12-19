@@ -84,6 +84,7 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 							 "Ambient Sound",
 							 "Text",
 							 "Image",
+							 "Button",
 							 "Canvas Panel",
 							 "PlayerStart",
 							 "Pawn",
@@ -176,6 +177,10 @@ TEST_CASE(
 	const FEntity Text = Scene.FindEntityByName("Text");
 	CHECK(Registry.GetComponent<FTextBlockComponent>(Text).Text == "Text");
 	CHECK(Registry.HasComponent<FImageComponent>(Scene.FindEntityByName("Image")));
+	const FEntity Button = Scene.FindEntityByName("Button");
+	REQUIRE(Registry.HasComponent<FButtonComponent>(Button));
+	CHECK(Registry.HasComponent<FImageComponent>(Button));
+	CHECK(Registry.GetComponent<FTextBlockComponent>(Button).Text == "Button");
 	const FWidgetComponent& Canvas = Registry.GetComponent<FWidgetComponent>(Scene.FindEntityByName("Canvas Panel"));
 	CHECK(Canvas.AnchorMax - Canvas.AnchorMin == glm::vec2(1.0f));
 	CHECK(Canvas.Size == glm::vec2(0.0f));

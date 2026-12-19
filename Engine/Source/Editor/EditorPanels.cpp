@@ -1227,6 +1227,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	const ImVec2 Origin = ImGui::GetCursorScreenPos();
 	const ImVec2 End(Origin.x + static_cast<float>(Width), Origin.y + static_cast<float>(Height));
 	const glm::vec2 Size(static_cast<float>(Width), static_cast<float>(Height));
+	ImageOrigin = glm::vec2(Origin.x, Origin.y);
 	ImageSize = Size;
 	ImGui::GetWindowDrawList()->AddImage(ImTextureRef(FImGuiRenderer::GetTextureId(SceneTexture)), Origin, End);
 	const ImGuiIO& Io = ImGui::GetIO();
@@ -1437,7 +1438,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	{
 		Renderer.Render(Session.GetScene(), SceneTexture, &View);
 	}
-	else if (!Renderer.Render(Session.GetScene(), SceneTexture))
+	else if (!Renderer.Render(Session.GetScene(), SceneTexture) && !HasWidgets(Session.GetScene()))
 	{
 		const char* Message = "The scene has no camera";
 		const ImVec2 TextSize = ImGui::CalcTextSize(Message);

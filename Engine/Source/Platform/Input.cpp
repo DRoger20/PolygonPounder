@@ -83,6 +83,14 @@ void FInputState::FButtonSet<N>::ReleaseAll()
 	}
 }
 
+template <size_t N>
+void FInputState::FButtonSet<N>::Ignore(size_t Index)
+{
+	Down[Index] = false;
+	Pressed[Index] = false;
+	Released[Index] = false;
+}
+
 void FInputState::BeginFrame()
 {
 	Keys.ClearEdges();
@@ -106,6 +114,7 @@ void FInputState::Follow(const FInputState& Source, bool bPass)
 	}
 	BeginFrame();
 	ReleaseAll();
+	ForgetCursorPosition();
 }
 
 void FInputState::SetKey(EKey Key, bool bDown)
@@ -124,6 +133,20 @@ void FInputState::SetMouseButton(EMouseButton Button, bool bDown)
 		return;
 	}
 	MouseButtons.Set(static_cast<size_t>(Button), bDown);
+}
+
+void FInputState::IgnoreMouseButton(EMouseButton Button)
+{
+	if (Button < EMouseButton::Count)
+	{
+		MouseButtons.Ignore(static_cast<size_t>(Button));
+	}
+}
+
+void FInputState::CropScreen(const glm::dvec2& TopLeft, const glm::dvec2& Size)
+{
+	CursorPosition -= TopLeft;
+	ScreenSize = Size;
 }
 
 void FInputState::SetCursorPosition(const glm::dvec2& NewPosition)

@@ -17,6 +17,7 @@
 #include <vector>
 
 class FInputState;
+class FWidgetInput;
 
 struct FScriptHostDesc
 {
@@ -54,6 +55,10 @@ struct FScriptHostDesc
  * event of the physics world's latest step to the scripts of both entities (OnCollisionEnter/Exit, or
  * OnTriggerEnter/Exit when either is a trigger), once per step. Run the script system right after the physics
  * system in every fixed update so scripts hear about each step's collisions in the same fixed update.
+ *
+ * Buttons of the user interface: in Update, after starting new scripts and before OnUpdate, the host passes what the
+ * mouse did to a button in this frame (SetWidgetInput) to the scripts of its entity and then of those above it
+ * (OnButtonClicked and its sisters).
  */
 class FScriptHost
 {
@@ -113,6 +118,9 @@ public:
 	 * new world ran before are not delivered.
 	 */
 	void SetPhysics(IPhysicsWorld* Physics);
+
+	/** Swaps where scripts hear of the user interface's buttons from; nullptr for nowhere. */
+	void SetWidgetInput(const FWidgetInput* WidgetInput);
 
 	/** Swaps the audio engine scripts use; nullptr makes the Audio class throw. */
 	void SetAudio(IAudioEngine* Audio);
@@ -178,18 +186,27 @@ private:
 	FScriptHost& Host;
 };
 
+/** What a session gives its scripts to work with: each may be null, and must outlive the session. */
+struct FScriptSessionDesc
+{
+	IPhysicsWorld* Physics = nullptr;
+	IAudioEngine* Audio = nullptr;
+	const FInputState* Input = nullptr;
+	const FWidgetInput* WidgetInput = nullptr;
+	/** The loop the session runs in, which Application.Quit requests to quit (FEngineLoop::RequestQuit). */
+	FEngineLoop* Loop = nullptr;
+};
+
 /**
  * Runs the scripts of one session of a scene, such as a run of the editor's play mode, with a host that outlives the
- * session. It connects the host to the session's physics world and audio engine (either may be null), and to the loop
- * it runs in, if given, so Application.Quit requests that loop to quit (FEngineLoop::RequestQuit). When destroyed it
- * runs every script's OnDestroy, then disconnects them, so the host is ready for the next session. Add it after the
- * physics and audio systems: the loop destroys it first, while scripts can still use them.
+ * session. It connects the host to what the session has. When destroyed it runs every script's OnDestroy, then
+ * disconnects them, so the host is ready for the next session. Add it after the systems of what it connects: the loop
+ * destroys it first, while scripts can still use them.
  */
 class FScriptSessionSystem final : public FScriptSystem
 {
 public:
-	FScriptSessionSystem(
-		FScriptHost& InHost, FScene& InScene, IPhysicsWorld* Physics, IAudioEngine* Audio, FEngineLoop* Loop = nullptr);
+	FScriptSessionSystem(FScriptHost& InHost, FScene& InScene, const FScriptSessionDesc& Desc);
 	~FScriptSessionSystem() override;
 
 	FScriptSessionSystem(const FScriptSessionSystem&) = delete;

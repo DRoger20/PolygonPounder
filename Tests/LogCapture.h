@@ -7,16 +7,16 @@
 #include <string_view>
 #include <vector>
 
-/** Collects what is logged while it exists, warnings and errors, instead of writing it. */
+/** Collects what is logged while it exists instead of writing it: warnings and errors, or less important lines too. */
 class FScopedLogCapture
 {
 public:
-	FScopedLogCapture()
+	explicit FScopedLogCapture(ELogVerbosity Least = ELogVerbosity::Warning)
 	{
 		FLog::SetSink(
-			[this](ELogVerbosity Verbosity, const char* Category, const std::string& Message)
+			[this, Least](ELogVerbosity Verbosity, const char* Category, const std::string& Message)
 			{
-				if (Verbosity <= ELogVerbosity::Warning)
+				if (Verbosity <= Least)
 				{
 					Messages.push_back(Message);
 				}
@@ -44,7 +44,7 @@ public:
 	/** The errors logged so far, or a note that there were none. */
 	std::string GetErrors() const { return Errors.empty() ? std::string("no error was logged") : Errors; }
 
-	/** The warnings and errors, in order. */
+	/** The lines collected, in order. */
 	std::vector<std::string> Messages;
 
 private:

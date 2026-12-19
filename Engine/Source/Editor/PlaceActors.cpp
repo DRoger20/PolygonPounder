@@ -142,6 +142,21 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 				   "A picture over the game, or without a texture a rectangle of its colour",
 				   FJson{{"Size", FJson::array({200.0f, 200.0f})}},
 				   FJson{{"Image", FJson::object()}}),
+		MakeWidget(
+			"Button",
+			"A button over the game: clicks call its actor's OnClicked in C++, and OnButtonClicked of C# scripts "
+			"on it or above it",
+			FJson{{"Size", FJson::array({240.0f, 64.0f})}},
+			FJson{{"Image", FJson{{"Color", FJson::array({0.1f, 0.35f, 0.75f, 1.0f})}}},
+				  {"TextBlock",
+				   FJson{{"Text", "Button"},
+						 {"FontSize", 32.0f},
+						 {"Justification", "Center"},
+						 {"VerticalAlignment", "Center"}}},
+				  {"Button",
+				   FJson{{"HoveredColor", FJson::array({0.2f, 0.48f, 0.9f, 1.0f})},
+						 {"PressedColor", FJson::array({0.06f, 0.24f, 0.55f, 1.0f})},
+						 {"DisabledColor", FJson::array({0.3f, 0.3f, 0.3f, 0.6f})}}}}),
 		MakeWidget("Canvas Panel",
 				   "A widget as large as the screen that shows nothing itself: put others below it in the Outliner to "
 				   "show and hide them together",

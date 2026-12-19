@@ -18,18 +18,18 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), fonts and the layout of text and user interfaces (`FFont`, `LayoutText`, `LayoutWidgets`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and the one of games' user interfaces it owns (`FWidgetRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
-| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
+| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
-| `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it |
+| `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it, the input (`FGameInputSystem`) among them |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`), and captures the mouse while the game asks for it (`FGame::WantsMouseCapture`, `FWindow::SetCursorCaptured`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
 | `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME [--csharp]]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` compiles the code and exports the game without a window. It reads the project's `Project.json` (start scene, C++ module, script assemblies), compiles C++ code that is not compiled for it when it opens a window, and gives play mode the physics, audio and scripting modules the build has; `GameBuild.json` and `PolygonPounder.cmake` next to it say how games compile against this build |
@@ -276,15 +276,19 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   inspector and the agent API which kind a list holds). `UWorld` makes one actor per entity (a plain `AActor` without
   a class) and the components, gives them their saved values, and runs BeginPlay (all objects exist and have their
   values first), Tick/TickComponent, FixedTick, collision and trigger events, and EndPlay. It follows the scene:
-  entities that appear, go or change classes are handled at the next update. `SpawnActor`, `SpawnPrefab`
-  (`FPrefabSpawner`), traces, overlaps, sounds, assets, input and `QuitGame` go through `FWorldDesc`.
+  entities that appear, go or change classes are handled at the next update. The mouse on a button calls its actor's
+  `OnClicked`, `OnPressed`, `OnReleased`, `OnHovered` and `OnUnhovered` before the player's input is processed. They are
+  `TMulticastDelegate`s (`Delegate.h`: `AddDynamic`, `AddWeakLambda`), whose bindings end with the object they were added
+  for. `SpawnActor`, `SpawnPrefab` (`FPrefabSpawner`), traces, overlaps, sounds, assets, input and `QuitGame` go through
+  `FWorldDesc`.
 - Game framework, after Unreal's: `Project.json`'s `GameMode` names an `AGameModeBase` class, which the world makes in
   its first update, after the scene's objects have their values and before any begins to play. It makes the player's
   controller (`PlayerControllerClass`) and `PostLogin` gives it a pawn: a scene pawn with `bAutoPossessPlayer`, else one
   of `DefaultPawnClass` (`ADefaultPawn`, which flies and is a camera) at the first `APlayerStart`, facing its yaw. Without
   a `GameMode` nothing is made for the player, so scenes without one play as before. `Possess` gives a player
   controller's pawn a `UInputComponent` and calls `SetupPlayerInputComponent`. Every frame before the actors tick,
-  `APlayerController::TickPlayerInput` calls the pawn's bindings and then its own, turns the control rotation with
+  `APlayerController::TickPlayerInput` calls the pawn's bindings (not after `APawn::DisableInput`, which menus use) and
+  then its own, turns the control rotation with
   Unreal's signs (positive yaw input turns right, positive pitch input looks down; pitch stays within 89 degrees), turns
   the pawn (`bUseControllerRotationYaw` and its sisters), and makes the camera of its view target (the pawn, or the first
   entity below it with a Camera) the scene's active camera (`FScene::SetActiveCamera`), turned with the control rotation
@@ -341,6 +345,16 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   points down. `LayoutWidgets` (`Core/WidgetLayout.h`) gives them in the order they are drawn, which is the scene
   file's and the Outliner's, parents before children; `FindWidgetAt` is the widget at a point. Everything that asks
   where a widget is uses these two, so what is drawn and what is clicked agree.
+- Buttons: `FButtonComponent` makes a widget one, with a colour for its Image in each state, as Unreal's button styles.
+  `FWidgetInput` (`Core/WidgetInput.h`) turns the mouse into events once per frame (hovered, unhovered, pressed, released,
+  clicked: down and up on the same button) and keeps `State`. The button under the cursor is the widget `FindWidgetAt`
+  finds, or the closest one above it with a Button, so what covers a button keeps the mouse from it; a disabled button
+  takes the mouse and has no events. `FGameInputSystem` (`Runtime/GameInput.h`) runs it at the start of a frame
+  (`FSystem::OnBeginFrame`, before the fixed updates), without a cursor while the game has the mouse captured, and gives
+  the game's code an input without the left button from a press on a button until it is let go of, so that a click is no
+  shot too. `UWorld` and `FScriptHost` deliver the events in their next update, once per `GetUpdateCount`.
+- Cursor positions need a screen: `FInputState::GetScreenSize` is the window's, and in the editor the viewport's image
+  (`FEditor::UpdateGameInput`, `CropScreen`), or what the agent API's `SetInput` says.
 - `FFont` (`Core/Font.h`) reads TTF and OTF files and makes a signed distance field per glyph on first use, in one
   1024 x 1024 atlas per font, so one image is sharp at every size; a full atlas leaves further glyphs out, with a
   warning. `LayoutText` (`Core/TextLayout.h`) takes UTF-8 and does lines, wrapping, justification and kerning, left to
@@ -349,8 +363,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   files look as authored on sRGB and UNORM targets alike (textures are read through an RGBA8_UNORM view, and the shader
   linearises for sRGB targets). `GetAtlasVersion` tells it when to copy an atlas again. `FRenderer::Render` draws it in
   every view, also without a camera (a menu scene needs none), unless `FRenderView::bDrawWidgets` is false.
-- Tests: `TestFont.cpp`, `TestTextLayout.cpp`, `TestWidgetLayout.cpp` (no GPU) and `Graphics/TestWidgetRenderer.cpp`,
-  which checks pixels on a 270 pixel target, where a pixel is four units.
+- Tests: `TestFont.cpp`, `TestTextLayout.cpp`, `TestWidgetLayout.cpp`, `TestWidgetInput.cpp` (no GPU),
+  `Graphics/TestWidgetRenderer.cpp`, which checks pixels on a 270 pixel target, where a pixel is four units, and menus
+  that are clicked in whole games in `TestGame.cpp` (C#) and `TestCppGame.cpp` (C++).
 
 ## Scripting
 
@@ -403,9 +418,14 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `FScriptHost::FixedUpdate` delivers each new physics step's collision events once, after starting new scripts and
   before OnFixedUpdate: OnCollisionEnter/Exit, or OnTriggerEnter/Exit when either entity is a trigger, on the scripts of
   both entities. Add the script system after the physics system so events arrive in the same fixed update.
+- Buttons: `FScriptHost::Update` passes the events of `SetWidgetInput`'s buttons, after starting new scripts and before
+  OnUpdate, to the scripts of the button's entity and then of every entity above it (OnButtonClicked, OnButtonPressed,
+  OnButtonReleased, OnButtonHovered, OnButtonUnhovered, with the button's entity), so a menu's script hears of all its
+  buttons. Events about another entity, these and the collisions, go through `CallScriptWithEntity`.
 - A host outlives play sessions (the runtime starts once): `FScriptSessionSystem` runs one session's scripts, connects
-  the host to that session's physics and audio, and when destroyed runs every OnDestroy and disconnects them. Add it
-  after the physics and audio systems so `FEngineLoop` destroys it first. Given the loop it runs in, it also makes C#'s
+  the host to what the session has (`FScriptSessionDesc`: physics, audio, input, buttons), and when destroyed runs every
+  OnDestroy and disconnects it. Add it after the systems of those so `FEngineLoop` destroys it first. Given the loop it
+  runs in, it also makes C#'s
   `Application.Quit` call `FEngineLoop::RequestQuit` (`FScriptHost::SetQuitHandler`); whoever drives the loop checks
   `IsQuitRequested` after each tick: `FGame` reports it to the Player, which exits, and the editor stops playing (`Step`
   then answers with `Quit`). Without a handler Quit returns false and logs a warning.
@@ -560,8 +580,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   game (`FGame`) runs, so a game plays alike in both; the audio engine lives as long as the editor because sound
   assets load through it, and each session resets it. Files cannot be saved, opened or created while
   playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then. Play
-  focuses the viewport and, once the game has a camera to look through, switches to it (Stop restores the earlier
-  choice). The game then has the mouse as in Unreal (`FEditor::WantsMouseCapture`, which the app passes to
+  focuses the viewport and, once the game has a camera to look through, or at once when the scene has widgets, switches
+  to it (Stop restores the earlier choice). The game then has the mouse as in Unreal (`FEditor::WantsMouseCapture`, which the app passes to
   `FWindow::SetCursorCaptured`, and ImGui ignores the mouse): while playing unpaused, through the scene camera, with
   the game asking for it. Shift+F1, pausing and the window losing focus free it, and a click in the viewport gives it
   back.
@@ -618,8 +638,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   from File > Export Game... (a folder dialog, or a typed path), the agent API's `ExportGame` and `Editor --export OUT`
   (which compiles the code first). It exports the files on disk and warns when the scene has unsaved changes. A game with
   scripts still needs the .NET runtime installed where it runs (only the engine's assembly is in its Managed folder).
-- Game input: the game's code reads an `FInputState` that `Follow`s the window only while `FEditor::WantsGameInput()` (playing,
-  viewport focused, the camera not flying, and the game has the mouse unless it shows the cursor); the viewport's own
+- Game input: the game reads an `FInputState` that follows the window (`FEditor::UpdateGameInput`, with the viewport's
+  image as the game's screen) only while `FEditor::WantsGameInput()` (playing, viewport focused, the camera not flying, and the game has the mouse unless it shows the cursor); the viewport's own
   keys are off while playing.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
   editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
@@ -639,8 +659,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   change the sample, its `Build.json` and its scene together. `TestCppGame.cpp` does the same for a C++ game.
   `FEditorInstanceDesc::bKeepBuildServers = false` keeps builds from leaving MSBuild nodes or the compiler server
   running after a test.
-- Game input: `FEditor::GetGameInput` is the `FInputState` the game's code reads. The app makes it follow the window while
-  the game has the viewport; `SetInput` sets it directly, and `RunPlayFrames` starts a new input frame after each
+- The agents' game input: `SetInput` sets `FEditor::GetGameInput` directly (its `MouseOver` puts the cursor on a widget,
+  on a screen of `ScreenSize`, or of a screenshot's size), and `RunPlayFrames` starts a new input frame after each
   frame, so a key that goes down is pressed in exactly one frame. Key names (`LexToString`/`LexFromString` in
   `Platform/Input.h`) are the C# `Key` enum's.
 - MCP (`Editor/McpServer.h`): `FMcpServer` serves the agent API as a Model Context Protocol server, JSON-RPC 2.0 one

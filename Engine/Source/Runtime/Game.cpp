@@ -105,7 +105,6 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 		ScriptDesc.EngineAssemblyDirectory = Desc.EngineAssemblyDirectory;
 		ScriptDesc.Types = &State.Types;
 		ScriptDesc.Assets = State.Assets.get();
-		ScriptDesc.Input = Desc.Input;
 		State.Scripts = FScriptHost::Create(ScriptDesc);
 		if (State.Scripts)
 		{

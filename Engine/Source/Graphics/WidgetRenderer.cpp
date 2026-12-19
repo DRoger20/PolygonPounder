@@ -40,6 +40,25 @@ float GetAlignment(EVerticalAlignment Alignment)
 	}
 	return 0.0f;
 }
+
+/** What a button's Image is drawn with: the colour of its state, or the image's own. */
+const glm::vec4& GetButtonColor(const FButtonComponent& Button, const glm::vec4& ImageColor)
+{
+	if (!Button.bEnabled)
+	{
+		return Button.DisabledColor;
+	}
+	switch (Button.State)
+	{
+		case EButtonState::Normal:
+			return ImageColor;
+		case EButtonState::Hovered:
+			return Button.HoveredColor;
+		case EButtonState::Pressed:
+			return Button.PressedColor;
+	}
+	return ImageColor;
+}
 } // namespace
 
 FWidgetRenderer::FWidgetRenderer(FRenderDevice& InDevice) : Device(InDevice) {}
@@ -301,7 +320,8 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 		{
 			FQuad Quad;
 			Quad.Rect = glm::vec4(Rect.Min, Rect.Size);
-			Quad.Color = Image->Color;
+			const FButtonComponent* Button = Registry.FindComponent<FButtonComponent>(Rect.Entity);
+			Quad.Color = Button != nullptr ? GetButtonColor(*Button, Image->Color) : Image->Color;
 			AddQuad(GetTextureBindingSet(Image->TextureId, Textures), false, Quad);
 		}
 		if (const FTextBlockComponent* Text = Registry.FindComponent<FTextBlockComponent>(Rect.Entity))

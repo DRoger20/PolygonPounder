@@ -80,7 +80,13 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   right corner: `"Widget": { "AnchorMin": [1, 0], "AnchorMax": [1, 0], "Alignment": [1, 0], "Position": [-30, 30],
   "Size": [400, 60] }, "TextBlock": { "Text": "Score: 0", "FontSize": 44, "Justification": "Right" }`. Anchors 0, 0 and
   1, 1 with size 0, 0 fill the parent: put a whole menu below such a widget and switch its `Visible`. Later entities are
-  drawn over earlier ones, children over their parent. Screenshots show the interface.
+  drawn over earlier ones, children over their parent. Screenshots show the interface, with `"Camera": "Scene"` also in
+  a scene without a camera.
+- A button is a widget with a `Button` component, whose colours its Image takes while the mouse is on it: `"Widget": {
+  "Size": [240, 64] }, "Image": { "Color": [0.1, 0.35, 0.75, 1] }, "TextBlock": { "Text": "Play", "Justification":
+  "Center", "VerticalAlignment": "Center" }, "Button": { "HoveredColor": [0.2, 0.48, 0.9, 1], "PressedColor": [0.06, 0.24,
+  0.55, 1] }`. Clicks call the actor's `OnClicked` in C++, and `OnButtonClicked(Entity button)` of C# scripts on the
+  button or on any entity above it.
 - Read the `Warnings` of every response: a misspelt property or a wrong type is skipped, never fatal, and the warning
   names it. Fix and send `SetComponents` again.
 - `GetScene` shows the tree; `GetEntity` shows every value. `SaveScene { "Path": "Scenes/Main.scene.json" }` writes
@@ -100,6 +106,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   `Step` on, as C#'s `Input` reads them: a key that goes down is "pressed" in exactly one frame. Hold a key for one
   `Step { "Frames": 1 }` and release it with `SetInput { "Keys": [] }` to tap it. `MouseButtons` and
   `MousePosition` work the same way.
+- Clicking a button: `SetInput { "MouseOver": "Menu/Play", "MouseButtons": ["Left"] }`, `Step`, `SetInput {}`, `Step`.
+  `MouseOver` puts the cursor on the middle of a widget, for a `ScreenSize` of 800 x 450 unless given (the size of a
+  Screenshot). Buttons hear nothing while the game has the mouse captured (a game mode's player controller without
+  `bShowMouseCursor`), nor when another widget covers them; `GetEntity` shows the Button's `State`.
 - Code: `CreateClass { "Name": "Door", "Parent": "Actor" }` writes `Source/Door.h` and `Door.cpp` (a project without
   C++ code is prepared for it first); edit them with file tools, then `Compile` (its `Output` has the compilers' errors
   with file and line; on a failure the code that ran before stays). `ListClasses` lists the C++ classes (`Classes`, with

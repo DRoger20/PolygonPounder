@@ -8,6 +8,22 @@ bool APawn::IsPlayerControlled() const
 	return Controller != nullptr && Controller->IsLocalPlayerController();
 }
 
+void APawn::DisableInput(const APlayerController* PlayerController)
+{
+	if (PlayerController == nullptr || PlayerController == Controller)
+	{
+		bInputEnabled = false;
+	}
+}
+
+void APawn::EnableInput(const APlayerController* PlayerController)
+{
+	if (PlayerController == nullptr || PlayerController == Controller)
+	{
+		bInputEnabled = true;
+	}
+}
+
 void APawn::AddMovementInput(const FVector& WorldDirection, float ScaleValue)
 {
 	PendingMovementInput += WorldDirection * ScaleValue;

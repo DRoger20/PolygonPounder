@@ -12,6 +12,7 @@ class FAssetManager;
 class FGameModule;
 class FInputState;
 class FTypeRegistry;
+class FWidgetInput;
 class IAudioEngine;
 class IPhysicsWorld;
 
@@ -61,6 +62,7 @@ struct FGameplaySessionDesc
 	IPhysicsWorld* Physics = nullptr;
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
+	const FWidgetInput* WidgetInput = nullptr;
 	/** The loop it runs in, which UWorld::QuitGame asks to quit and the player's controller to capture the mouse. */
 	FEngineLoop* Loop = nullptr;
 	/** The project's game mode class and input mappings (see FWorldDesc). */

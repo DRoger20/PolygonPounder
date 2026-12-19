@@ -230,7 +230,6 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	ScriptDesc.EngineAssemblyDirectory = Desc.EngineAssemblyDirectory;
 	ScriptDesc.Types = &Editor.GetTypes();
 	ScriptDesc.Assets = &Editor.GetAssets();
-	ScriptDesc.Input = &Editor.GetGameInput();
 	if (bHasScripts)
 	{
 		State.Scripts = FScriptHost::Create(ScriptDesc);
@@ -310,5 +309,5 @@ bool FEditorInstance::HasScripting() const
 
 void FEditorInstance::UpdateGameInput(const FInputState& WindowInput)
 {
-	Impl->Editor->GetGameInput().Follow(WindowInput, Impl->Editor->WantsGameInput());
+	Impl->Editor->UpdateGameInput(WindowInput);
 }

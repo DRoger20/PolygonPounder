@@ -4,6 +4,7 @@
 #include "Core/PhysicsTypes.h"
 #include "Gameplay/GameplayHost.h"
 #include "Graphics/Renderer.h"
+#include "Runtime/GameInput.h"
 
 #if PP_RUNTIME_WITH_PHYSICS
 #include "Physics/PhysicsWorld.h"
@@ -16,6 +17,7 @@
 #endif
 
 #include <memory>
+#include <utility>
 
 namespace
 {
@@ -61,6 +63,15 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		Loop.AddSystem(std::make_unique<FSessionAudioSystem>(*Desc.Audio));
 	}
 #endif
+	const FInputState* Input = nullptr;
+	const FWidgetInput* WidgetInput = nullptr;
+	if (Desc.Input != nullptr)
+	{
+		auto GameInput = std::make_unique<FGameInputSystem>(*Desc.Input, Loop);
+		Input = &GameInput->GetInput();
+		WidgetInput = &GameInput->GetWidgetInput();
+		Loop.AddSystem(std::move(GameInput));
+	}
 	if (Desc.Gameplay != nullptr)
 	{
 		FGameplaySessionDesc GameplayDesc;
@@ -68,7 +79,8 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		GameplayDesc.Assets = Desc.Assets;
 		GameplayDesc.Physics = Physics;
 		GameplayDesc.Audio = AudioEngine;
-		GameplayDesc.Input = Desc.Input;
+		GameplayDesc.Input = Input;
+		GameplayDesc.WidgetInput = WidgetInput;
 		GameplayDesc.Loop = &Loop;
 		GameplayDesc.GameMode = Desc.GameMode;
 		GameplayDesc.PlayerInput = Desc.PlayerInput;
@@ -77,7 +89,13 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 #if PP_RUNTIME_WITH_SCRIPTING
 	if (Desc.Scripts != nullptr)
 	{
-		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Desc.Scripts, Scene, Physics, AudioEngine, &Loop));
+		FScriptSessionDesc ScriptDesc;
+		ScriptDesc.Physics = Physics;
+		ScriptDesc.Audio = AudioEngine;
+		ScriptDesc.Input = Input;
+		ScriptDesc.WidgetInput = WidgetInput;
+		ScriptDesc.Loop = &Loop;
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Desc.Scripts, Scene, ScriptDesc));
 	}
 #endif
 }

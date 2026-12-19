@@ -151,6 +151,7 @@ void FWindow::PollEvents()
 {
 	Input.BeginFrame();
 	glfwPollEvents();
+	Input.SetScreenSize(glm::dvec2(GetSize()));
 }
 
 bool FWindow::ShouldClose() const
@@ -200,7 +201,16 @@ void FWindow::OnKey(GLFWwindow* Window, int Key, int, int Action, int)
 
 void FWindow::OnMouseButton(GLFWwindow* Window, int Button, int Action, int)
 {
-	GetWindow(Window)->Input.SetMouseButton(MapGlfwMouseButton(Button), Action == GLFW_PRESS);
+	FWindow& Self = *GetWindow(Window);
+	if (Action == GLFW_PRESS && !Self.bCursorCaptured && !Self.Input.HasCursorPosition())
+	{
+		// It has not moved since the window got it back, but a press is somewhere.
+		double X = 0.0;
+		double Y = 0.0;
+		glfwGetCursorPos(Window, &X, &Y);
+		Self.Input.SetCursorPosition(glm::dvec2(X, Y));
+	}
+	Self.Input.SetMouseButton(MapGlfwMouseButton(Button), Action == GLFW_PRESS);
 }
 
 void FWindow::OnCursorPosition(GLFWwindow* Window, double X, double Y)
@@ -217,6 +227,9 @@ void FWindow::OnFocus(GLFWwindow* Window, int bFocused)
 {
 	if (bFocused == GLFW_FALSE)
 	{
-		GetWindow(Window)->Input.ReleaseAll();
+		// Without the cursor, that does not click the button of the game's interface it is on.
+		FInputState& Input = GetWindow(Window)->Input;
+		Input.ReleaseAll();
+		Input.ForgetCursorPosition();
 	}
 }

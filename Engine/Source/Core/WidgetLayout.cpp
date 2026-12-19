@@ -37,11 +37,11 @@ void LayoutEntity(const FScene& Scene,
 	}
 }
 
-bool ShowsSomething(const FRegistry& Registry, FEntity Entity)
+bool TakesMouse(const FRegistry& Registry, FEntity Entity)
 {
 	const FImageComponent* Image = Registry.FindComponent<FImageComponent>(Entity);
 	const FTextBlockComponent* Text = Registry.FindComponent<FTextBlockComponent>(Entity);
-	return (Image != nullptr && Image->Color.a > 0.0f) ||
+	return Registry.HasComponent<FButtonComponent>(Entity) || (Image != nullptr && Image->Color.a > 0.0f) ||
 		   (Text != nullptr && !Text->Text.empty() && Text->Color.a > 0.0f);
 }
 } // namespace
@@ -49,6 +49,13 @@ bool ShowsSomething(const FRegistry& Registry, FEntity Entity)
 float GetWidgetScale(const glm::vec2& ScreenSize)
 {
 	return std::max(std::min(ScreenSize.x, ScreenSize.y), 0.0f) / ReferenceShortestSide;
+}
+
+bool HasWidgets(const FScene& Scene)
+{
+	bool bFound = false;
+	Scene.GetRegistry().ForEach<FWidgetComponent>([&bFound](FEntity, const FWidgetComponent&) { bFound = true; });
+	return bFound;
 }
 
 std::vector<FWidgetRect> LayoutWidgets(const FScene& Scene, const glm::vec2& ScreenSize)
@@ -80,7 +87,7 @@ FEntity FindWidgetAt(const FScene& Scene, std::span<const FWidgetRect> Layout, c
 {
 	for (auto Rect = Layout.rbegin(); Rect != Layout.rend(); ++Rect)
 	{
-		if (Rect->Contains(Point) && ShowsSomething(Scene.GetRegistry(), Rect->Entity))
+		if (Rect->Contains(Point) && TakesMouse(Scene.GetRegistry(), Rect->Entity))
 		{
 			return Rect->Entity;
 		}

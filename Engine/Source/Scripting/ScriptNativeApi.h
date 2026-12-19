@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 6;
+	static constexpr uint32 CurrentVersion = 7;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -149,13 +149,19 @@ enum class EScriptEvent : int32
 	FixedUpdate = 2,
 	/** Calls OnDestroy and frees the instance. */
 	Destroy = 3,
-	/** The collision events, passed to FScriptManagedApi::CallScriptCollision with the other entity. */
+	/** The collision events, passed to FScriptManagedApi::CallScriptWithEntity with the other entity. */
 	CollisionEnter = 4,
 	CollisionExit = 5,
 	TriggerEnter = 6,
 	TriggerExit = 7,
 	/** Calls OnReloaded on an instance that replaces a started one after a hot reload. */
 	Reloaded = 8,
+	/** What the mouse does to a button (EButtonEvent), passed to CallScriptWithEntity with the button's entity. */
+	ButtonHovered = 9,
+	ButtonUnhovered = 10,
+	ButtonPressed = 11,
+	ButtonReleased = 12,
+	ButtonClicked = 13,
 };
 
 /**
@@ -170,7 +176,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 6;
+	static constexpr uint32 CurrentVersion = 7;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;
@@ -206,10 +212,10 @@ struct FScriptManagedApi
 	 */
 	int32 (*DescribeScript)(const uint8* ClassName, int32 Length, void* Context, FScriptAddField AddField) = nullptr;
 	/**
-	 * Runs a collision event (EScriptEvent CollisionEnter to TriggerExit) with the other entity's handle. Returns
-	 * as CallScript does.
+	 * Runs an event that is about another entity (the collision and button events of EScriptEvent) with that entity's
+	 * handle. Returns as CallScript does.
 	 */
-	int32 (*CallScriptCollision)(intptr_t Script, int32 Event, uint64 Other) = nullptr;
+	int32 (*CallScriptWithEntity)(intptr_t Script, int32 Event, uint64 Other) = nullptr;
 	/**
 	 * Calls AddField for every script field of a live instance with its current value, as DescribeScript does for a
 	 * class. Returns 0 on success, negative for an unknown script or a getter that threw (logged).

@@ -99,4 +99,41 @@ public abstract class Script
 	protected internal virtual void OnTriggerExit(Entity other)
 	{
 	}
+
+	/// <summary>
+	/// Called when a button of the user interface is clicked: the left mouse button went down on it and up again.
+	/// A button's events go to the scripts of its own entity and then to those of the entities above it, so one script
+	/// on a menu hears of every button in it. They run in the frame they happen in, before <see cref="OnUpdate"/>.
+	/// </summary>
+	/// <param name="button">The entity with the <see cref="Button"/> component.</param>
+	protected internal virtual void OnButtonClicked(Entity button)
+	{
+	}
+
+	/// <summary>Called when the left mouse button goes down on a button, here or below this entity.</summary>
+	/// <param name="button">The entity with the <see cref="Button"/> component.</param>
+	protected internal virtual void OnButtonPressed(Entity button)
+	{
+	}
+
+	/// <summary>
+	/// Called when a button that was pressed is let go of, wherever the cursor is by then, before
+	/// <see cref="OnButtonClicked"/> if that is still on it.
+	/// </summary>
+	/// <param name="button">The entity with the <see cref="Button"/> component.</param>
+	protected internal virtual void OnButtonReleased(Entity button)
+	{
+	}
+
+	/// <summary>Called when the cursor comes onto a button, here or below this entity.</summary>
+	/// <param name="button">The entity with the <see cref="Button"/> component.</param>
+	protected internal virtual void OnButtonHovered(Entity button)
+	{
+	}
+
+	/// <summary>Called when the cursor leaves a button.</summary>
+	/// <param name="button">The entity with the <see cref="Button"/> component.</param>
+	protected internal virtual void OnButtonUnhovered(Entity button)
+	{
+	}
 }

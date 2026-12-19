@@ -4,6 +4,7 @@
 #include "Core/ImageIO.h"
 #include "Core/PathUtf8.h"
 #include "Core/SceneSerializer.h"
+#include "Core/WidgetLayout.h"
 #include "Editor/Editor.h"
 
 #include <algorithm>
@@ -1124,7 +1125,16 @@ void FAgentApi::AddFileAndPlayCommands()
 			 {"MousePosition",
 			  FJson{{"type", "array"},
 					{"items", {{"type", "number"}}},
-					{"description", "The cursor position [x, y] in pixels from the top left (default: unchanged)"}}}}),
+					{"description",
+					 "The cursor position [x, y] in pixels from the top left of the screen (default: unchanged)"}}},
+			 {"MouseOver",
+			  EntityProperty("Instead of MousePosition: a widget, such as a button, whose middle the cursor goes to")},
+			 {"ScreenSize",
+			  FJson{{"type", "array"},
+					{"items", {{"type", "number"}}},
+					{"description",
+					 "The size [width, height] of the screen the cursor is on, whose shape the user interface is laid "
+					 "out for (800 x 450 at first, as Screenshot's)"}}}}),
 		false,
 		[this](FAgentCall& Call)
 		{
@@ -1157,14 +1167,53 @@ void FAgentApi::AddFileAndPlayCommands()
 			{
 				return false;
 			}
-			const FJson* Position = FindArgument(Call.Args, "MousePosition");
-			if (Position != nullptr && (!Position->is_array() || Position->size() != 2 || !(*Position)[0].is_number() ||
-										!(*Position)[1].is_number()))
+			const auto ReadPair = [&Call](const char* Name, std::optional<glm::dvec2>& OutPair) -> bool
 			{
-				return Call.Fail("\"MousePosition\" must be [x, y]");
+				const FJson* Value = FindArgument(Call.Args, Name);
+				if (Value == nullptr)
+				{
+					return true;
+				}
+				if (!Value->is_array() || Value->size() != 2 || !(*Value)[0].is_number() || !(*Value)[1].is_number())
+				{
+					return Call.Fail(std::string("\"") + Name + "\" must be two numbers, [x, y]");
+				}
+				OutPair = glm::dvec2((*Value)[0].get<double>(), (*Value)[1].get<double>());
+				return true;
+			};
+			std::optional<glm::dvec2> Position;
+			std::optional<glm::dvec2> ScreenSize;
+			FEntity MouseOver;
+			if (!ReadPair("MousePosition", Position) || !ReadPair("ScreenSize", ScreenSize) ||
+				!ReadEntity(Call, "MouseOver", MouseOver, true))
+			{
+				return false;
+			}
+			if (ScreenSize && !(ScreenSize->x >= 1.0 && ScreenSize->y >= 1.0))
+			{
+				return Call.Fail("\"ScreenSize\" must be at least [1, 1]");
+			}
+			FInputState& Input = Editor.GetGameInput();
+			if (!ScreenSize)
+			{
+				ScreenSize = Input.GetScreenSize().x > 0.0 ? Input.GetScreenSize() : glm::dvec2(800.0, 450.0);
+			}
+			if (!MouseOver.IsNull())
+			{
+				const std::vector<FWidgetRect> Layout =
+					LayoutWidgets(Editor.GetSession().GetScene(), glm::vec2(*ScreenSize));
+				const auto Found =
+					std::find_if(Layout.begin(),
+								 Layout.end(),
+								 [MouseOver](const FWidgetRect& Rect) { return Rect.Entity == MouseOver; });
+				if (Found == Layout.end())
+				{
+					return Call.Fail("\"MouseOver\" must be an entity with a Widget that is visible");
+				}
+				Position = glm::dvec2(Found->Min + Found->Size * 0.5f);
 			}
 
-			FInputState& Input = Editor.GetGameInput();
+			Input.SetScreenSize(*ScreenSize);
 			FJson Held = FJson::array();
 			for (uint8 Index = 1; Index < static_cast<uint8>(EKey::Count); ++Index)
 			{
@@ -1181,11 +1230,12 @@ void FAgentApi::AddFileAndPlayCommands()
 				const EMouseButton Button = static_cast<EMouseButton>(Index);
 				Input.SetMouseButton(Button, std::find(Buttons.begin(), Buttons.end(), Button) != Buttons.end());
 			}
-			if (Position != nullptr)
+			if (Position)
 			{
-				Input.SetCursorPosition(glm::dvec2((*Position)[0].get<double>(), (*Position)[1].get<double>()));
+				Input.SetCursorPosition(*Position);
 			}
 			Call.Result["Keys"] = std::move(Held);
+			Call.Result["MousePosition"] = FJson::array({Input.GetCursorPosition().x, Input.GetCursorPosition().y});
 			return true;
 		});
 
@@ -1247,7 +1297,7 @@ void FAgentApi::AddFileAndPlayCommands()
 			Image.Height = TargetHeight;
 			const bool bRead = Device.ReadbackTexture(Target, Image.Pixels);
 			Device.EndOffscreenFrame();
-			if (!bRendered)
+			if (!bRendered && !(CameraName == "Scene" && HasWidgets(Scene)))
 			{
 				return Call.Fail(CameraName == "Scene" ? "The scene has no camera"
 													   : "Rendering failed; GetLog says why");

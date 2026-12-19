@@ -3,6 +3,7 @@
 #include "Core/Components.h"
 #include "Gameplay/ActorComponent.h"
 #include "Gameplay/ComponentRef.h"
+#include "Gameplay/Delegate.h"
 #include "Gameplay/GameTypes.h"
 #include "Gameplay/Object.h"
 #include "Gameplay/TimerManager.h"
@@ -64,6 +65,20 @@ public:
 	/** The same when one of them is a trigger: Other came into this actor's collider, or left it. */
 	virtual void NotifyActorBeginOverlap(AActor* Other) { (void)Other; }
 	virtual void NotifyActorEndOverlap(AActor* Other) { (void)Other; }
+
+	// ---- The mouse on its button, after Unreal's UButton ----
+
+	/**
+	 * For an entity of the user interface with a Button component: the left mouse button went down on it and up again.
+	 * To hear of it: FindActor("Play")->OnClicked.AddDynamic(this, &AMenu::StartGame), in BeginPlay.
+	 */
+	TMulticastDelegate<> OnClicked;
+	/** It went down on it, and then up, wherever the cursor is by then. */
+	TMulticastDelegate<> OnPressed;
+	TMulticastDelegate<> OnReleased;
+	/** The cursor came onto it, or left it. */
+	TMulticastDelegate<> OnHovered;
+	TMulticastDelegate<> OnUnhovered;
 
 	// ---- The actor ----
 

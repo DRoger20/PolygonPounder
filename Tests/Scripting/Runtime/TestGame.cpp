@@ -183,6 +183,66 @@ TEST_CASE("A game whose player controller does not show the cursor wants the mou
 	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
 }
 
+TEST_CASE("A click on a button of a game's menu goes to its scripts, and is no shot for the rest of the game")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	std::filesystem::copy_file(PP_TEST_SCRIPTS_ASSEMBLY, Project.Root / "Game.dll");
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "Menu.json", "ScriptAssemblies": ["Game.dll"] })");
+	// A menu without a camera: its button is 100 x 100 in the top left corner of a 1080 x 1080 screen.
+	Project.Write("Menu.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Menu", "Components": {
+			"Script": { "Scripts": [ { "Class": "TestScripts.ButtonLogger" } ] } } },
+		{ "Id": 2, "Name": "Play", "Parent": 1, "Components": {
+			"Widget": { "Size": [100, 100] }, "Image": { "Color": [1, 0, 0, 1] },
+			"Button": { "HoveredColor": [0, 1, 0, 1] } } },
+		{ "Id": 3, "Name": "Gun", "Components": { "Script": { "Scripts": [ { "Class": "TestScripts.Gun" } ] } } }
+	] })");
+	FInputState Input;
+	Input.SetScreenSize(glm::dvec2(1080.0));
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
+	Desc.Input = &Input;
+	FScopedLogCapture Capture(ELogVerbosity::Log);
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	const auto Frame = [&](const glm::dvec2& Cursor, bool bDown)
+	{
+		Input.BeginFrame();
+		Input.SetCursorPosition(Cursor);
+		Input.SetMouseButton(EMouseButton::Left, bDown);
+		Capture.Messages.clear();
+		Game->Update(FrameSeconds);
+		return Capture.Messages;
+	};
+	using FLines = std::vector<std::string>;
+	const glm::dvec2 OnButton(50.0);
+	const glm::dvec2 Beside(500.0);
+	Frame(Beside, false);
+	CHECK(Frame(Beside, true) == FLines{"Bang"});
+	CHECK(Frame(Beside, false).empty());
+	CHECK(Frame(OnButton, false) == FLines{"Menu: Hovered Play"});
+
+	nvrhi::TextureHandle Target = Device->CreateRenderTarget(108, 108, nvrhi::Format::RGBA8_UNORM, "Menu");
+	Game->Render(Target);
+	Device->EndOffscreenFrame();
+	std::vector<uint8> Pixels;
+	REQUIRE(Device->ReadbackTexture(Target, Pixels));
+	CHECK(PixelNear(GetPixel(Pixels, 108, 5, 5), 0, 255, 0, 1));
+
+	CHECK(Frame(OnButton, true) == FLines{"Menu: Pressed Play"});
+	CHECK(Frame(OnButton, true).empty());
+	CHECK(Frame(OnButton, false) == FLines{"Menu: Released Play", "Menu: Clicked Play"});
+	// Pressed on the button and let go of beside it: no click, and still no shot.
+	CHECK(Frame(OnButton, true) == FLines{"Menu: Pressed Play"});
+	CHECK(Frame(Beside, true) == FLines{"Menu: Unhovered Play"});
+	CHECK(Frame(Beside, false) == FLines{"Menu: Released Play"});
+	CHECK(Frame(Beside, true) == FLines{"Bang"});
+	CHECK(Device->GetErrorCount() == 0);
+}
+
 #if PP_TEST_WITH_PHYSICS
 TEST_CASE("A game's colliders take their shapes from the meshes the renderer loaded")
 {

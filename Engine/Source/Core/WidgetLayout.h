@@ -23,6 +23,9 @@ struct FWidgetRect
 /** Pixels to a widget unit on a screen of this size: its shortest side / 1080, as Unreal's default DPI scaling. */
 float GetWidgetScale(const glm::vec2& ScreenSize);
 
+/** Whether the scene has a user interface, visible or not: it then has something to show without a camera. */
+bool HasWidgets(const FScene& Scene);
+
 /**
  * Lays out the scene's widgets on a screen of ScreenSize pixels, in the order they are drawn: that of scene files and
  * the editor's Outliner, each before the widgets below it. Hidden widgets, and the widgets below them, are left out.
@@ -30,7 +33,7 @@ float GetWidgetScale(const glm::vec2& ScreenSize);
 std::vector<FWidgetRect> LayoutWidgets(const FScene& Scene, const glm::vec2& ScreenSize);
 
 /**
- * The widget drawn last at a point, or NullEntity. Only widgets that show something count: an Image or a text whose
- * colour is not fully transparent.
+ * The widget drawn last at a point, or NullEntity. Only buttons and widgets that show something count: an Image or a
+ * text whose colour is not fully transparent.
  */
 FEntity FindWidgetAt(const FScene& Scene, std::span<const FWidgetRect> Layout, const glm::vec2& Point);

@@ -151,11 +151,17 @@ public:
 	bool RunPlayFrames(uint32 NumFrames, double DeltaSeconds);
 
 	/**
-	 * The keyboard and mouse the game (its scripts) reads. A windowed application makes it Follow the window while
-	 * WantsGameInput; the agent API sets it directly. RunPlayFrames starts a new input frame after each frame it runs,
-	 * so a key set down shows as pressed in exactly one frame.
+	 * The keyboard and mouse the game reads. A windowed application updates it from the window's every frame
+	 * (UpdateGameInput); the agent API sets it directly. RunPlayFrames starts a new input frame after each frame it
+	 * runs, so a key set down shows as pressed in exactly one frame.
 	 */
 	FInputState& GetGameInput() { return GameInput; }
+
+	/**
+	 * Gives the game the window's input while WantsGameInput, and none otherwise. The viewport's image is its screen,
+	 * as the window is an exported game's: the cursor is measured from its top left.
+	 */
+	void UpdateGameInput(const FInputState& WindowInput);
 
 	/** The time step of the play systems' fixed updates, in seconds. */
 	static constexpr double PlayFixedDeltaSeconds = 1.0 / 60.0;
@@ -163,7 +169,7 @@ public:
 	/**
 	 * True while the game should get keyboard and mouse input: it plays and the viewport has focus (the editor's own
 	 * keys stand aside meanwhile), the editor camera is not flying, and the mouse is captured if the game wants it so.
-	 * Applications pass input to the game only then (FInputState::Follow).
+	 * UpdateGameInput passes input to the game only then.
 	 */
 	bool WantsGameInput() const;
 
