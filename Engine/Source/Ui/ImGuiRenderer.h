@@ -8,6 +8,7 @@
 
 #include <memory>
 #include <unordered_map>
+#include <vector>
 
 /**
  * Draws Dear ImGui's output with NVRHI into any colour target (a swapchain backbuffer or an offscreen render target),
@@ -52,6 +53,9 @@ private:
 	nvrhi::IBindingSet* GetBindingSet(ImTextureID Id);
 	bool EnsureBuffers(size_t NumVertices, size_t NumIndices);
 
+	static_assert(4 % sizeof(ImDrawIdx) == 0, "Indices are padded to whole 4-byte words");
+	static constexpr size_t IndicesPerWord = 4 / sizeof(ImDrawIdx);
+
 	struct FCachedBindingSet
 	{
 		nvrhi::BindingSetHandle BindingSet;
@@ -68,6 +72,8 @@ private:
 	nvrhi::CommandListHandle CommandList;
 	nvrhi::BufferHandle VertexBuffer;
 	nvrhi::BufferHandle IndexBuffer;
+	/** Every draw list's indices of a frame, padded to whole 4-byte words, written to the index buffer at once. */
+	std::vector<ImDrawIdx> Indices;
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	std::unordered_map<ImTextureData*, nvrhi::TextureHandle> ManagedTextures;
 	std::unordered_map<ImTextureID, FCachedBindingSet> BindingSets;

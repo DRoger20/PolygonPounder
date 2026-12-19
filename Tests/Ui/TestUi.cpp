@@ -111,6 +111,28 @@ TEST_CASE("ImGui images show engine textures, and clip rectangles cut drawing of
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("Draw lists with odd numbers of indices draw, one after another")
+{
+	REQUIRE_UI_FIXTURE(Fixture);
+	Fixture.BeginFrame();
+	// One triangle has 3 indices, so the 16-bit indices of the next list start halfway into a 4-byte word.
+	ImGui::GetBackgroundDrawList()->AddTriangleFilled(
+		ImVec2(4, 4), ImVec2(28, 4), ImVec2(4, 28), IM_COL32(255, 0, 0, 255));
+	ImGui::GetForegroundDrawList()->AddTriangleFilled(
+		ImVec2(36, 4), ImVec2(60, 4), ImVec2(36, 28), IM_COL32(0, 255, 0, 255));
+	ImGui::GetForegroundDrawList()->AddRectFilled(ImVec2(8, 40), ImVec2(24, 56), IM_COL32(0, 0, 255, 255));
+	REQUIRE(ImGui::GetBackgroundDrawList()->IdxBuffer.Size % 2 == 1);
+	Fixture.RenderAndRead();
+
+	CHECK(PixelNear(Fixture.At(8, 8), 255, 0, 0));
+	CHECK(PixelNear(Fixture.At(40, 8), 0, 255, 0));
+	CHECK(PixelNear(Fixture.At(16, 48), 0, 0, 255));
+	// Past each triangle's long side.
+	CHECK(PixelNear(Fixture.At(24, 24), 0, 0, 0));
+	CHECK(PixelNear(Fixture.At(56, 24), 0, 0, 0));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("UI colours come out the same on sRGB targets")
 {
 	REQUIRE_UI_FIXTURE(Fixture, nvrhi::Format::SRGBA8_UNORM);

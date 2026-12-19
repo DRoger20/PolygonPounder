@@ -276,19 +276,22 @@ void FImGuiRenderer::Render(ImDrawData* DrawData, nvrhi::ITexture* Target)
 	const float Width = DrawData->DisplaySize.x * DrawData->FramebufferScale.x;
 	const float Height = DrawData->DisplaySize.y * DrawData->FramebufferScale.y;
 	if (DrawData->TotalVtxCount > 0 && Width > 0.0f && Height > 0.0f &&
-		EnsureBuffers(static_cast<size_t>(DrawData->TotalVtxCount), static_cast<size_t>(DrawData->TotalIdxCount)))
+		EnsureBuffers(static_cast<size_t>(DrawData->TotalVtxCount),
+					  static_cast<size_t>(DrawData->TotalIdxCount) + IndicesPerWord - 1))
 	{
 		uint64 VertexOffset = 0;
-		uint64 IndexOffset = 0;
+		Indices.clear();
 		for (const ImDrawList* List : DrawData->CmdLists)
 		{
 			const uint64 VertexBytes = static_cast<uint64>(List->VtxBuffer.Size) * sizeof(ImDrawVert);
-			const uint64 IndexBytes = static_cast<uint64>(List->IdxBuffer.Size) * sizeof(ImDrawIdx);
 			CommandList->writeBuffer(VertexBuffer, List->VtxBuffer.Data, VertexBytes, VertexOffset);
-			CommandList->writeBuffer(IndexBuffer, List->IdxBuffer.Data, IndexBytes, IndexOffset);
 			VertexOffset += VertexBytes;
-			IndexOffset += IndexBytes;
+			Indices.insert(Indices.end(), List->IdxBuffer.begin(), List->IdxBuffer.end());
 		}
+		// Small buffer writes become vkCmdUpdateBuffer, which writes whole 4-byte words: NVRHI rounds the size up and
+		// reads that much, so an odd number of 16-bit indices must be followed by one more.
+		Indices.resize((Indices.size() + IndicesPerWord - 1) / IndicesPerWord * IndicesPerWord, 0);
+		CommandList->writeBuffer(IndexBuffer, Indices.data(), Indices.size() * sizeof(ImDrawIdx));
 
 		nvrhi::FramebufferHandle Framebuffer =
 			Device.GetDevice()->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(Target));
