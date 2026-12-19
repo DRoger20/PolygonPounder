@@ -90,15 +90,54 @@ glm::mat4 FScene::GetWorldMatrix(FEntity Entity) const
 		return glm::mat4(1.0f);
 	}
 
-	glm::mat4 World = Transform->GetLocalMatrix();
-	for (FEntity Parent = GetParent(Entity); !Parent.IsNull(); Parent = GetParent(Parent))
+	return ToWorld(Entity, Transform->GetLocalMatrix());
+}
+
+glm::mat4 FScene::GetParentMatrix(FEntity Entity) const
+{
+	return ToWorld(Entity, glm::mat4(1.0f));
+}
+
+glm::mat4 FScene::ToWorld(FEntity Entity, glm::mat4 Matrix) const
+{
+	while (!Entity.IsNull())
 	{
-		if (const FTransformComponent* ParentTransform = Registry.FindComponent<FTransformComponent>(Parent))
+		const FTransformSpace Space = GetTransformSpace(Entity);
+		if (Space.Bone != nullptr)
 		{
-			World = ParentTransform->GetLocalMatrix() * World;
+			Matrix = *Space.Bone * Matrix;
 		}
+		if (const FTransformComponent* Transform = Registry.FindComponent<FTransformComponent>(Space.Entity))
+		{
+			Matrix = Transform->GetLocalMatrix() * Matrix;
+		}
+		Entity = Space.Entity;
 	}
-	return World;
+	return Matrix;
+}
+
+FTransformSpace FScene::GetTransformSpace(FEntity Entity) const
+{
+	const FEntity Parent = GetParent(Entity);
+	const FBoneAttachmentComponent* Attachment = Registry.FindComponent<FBoneAttachmentComponent>(Entity);
+	if (Attachment == nullptr)
+	{
+		return {Parent, nullptr};
+	}
+	const FEntity Player = FindAnimationPlayer(Parent);
+	const glm::mat4* Bone =
+		Player.IsNull() ? nullptr
+						: Registry.GetComponent<FAnimationPlayerComponent>(Player).Pose.FindBone(Attachment->Bone);
+	return Bone != nullptr ? FTransformSpace{Player, Bone} : FTransformSpace{Parent, nullptr};
+}
+
+FEntity FScene::FindAnimationPlayer(FEntity Entity) const
+{
+	while (!Entity.IsNull() && !Registry.HasComponent<FAnimationPlayerComponent>(Entity))
+	{
+		Entity = GetParent(Entity);
+	}
+	return Entity;
 }
 
 FEntity FScene::FindViewCamera() const

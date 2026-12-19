@@ -1,3 +1,4 @@
+#include "Core/Animation.h"
 #include "PhysicsFixture.h"
 
 #include <doctest/doctest.h>
@@ -734,4 +735,42 @@ TEST_CASE("Every step is counted, and the collision events belong to the latest 
 	const IPhysicsWorld& Interface = *Fixture.World;
 	CHECK(Interface.GetStepCount() == 3);
 	CHECK(Interface.GetGravity() == glm::vec3(0.0f, -9.81f, 0.0f));
+}
+
+TEST_CASE("Bodies on a bone are where it is in the world, and fall from there")
+{
+	FPhysicsFixture Fixture;
+	FScene& Scene = Fixture.Scene;
+	std::vector<FSkeletonBone> Bones(1);
+	Bones[0].Name = "Hand";
+	Bones[0].Rest.Position = glm::vec3(0.0f, 2.0f, 0.0f);
+	FAnimationLibrary Library;
+	const FEntity Model = Scene.CreateEntity("Model");
+	Scene.GetRegistry().AddComponent<FAnimationPlayerComponent>(Model).SkeletonId =
+		Library.AddSkeleton(FSkeleton(std::move(Bones)));
+	const auto AddToHand = [&](const char* Name, float X, EBodyType Type)
+	{
+		const FEntity Entity = Fixture.MakeBox(glm::vec3(X, 0.0f, 0.0f), Name);
+		Fixture.Body(Entity).Type = Type;
+		REQUIRE(Scene.SetParent(Entity, Model));
+		Scene.GetRegistry().AddComponent<FBoneAttachmentComponent>(Entity).Bone = "Hand";
+		return Entity;
+	};
+	const FEntity Shield = AddToHand("Shield", 0.0f, EBodyType::Kinematic);
+	const FEntity Dropped = AddToHand("Dropped", 3.0f, EBodyType::Dynamic);
+	Library.UpdatePoses(Scene);
+	Fixture.Step();
+	FRaycastHit Hit;
+	REQUIRE(Fixture.World->Raycast(glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 20.0f, Hit));
+	CHECK(Hit.Entity == Shield);
+	CHECK(Hit.Position.y == doctest::Approx(2.5f));
+	REQUIRE(Fixture.World->Raycast(glm::vec3(3.0f, 10.0f, 0.0f), glm::vec3(0.0f, -1.0f, 0.0f), 20.0f, Hit));
+	CHECK(Hit.Entity == Dropped);
+	CHECK(Hit.Position.y == doctest::Approx(2.5f).epsilon(0.01));
+
+	// It lies on the floor, half a metre high, which is 1.5 m below the hand.
+	Fixture.StepSeconds(3.0);
+	CHECK(Scene.GetWorldMatrix(Dropped)[3].y == doctest::Approx(0.5f).epsilon(0.05));
+	CHECK(Fixture.Transform(Dropped).Position.y == doctest::Approx(-1.5f).epsilon(0.05));
+	CHECK(Scene.GetWorldMatrix(Shield)[3].y == doctest::Approx(2.0f));
 }

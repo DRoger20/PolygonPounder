@@ -1,5 +1,6 @@
 #include "Runtime/GameSystems.h"
 
+#include "Core/Animation.h"
 #include "Core/AudioTypes.h"
 #include "Core/PhysicsTypes.h"
 #include "Gameplay/GameplayHost.h"
@@ -99,4 +100,8 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Desc.Scripts, Scene, ScriptDesc));
 	}
 #endif
+	if (Desc.Animations != nullptr)
+	{
+		Loop.AddSystem(std::make_unique<FAnimationSystem>(*Desc.Animations));
+	}
 }

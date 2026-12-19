@@ -16,6 +16,11 @@ public enum AssetType
 	Sound,
 	/// <summary>A TrueType or OpenType font, for text.</summary>
 	Font,
+	/// <summary>The bones of a model, by its file: <c>Models/Hero.fbx</c>.</summary>
+	Skeleton,
+	/// <summary>An animation of a model file: <c>Models/Hero.fbx#Walk</c>, or <c>Models/Walk.fbx</c> for the first
+	/// one in it.</summary>
+	Animation,
 }
 
 /// <summary>A loaded asset. <c>default(Asset)</c> is no asset.</summary>

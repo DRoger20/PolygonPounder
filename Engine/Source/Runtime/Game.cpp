@@ -1,5 +1,7 @@
 #include "Runtime/Game.h"
 
+#include "Core/Animation.h"
+#include "Core/AnimationAssets.h"
 #include "Core/AssetManager.h"
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
@@ -31,6 +33,7 @@ struct FGame::FImpl
 	FProject Project;
 	FTypeRegistry Types;
 	std::unique_ptr<FRenderer> Renderer;
+	FAnimationLibrary Animations;
 #if PP_RUNTIME_WITH_AUDIO
 	std::unique_ptr<FAudioEngine> Audio;
 #endif
@@ -80,6 +83,7 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 	}
 	State.Assets = std::make_unique<FAssetManager>(Desc.ProjectRoot);
 	RegisterRendererAssets(*State.Assets, *State.Renderer);
+	RegisterAnimationAssets(*State.Assets, State.Animations);
 	FAudioEngine* Audio = nullptr;
 #if PP_RUNTIME_WITH_AUDIO
 	FAudioEngineDesc AudioDesc;
@@ -139,6 +143,7 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 	Session.Types = &State.Types;
 	Session.Assets = State.Assets.get();
 	Session.Renderer = State.Renderer.get();
+	Session.Animations = &State.Animations;
 	Session.Input = Desc.Input;
 	Session.Audio = Audio;
 	Session.Gameplay = &State.Gameplay;

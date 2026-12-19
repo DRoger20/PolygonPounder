@@ -3,6 +3,7 @@
 #include "Core/Log.h"
 #include "Core/WidgetLayout.h"
 #include "Graphics/BindingConventions.h"
+#include "Graphics/MeshSkinner.h"
 #include "Graphics/WidgetRenderer.h"
 
 #include "AlphaTest_frag.spv.h"
@@ -111,18 +112,12 @@ static_assert(sizeof(FOutlineConstants) == 32, "FOutlineConstants must match the
 
 constexpr nvrhi::Format OutlineMaskFormat = nvrhi::Format::R8_UNORM;
 
-/** Grows Min/Max to hold the eight corners of Local moved by Model. */
+/** Grows Min/Max to hold Local moved by Model. */
 void AddTransformedBounds(const FBounds& Local, const glm::mat4& Model, glm::vec3& Min, glm::vec3& Max)
 {
-	for (int Corner = 0; Corner < 8; ++Corner)
-	{
-		const glm::vec3 Point((Corner & 1) ? Local.Max.x : Local.Min.x,
-							  (Corner & 2) ? Local.Max.y : Local.Min.y,
-							  (Corner & 4) ? Local.Max.z : Local.Min.z);
-		const glm::vec3 World = glm::vec3(Model * glm::vec4(Point, 1.0f));
-		Min = glm::min(Min, World);
-		Max = glm::max(Max, World);
-	}
+	const FBounds World = Local.TransformedBy(Model);
+	Min = glm::min(Min, World.Min);
+	Max = glm::max(Max, World.Max);
 }
 
 /** True when a world matrix turns triangles inside out (an odd number of negative scales). */
@@ -184,6 +179,10 @@ struct FDrawItem
 {
 	FMeshId MeshId = InvalidMeshId;
 	const FMeshRendererComponent* MeshRenderer = nullptr;
+	/** Null for a mesh that is drawn as it is in its file. */
+	const FPosedMesh* Posed = nullptr;
+	/** Around the mesh, in the entity's space. */
+	FBounds Bounds;
 	glm::mat4 World{1.0f};
 	/** How far in front of the camera the mesh's middle is. */
 	float Depth = 0.0f;
@@ -360,8 +359,9 @@ bool FRenderer::Initialize()
 	{
 		return false;
 	}
+	Skinner = FMeshSkinner::Create(Device);
 	WidgetRenderer = FWidgetRenderer::Create(Device, WhiteTexture);
-	return WidgetRenderer != nullptr;
+	return Skinner != nullptr && WidgetRenderer != nullptr;
 }
 
 nvrhi::TextureHandle
@@ -702,6 +702,8 @@ FMeshId FRenderer::CreateMesh(const FMeshData& Data)
 	nvrhi::BufferDesc VertexDesc;
 	VertexDesc.byteSize = Data.Vertices.size() * sizeof(FVertex);
 	VertexDesc.isVertexBuffer = true;
+	// The skinner reads them.
+	VertexDesc.canHaveRawViews = Data.IsSkinned();
 	VertexDesc.debugName = "Mesh Vertices";
 	VertexDesc.initialState = nvrhi::ResourceStates::VertexBuffer;
 	VertexDesc.keepInitialState = true;
@@ -723,8 +725,15 @@ FMeshId FRenderer::CreateMesh(const FMeshData& Data)
 	CommandList->open();
 	CommandList->writeBuffer(Mesh.VertexBuffer, Data.Vertices.data(), VertexDesc.byteSize);
 	CommandList->writeBuffer(Mesh.IndexBuffer, Data.Indices.data(), IndexDesc.byteSize);
+	const bool bSkinReady =
+		!Data.IsSkinned() ||
+		Skinner->AddMesh(*CommandList, static_cast<FMeshId>(Meshes.size()), Data, Mesh.VertexBuffer);
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
+	if (!bSkinReady)
+	{
+		return InvalidMeshId;
+	}
 
 	Mesh.Geometry.Positions.reserve(Data.Vertices.size());
 	for (const FVertex& Vertex : Data.Vertices)
@@ -936,15 +945,20 @@ nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(EMeshPass Pass,
 	return MeshPipelines.emplace(Key, std::move(Pipeline)).first->second;
 }
 
-void FRenderer::DrawMesh(nvrhi::GraphicsState& State, FMeshId MeshId, const FObjectConstants& Object)
+void FRenderer::DrawMesh(nvrhi::GraphicsState& State,
+						 FMeshId MeshId,
+						 const FPosedMesh* Posed,
+						 const FObjectConstants& Object)
 {
 	const FGpuMesh& Mesh = Meshes[MeshId];
-	State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Mesh.VertexBuffer).setSlot(0).setOffset(0)};
+	nvrhi::IBuffer* const Vertices = Posed != nullptr ? Skinner->GetVertexBuffer() : Mesh.VertexBuffer.Get();
+	State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Vertices).setSlot(0).setOffset(0)};
 	State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
 	CommandList->setGraphicsState(State);
 	CommandList->setPushConstants(&Object, sizeof(Object));
 	nvrhi::DrawArguments Args;
 	Args.vertexCount = Mesh.IndexCount;
+	Args.startVertexLocation = Posed != nullptr ? Posed->FirstVertex : 0;
 	CommandList->drawIndexed(Args);
 }
 
@@ -1088,18 +1102,23 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			}
 		});
 
+	if (!Skinner->Prepare(Scene))
+	{
+		return false;
+	}
 	std::vector<FDrawItem> Draws;
 	Registry.ForEach<FMeshRendererComponent>(
 		[&](FEntity Entity, const FMeshRendererComponent& MeshRenderer)
 		{
 			if (IsValidMesh(MeshRenderer.MeshId))
 			{
-				const FBounds& Bounds = Meshes[MeshRenderer.MeshId].Bounds;
 				FDrawItem& Draw = Draws.emplace_back();
 				Draw.MeshId = MeshRenderer.MeshId;
 				Draw.MeshRenderer = &MeshRenderer;
+				Draw.Posed = Skinner->Find(Entity);
+				Draw.Bounds = Draw.Posed != nullptr ? Draw.Posed->Bounds : Meshes[MeshRenderer.MeshId].Bounds;
 				Draw.World = Scene.GetWorldMatrix(Entity);
-				const float Depth = -(View * Draw.World * glm::vec4((Bounds.Min + Bounds.Max) * 0.5f, 1.0f)).z;
+				const float Depth = -(View * Draw.World * glm::vec4(Draw.Bounds.GetCenter(), 1.0f)).z;
 				// Sorting needs comparable numbers, whatever a game did to its transforms.
 				Draw.Depth = std::isfinite(Depth) ? Depth : 0.0f;
 			}
@@ -1132,7 +1151,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		bool bAnyCaster = false;
 		for (const FDrawItem& Draw : Draws)
 		{
-			AddTransformedBounds(Meshes[Draw.MeshId].Bounds, Draw.World, BoundsMin, BoundsMax);
+			AddTransformedBounds(Draw.Bounds, Draw.World, BoundsMin, BoundsMax);
 			bAnyCaster = bAnyCaster || Draw.MeshRenderer->bCastShadows;
 		}
 		if (bAnyCaster)
@@ -1198,6 +1217,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	// ---- Record ----
 	CommandList->open();
 	CommandList->writeBuffer(ViewConstants, &ViewData, sizeof(ViewData));
+	Skinner->Dispatch(*CommandList);
 	CommandList->clearTextureFloat(
 		HdrTexture,
 		nvrhi::AllSubresources,
@@ -1226,6 +1246,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			}
 			DrawMesh(ShadowState,
 					 Draw.MeshId,
+					 Draw.Posed,
 					 MakeShapeConstants(LightViewProjection * Draw.World, Material, Material.AlphaCutoff));
 		}
 	}
@@ -1250,7 +1271,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			{
 				PrepassState.bindings.push_back(Draw.MaterialSet);
 			}
-			DrawMesh(PrepassState, Draw.MeshId, MakeShapeConstants(Draw.World, Material, Material.AlphaCutoff));
+			DrawMesh(
+				PrepassState, Draw.MeshId, Draw.Posed, MakeShapeConstants(Draw.World, Material, Material.AlphaCutoff));
 		}
 
 		const glm::mat4 Projection = Camera.GetProjectionMatrix(Aspect);
@@ -1339,7 +1361,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		Object.Emissive =
 			glm::vec4(glm::max(Material.EmissiveColor, glm::vec3(0.0f)) * std::max(Material.EmissiveIntensity, 0.0f),
 					  Object.Emissive.w);
-		DrawMesh(State, Draw.MeshId, Object);
+		DrawMesh(State, Draw.MeshId, Draw.Posed, Object);
 	}
 
 	// ---- Tone map the HDR scene colour into the caller's target ----
@@ -1484,12 +1506,13 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 	{
 		FEntity Entity;
 		const FMeshRendererComponent* MeshRenderer;
+		const FPosedMesh* Posed;
 		glm::mat4 World;
 		nvrhi::IGraphicsPipeline* Pipeline;
 		nvrhi::IBindingSet* MaterialSet;
 	};
 	std::vector<FPickDraw> Draws;
-	bool bComplete = true;
+	bool bComplete = Skinner->Prepare(Scene);
 	Scene.GetRegistry().ForEach<FMeshRendererComponent>(
 		[&](FEntity Entity, const FMeshRendererComponent& MeshRenderer)
 		{
@@ -1503,12 +1526,17 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 				GetMeshPipeline(EMeshPass::Pick, MeshRenderer, IsMirrored(World), PickFramebuffer);
 			nvrhi::IBindingSet* MaterialSet = GetMaterialBindingSet(MeshRenderer);
 			bComplete = bComplete && Pipeline != nullptr && MaterialSet != nullptr;
-			Draws.push_back({Entity, &MeshRenderer, World, Pipeline, MaterialSet});
+			Draws.push_back({Entity, &MeshRenderer, Skinner->Find(Entity), World, Pipeline, MaterialSet});
 		});
 	if (!bComplete)
 	{
 		return NullEntity;
 	}
+
+	CommandList->open();
+	Skinner->Dispatch(*CommandList);
+	CommandList->close();
+	Device.GetDevice()->executeCommandList(CommandList);
 
 	const float Aspect = static_cast<float>(ViewSize.x) / static_cast<float>(ViewSize.y);
 	const glm::mat4 ViewProjection = MakePickMatrix(ViewSize, glm::uvec2(Pixel)) * View.GetViewProjectionMatrix(Aspect);
@@ -1534,7 +1562,7 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 			FObjectConstants Object = MakeShapeConstants(
 				ViewProjection * Draw.World, *Draw.MeshRenderer, GetVisibleCutoff(*Draw.MeshRenderer));
 			Object.Id = static_cast<uint32>(Index) + 1;
-			DrawMesh(State, Draw.MeshRenderer->MeshId, Object);
+			DrawMesh(State, Draw.MeshRenderer->MeshId, Draw.Posed, Object);
 		}
 		CommandList->close();
 		Device.GetDevice()->executeCommandList(CommandList);
@@ -1568,7 +1596,11 @@ std::optional<FBounds> FRenderer::GetWorldBounds(const FScene& Scene, std::span<
 			Registry.IsValid(Entity) ? Registry.FindComponent<FMeshRendererComponent>(Entity) : nullptr;
 		if (MeshRenderer != nullptr && IsValidMesh(MeshRenderer->MeshId))
 		{
-			AddTransformedBounds(Meshes[MeshRenderer->MeshId].Bounds, Scene.GetWorldMatrix(Entity), Min, Max);
+			AddTransformedBounds(Skinner->GetPosedBounds(Scene, Entity, MeshRenderer->MeshId)
+									 .value_or(Meshes[MeshRenderer->MeshId].Bounds),
+								 Scene.GetWorldMatrix(Entity),
+								 Min,
+								 Max);
 			bAny = true;
 		}
 	}
@@ -1697,6 +1729,7 @@ void FRenderer::DrawOutline(const FScene& Scene,
 		MaskState.bindings = {SilhouetteBindingSet, MaterialSet};
 		DrawMesh(MaskState,
 				 MeshRenderer->MeshId,
+				 Skinner->Find(Entity),
 				 MakeShapeConstants(ViewProjection * World, *MeshRenderer, GetVisibleCutoff(*MeshRenderer)));
 	}
 

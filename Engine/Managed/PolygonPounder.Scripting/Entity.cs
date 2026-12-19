@@ -153,6 +153,26 @@ public readonly unsafe struct Entity : IEquatable<Entity>
 		return component != null;
 	}
 
+	/// <summary>
+	/// The first <typeparamref name="T"/> on the entity or below it, such as the AnimationPlayer of its model, or null
+	/// if there is none.
+	/// </summary>
+	public T? FindComponentInChildren<T>() where T : class, IComponent<T>
+	{
+		if (TryGetComponent(out T? component))
+		{
+			return component;
+		}
+		for (int index = 0; index < ChildCount; ++index)
+		{
+			if (GetChild(index).FindComponentInChildren<T>() is { } found)
+			{
+				return found;
+			}
+		}
+		return null;
+	}
+
 	/// <summary>Adds a <typeparamref name="T"/> with default values, or returns the existing one.</summary>
 	public T AddComponent<T>() where T : class, IComponent<T>
 	{

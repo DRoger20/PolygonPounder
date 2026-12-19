@@ -1,4 +1,5 @@
 #include "../Graphics/GraphicsTestUtils.h"
+#include "../AnimatedFbx.h"
 #include "../TestChildProcess.h"
 
 #include "Core/Components.h"
@@ -251,6 +252,50 @@ TEST_CASE("Agents instantiate model files as an entity per node, with their part
 	CHECK(Contains(Fixture.Error("InstantiatePrefab", FJson{{"Path", "Models/None.obj"}}), "Cannot read"));
 	CHECK(Fixture.Ok("Undo")["Undone"] == "InstantiatePrefab");
 	CHECK(Fixture.Run("GetEntity", FJson{{"Entity", "Sign"}})["Ok"] == false);
+}
+
+TEST_CASE("Agents see what is in a model file, and put one that can move in the scene")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	std::filesystem::create_directories(Fixture.Project / "Models");
+	std::ofstream(Fixture.Project / "Models" / "Pole.fbx", std::ios::binary) << MakePoleFbx();
+	std::ofstream(Fixture.Project / "Models" / "Bad.fbx") << "no model";
+	std::ofstream(Fixture.Project / "Models" / "One.obj") << "o One\nv 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+
+	const FJson Pole = Fixture.Ok("DescribeModel", FJson{{"Path", "Models/Pole.fbx"}});
+	INFO(WriteJson(Pole));
+	REQUIRE(Pole["Meshes"].size() == 2);
+	CHECK(std::ranges::count(Pole["Meshes"], FJson{{"Mesh", "Models/Pole.fbx#Pole"}, {"Skinned", true}}) == 1);
+	CHECK(std::ranges::count(Pole["Meshes"], FJson{{"Mesh", "Models/Pole.fbx#Flag"}, {"Skinned", false}}) == 1);
+	REQUIRE(Pole["Animations"].size() == 2);
+	CHECK(Pole["Animations"][1]["Animation"] == "Models/Pole.fbx#Slide");
+	CHECK(Pole["Animations"][1]["Seconds"].get<float>() == doctest::Approx(1.0f));
+	CHECK(std::ranges::count(Pole["Bones"], FJson("Tip")) == 1);
+	CHECK(Pole["Textures"].empty());
+	const FJson One = Fixture.Ok("DescribeModel", FJson{{"Path", "Models/One.obj"}});
+	CHECK(One["Meshes"] == FJson::array({{{"Mesh", "Models/One.obj#One"}, {"Skinned", false}}}));
+	CHECK(One["Animations"].empty());
+	CHECK(Contains(Fixture.Error("DescribeModel", FJson{{"Path", "../Pole.fbx"}}), "inside the project"));
+	CHECK(Contains(Fixture.Error("DescribeModel", FJson{{"Path", "Prefabs/Crate.prefab.json"}}), "model file"));
+	CHECK(Contains(Fixture.Error("DescribeModel", FJson{{"Path", "Models/Bad.fbx"}}), "Cannot read"));
+	CHECK(Contains(Fixture.Error("DescribeModel", FJson{{"Path", "Models/None.fbx"}}), "Cannot read"));
+
+	// The editor shows the pose at the player's position without playing, and what is attached goes along.
+	Fixture.Ok("InstantiatePrefab", FJson{{"Path", "Models/Pole.fbx"}});
+	const auto GetFlag = [&Fixture]
+	{
+		Fixture.Ok("GetEntity", FJson{{"Entity", "Pole/Flag"}});
+		return glm::vec3(Fixture.Scene().GetWorldMatrix(Fixture.Scene().FindEntityByName("Flag"))[3]);
+	};
+	const glm::vec3 Before = GetFlag();
+	Fixture.Ok(
+		"SetComponents",
+		FJson{{"Entity", "Pole"},
+			  {"Components", {{"AnimationPlayer", {{"Animation", "Models/Pole.fbx#Slide"}, {"Position", 0.5f}}}}}});
+	const glm::vec3 After = GetFlag();
+	CHECK(After.x == doctest::Approx(Before.x + 1.0f).epsilon(0.01));
+	CHECK(After.y == doctest::Approx(Before.y).epsilon(0.01));
 }
 
 TEST_CASE("Agents save, open and replace scenes, and unsaved changes are not lost by accident")

@@ -67,6 +67,11 @@ if (PP_WITH_AUDIO)
 	target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Audio)
 endif()
 
+# ufbx comes with models that other programs saved, and it can work out what their animations do to them: what the
+# importers of models and animations are compared with.
+target_link_libraries(PolygonPounderTests PRIVATE PolygonPounderUfbx)
+target_compile_definitions(PolygonPounderTests PRIVATE PP_UFBX_DATA_DIR="${ufbx_SOURCE_DIR}/data")
+
 # Binary assets used by the tests (sound files and the like) live in Tests/Data.
 target_compile_definitions(PolygonPounderTests PRIVATE PP_TEST_DATA_DIR="${CMAKE_CURRENT_SOURCE_DIR}/Data")
 

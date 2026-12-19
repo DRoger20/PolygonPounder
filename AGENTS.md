@@ -18,13 +18,13 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`) |
-| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and the one of games' user interfaces it owns (`FWidgetRenderer`) |
+| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`) and the renderer of games' user interfaces (`FWidgetRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
-| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
+| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, `UCharacterAnimationComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application); component classes are generated |
@@ -162,7 +162,13 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   vertices where mirrored UVs meet. The vertex shader negates w for mirrored draws.
 - Shadows: one orthographic shadow map fitted to the bounding sphere of everything drawn, PCSS filtering in the mesh
   fragment shader with a receiver plane depth bias. Cascades are not implemented yet.
-- Frame order in `FRenderer::Render`: shadow map, depth pre-pass (same vertex shader as the colour pass so depths are
+- Skinned meshes (`FMeshSkinner`): `Skinning.comp` writes the vertices of every posed mesh into one buffer at the
+  start of a frame (and of `Pick` and `GetWorldBounds`, which needs no GPU), and `DrawMesh` draws from that, so no
+  pass and no shader but that one knows of bones. A mesh without a pose, such as one without an AnimationPlayer above
+  it, is drawn from its own buffer as it is in its file. Mesh and skeleton find each other by the names of bones.
+  Bounds are the boxes of what each bone moves, so they can be larger than the mesh, never smaller. Vertex buffers of
+  skinned meshes allow raw views: `FVertex`'s layout is written down in the shader too.
+- Frame order in `FRenderer::Render`: skinning, shadow map, depth pre-pass (same vertex shader as the colour pass so depths are
   bit identical; the colour pass uses LessOrEqual), SSAO + two blur passes, HDR colour (sky, solid, blended),
   tonemap, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
   light.
@@ -205,7 +211,7 @@ Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WIT
 Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`), ImGuizmo (editor only, pinned to commit
 `5b473bc`; no recent release tags exist), nativefiledialog-extended v1.4.1 (editor only; xdg-desktop-portal on Linux,
 with X11 parent windows).
-The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`). ufbx v0.24.0 (FBX and OBJ mesh import, compiled as C in `PolygonPounderUfbx`).
+The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`). ufbx v0.24.0 (FBX and OBJ import of meshes, materials and animations, compiled as C in `PolygonPounderUfbx`).
 Fonts are read with stb_truetype (`Core/Font.cpp` only). The engine's font, also the editor's, is Roboto Medium
 (Apache License 2.0), in `Engine/Content/Fonts` with its licence.
 
@@ -229,7 +235,8 @@ Fonts are read with stb_truetype (`Core/Font.cpp` only). The engine's font, also
   document, from a prefab or scene file, or from a model file in the project (`MakeModelPrefab`): a root named after
   the file, an entity per node with its transform, and a MeshRenderer per part with its material's values and
   textures. A texture is the file where the model names it, else the image inside the model, else a file of that name
-  beside the model. The editor's hierarchy, the agent API's `InstantiatePrefab` and C#
+  beside the model. A model with a skin or animations (`FModelData::IsAnimated`) has its bones in the AnimationPlayer
+  of its root instead, and an entity per part below that (see Animation). The editor's hierarchy, the agent API's `InstantiatePrefab` and C#
   `Scene.Instantiate` all use it, so a model instantiates alike in each.
 - Documents are written by hand and by AI agents too, so loading only fails for structural problems (wrong format or
   version, malformed entity list, duplicate ids) and creates nothing in that case. Everything else (unknown
@@ -248,9 +255,39 @@ Fonts are read with stb_truetype (`Core/Font.cpp` only). The engine's font, also
   one material, in that node's space; parts are named after their node, `Node/<slot>` when a node has several
   materials, with ` (2)` added to repeated names. As a texture, `Models/Ship.fbx#Wood.png` is an image inside the model
   (FBX embedded media, `FModelData::Textures`), named after the file it was made from; equal images are one texture.
-  The renderer keeps the last model it read for the next mesh or texture in it, and reads it again once the file
+  As an animation, `Models/Hero.fbx#Walk` is one of the file's, and the file alone its first. `ListParts` gives the
+  references to all the parts of a file, for the Details panel's lists. The renderer keeps the last model it read for the next mesh or texture in it, and reads it again once the file
   changes. Built-in meshes: `builtin:Cube` (1 m),
   `builtin:Sphere` (0.5 m radius), `builtin:Plane` (1 m), sized to match the default collider.
+
+## Animation
+
+- Bones are no entities, as in Unreal: `FSkeleton` has one per node of a model file, by name, and the AnimationPlayer
+  component (`FAnimationPlayerComponent`) on the model's root entity holds the pose (`FSkeletonPose`: each bone's
+  transform and its matrix in the space of that entity). Skinned meshes on that entity or below it follow it; a
+  MeshRenderer's own Transform still places it. `FBoneAttachmentComponent` ("BoneAttachment") puts any other entity on
+  a bone of the closest player above it: its Transform is then relative to the bone. So never take a parent's world
+  matrix to turn a world place into a Transform: `FScene::GetParentMatrix` is what an entity's Transform is relative
+  to.
+- `FAnimationLibrary` keeps skeletons and animations as the renderer keeps meshes, and poses all players of a scene:
+  `Update` in games (`FAnimationSystem`, the last system of a session, so that bones are where the game's code of the
+  same frame wants them; physics sees them in the next step), `UpdatePoses` in the editor, which shows `Position`
+  without playing (`FEditor::UpdatePoses`, before the viewport is drawn and before each agent command).
+- A player plays one animation (`AnimationId`, `bLoop`, `PlayRate`, `Position`). Changing it blends over in
+  `BlendTime`; changing it again meanwhile blends from all that still shows. `Play` starts an animation anew, also the
+  one that plays. `Duration` and `bFinished` are the engine's to write. Animations fit any skeleton with bones of the
+  same names, whichever file they are from; what an animation does not move stays as in the skeleton.
+- Import (`Core/AnimationImport.h`): every way FBX moves nodes is turned into position, rotation and scale keys by
+  ufbx and those that a straight line gives anyway are left out. Meshes and animations of a file are read separately
+  but must agree about its nodes, so both use `Core/ModelScene.h`, the only header that shows ufbx. Animations that
+  hold every node still are left out of models without bones: exporters write them for anything.
+- Physics knows no skins: a collider made from a skinned mesh has the shape in its file. Characters collide as a capsule,
+  and what has to be hit on a limb gets colliders with kinematic bodies on its bones.
+- `UCharacterAnimationComponent` shows how a character moves with `Idle`, `Walk`, `Run`, `Jump` and `Fall`, as a
+  simple animation blueprint would, and `PlayAnimation` puts an attack over that.
+- Tests: `Tests/AnimatedFbx.h` writes FBX files with bones, skins and animations (`MakePoleFbx`); `TestAnimation.cpp`,
+  `TestAnimationImport.cpp`, `Gameplay/TestCharacterAnimation.cpp`, and `Graphics/TestSkinnedMeshes.cpp`, which looks
+  at pixels, shadows, clicks and outlines of the bent pole.
 
 ## C++ gameplay
 
@@ -449,6 +486,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `Application.Quit` call `FEngineLoop::RequestQuit` (`FScriptHost::SetLoop`); whoever drives the loop checks
   `IsQuitRequested` after each tick: `FGame` reports it to the Player, which exits, and the editor stops playing (`Step`
   then answers with `Quit`). Without a loop Quit returns false and logs a warning.
+- Components have what scripts do with them besides setting properties as extension methods, such as
+  `AnimationPlayerExtensions.Play`, since their classes are generated.
 - Programs that ship scripting call `PP_CopyEngineAssembly` (cmake/PPDotNet.cmake): it copies the engine's managed
   assembly into a `Managed` folder next to the executable, found at run time through `GetExecutablePath()`
   (Platform/ExecutablePath.h), never through a build path. Only tests use `PP_MANAGED_DIR`.
@@ -577,7 +616,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   entirely by reflection, so a registered component needs no editor code; transient properties are shown read-only.
   Rotations show as Unreal's pitch, yaw and roll (`EditorInputRotation`, `FRotator`'s angles around X, Y and Z), and
   the angles set there are kept in ImGui's state storage while the rotation stays the one they make, so a drag past
-  90 degrees goes on as it started.
+  90 degrees goes on as it started. An asset that is part of a file and a bone (`EPropertyFlags::Bone`) have an arrow
+  after them with a list to choose from (`ChooseText`), which is asked for only while it is open.
 - The viewport renders the scene with `FEditorCamera` (a camera that is not in the scene) through `FRenderView` into a
   texture of the panel's size, sRGB when the frame is sRGB. Its controls are Unreal's: the right button looks around
   and flies with WASD, Q and E (`Look`, `Fly`; the wheel sets the speed), Alt and the left button orbit, Alt and the
@@ -674,7 +714,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  (`SetInput`), list what is in a model file (`DescribeModel`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
   `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The

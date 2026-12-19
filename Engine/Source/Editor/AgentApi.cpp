@@ -1,7 +1,9 @@
 #include "Editor/AgentApi.h"
 
+#include "Core/AnimationImport.h"
 #include "Core/Components.h"
 #include "Core/ImageIO.h"
+#include "Core/MeshImport.h"
 #include "Core/PathUtf8.h"
 #include "Core/SceneSerializer.h"
 #include "Core/WidgetLayout.h"
@@ -10,7 +12,9 @@
 #include <algorithm>
 #include <charconv>
 #include <exception>
+#include <fstream>
 #include <istream>
+#include <iterator>
 #include <limits>
 #include <ostream>
 #include <system_error>
@@ -355,6 +359,8 @@ FJson FAgentApi::Execute(const FJson& Request)
 		}
 	}
 
+	// No frame comes between commands, and what is on a bone is where the last command's scene has the bone.
+	Editor.UpdatePoses();
 	FEditorSession& Session = Editor.GetSession();
 	bool bOk = false;
 	if (Command->bEdits)
@@ -890,7 +896,8 @@ void FAgentApi::AddEditCommands()
 
 	Add("InstantiatePrefab",
 		"Adds a copy of a prefab (or scene) file's entities under Parent, or at the root, and selects the first; a "
-		"model file (.fbx, .obj) in the project adds an entity per node, with its parts' meshes and materials",
+		"model file (.fbx, .obj) in the project adds an entity per node, with its parts' meshes and materials, or for "
+		"one with bones or animations an entity per part below one with an AnimationPlayer",
 		Arguments({{"Path", Property("string", "The file, relative to the project folder or absolute")},
 				   {"Parent", EntityProperty("The entity to add it under (default: none, at the root)")}},
 				  {"Path"}),
@@ -913,6 +920,70 @@ void FAgentApi::AddEditCommands()
 				return Call.Fail("Cannot instantiate \"" + Path + "\": " + Error);
 			}
 			Call.Result["Entity"] = Root.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Root));
+			return true;
+		});
+
+	Add("DescribeModel",
+		"Lists what is in a model file (.fbx, .obj) of the project, without adding anything to the scene: its meshes, "
+		"the "
+		"textures inside it and its animations, as the references that component properties take, and its bones, for "
+		"BoneAttachment",
+		Arguments({{"Path", Property("string", "The file, relative to the project folder")}}, {"Path"}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			std::string Path;
+			if (!ReadString(Call, "Path", Path, true))
+			{
+				return false;
+			}
+			const std::optional<std::string> Reference = FAssetManager::NormalizeReference(Path);
+			if (!Reference || !IsModelFileName(*Reference))
+			{
+				return Call.Fail("\"" + Path + "\" is not the path of a model file inside the project");
+			}
+			std::ifstream Stream(ResolvePath(*Reference), std::ios::binary);
+			const std::vector<uint8> Bytes{std::istreambuf_iterator<char>(Stream), std::istreambuf_iterator<char>()};
+			const FModelImportResult Import = ImportModelFromMemory(Bytes.data(), Bytes.size(), *Reference);
+			const FAnimationImportResult Animations =
+				ImportAnimationsFromMemory(Bytes.data(), Bytes.size(), *Reference);
+			// A file may have only bones and animations, and one without them is told by the first.
+			if (!Import.Model && !Animations.Data)
+			{
+				return Call.Fail("Cannot read \"" + Path + "\": " + Import.Error);
+			}
+			const std::vector<std::string>& Warnings = Import.Model ? Import.Warnings : Animations.Warnings;
+			Call.Warnings.insert(Call.Warnings.end(), Warnings.begin(), Warnings.end());
+			FJson Meshes = FJson::array();
+			FJson Textures = FJson::array();
+			if (Import.Model)
+			{
+				for (const FModelPart& Part : Import.Model->Parts)
+				{
+					Meshes.push_back({{"Mesh", *Reference + "#" + Part.Name}, {"Skinned", Part.Mesh.IsSkinned()}});
+				}
+				for (const FModelTexture& Texture : Import.Model->Textures)
+				{
+					Textures.push_back(*Reference + "#" + Texture.Name);
+				}
+			}
+			FJson Clips = FJson::array();
+			FJson Bones = FJson::array();
+			if (Animations.Data)
+			{
+				for (const FAnimationClip& Clip : Animations.Data->Animations)
+				{
+					Clips.push_back({{"Animation", *Reference + "#" + Clip.Name}, {"Seconds", Clip.Duration}});
+				}
+				for (const FSkeletonBone& Bone : Animations.Data->Skeleton.GetBones())
+				{
+					Bones.push_back(Bone.Name);
+				}
+			}
+			Call.Result = FJson{{"Meshes", std::move(Meshes)},
+								{"Textures", std::move(Textures)},
+								{"Animations", std::move(Clips)},
+								{"Bones", std::move(Bones)}};
 			return true;
 		});
 

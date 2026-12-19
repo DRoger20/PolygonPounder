@@ -8,18 +8,31 @@
 
 namespace
 {
-/** An entity's rotation and scale in the world: those of its ancestors applied one after the other, without shear. */
-void GetWorldRotationAndScale(const FScene& Scene, FEntity Entity, FQuat& OutRotation, FVector& OutScale)
+/**
+ * The rotation and scale in the world of the space an entity's Transform is in: those of its ancestors, and of the
+ * bones they are attached to, applied one after the other, without shear.
+ */
+void GetParentRotationAndScale(const FScene& Scene, FEntity Entity, FQuat& OutRotation, FVector& OutScale)
 {
 	OutRotation = FQuat(1.0f, 0.0f, 0.0f, 0.0f);
 	OutScale = FVector(1.0f);
-	for (; !Entity.IsNull(); Entity = Scene.GetParent(Entity))
+	const auto Apply = [&OutRotation, &OutScale](const FTransformComponent& Transform)
 	{
-		if (const FTransformComponent* Transform = Scene.GetRegistry().FindComponent<FTransformComponent>(Entity))
+		OutRotation = Transform.Rotation * OutRotation;
+		OutScale *= Transform.Scale;
+	};
+	while (!Entity.IsNull())
+	{
+		const FTransformSpace Space = Scene.GetTransformSpace(Entity);
+		if (Space.Bone != nullptr)
 		{
-			OutRotation = Transform->Rotation * OutRotation;
-			OutScale *= Transform->Scale;
+			Apply(FTransformComponent::FromMatrix(*Space.Bone).value_or(FTransformComponent{}));
 		}
+		if (const FTransformComponent* Transform = Scene.GetRegistry().FindComponent<FTransformComponent>(Space.Entity))
+		{
+			Apply(*Transform);
+		}
+		Entity = Space.Entity;
 	}
 	OutRotation = glm::normalize(OutRotation);
 }
@@ -134,24 +147,28 @@ FRotator AActor::GetActorRotation() const
 
 FQuat AActor::GetActorQuat() const
 {
-	FQuat Rotation(1.0f, 0.0f, 0.0f, 0.0f);
-	FVector Scale(1.0f);
-	if (HasEntity())
+	const FTransformComponent* Transform = FindTransform();
+	if (Transform == nullptr)
 	{
-		GetWorldRotationAndScale(*Scene, Entity, Rotation, Scale);
+		return FQuat(1.0f, 0.0f, 0.0f, 0.0f);
 	}
-	return Rotation;
+	FQuat ParentRotation;
+	FVector ParentScale;
+	GetParentRotationAndScale(*Scene, Entity, ParentRotation, ParentScale);
+	return glm::normalize(ParentRotation * Transform->Rotation);
 }
 
 FVector AActor::GetActorScale3D() const
 {
-	FQuat Rotation(1.0f, 0.0f, 0.0f, 0.0f);
-	FVector Scale(1.0f);
-	if (HasEntity())
+	const FTransformComponent* Transform = FindTransform();
+	if (Transform == nullptr)
 	{
-		GetWorldRotationAndScale(*Scene, Entity, Rotation, Scale);
+		return FVector(1.0f);
 	}
-	return Scale;
+	FQuat ParentRotation;
+	FVector ParentScale;
+	GetParentRotationAndScale(*Scene, Entity, ParentRotation, ParentScale);
+	return ParentScale * Transform->Scale;
 }
 
 void AActor::SetActorLocation(const FVector& Location)
@@ -161,14 +178,13 @@ void AActor::SetActorLocation(const FVector& Location)
 	{
 		return;
 	}
-	const FEntity Parent = Scene->GetParent(Entity);
-	if (Parent.IsNull())
+	if (Scene->GetParent(Entity).IsNull())
 	{
 		Transform->Position = Location;
 		return;
 	}
 	// A parent that is scaled to nothing has no place to put the actor at.
-	if (const glm::mat4 ParentMatrix = Scene->GetWorldMatrix(Parent); glm::determinant(ParentMatrix) != 0.0f)
+	if (const glm::mat4 ParentMatrix = Scene->GetParentMatrix(Entity); glm::determinant(ParentMatrix) != 0.0f)
 	{
 		Transform->Position = FVector(glm::inverse(ParentMatrix) * FVector4(Location, 1.0f));
 	}
@@ -185,7 +201,7 @@ void AActor::SetActorRotation(const FQuat& Rotation)
 	{
 		FQuat ParentRotation;
 		FVector ParentScale;
-		GetWorldRotationAndScale(*Scene, Scene->GetParent(Entity), ParentRotation, ParentScale);
+		GetParentRotationAndScale(*Scene, Entity, ParentRotation, ParentScale);
 		Transform->Rotation = glm::normalize(glm::inverse(ParentRotation) * Rotation);
 	}
 }
@@ -202,7 +218,7 @@ void AActor::SetActorScale3D(const FVector& Scale)
 	{
 		FQuat ParentRotation;
 		FVector ParentScale;
-		GetWorldRotationAndScale(*Scene, Scene->GetParent(Entity), ParentRotation, ParentScale);
+		GetParentRotationAndScale(*Scene, Entity, ParentRotation, ParentScale);
 		for (int32 Axis = 0; Axis < 3; ++Axis)
 		{
 			Transform->Scale[Axis] = ParentScale[Axis] != 0.0f ? Scale[Axis] / ParentScale[Axis] : Scale[Axis];

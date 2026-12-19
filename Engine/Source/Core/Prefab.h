@@ -25,6 +25,10 @@
  * the model when that exists, else the first of the two files that is a path inside the project (so loading the prefab
  * warns that it is missing).
  *
+ * A model that can move (FModelData::IsAnimated) has an AnimationPlayer on its root instead of an entity per node, with
+ * its bones and its first animation, if it has any, which plays. Below the root is an entity per part: skinned ones
+ * follow the bones by themselves, and others have a BoneAttachment to their node.
+ *
  * ModelReference is the model's project relative path, as FAssetManager::NormalizeReference writes it.
  */
 FJson MakeModelPrefab(const FModelData& Model,

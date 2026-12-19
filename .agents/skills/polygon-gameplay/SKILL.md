@@ -153,6 +153,15 @@ public:
   and a capsule (origin at the feet) if the entity has none, and sets `MaxWalkSpeed`, `JumpZVelocity` and
   `bOrientRotationToMovement`. A plain `APawn` collects movement input (`ConsumeMovementInputVector`) for code of yours
   to use.
+- Animated characters: put a model with a skin below the character's entity (the Content Browser's .fbx dragged onto
+  it; its root has an AnimationPlayer) and add a `CharacterAnimationComponent` to the character's Actor component. Set its
+  `Idle`, `Walk`, `Run`, `Jump` and `Fall` to animations (`Models/Hero.fbx#Walk`, or another file's that has bones of the
+  same names), and `WalkSpeed` and `RunSpeed` to the speeds they were made for. Characters face -Z: turn a model that
+  faces +Z by a yaw of 180. `FindComponentByClass<UCharacterAnimationComponent>()->PlayAnimation(Attack)` plays one once
+  over that. Without it, play animations yourself: `FindComponentInChildren<FAnimationPlayerComponent>()->Play(Open.Id,
+  false)`, with `UPROPERTY(EditAnywhere) FAnimationAsset Open;`, and `bFinished` says when it is over.
+- A sword in a hand is an entity below the model with a BoneAttachment component that names the bone; its Transform is
+  then relative to the bone. With a kinematic RigidBody and a trigger Collider it hears what it hits.
 - Timers: `GetWorld()->GetTimerManager().SetTimer(Handle, this, &AHero::Reload, 2.0f)` calls a function in game time
   (looping too), `SetLifeSpan(3.0f)` destroys an actor after a while, and `FMath` has Unreal's helpers (`Clamp`,
   `FInterpTo`, `RandRange`, `UnwindDegrees`...).

@@ -4,6 +4,7 @@
 #include "Core/PathUtf8.h"
 #include "Core/SceneSerializer.h"
 
+#include <algorithm>
 #include <fstream>
 #include <iterator>
 #include <system_error>
@@ -168,7 +169,52 @@ FJson MakeModelPrefab(const FModelData& Model,
 		return MeshRenderer;
 	};
 
+	const auto MakeDocument = [](FJson Entities)
+	{
+		return FJson{{"Format", "PolygonPounderScene"},
+					 {"Version", FSceneSerializer::FormatVersion},
+					 {"Entities", std::move(Entities)}};
+	};
+	const auto GetMaterialName = [&Model](const FModelPart& Part)
+	{
+		const std::string Name =
+			Part.Material >= 0 ? Model.Materials[static_cast<size_t>(Part.Material)].Name : std::string();
+		return Name.empty() ? Part.Name : Name;
+	};
+	const auto GetNodeName = [](const FModelNode& Node) { return Node.Name.empty() ? std::string("Node") : Node.Name; };
+
 	FJson Entities = FJson::array();
+	if (Model.IsAnimated())
+	{
+		FJson Player = FJson::object();
+		Player["Skeleton"] = std::string(ModelReference);
+		if (!Model.Animations.empty())
+		{
+			Player["Animation"] = std::string(ModelReference) + "#" + Model.Animations.front();
+		}
+		Entities.push_back(FJson{
+			{"Id", 0}, {"Name", std::string(Stem)}, {"Components", FJson{{"AnimationPlayer", std::move(Player)}}}});
+		for (const FModelPart& Part : Model.Parts)
+		{
+			const size_t Node = static_cast<size_t>(Part.Node);
+			const bool bOnlyPart =
+				std::count_if(Model.Parts.begin(),
+							  Model.Parts.end(),
+							  [&Part](const FModelPart& Other) { return Other.Node == Part.Node; }) == 1;
+			FJson Components = FJson::object();
+			if (!Part.Mesh.IsSkinned())
+			{
+				Components["BoneAttachment"] = FJson{{"Bone", Model.Skeleton.GetBones()[Node].Name}};
+			}
+			Components["MeshRenderer"] = MakeMeshRenderer(Part);
+			Entities.push_back(FJson{{"Id", static_cast<int32>(Entities.size())},
+									 {"Name", bOnlyPart ? GetNodeName(Model.Nodes[Node]) : GetMaterialName(Part)},
+									 {"Parent", 0},
+									 {"Components", std::move(Components)}});
+		}
+		return MakeDocument(std::move(Entities));
+	}
+
 	Entities.push_back(FJson{{"Id", 0}, {"Name", std::string(Stem)}, {"Components", FJson::object()}});
 	// Node i is entity i + 1, and entities of their own for parts are numbered after the nodes, but listed right after
 	// their node, so they come before its child nodes in the hierarchy.
@@ -196,25 +242,21 @@ FJson MakeModelPrefab(const FModelData& Model,
 			Components["MeshRenderer"] = MakeMeshRenderer(*Parts.front());
 		}
 		Entities.push_back(FJson{{"Id", NodeId},
-								 {"Name", Node.Name.empty() ? std::string("Node") : Node.Name},
+								 {"Name", GetNodeName(Node)},
 								 {"Parent", Node.Parent < 0 ? 0 : Node.Parent + 1},
 								 {"Components", std::move(Components)}});
 		if (Parts.size() > 1)
 		{
 			for (const FModelPart* Part : Parts)
 			{
-				const std::string MaterialName =
-					Part->Material >= 0 ? Model.Materials[static_cast<size_t>(Part->Material)].Name : std::string();
 				Entities.push_back(FJson{{"Id", NextId++},
-										 {"Name", MaterialName.empty() ? Part->Name : MaterialName},
+										 {"Name", GetMaterialName(*Part)},
 										 {"Parent", NodeId},
 										 {"Components", FJson{{"MeshRenderer", MakeMeshRenderer(*Part)}}}});
 			}
 		}
 	}
-	return FJson{{"Format", "PolygonPounderScene"},
-				 {"Version", FSceneSerializer::FormatVersion},
-				 {"Entities", std::move(Entities)}};
+	return MakeDocument(std::move(Entities));
 }
 
 FPrefabDocumentResult LoadPrefabDocument(const std::filesystem::path& ProjectRoot, const std::filesystem::path& File)

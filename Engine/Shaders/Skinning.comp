@@ -1,0 +1,78 @@
+#version 450
+
+// Moves the vertices of a skinned mesh with its bones, into a buffer that every pass then draws from.
+layout(local_size_x = 64) in;
+
+// Must match FSkinningConstants in MeshSkinner.cpp.
+layout(push_constant) uniform FSkinning
+{
+	uint FirstVertex;
+	uint NumVertices;
+	uint FirstOutput;
+	uint FirstBone;
+} Skinning;
+
+// FVertex: position, normal, texture coordinates and tangent, as 12 numbers without gaps.
+layout(std430, set = 0, binding = 16) readonly buffer FRestVertices { float Rest[]; };
+// FSkinWeights: four 16 bit bones and four weights.
+layout(std430, set = 0, binding = 17) readonly buffer FWeights { uint Weights[]; };
+layout(std430, set = 1, binding = 16) readonly buffer FBones { mat4 Bones[]; };
+layout(std430, set = 1, binding = 48) writeonly buffer FPosedVertices { float Posed[]; };
+
+const uint VertexStride = 12;
+const uint WeightStride = 6;
+
+vec3 ReadVec3(uint At)
+{
+	return vec3(Rest[At], Rest[At + 1], Rest[At + 2]);
+}
+
+void WriteVec3(uint At, vec3 Value)
+{
+	Posed[At] = Value.x;
+	Posed[At + 1] = Value.y;
+	Posed[At + 2] = Value.z;
+}
+
+vec3 NormalizeOr(vec3 Value, vec3 Fallback)
+{
+	float LengthSquared = dot(Value, Value);
+	return LengthSquared > 1e-30 ? Value * inversesqrt(LengthSquared) : Fallback;
+}
+
+void main()
+{
+	if (gl_GlobalInvocationID.x >= Skinning.NumVertices)
+	{
+		return;
+	}
+	uint Vertex = Skinning.FirstVertex + gl_GlobalInvocationID.x;
+	uint At = Vertex * VertexStride;
+	uint WeightsAt = Vertex * WeightStride;
+	uvec4 Indices = uvec4(Weights[WeightsAt] & 0xFFFFu,
+						  Weights[WeightsAt] >> 16,
+						  Weights[WeightsAt + 1] & 0xFFFFu,
+						  Weights[WeightsAt + 1] >> 16);
+	mat4 Skin = mat4(0.0);
+	for (uint Influence = 0; Influence < 4; ++Influence)
+	{
+		Skin += Bones[Skinning.FirstBone + Indices[Influence]] * uintBitsToFloat(Weights[WeightsAt + 2 + Influence]);
+	}
+
+	vec3 Position = ReadVec3(At);
+	vec3 Normal = ReadVec3(At + 3);
+	vec3 Tangent = ReadVec3(At + 8);
+	// The cofactors are the inverse transpose times the determinant, and there also where that is 0: a bone scaled to
+	// nothing along an axis.
+	mat3 Linear = mat3(Skin);
+	mat3 Cofactors = mat3(cross(Linear[1], Linear[2]), cross(Linear[2], Linear[0]), cross(Linear[0], Linear[1]));
+	float Side = dot(Linear[0], Cofactors[0]) < 0.0 ? -1.0 : 1.0;
+
+	uint Output = (Skinning.FirstOutput + gl_GlobalInvocationID.x) * VertexStride;
+	WriteVec3(Output, (Skin * vec4(Position, 1.0)).xyz);
+	WriteVec3(Output + 3, NormalizeOr(Cofactors * Normal * Side, Normal));
+	Posed[Output + 6] = Rest[At + 6];
+	Posed[Output + 7] = Rest[At + 7];
+	WriteVec3(Output + 8, NormalizeOr(Linear * Tangent, Tangent));
+	Posed[Output + 11] = Rest[At + 11];
+}

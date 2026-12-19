@@ -1,4 +1,5 @@
 #include "../../Graphics/GraphicsTestUtils.h"
+#include "../../AnimatedFbx.h"
 #include "../BuiltSample.h"
 
 #include "Core/Components.h"
@@ -305,6 +306,59 @@ TEST_CASE("A game's pause menu stops what falls, and its button lets it fall on"
 		CHECK(GetHeight() > Height - 2.0f);
 	}
 	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
+}
+
+TEST_CASE("A game plays the animations of its models, and what is in their hands goes along")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Main.json" })");
+	Project.Write("Pole.fbx", MakePoleFbx());
+	// A crate stands on the ground where the flag, which is solid, will come by.
+	Project.Write("Main.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Pole", "Components": { "AnimationPlayer": {
+			"Skeleton": "Pole.fbx", "Animation": "Pole.fbx#Slide", "Loop": false } } },
+		{ "Id": 2, "Name": "Skin", "Parent": 1, "Components": { "MeshRenderer": { "Mesh": "Pole.fbx#Pole" } } },
+		{ "Id": 3, "Name": "Hand", "Parent": 1, "Components": {
+			"BoneAttachment": { "Bone": "Tip" }, "Transform": { "Position": [0, -0.5, 0] },
+			"RigidBody": { "Type": "Kinematic" }, "Collider": { "HalfExtents": [0.2, 0.4, 0.2] } } },
+		{ "Id": 4, "Name": "Ground", "Components": { "Transform": { "Position": [0, -0.5, 0] },
+			"RigidBody": { "Type": "Static" }, "Collider": { "HalfExtents": [20, 0.5, 20] } } },
+		{ "Id": 5, "Name": "Crate", "Components": { "Transform": { "Position": [1.5, 0.5, 0] },
+			"RigidBody": {}, "Collider": {} } },
+		{ "Id": 6, "Name": "Camera", "Components": { "Transform": { "Position": [0, 1, 8] }, "Camera": {} } }
+	] })");
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	FScopedLogCapture Capture;
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	FScene& Scene = Game->GetScene();
+	const FAnimationPlayerComponent& Player =
+		Scene.GetRegistry().GetComponent<FAnimationPlayerComponent>(Scene.FindEntityByName("Pole"));
+	const auto PositionOf = [&](const char* Name)
+	{ return glm::vec3(Scene.GetWorldMatrix(Scene.FindEntityByName(Name))[3]); };
+	for (int32 Frame = 0; Frame < 30; ++Frame)
+	{
+		Game->Update(FrameSeconds);
+	}
+	CHECK(Player.Duration == doctest::Approx(1.0f));
+	CHECK(Player.Position == doctest::Approx(0.5f).epsilon(0.02));
+	CHECK(PositionOf("Hand").x == doctest::Approx(1.0f).epsilon(0.02));
+	CHECK(PositionOf("Hand").y == doctest::Approx(0.5f).epsilon(0.02));
+	for (int32 Frame = 0; Frame < 60; ++Frame)
+	{
+		Game->Update(FrameSeconds);
+	}
+	CHECK(Player.bFinished);
+	CHECK(PositionOf("Hand").x == doctest::Approx(2.0f).epsilon(0.01));
+	// Pushed along: they touch at 0.2 m and 0.5 m from their middles.
+	CHECK(PositionOf("Crate").x > 2.6f);
+	nvrhi::TextureHandle Target = Device->CreateRenderTarget(64, 64, nvrhi::Format::RGBA8_UNORM, "Game");
+	CHECK(Game->Render(Target));
+	Device->EndOffscreenFrame();
+	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
+	CHECK(Device->GetErrorCount() == 0);
 }
 
 TEST_CASE("A game's colliders take their shapes from the meshes the renderer loaded")

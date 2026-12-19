@@ -50,6 +50,10 @@ const char* LexToString(EAssetType Type)
 			return "Sound";
 		case EAssetType::Font:
 			return "Font";
+		case EAssetType::Skeleton:
+			return "Skeleton";
+		case EAssetType::Animation:
+			return "Animation";
 	}
 	return "Unknown";
 }

@@ -1117,12 +1117,11 @@ void FPhysicsWorld::FImpl::WriteBackCharacter(FScene& Scene, FEntity Entity, FBo
 	Record.Character->Settle(DeltaSeconds, FCharacterFilter(System, Joints, Record.Id), *TempAllocator);
 
 	FTransformComponent& Transform = Scene.GetRegistry().GetComponent<FTransformComponent>(Entity);
-	const FEntity Parent = Scene.GetParent(Entity);
 	Transform.Position = Record.Character->GetPosition();
-	if (!Parent.IsNull())
+	if (!Scene.GetParent(Entity).IsNull())
 	{
 		Transform.Position =
-			glm::vec3(glm::inverse(Scene.GetWorldMatrix(Parent)) * glm::vec4(Transform.Position, 1.0f));
+			glm::vec3(glm::inverse(Scene.GetParentMatrix(Entity)) * glm::vec4(Transform.Position, 1.0f));
 	}
 	Record.LastPosition = glm::vec3(Scene.GetWorldMatrix(Entity)[3]);
 }
@@ -1328,8 +1327,7 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		const glm::quat WorldRotation = ToGlm(BodyRotation);
 
 		FTransformComponent& Transform = Registry.GetComponent<FTransformComponent>(Entity);
-		const FEntity Parent = Scene.GetParent(Entity);
-		if (Parent.IsNull())
+		if (Scene.GetParent(Entity).IsNull())
 		{
 			Transform.Position = WorldPosition;
 			Transform.Rotation = WorldRotation;
@@ -1339,7 +1337,7 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 			// Keep the entity's own world scale while converting the simulated pose into the parent's space.
 			const glm::mat4 WorldMatrix = glm::translate(glm::mat4(1.0f), WorldPosition) *
 										  glm::mat4_cast(WorldRotation) * glm::scale(glm::mat4(1.0f), Record.Scale);
-			const glm::mat4 LocalMatrix = glm::inverse(Scene.GetWorldMatrix(Parent)) * WorldMatrix;
+			const glm::mat4 LocalMatrix = glm::inverse(Scene.GetParentMatrix(Entity)) * WorldMatrix;
 			glm::vec3 LocalScale;
 			DecomposeMatrix(LocalMatrix, Transform.Scale, Transform.Position, Transform.Rotation, LocalScale);
 		}

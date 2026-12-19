@@ -1,5 +1,7 @@
 #include "Core/Components.h"
 
+#include "Core/Skeleton.h"
+
 #include <glm/gtc/matrix_transform.hpp>
 
 glm::mat4 FTransformComponent::GetLocalMatrix() const
@@ -63,6 +65,23 @@ std::optional<FTransformComponent> FTransformComponent::FromMatrix(const glm::ma
 	Result.Position = glm::vec3(Matrix[3]);
 	Result.Rotation = glm::normalize(glm::quat_cast(glm::mat3(X, Y, Z)));
 	return Result;
+}
+
+const glm::mat4* FSkeletonPose::FindBone(std::string_view Name) const
+{
+	const int32 Bone = Skeleton != nullptr ? Skeleton->FindBone(Name) : -1;
+	return Bone >= 0 && static_cast<size_t>(Bone) < BoneToModel.size() ? &BoneToModel[static_cast<size_t>(Bone)]
+																	   : nullptr;
+}
+
+void FAnimationPlayerComponent::Play(FAnimationId InAnimationId, bool bInLoop)
+{
+	AnimationId = InAnimationId;
+	bLoop = bInLoop;
+	bPlaying = true;
+	bFinished = false;
+	bRestart = true;
+	Position = 0.0f;
 }
 
 glm::mat4 FCameraComponent::GetProjectionMatrix(float AspectRatio) const

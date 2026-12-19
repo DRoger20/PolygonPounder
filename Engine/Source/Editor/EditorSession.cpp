@@ -171,8 +171,8 @@ bool FEditorSession::SetWorldMatrix(FEntity Entity, const glm::mat4& World)
 	{
 		return false;
 	}
-	const FEntity Parent = Scene->GetParent(Entity);
-	const glm::mat4 Local = Parent.IsNull() ? World : glm::inverse(Scene->GetWorldMatrix(Parent)) * World;
+	const glm::mat4 Local =
+		Scene->GetParent(Entity).IsNull() ? World : glm::inverse(Scene->GetParentMatrix(Entity)) * World;
 	const std::optional<FTransformComponent> Transform = FTransformComponent::FromMatrix(Local);
 	if (!Transform)
 	{

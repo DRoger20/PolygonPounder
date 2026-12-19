@@ -215,6 +215,30 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											  "Where the joint is now: degrees (Hinge) or metres (Slider, Distance)",
 											  EPropertyFlags::Transient);
 
+	Types
+		.RegisterComponent<FAnimationPlayerComponent>("AnimationPlayer",
+													  "Plays animations on the skinned meshes of the entity and those "
+													  "below it")
+		.AssetProperty<&FAnimationPlayerComponent::SkeletonId>(
+			"Skeleton", EAssetType::Skeleton, "The model file with the bones")
+		.AssetProperty<&FAnimationPlayerComponent::AnimationId>(
+			"Animation", EAssetType::Animation, "Another one blends over from the last")
+		.Property<&FAnimationPlayerComponent::bPlaying>("Playing")
+		.Property<&FAnimationPlayerComponent::bLoop>("Loop", "Starts again at the end")
+		.Property<&FAnimationPlayerComponent::PlayRate>("PlayRate", "2 is twice as fast, negative plays backwards")
+		.Property<&FAnimationPlayerComponent::Position>("Position", "Seconds into the animation; setting it jumps")
+		.Property<&FAnimationPlayerComponent::BlendTime>("BlendTime", "Seconds to blend over to another animation")
+		.Property<&FAnimationPlayerComponent::Duration>(
+			"Duration", "How long the animation is, in seconds", EPropertyFlags::Transient)
+		.Property<&FAnimationPlayerComponent::bFinished>(
+			"Finished", "Whether it has come to its end, without Loop", EPropertyFlags::Transient);
+
+	Types
+		.RegisterComponent<FBoneAttachmentComponent>("BoneAttachment",
+													 "Attaches the entity to a bone of the closest AnimationPlayer "
+													 "above it: its Transform is relative to the bone")
+		.Property<&FBoneAttachmentComponent::Bone>("Bone", "The bone's name in the model file", EPropertyFlags::Bone);
+
 	Types.RegisterComponent<FAudioSourceComponent>("AudioSource", "Plays a sound from the entity")
 		.AssetProperty<&FAudioSourceComponent::SoundId>("Sound", EAssetType::Sound)
 		.Property<&FAudioSourceComponent::Volume>("Volume", "Linear gain")

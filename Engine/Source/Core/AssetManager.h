@@ -23,6 +23,9 @@ using FAssetLoader = std::function<uint32(const std::filesystem::path& File)>;
  */
 using FAssetPartLoader = std::function<uint32(const std::filesystem::path& File, std::string_view Part)>;
 
+/** The names of all the parts a file has for an FAssetPartLoader; none if it is no such file. */
+using FAssetPartLister = std::function<std::vector<std::string>(const std::filesystem::path& File)>;
+
 /**
  * Maps asset references to runtime ids and back, loading each referenced file at most once. A reference is either
  * a path relative to the project root ("Textures/Wood.png", always written with forward slashes) or a name
@@ -31,8 +34,8 @@ using FAssetPartLoader = std::function<uint32(const std::filesystem::path& File,
  * everything after the first "#", taken as it is, so file names cannot contain "#".
  *
  * The asset manager is the IAssetResolver that makes saved scenes portable: hand it to FSceneSerializer. Loaders
- * for each asset type are installed by the modules that own them (RegisterRendererAssets, RegisterAudioAssets), so
- * Core stays independent of graphics and audio.
+ * for each asset type are installed by the modules that own them (RegisterRendererAssets, RegisterAudioAssets,
+ * RegisterAnimationAssets), so this class depends on neither graphics nor audio.
  *
  * Paths that would leave the project (absolute paths, drive letters, "..") are refused: scene files may come from
  * anywhere, including AI agents, and must not read arbitrary files.
@@ -47,10 +50,22 @@ public:
 	/** Installs (or replaces) the loader for one asset type's files. */
 	void SetLoader(EAssetType Type, FAssetLoader Loader);
 
-	/** Installs (or replaces) the loader for parts of files; without one, references to parts fail. */
-	void SetPartLoader(EAssetType Type, FAssetPartLoader Loader);
+	/**
+	 * Installs (or replaces) the loader for parts of files, and what lists them for ListParts. Without a loader,
+	 * references to parts fail.
+	 */
+	void SetPartLoader(EAssetType Type, FAssetPartLoader Loader, FAssetPartLister Lister = {});
 
 	bool HasLoader(EAssetType Type) const;
+
+	/** True if files can have parts that are assets of this type, and ListParts knows them. */
+	bool CanListParts(EAssetType Type) const { return static_cast<bool>(GetTable(Type).PartLister); }
+
+	/**
+	 * References to all the parts of this type in a file, which Reference names, with or without a part of it: the
+	 * animations of a model, for example, for a user to choose from. Reads the file, but loads nothing.
+	 */
+	std::vector<std::string> ListParts(EAssetType Type, std::string_view Reference) const;
 
 	/**
 	 * Gives an asset created in code a reference, so scenes can save and load it. Returns false, changing nothing,
@@ -87,6 +102,7 @@ private:
 	{
 		FAssetLoader Loader;
 		FAssetPartLoader PartLoader;
+		FAssetPartLister PartLister;
 		std::map<std::string, uint32, std::less<>> IdsByReference;
 		std::unordered_map<uint32, std::string> ReferencesById;
 	};

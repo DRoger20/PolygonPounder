@@ -53,10 +53,12 @@ enum class EAssetType : uint8
 	Environment,
 	Sound,
 	Font,
+	Skeleton,
+	Animation,
 };
 
 /** How many asset types there are. */
-inline constexpr size_t NumAssetTypes = static_cast<size_t>(EAssetType::Font) + 1;
+inline constexpr size_t NumAssetTypes = static_cast<size_t>(EAssetType::Animation) + 1;
 
 const char* LexToString(EPropertyType Type);
 const char* LexToString(EAssetType Type);
@@ -108,6 +110,8 @@ enum class EPropertyFlags : uint8
 	Native = 1 << 3,
 	/** A String that may have several lines (editors show a field in which Enter starts a new one). */
 	MultiLine = 1 << 4,
+	/** A String that names a bone of the closest AnimationPlayer above the entity (editors offer the ones it has). */
+	Bone = 1 << 5,
 };
 
 constexpr EPropertyFlags operator|(EPropertyFlags A, EPropertyFlags B)
@@ -419,6 +423,8 @@ TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Descri
 			  "Only Scripts properties can hold C++ classes");
 	PP_CHECKF(!Property.HasFlag(EPropertyFlags::MultiLine) || Property.Type == EPropertyType::String,
 			  "Only String properties can have several lines");
+	PP_CHECKF(!Property.HasFlag(EPropertyFlags::Bone) || Property.Type == EPropertyType::String,
+			  "Only String properties can name a bone");
 	return *this;
 }
 

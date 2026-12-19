@@ -5,6 +5,7 @@
 
 #include <string>
 
+class FAnimationLibrary;
 class FAssetManager;
 class FAudioEngine;
 class FGameplayHost;
@@ -21,6 +22,8 @@ struct FGameSessionDesc
 	FAssetManager* Assets = nullptr;
 	/** Its meshes give colliders their shapes. */
 	const FRenderer* Renderer = nullptr;
+	/** The skeletons and animations that the assets load into; null for a game where nothing is animated. */
+	FAnimationLibrary* Animations = nullptr;
 	/** The keyboard and mouse, for the user interface's buttons and the game's code; null for none. */
 	const FInputState* Input = nullptr;
 	/** Null for silence. */
@@ -36,8 +39,9 @@ struct FGameSessionDesc
 
 /**
  * Adds one play session's systems to Loop, in the order they run: physics (a new world, when the build has the physics
- * module), the audio engine, the input (FGameInputSystem), the game's C++ code and its C# scripts, which use them. The
- * editor's play mode and exported games (FGame) both call it, so a game plays the same in each.
+ * module), the audio engine, the input (FGameInputSystem), the game's C++ code and its C# scripts, which use them, and
+ * the animations, which show what those did in the same frame. The editor's play mode and exported games (FGame) both
+ * call it, so a game plays the same in each.
  *
  * The audio engine is reset when the session starts, so sources that play on start play again, and when it ends, to
  * silence them. The systems of the game's code are destroyed first (FEngineLoop destroys systems newest first), so

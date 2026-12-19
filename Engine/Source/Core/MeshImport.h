@@ -2,6 +2,7 @@
 
 #include "Core/Components.h"
 #include "Core/MeshData.h"
+#include "Core/Skeleton.h"
 
 #include <glm/gtc/quaternion.hpp>
 
@@ -127,7 +128,7 @@ struct FModelPart
 	int32 Node = 0;
 	/** Index in FModelData::Materials, or -1 when the mesh has none. */
 	int32 Material = -1;
-	/** In the node's space. */
+	/** In the node's space, or in the model's when it is skinned. */
 	FMeshData Mesh;
 };
 
@@ -140,6 +141,13 @@ struct FModelData
 	std::vector<FModelMaterial> Materials;
 	/** Every image inside the file, whether a material uses it or not. Equal images are listed once. */
 	std::vector<FModelTexture> Textures;
+	/** A bone for each of Nodes, in the same order. */
+	FSkeleton Skeleton;
+	/** The names of the model's animations, which ImportAnimationsFromMemory reads. */
+	std::vector<std::string> Animations;
+
+	/** True for a model that can move: it has skinned parts or animations. */
+	bool IsAnimated() const;
 
 	/** The part with this name, or nullptr. */
 	const FModelPart* FindPart(std::string_view Name) const;
@@ -167,6 +175,9 @@ using FModelFileReader = std::function<std::optional<std::vector<uint8>>(std::st
  * node below the file's root with its transform, the parts drawn at each node (one per material the node's mesh
  * uses), their materials, and the images the file carries. The names of parts and textures do not depend on
  * ReadFile, so they always match between imports.
+ *
+ * Parts that the file binds to bones are skinned (FMeshData::SkinWeights). Each vertex keeps the four bones it follows
+ * most, and what the file binds to none follows the part's own node, as the rest of the model's nodes would carry it.
  *
  * An OBJ file's materials come from its material library (its "mtllib" file, else the .mtl file of the same name),
  * read through ReadFile; without one, materials are named but keep the default values.

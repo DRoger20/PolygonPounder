@@ -17,8 +17,9 @@ namespace TestScripts;
 /// world, a static "Ground" box covers x and z from -5 to 5 with its top at y = 0, gravity is the default, and the
 /// world has stepped once so the bodies exist; without one there is no "Ground" entity. With an audio engine (mixed
 /// manually, master volume 1), a root entity "Speaker" has a looping AudioSource playing nothing yet, and the asset
-/// manager loads sounds, among them "Audio/Sine440Stereo.flac"; without one there is no "Speaker" entity. The host has
-/// a quit handler, which the test expects to be called once.
+/// manager loads sounds, among them "Audio/Sine440Stereo.flac"; without one there is no "Speaker" entity. The asset
+/// manager loads animations, and a root entity "Dancer" has a child "Legs" with one of its own, "Feet", that has an
+/// AnimationPlayer, and another child "Hat". The host has a quit handler, which the test expects to be called once.
 /// </remarks>
 public sealed class ApiCoverage : Script
 {
@@ -32,6 +33,7 @@ public sealed class ApiCoverage : Script
 		Run("components", CheckComponents);
 		Run("physics", CheckPhysics);
 		Run("audio", CheckAudio);
+		Run("animation", CheckAnimation);
 		Run("property types", CheckPropertyTypes);
 		Run("scripts", CheckScripts);
 		Run("game components", CheckGameComponents);
@@ -275,6 +277,41 @@ public sealed class ApiCoverage : Script
 		Audio.MasterVolume = 1;
 		Throws<ArgumentException>(() => Audio.MasterVolume = -0.5f, "a negative master volume");
 		Throws<ArgumentException>(() => Audio.MasterVolume = float.PositiveInfinity, "an infinite master volume");
+	}
+
+	private void CheckAnimation()
+	{
+		Entity dancer = Scene.FindEntity("Dancer");
+		if (dancer.IsNull)
+		{
+			return;
+		}
+		AnimationPlayer? player = dancer.FindComponentInChildren<AnimationPlayer>();
+		Check(player != null && player.Entity == Scene.FindEntity("Feet"),
+			"FindComponentInChildren looks below the children too");
+		Check(dancer.FindComponentInChildren<Transform>()!.Entity == dancer, "and at the entity itself first");
+		Check(dancer.FindComponentInChildren<BoneAttachment>() == null, "FindComponentInChildren finds nothing");
+		if (player == null)
+		{
+			return;
+		}
+
+		Asset walk = Assets.Load(AssetType.Animation, "Dancer.fbx#Walk");
+		Check(walk.IsValid && walk.Type == AssetType.Animation, "animations load as assets");
+		Check(!player.Animation.IsValid && !player.Skeleton.IsValid && player.Playing, "a new AnimationPlayer");
+		player.Position = 0.5f;
+		player.Playing = false;
+		player.Play(walk);
+		Check(player.Animation == walk && player.Loop && player.Playing && player.Position == 0, "Play");
+		player.Play(walk, loop: false);
+		Check(!player.Loop && !player.Finished, "Play once");
+		player.PlayRate = 2;
+		player.BlendTime = 0.5f;
+		Check(player.PlayRate == 2 && player.BlendTime == 0.5f && player.Duration == 0, "animation properties");
+		Throws<ArgumentException>(() => player.Play(Assets.Load(AssetType.Mesh, "builtin:Cube")), "Play of a mesh");
+
+		Scene.FindEntity("Hat").AddComponent<BoneAttachment>().Bone = "Head";
+		Check(Scene.FindEntity("Hat").GetComponent<BoneAttachment>().Bone == "Head", "attaching to a bone");
 	}
 
 	private static bool Near(float value, float expected) => MathF.Abs(value - expected) < 1e-3f;

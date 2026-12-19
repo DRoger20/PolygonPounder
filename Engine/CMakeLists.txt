@@ -8,7 +8,7 @@ target_include_directories(PolygonPounderCore PUBLIC Source)
 target_link_libraries(PolygonPounderCore PUBLIC glm::glm nlohmann_json::nlohmann_json)
 target_include_directories(PolygonPounderCore SYSTEM PRIVATE ${stb_SOURCE_DIR})
 # ufbx is third party C code: compiled on its own, with its header marked as a system header so the engine's strict
-# warning flags do not apply to it. Only Core/MeshImport.cpp uses it.
+# warning flags do not apply to it. Only Core's readers of models and animations use it (ModelScene.h).
 add_library(PolygonPounderUfbx STATIC ${ufbx_SOURCE_DIR}/ufbx.c)
 target_include_directories(PolygonPounderUfbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
 if (UNIX)
@@ -112,7 +112,7 @@ if (PP_WITH_GRAPHICS)
 	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
 	PP_CompileShaders(PolygonPounderGraphics
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
-		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Widget.vert Shaders/Widget.frag)
+		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Skinning.comp Shaders/Widget.vert Shaders/Widget.frag)
 endif()
 
 if (PP_WITH_GRAPHICS)

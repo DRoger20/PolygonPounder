@@ -1,5 +1,6 @@
 #include "Editor/Editor.h"
 
+#include "Core/AnimationAssets.h"
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
@@ -109,6 +110,7 @@ std::unique_ptr<FEditor> FEditor::Create(FRenderDevice& Device, FWindow* Window,
 		return nullptr;
 	}
 	RegisterRendererAssets(Editor->Assets, *Editor->Renderer);
+	RegisterAnimationAssets(Editor->Assets, Editor->Animations);
 
 	FUiContextDesc UiDesc;
 	UiDesc.bDocking = true;
@@ -129,6 +131,15 @@ FEditor::~FEditor()
 	// The play systems may hold on to the scene and log while letting go.
 	Stop();
 	FLog::SetSink(nullptr);
+}
+
+void FEditor::UpdatePoses()
+{
+	// The play systems have their own (FAnimationSystem).
+	if (!IsPlaying())
+	{
+		Animations.UpdatePoses(Session->GetScene());
+	}
 }
 
 void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
@@ -202,6 +213,8 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 		// Where the middle of the viewport looks.
 		PlaceDocumentAndLog(*Session, *Clicked, Viewport.GetPlacement(Viewport.GetImageSize() * 0.5f), "the actor");
 	}
+	// After the panels, so that what they changed shows at once.
+	UpdatePoses();
 	Viewport.Draw(*Session, *Renderer, Device, &Assets);
 	if (IsPlaying() && Viewport.IsUsingSceneCamera() && Viewport.WasSceneClicked())
 	{

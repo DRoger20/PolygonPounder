@@ -146,6 +146,7 @@ void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 	Desc.Types = &Editor->GetTypes();
 	Desc.Assets = &Editor->GetAssets();
 	Desc.Renderer = &Editor->GetRenderer();
+	Desc.Animations = &Editor->GetAnimations();
 	Desc.Input = &Editor->GetGameInput();
 	Desc.Audio = AudioEngine;
 	Desc.Gameplay = &Editor->GetGameplay().GetHost();

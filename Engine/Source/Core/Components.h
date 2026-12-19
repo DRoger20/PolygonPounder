@@ -6,9 +6,13 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
+
+class FSkeleton;
 
 /** Human readable entity name, used by the editor and by scripting lookups. */
 struct FNameComponent
@@ -352,6 +356,90 @@ struct FCharacterComponent
 	bool bOnGround = false;
 	/** The entity it stands on, or null. The simulation writes it. */
 	FEntity Ground = NullEntity;
+};
+
+/** Identifies a skeleton in the animation library (FAnimationLibrary). */
+using FSkeletonId = uint32;
+inline constexpr FSkeletonId InvalidSkeletonId = 0xFFFFFFFFu;
+
+/** Identifies an animation in the animation library (FAnimationLibrary). */
+using FAnimationId = uint32;
+inline constexpr FAnimationId InvalidAnimationId = 0xFFFFFFFFu;
+
+/** How the bones of a skeleton are at one moment. */
+struct FSkeletonPose
+{
+	/** Null when there is no pose. */
+	std::shared_ptr<const FSkeleton> Skeleton;
+	/** For each bone of Skeleton, from its space to the model's, which is that of the entity that has the pose. */
+	std::vector<glm::mat4> BoneToModel;
+
+	/** The bone's matrix, or null when there is no such bone. */
+	const glm::mat4* FindBone(std::string_view Name) const;
+};
+
+/** An animation that is being played, or fades out while the one after it fades in. */
+struct FAnimationLayer
+{
+	FAnimationId AnimationId = InvalidAnimationId;
+	float Position = 0.0f;
+	/** 0 while it stands still. */
+	float PlayRate = 1.0f;
+	bool bLoop = true;
+	/** How far it has faded in over those before it: 0 to 1. */
+	float Weight = 1.0f;
+};
+
+/**
+ * Moves the bones of a skeleton: plays an animation on the meshes skinned to it, after Unreal's skeletal mesh
+ * component. It is on the entity at the top of a model, and the meshes are on it or on entities below it, where those
+ * that are skinned (FMeshData::IsSkinned) take the bones' pose from the closest player above them. Without an animation
+ * the skeleton stands as its file has it.
+ *
+ * Game code changes these members, and FAnimationLibrary::Update does the rest once a frame. Another AnimationId plays
+ * that animation from its beginning (or from Position, if that is set too), blending over from what played before.
+ */
+struct FAnimationPlayerComponent
+{
+	FSkeletonId SkeletonId = InvalidSkeletonId;
+	/** Any animation that moves bones with the skeleton's names, whichever file it is from. */
+	FAnimationId AnimationId = InvalidAnimationId;
+	bool bPlaying = true;
+	/** Starts again at the end, rather than staying in its last pose. */
+	bool bLoop = true;
+	/** 2 plays it twice as fast, and negative rates backwards. */
+	float PlayRate = 1.0f;
+	/** Seconds into the animation. Setting it jumps there. */
+	float Position = 0.0f;
+	/** Seconds it takes to blend over from the last animation to another. */
+	float BlendTime = 0.2f;
+	/** How long the animation is, in seconds. Written by the engine, as bFinished is. */
+	float Duration = 0.0f;
+	/** The animation has come to its end, which it only does without bLoop. */
+	bool bFinished = false;
+
+	/** Plays an animation from its beginning, blending over from what is playing, also when that is the same one. */
+	void Play(FAnimationId InAnimationId, bool bInLoop = true);
+
+	// ---- What the engine keeps (not reflected, so neither saved nor seen by scripts) ----
+
+	FSkeletonPose Pose;
+	/** What was played in the last update, with its weight; unset before the first one. */
+	std::optional<FAnimationLayer> Current;
+	/** The animations that fade out, the oldest first. */
+	std::vector<FAnimationLayer> Previous;
+	/** Play was called since the last update. */
+	bool bRestart = false;
+};
+
+/**
+ * Attaches its entity to a bone, as Unreal's sockets do: a sword in a hand, a hat on a head. The bone is one of the
+ * closest FAnimationPlayerComponent above the entity, and its Transform is then relative to the bone, instead of to its
+ * parent. Where there is no such bone it has no effect.
+ */
+struct FBoneAttachmentComponent
+{
+	std::string Bone;
 };
 
 /** Identifies a sound loaded into the audio engine. Ids are never reused, so a stale id stays invalid. */

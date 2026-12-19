@@ -160,6 +160,31 @@ public:
 		return Scene != nullptr ? TComponentRef<T>(*Scene, Entity) : TComponentRef<T>();
 	}
 
+	/** Finds the first one on the entity or below it, such as the AnimationPlayer of its model; false if there is none.
+	 */
+	template <typename T>
+	TComponentRef<T> FindComponentInChildren() const
+	{
+		std::vector<FEntity> Remaining;
+		if (HasEntity())
+		{
+			Remaining.push_back(Entity);
+		}
+		while (!Remaining.empty())
+		{
+			const FEntity Next = Remaining.back();
+			Remaining.pop_back();
+			if (Scene->GetRegistry().HasComponent<T>(Next))
+			{
+				return TComponentRef<T>(*Scene, Next);
+			}
+			// In the hierarchy's order: the first child is the next to look at.
+			const std::vector<FEntity>& Children = Scene->GetChildren(Next);
+			Remaining.insert(Remaining.end(), Children.rbegin(), Children.rend());
+		}
+		return TComponentRef<T>();
+	}
+
 	/** Adds one unless the entity has it. */
 	template <typename T>
 	TComponentRef<T> AddComponent()

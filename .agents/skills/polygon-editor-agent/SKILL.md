@@ -134,6 +134,12 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - Meshes beyond the built-in ones are model files in the project: write an .obj with file tools (metres, +Y up,
   counter-clockwise faces) and set `"MeshRenderer": { "Mesh": "Models/Rock.obj" }`. If it cannot load, `GetLog`
   says why.
+- Characters and other models that move: `DescribeModel { "Path": "Models/Hero.fbx" }` lists a file's meshes,
+  animations (`"Models/Hero.fbx#Walk"`, with their length) and bones. `InstantiatePrefab` makes a root with an
+  `AnimationPlayer` and an entity per part below it, not one per bone. Choose what plays with `SetComponents`:
+  `"AnimationPlayer": { "Animation": "Models/Hero.fbx#Walk" }`; a `Screenshot` while not playing shows the pose at its
+  `Position` (seconds). Put things in a hand with `"BoneAttachment": { "Bone": "Hand_R" }` on an entity below the root.
+  For a player that walks, see Animated characters in the `polygon-gameplay` skill.
 - `InstantiatePrefab { "Path": "Models/Ship.fbx" }` adds a model (.fbx, .obj) as entities: a root named after the
   file, an entity per node (an OBJ's `o` objects), and the meshes as parts, `"Mesh": "Models/Ship.fbx#Hull"`, with
   their materials' colours and textures. For colours, give an .obj a material library: `mtllib Rock.mtl` and

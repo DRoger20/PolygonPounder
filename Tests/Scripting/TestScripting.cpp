@@ -301,6 +301,16 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 						 [&NextPartId](const std::filesystem::path&, std::string_view) { return NextPartId++; });
 	REQUIRE(Scene.SetParent(Scene.CreateEntity("Child A"), Entity));
 	REQUIRE(Scene.SetParent(Scene.CreateEntity("Child B"), Entity));
+	Assets.SetPartLoader(EAssetType::Animation,
+						 [](const std::filesystem::path&, std::string_view Part)
+						 { return Part == "Walk" ? 7u : InvalidAssetId; });
+	const FEntity Legs = Scene.CreateEntity("Legs");
+	const FEntity Feet = Scene.CreateEntity("Feet");
+	const FEntity Dancer = Scene.CreateEntity("Dancer");
+	REQUIRE(Scene.SetParent(Legs, Dancer));
+	REQUIRE(Scene.SetParent(Feet, Legs));
+	REQUIRE(Scene.SetParent(Scene.CreateEntity("Hat"), Dancer));
+	Registry.AddComponent<FAnimationPlayerComponent>(Feet);
 	Scene.CreateEntity("Target");
 	const FEntity Config = Scene.CreateEntity("Config");
 	Registry.GetComponent<FTransformComponent>(Config).Scale.x = static_cast<float>(EKey::Count);

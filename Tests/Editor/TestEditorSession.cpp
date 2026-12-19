@@ -1,3 +1,4 @@
+#include "Core/Animation.h"
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
@@ -251,6 +252,20 @@ TEST_CASE("Setting a world matrix moves an entity under its parent")
 	// A root takes the matrix as its local transform.
 	REQUIRE(Session.SetWorldMatrix(Parent, Target.GetLocalMatrix()));
 	CHECK(Near(Scene.GetRegistry().GetComponent<FTransformComponent>(Parent).Position, Target.Position));
+
+	// What is attached to a bone is placed relative to that, wherever it is now.
+	std::vector<FSkeletonBone> Bones(1);
+	Bones[0].Name = "Hand";
+	Bones[0].Rest.Position = glm::vec3(0.0f, 1.0f, 0.0f);
+	FAnimationLibrary Library;
+	Scene.GetRegistry().AddComponent<FAnimationPlayerComponent>(Parent).SkeletonId =
+		Library.AddSkeleton(FSkeleton(std::move(Bones)));
+	Scene.GetRegistry().AddComponent<FBoneAttachmentComponent>(Child).Bone = "Hand";
+	Library.UpdatePoses(Scene);
+	const glm::mat4 InHand = Target.GetLocalMatrix() * glm::translate(glm::mat4(1.0f), glm::vec3(0.5f, 1.0f, 0.0f));
+	REQUIRE(Session.SetWorldMatrix(Child, InHand));
+	CHECK(Near(Scene.GetRegistry().GetComponent<FTransformComponent>(Child).Position, glm::vec3(0.5f, 0.0f, 0.0f)));
+	CHECK(Near(glm::vec3(Scene.GetWorldMatrix(Child)[3]), glm::vec3(InHand[3])));
 
 	// Unusable matrices and invalid entities change nothing.
 	const FTransformComponent Before = Scene.GetRegistry().GetComponent<FTransformComponent>(Child);

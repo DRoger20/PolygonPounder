@@ -1,3 +1,6 @@
+#include "../AnimatedFbx.h"
+#include "Core/Animation.h"
+#include "Core/AnimationAssets.h"
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
@@ -13,6 +16,9 @@
 
 #include <imgui.h>
 #include <imgui_internal.h>
+
+#include <filesystem>
+#include <fstream>
 
 namespace
 {
@@ -101,6 +107,109 @@ TEST_CASE("The Details panel draws every engine component and every kind of scri
 
 	Session.Select(NullEntity);
 	Ui.Frame([&Session, &Assets] { DrawDetailsPanel(Session, &Assets); });
+}
+
+TEST_CASE("The Details panel offers the animations of a model's file, and the bones of the model above an entity")
+{
+	const std::filesystem::path Root = std::filesystem::temp_directory_path() / "pp_details_model";
+	std::filesystem::remove_all(Root);
+	std::filesystem::create_directories(Root);
+	std::ofstream(Root / "Pole.fbx", std::ios::binary) << MakePoleFbx();
+
+	const FTypeRegistry Types = MakeTypes();
+	FAssetManager Assets(Root);
+	FAnimationLibrary Library;
+	RegisterAnimationAssets(Assets, Library);
+	FEditorSession Session(Types, &Assets);
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	const FEntity Model = Session.CreateEntity("Model");
+	const FEntity Hat = Session.CreateEntity("Hat", Model);
+	REQUIRE(Session.AddComponent(Model, *Types.FindComponentType("AnimationPlayer")));
+	REQUIRE(Session.AddComponent(Hat, *Types.FindComponentType("BoneAttachment")));
+	FAnimationPlayerComponent& Player = Registry.GetComponent<FAnimationPlayerComponent>(Model);
+	Player.AnimationId = Assets.Load(EAssetType::Animation, "Pole.fbx#Bend");
+	Session.Commit();
+
+	FHeadlessImGui Ui;
+	const auto Draw = [&]
+	{
+		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+		ImGui::SetNextWindowSize(ImVec2(400.0f, 700.0f));
+		DrawDetailsPanel(Session, &Assets);
+	};
+	const auto Click = [&](const ImVec2& Position)
+	{
+		ImGui::GetIO().AddMousePosEvent(Position.x, Position.y);
+		Ui.Frame(Draw);
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		Ui.Frame(Draw);
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		Ui.Frame(Draw);
+	};
+	ImGuiContext& Context = *ImGui::GetCurrentContext();
+	// Opens the list behind a property's arrow, which is found by moving down the panel's right side; false without
+	// one.
+	const auto OpenList = [&](const char* Component, const char* Property)
+	{
+		const ImGuiWindow* Window = ImGui::FindWindowByName(DetailsPanelName);
+		ImGuiID Arrow = Window->ID;
+		for (const char* Name : {Component, "##Properties", Property, "##Choose"})
+		{
+			Arrow = ImHashStr(Name, 0, Arrow);
+		}
+		const float X = Window->WorkRect.Max.x - 6.0f;
+		for (float Y = Window->WorkRect.Min.y; Y < Window->WorkRect.Max.y; Y += 4.0f)
+		{
+			ImGui::GetIO().AddMousePosEvent(X, Y);
+			Ui.Frame(Draw);
+			if (Context.HoveredId == Arrow)
+			{
+				Click(ImVec2(X, Y));
+				Ui.Frame(Draw);
+				return Context.OpenPopupStack.Size == 1;
+			}
+		}
+		return false;
+	};
+	const auto ClickRow = [&](int32 Row)
+	{
+		const ImVec2 Start = Context.OpenPopupStack[0].Window->DC.CursorStartPos;
+		Click(
+			ImVec2(Start.x + 5.0f, Start.y + (static_cast<float>(Row) + 0.5f) * ImGui::GetTextLineHeightWithSpacing()));
+		Ui.Frame(Draw);
+	};
+
+	Session.Select(Model);
+	Ui.Frame(Draw);
+	Ui.Frame(Draw);
+	// There is no list for what is not set, as its file is not known.
+	CHECK_FALSE(OpenList("AnimationPlayer", "Skeleton"));
+	REQUIRE(OpenList("AnimationPlayer", "Animation"));
+	ClickRow(1);
+	CHECK(Context.OpenPopupStack.Size == 0);
+	CHECK(Assets.GetAssetPath(EAssetType::Animation, Player.AnimationId) == "Pole.fbx#Slide");
+	Session.Commit();
+	CHECK(Session.GetUndoDescription() == "Edit AnimationPlayer");
+
+	// The bones are the ones of the skeleton that the model has now.
+	std::string& Bone = Registry.GetComponent<FBoneAttachmentComponent>(Hat).Bone;
+	Session.Select(Hat);
+	Ui.Frame(Draw);
+	Ui.Frame(Draw);
+	REQUIRE(OpenList("BoneAttachment", "Bone"));
+	ClickRow(0);
+	CHECK(Bone.empty());
+	ImGui::ClosePopupsOverWindow(nullptr, false);
+	Player.SkeletonId = Assets.Load(EAssetType::Skeleton, "Pole.fbx");
+	Library.UpdatePoses(Session.GetScene());
+	const std::vector<FSkeletonBone>& Bones = Library.FindSkeleton(Player.SkeletonId)->GetBones();
+	REQUIRE(Bones.size() > 2);
+	REQUIRE(OpenList("BoneAttachment", "Bone"));
+	ClickRow(2);
+	CHECK(Bone == Bones[2].Name);
+
+	std::error_code Error;
+	std::filesystem::remove_all(Root, Error);
 }
 
 TEST_CASE("The log and content panels draw without input changing anything")

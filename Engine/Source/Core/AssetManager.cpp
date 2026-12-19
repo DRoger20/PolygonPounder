@@ -1,6 +1,7 @@
 #include "Core/AssetManager.h"
 
 #include "Core/Log.h"
+#include "Core/PathUtf8.h"
 
 #include <vector>
 
@@ -11,14 +12,31 @@ void FAssetManager::SetLoader(EAssetType Type, FAssetLoader Loader)
 	GetTable(Type).Loader = std::move(Loader);
 }
 
-void FAssetManager::SetPartLoader(EAssetType Type, FAssetPartLoader Loader)
+void FAssetManager::SetPartLoader(EAssetType Type, FAssetPartLoader Loader, FAssetPartLister Lister)
 {
 	GetTable(Type).PartLoader = std::move(Loader);
+	GetTable(Type).PartLister = std::move(Lister);
 }
 
 bool FAssetManager::HasLoader(EAssetType Type) const
 {
 	return static_cast<bool>(GetTable(Type).Loader);
+}
+
+std::vector<std::string> FAssetManager::ListParts(EAssetType Type, std::string_view Reference) const
+{
+	const FAssetPartLister& Lister = GetTable(Type).PartLister;
+	const std::optional<std::string> Path = NormalizeReference(Reference.substr(0, Reference.find('#')));
+	if (!Lister || !Path)
+	{
+		return {};
+	}
+	std::vector<std::string> Parts = Lister(ProjectRoot / PathFromUtf8(*Path));
+	for (std::string& Part : Parts)
+	{
+		Part.insert(0, *Path + "#");
+	}
+	return Parts;
 }
 
 bool FAssetManager::Register(EAssetType Type, std::string Reference, uint32 Id)

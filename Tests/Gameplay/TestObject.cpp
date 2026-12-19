@@ -145,6 +145,7 @@ TEST_CASE("The registry has the engine's classes, and finds others by name once 
 	// Sorted by name, without the abstract ones and those the game makes itself (NotPlaceable, and their subclasses).
 	CHECK(Registry.GetPlaceableClasses() == std::vector<std::string>{"Actor",
 																	 "Character",
+																	 "CharacterAnimationComponent",
 																	 "CharacterMovementComponent",
 																	 "DefaultPawn",
 																	 "DerivedActor",

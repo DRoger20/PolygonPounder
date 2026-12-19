@@ -3,10 +3,37 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <limits>
+
+FBounds FBounds::TransformedBy(const glm::mat4& Transform) const
+{
+	FBounds Result{glm::vec3(std::numeric_limits<float>::max()), glm::vec3(std::numeric_limits<float>::lowest())};
+	for (int32 Corner = 0; Corner < 8; ++Corner)
+	{
+		const glm::vec3 Point(
+			(Corner & 1) != 0 ? Max.x : Min.x, (Corner & 2) != 0 ? Max.y : Min.y, (Corner & 4) != 0 ? Max.z : Min.z);
+		const glm::vec3 Moved(Transform * glm::vec4(Point, 1.0f));
+		Result.Min = glm::min(Result.Min, Moved);
+		Result.Max = glm::max(Result.Max, Moved);
+	}
+	return Result;
+}
 
 bool FMeshData::IsValid() const
 {
 	if (Vertices.empty() || Indices.empty() || Indices.size() % 3 != 0)
+	{
+		return false;
+	}
+	if (IsSkinned() && (SkinWeights.size() != Vertices.size() ||
+						!std::all_of(SkinWeights.begin(),
+									 SkinWeights.end(),
+									 [this](const FSkinWeights& Skin)
+									 {
+										 return std::all_of(Skin.Bones.begin(),
+															Skin.Bones.end(),
+															[this](uint16 Bone) { return Bone < SkinBones.size(); });
+									 })))
 	{
 		return false;
 	}
@@ -137,6 +164,11 @@ void FMeshData::ComputeTangents()
 			Copy.Tangent = MakeTangent(1);
 			MirroredCopy[Index] = static_cast<uint32>(Vertices.size());
 			Vertices.push_back(Copy);
+			if (IsSkinned())
+			{
+				const FSkinWeights Skin = SkinWeights[Index];
+				SkinWeights.push_back(Skin);
+			}
 		}
 	}
 	for (size_t Corner = 0; Corner < Indices.size(); ++Corner)

@@ -227,6 +227,7 @@ TEST_CASE("Type registration rejects duplicates and invalid descriptions")
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Speed>("Speed", "", EPropertyFlags::Color); }());
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Size", "", EPropertyFlags::Bits); }());
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Lines", "", EPropertyFlags::MultiLine); }());
+	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Hand", "", EPropertyFlags::Bone); }());
 }
 
 TEST_CASE("Type registries are independent of each other")
@@ -259,24 +260,11 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	{
 		Names.push_back(Info->Name);
 	}
-	CHECK(Names == std::vector<std::string>{"Transform",
-											"Camera",
-											"DirectionalLight",
-											"Environment",
-											"MeshRenderer",
-											"Collider",
-											"RigidBody",
-											"Character",
-											"Joint",
-											"AudioSource",
-											"AudioListener",
-											"Widget",
-											"TextBlock",
-											"Image",
-											"ProgressBar",
-											"Button",
-											"Script",
-											"Actor"});
+	CHECK(Names == std::vector<std::string>{"Transform",	 "Camera",			"DirectionalLight", "Environment",
+											"MeshRenderer",	 "Collider",		"RigidBody",		"Character",
+											"Joint",		 "AnimationPlayer", "BoneAttachment",	"AudioSource",
+											"AudioListener", "Widget",			"TextBlock",		"Image",
+											"ProgressBar",	 "Button",			"Script",			"Actor"});
 	CHECK(Types.GetEnums().size() == 11);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);
@@ -330,6 +318,11 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	CHECK(Types.FindComponentType("ProgressBar")->FindProperty("FillColor")->HasFlag(EPropertyFlags::Color));
 	CHECK(Types.FindComponentType("Button")->FindProperty("HoveredColor")->HasFlag(EPropertyFlags::Color));
 	CHECK(Types.FindComponentType("Button")->FindProperty("State")->HasFlag(EPropertyFlags::Transient));
+	const FComponentTypeInfo& Player = *Types.FindComponentType("AnimationPlayer");
+	CHECK(Player.FindProperty("Skeleton")->AssetType == EAssetType::Skeleton);
+	CHECK(Player.FindProperty("Animation")->AssetType == EAssetType::Animation);
+	CHECK(Player.FindProperty("Finished")->HasFlag(EPropertyFlags::Transient));
+	CHECK(Types.FindComponentType("BoneAttachment")->FindProperty("Bone")->HasFlag(EPropertyFlags::Bone));
 	const FComponentTypeInfo& Script = *Types.FindComponentType("Script");
 	REQUIRE(Script.Properties.size() == 1);
 	CHECK(Script.FindProperty("Scripts")->Type == EPropertyType::Scripts);
@@ -349,6 +342,8 @@ TEST_CASE("Property and asset types have display names")
 	CHECK(std::string(LexToString(EAssetType::Sound)) == "Sound");
 	CHECK(std::string(LexToString(EAssetType::Environment)) == "Environment");
 	CHECK(std::string(LexToString(EAssetType::Font)) == "Font");
+	CHECK(std::string(LexToString(EAssetType::Skeleton)) == "Skeleton");
+	CHECK(std::string(LexToString(EAssetType::Animation)) == "Animation");
 	CHECK(std::string(LexToString(EPropertyType::Scripts)) == "Scripts");
 }
 

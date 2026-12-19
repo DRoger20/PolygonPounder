@@ -4,7 +4,9 @@
 
 #include <glm/glm.hpp>
 
+#include <array>
 #include <functional>
+#include <string>
 #include <vector>
 
 /** Vertex layout shared by the CPU mesh data and the GPU vertex buffers. */
@@ -29,6 +31,26 @@ struct FBounds
 	glm::vec3 GetCenter() const { return (Min + Max) * 0.5f; }
 
 	glm::vec3 GetExtent() const { return Max - Min; }
+
+	/** The box around this one moved by a transform. */
+	FBounds TransformedBy(const glm::mat4& Transform) const;
+};
+
+/** The bones a vertex of a skinned mesh follows, up to four, as indices in FMeshData::SkinBones. */
+struct FSkinWeights
+{
+	std::array<uint16, 4> Bones{0, 0, 0, 0};
+	/** How much it follows each: they add up to 1, and bones it does not use have 0. */
+	std::array<float, 4> Weights{1.0f, 0.0f, 0.0f, 0.0f};
+};
+
+/** A bone that a skinned mesh follows. */
+struct FSkinBone
+{
+	/** The bone's name in the skeleton (FSkeleton): how the two find each other. */
+	std::string Name;
+	/** From the mesh's space to the bone's, where the mesh was attached to it. */
+	glm::mat4 MeshToBone{1.0f};
 };
 
 /** CPU side triangle mesh. Counter-clockwise triangles face outward. */
@@ -36,10 +58,21 @@ struct FMeshData
 {
 	std::vector<FVertex> Vertices;
 	std::vector<uint32> Indices;
+	/**
+	 * For a mesh that bends with the bones of a skeleton, the bones each vertex follows, one entry per vertex. Empty
+	 * for any other mesh.
+	 */
+	std::vector<FSkinWeights> SkinWeights;
+	std::vector<FSkinBone> SkinBones;
+
+	bool IsSkinned() const { return !SkinWeights.empty(); }
 
 	uint32 GetNumTriangles() const { return static_cast<uint32>(Indices.size() / 3); }
 
-	/** True when there is geometry, the index count is a multiple of three, and every index is in range. */
+	/**
+	 * True when there is geometry, the index count is a multiple of three, and every index is in range, those of a
+	 * skinned mesh's bones too.
+	 */
 	bool IsValid() const;
 
 	/** Axis aligned bounds of all vertices. Returns zero bounds for an empty mesh. */

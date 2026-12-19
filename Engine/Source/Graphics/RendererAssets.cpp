@@ -96,6 +96,23 @@ std::string ListNames(const std::vector<T>& Items)
 	return Names;
 }
 
+/** The names of a list in the model in a file, or none. */
+template <typename T>
+std::vector<std::string>
+GetNames(FLastModel& Last, const std::filesystem::path& File, std::vector<T> FModelData::* Items)
+{
+	std::vector<std::string> Names;
+	const FModelData* Model = IsModelFileName(PathToUtf8(File.filename())) ? LoadModel(Last, File) : nullptr;
+	if (Model != nullptr)
+	{
+		for (const T& Item : Model->*Items)
+		{
+			Names.push_back(Item.Name);
+		}
+	}
+	return Names;
+}
+
 uint32 LoadModelMesh(FRenderer& Renderer, FLastModel& Last, const std::filesystem::path& File, std::string_view Part)
 {
 	const FModelData* Model = LoadModel(Last, File);
@@ -221,12 +238,16 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 					 });
 	// One last model for both, so instantiating a model reads its file once.
 	const auto Last = std::make_shared<FLastModel>();
-	Assets.SetPartLoader(EAssetType::Mesh,
-						 [&Renderer, Last](const std::filesystem::path& File, std::string_view Part)
-						 { return LoadModelMesh(Renderer, *Last, File, Part); });
-	Assets.SetPartLoader(EAssetType::Texture,
-						 [&Renderer, Last](const std::filesystem::path& File, std::string_view Part)
-						 { return LoadModelTexture(Renderer, *Last, File, Part); });
+	Assets.SetPartLoader(
+		EAssetType::Mesh,
+		[&Renderer, Last](const std::filesystem::path& File, std::string_view Part)
+		{ return LoadModelMesh(Renderer, *Last, File, Part); },
+		[Last](const std::filesystem::path& File) { return GetNames(*Last, File, &FModelData::Parts); });
+	Assets.SetPartLoader(
+		EAssetType::Texture,
+		[&Renderer, Last](const std::filesystem::path& File, std::string_view Part)
+		{ return LoadModelTexture(Renderer, *Last, File, Part); },
+		[Last](const std::filesystem::path& File) { return GetNames(*Last, File, &FModelData::Textures); });
 
 	Assets.Register(EAssetType::Mesh, "builtin:Cube", Renderer.CreateMesh(FMeshPrimitives::CreateBox(glm::vec3(1.0f))));
 	Assets.Register(EAssetType::Mesh, "builtin:Sphere", Renderer.CreateMesh(FMeshPrimitives::CreateSphere(0.5f)));

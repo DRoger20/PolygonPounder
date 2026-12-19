@@ -3,6 +3,7 @@
 #include "Core/Components.h"
 #include "Core/Log.h"
 #include "Core/Prefab.h"
+#include "Core/Skeleton.h"
 #include "Core/WidgetLayout.h"
 #include "Gameplay/GameTypes.h"
 #include "Ui/ImGuiRenderer.h"
@@ -301,9 +302,77 @@ bool EditEntity(const FEditorSession& Session, FEntity& Entity)
 	return bChanged;
 }
 
+/** Makes the next item leave room on its line for ChooseText. */
+void ReserveTextChooser()
+{
+	ImGui::SetNextItemWidth(ImGui::CalcItemWidth() - ImGui::GetFrameHeight() - ImGui::GetStyle().ItemInnerSpacing.x);
+}
+
+/**
+ * An arrow after the last item, which opens a list of texts to choose from. GetChoices is only called while the list is
+ * open. Returns the one that was clicked.
+ */
+template <typename TGetChoices>
+std::optional<std::string> ChooseText(const std::string& Current, TGetChoices&& GetChoices)
+{
+	std::optional<std::string> Chosen;
+	ImGui::SameLine(0.0f, ImGui::GetStyle().ItemInnerSpacing.x);
+	if (ImGui::BeginCombo("##Choose", nullptr, ImGuiComboFlags_NoPreview | ImGuiComboFlags_PopupAlignLeft))
+	{
+		const std::vector<std::string> Choices = GetChoices();
+		for (size_t Index = 0; Index < Choices.size(); ++Index)
+		{
+			// Names can repeat, such as those of bones.
+			ImGui::PushID(static_cast<int>(Index));
+			if (ImGui::Selectable(Choices[Index].c_str(), Choices[Index] == Current))
+			{
+				Chosen = Choices[Index];
+			}
+			ImGui::PopID();
+		}
+		if (Choices.empty())
+		{
+			ImGui::TextDisabled("None");
+		}
+		ImGui::EndCombo();
+	}
+	return Chosen;
+}
+
+/** The name of a bone of the model that an entity is attached to: typed, or chosen from the ones it has. */
+bool EditBone(const FEditorSession& Session, FEntity Entity, std::string& Bone)
+{
+	ReserveTextChooser();
+	bool bChanged = InputString("##Value", Bone);
+	const auto GetBoneNames = [&Session, Entity]
+	{
+		const FScene& Scene = Session.GetScene();
+		const FEntity Player = Scene.FindAnimationPlayer(Scene.GetParent(Entity));
+		std::vector<std::string> Names;
+		if (const FSkeleton* Skeleton =
+				Player.IsNull()
+					? nullptr
+					: Scene.GetRegistry().GetComponent<FAnimationPlayerComponent>(Player).Pose.Skeleton.get())
+		{
+			for (const FSkeletonBone& Candidate : Skeleton->GetBones())
+			{
+				Names.push_back(Candidate.Name);
+			}
+		}
+		return Names;
+	};
+	if (std::optional<std::string> Chosen = ChooseText(Bone, GetBoneNames))
+	{
+		Bone = std::move(*Chosen);
+		bChanged = true;
+	}
+	return bChanged;
+}
+
 /**
  * An asset reference: its path, which can be typed (Enter loads it) or dropped from the content browser, and cleared
- * from its menu. Without an asset manager only the raw id is shown.
+ * from its menu. For a part of a file, such as one of a model's animations, the others can be chosen. Without an asset
+ * manager only the raw id is shown.
  */
 bool EditAsset(FAssetManager* Assets, EAssetType Type, uint32& Id)
 {
@@ -313,7 +382,13 @@ bool EditAsset(FAssetManager* Assets, EAssetType Type, uint32& Id)
 		return false;
 	}
 	bool bChanged = false;
-	std::string Path = Id == InvalidAssetId ? std::string() : Assets->GetAssetPath(Type, Id);
+	const std::string Current = Id == InvalidAssetId ? std::string() : Assets->GetAssetPath(Type, Id);
+	std::string Path = Current;
+	const bool bHasParts = !Current.empty() && Assets->CanListParts(Type);
+	if (bHasParts)
+	{
+		ReserveTextChooser();
+	}
 	if (InputString("##Value", Path, ImGuiInputTextFlags_EnterReturnsTrue))
 	{
 		const uint32 Loaded = Path.empty() ? InvalidAssetId : Assets->Load(Type, Path);
@@ -344,6 +419,16 @@ bool EditAsset(FAssetManager* Assets, EAssetType Type, uint32& Id)
 			bChanged = true;
 		}
 		ImGui::EndPopup();
+	}
+	if (bHasParts)
+	{
+		const std::optional<std::string> Chosen = ChooseText(Current, [&] { return Assets->ListParts(Type, Current); });
+		const uint32 Loaded = Chosen ? Assets->Load(Type, *Chosen) : InvalidAssetId;
+		if (Loaded != InvalidAssetId)
+		{
+			Id = Loaded;
+			bChanged = true;
+		}
 	}
 	return bChanged;
 }
@@ -520,6 +605,7 @@ bool EditEnum(const FPropertyInfo& Property, void* Component)
 }
 
 bool EditProperty(const FEditorSession& Session,
+				  FEntity Entity,
 				  FAssetManager* Assets,
 				  IEditorScripting* Scripting,
 				  IEditorScripting* Gameplay,
@@ -553,6 +639,10 @@ bool EditProperty(const FEditorSession& Session,
 			if (Property.HasFlag(EPropertyFlags::MultiLine))
 			{
 				return EditorInputMultiLineText("##Value", Property.GetRef<std::string>(Component));
+			}
+			if (Property.HasFlag(EPropertyFlags::Bone))
+			{
+				return EditBone(Session, Entity, Property.GetRef<std::string>(Component));
 			}
 			return InputString("##Value", Property.GetRef<std::string>(Component));
 		case EPropertyType::Enum:
@@ -899,7 +989,7 @@ void DrawDetailsPanel(FEditorSession& Session,
 			// Runtime state is shown for reference; the system that owns it would overwrite an edit.
 			const bool bReadOnly = Property.HasFlag(EPropertyFlags::Transient);
 			ImGui::BeginDisabled(bReadOnly);
-			if (EditProperty(Session, Assets, Scripting, Gameplay, Property, Component) && !bReadOnly)
+			if (EditProperty(Session, Entity, Assets, Scripting, Gameplay, Property, Component) && !bReadOnly)
 			{
 				Session.MarkModified("Edit " + Type->Name);
 			}

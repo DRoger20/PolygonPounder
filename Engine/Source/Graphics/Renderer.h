@@ -72,6 +72,8 @@ struct FTonemapSettings
 
 /** The constants of one mesh draw (defined in Renderer.cpp). */
 struct FObjectConstants;
+class FMeshSkinner;
+struct FPosedMesh;
 class FWidgetRenderer;
 
 /**
@@ -81,6 +83,9 @@ class FWidgetRenderer;
  * the caller's target; every mode except ETonemapper::Linear also applies the sRGB transfer function unless the target
  * format is an sRGB format (which the hardware encodes). The scene's user interface (FWidgetComponent) is drawn over
  * that (FWidgetRenderer).
+ *
+ * Skinned meshes are drawn in the pose of the closest FAnimationPlayerComponent above them, or on their own entity
+ * (FMeshSkinner), and as they are in their file without one.
  */
 class FRenderer
 {
@@ -100,7 +105,8 @@ public:
 
 	/**
 	 * The shape of a mesh, kept in main memory for collision (see FMeshGeometrySource), or nullptr if the id is
-	 * invalid. It never changes, but creating another mesh moves it: do not hold on to the pointer.
+	 * invalid. That of a skinned one is in no pose. It never changes, but creating another mesh moves it: do not hold
+	 * on to the pointer.
 	 */
 	const FMeshGeometry* GetMeshGeometry(FMeshId Id) const;
 	uint32 GetNumMeshes() const { return static_cast<uint32>(Meshes.size()); }
@@ -154,7 +160,8 @@ public:
 
 	/**
 	 * The world space box around the meshes of the given entities as Render draws them (each mesh's bounds moved by
-	 * its world matrix), or nullopt if none of them has a mesh. Children are not included unless listed.
+	 * its world matrix, or a box that its pose fits in), or nullopt if none of them has a mesh. Children are not
+	 * included unless listed.
 	 */
 	std::optional<FBounds> GetWorldBounds(const FScene& Scene, std::span<const FEntity> Entities) const;
 
@@ -238,8 +245,11 @@ private:
 											  const FMeshRendererComponent& Material,
 											  bool bMirrored,
 											  nvrhi::IFramebuffer* Framebuffer);
-	/** Records a mesh with State's pipeline and bindings into the open CommandList. */
-	void DrawMesh(nvrhi::GraphicsState& State, FMeshId MeshId, const FObjectConstants& Object);
+	/**
+	 * Records a mesh with State's pipeline and bindings into the open CommandList, in its pose if it has one
+	 * (FMeshSkinner::Find).
+	 */
+	void DrawMesh(nvrhi::GraphicsState& State, FMeshId MeshId, const FPosedMesh* Posed, const FObjectConstants& Object);
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
 	bool EnsureHdrTexture(uint32 Width, uint32 Height);
 	nvrhi::IGraphicsPipeline* GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer);
@@ -336,5 +346,6 @@ private:
 	nvrhi::BindingLayoutHandle OutlineBindingLayout;
 	nvrhi::BindingSetHandle OutlineBindingSet;
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> OutlinePipelines;
+	std::unique_ptr<FMeshSkinner> Skinner;
 	std::unique_ptr<FWidgetRenderer> WidgetRenderer;
 };

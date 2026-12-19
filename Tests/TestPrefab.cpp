@@ -1,8 +1,11 @@
 #include <doctest/doctest.h>
 
+#include "AnimatedFbx.h"
 #include "EmbeddedFbx.h"
 #include "LogCapture.h"
 
+#include "Core/Animation.h"
+#include "Core/AnimationAssets.h"
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
@@ -309,6 +312,72 @@ TEST_CASE("Prefab documents come from prefab files as they are, and from models 
 		LoadPrefabDocument(Project.Root, Project.Root / "Models" / ".." / "Models" / "Painted.obj");
 	REQUIRE(Again.Document.has_value());
 	CHECK(*Again.Document == Document);
+}
+
+TEST_CASE("A model that can move has an AnimationPlayer, and an entity per part that follows the bones")
+{
+	FTempProject Project;
+	Project.Write(Project.Root / "Models" / "Pole.fbx", MakePoleFbx());
+	const FPrefabDocumentResult Pole = LoadPrefabDocument(Project.Root, Project.Root / "Models" / "Pole.fbx");
+	REQUIRE_MESSAGE(Pole.Document.has_value(), Pole.Error);
+	CHECK(Pole.Warnings.empty());
+	const FJson& Document = *Pole.Document;
+	REQUIRE(Document["Entities"].size() == 3);
+	const FJson& Player = FindEntity(Document, "Pole")["Components"]["AnimationPlayer"];
+	CHECK(Player["Skeleton"] == "Models/Pole.fbx");
+	CHECK(Player["Animation"] == "Models/Pole.fbx#Bend");
+	// The root has the file's name, as the skinned part here has too.
+	const FJson& Skinned =
+		Document["Entities"][2]["Name"] == "Pole" ? Document["Entities"][2] : Document["Entities"][1];
+	CHECK(Skinned["Parent"] == 0);
+	CHECK(Skinned["Components"]["MeshRenderer"]["Mesh"] == "Models/Pole.fbx#Pole");
+	CHECK_FALSE(Skinned["Components"].contains("BoneAttachment"));
+	// A part without a skin is carried by its node.
+	const FJson& Flag = FindEntity(Document, "Flag");
+	CHECK(Flag["Parent"] == 0);
+	CHECK(Flag["Components"]["BoneAttachment"]["Bone"] == "Flag");
+	CHECK(Flag["Components"]["MeshRenderer"]["Mesh"] == "Models/Pole.fbx#Flag");
+
+	// It loads, plays, and is saved as it was.
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	FAssetManager Assets(Project.Root);
+	uint32 NextId = 10;
+	Assets.SetPartLoader(EAssetType::Mesh,
+						 [&NextId](const std::filesystem::path&, std::string_view) { return NextId++; });
+	FAnimationLibrary Library;
+	RegisterAnimationAssets(Assets, Library);
+	FScene Scene;
+	const FSceneSerializer Serializer(Types, &Assets);
+	const FSceneLoadResult Result = Serializer.Load(Scene, Document);
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings.empty());
+	Library.Update(Scene, 1.0f - 1e-4f);
+	const FEntity FlagEntity = Scene.FindEntityByName("Flag");
+	// The flag's corner that is 0.2 m out and 0.6 m up from Tip, which lies to +X now.
+	const glm::vec3 Corner(Scene.GetWorldMatrix(FlagEntity) * glm::vec4(0.2f, 0.6f, 0.0f, 1.0f));
+	CHECK(Corner.x == doctest::Approx(0.6f).epsilon(0.01));
+	CHECK(Corner.y == doctest::Approx(0.8f).epsilon(0.01));
+	const FJson Saved = Serializer.SaveEntities(Scene, Result.Roots);
+	const FJson& SavedPlayer = FindEntity(Saved, "Pole")["Components"]["AnimationPlayer"];
+	CHECK(SavedPlayer["Animation"] == "Models/Pole.fbx#Bend");
+	CHECK_FALSE(SavedPlayer.contains("Duration"));
+	CHECK(FindEntity(Saved, "Flag")["Components"]["BoneAttachment"]["Bone"] == "Flag");
+}
+
+TEST_CASE("A model with a skin but no animations stands as its file has it")
+{
+	const FTestFbxMesh Skinned{"Body",
+							   {{0.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, {1.0f, 1.0f, 0.0f}, {0.0f, 1.0f, 0.0f}},
+							   {{0, 1, 2, 3}},
+							   {{{0, 1.0f}}, {{0, 1.0f}}, {{0, 1.0f}}, {{0, 1.0f}}}};
+	FTempProject Project;
+	Project.Write(Project.Root / "Body.fbx", FTestFbxWriter::Write({{"Base", -1, glm::vec3(0.0f)}}, {Skinned}, {}));
+	const FPrefabDocumentResult Body = LoadPrefabDocument(Project.Root, Project.Root / "Body.fbx");
+	REQUIRE_MESSAGE(Body.Document.has_value(), Body.Error);
+	const FJson& Player = FindEntity(*Body.Document, "Body")["Components"]["AnimationPlayer"];
+	CHECK(Player["Skeleton"] == "Body.fbx");
+	CHECK_FALSE(Player.contains("Animation"));
 }
 
 TEST_CASE("Textures inside a model are used unless the file is where the model names it")

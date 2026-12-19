@@ -1,8 +1,7 @@
 #include "Core/MeshImport.h"
 
+#include "Core/ModelScene.h"
 #include "Core/PathUtf8.h"
-
-#include <ufbx.h>
 
 #include <algorithm>
 #include <array>
@@ -10,14 +9,14 @@
 #include <cstring>
 #include <fstream>
 #include <iterator>
-#include <memory>
+#include <limits>
 #include <unordered_map>
 #include <unordered_set>
 
 namespace
 {
-/** A vertex's bits, so only exactly equal vertices are shared. */
-using FVertexBits = std::array<uint32, sizeof(FVertex) / sizeof(uint32)>;
+/** The bits of a vertex and of its weights, so only exactly equal vertices are shared. */
+using FVertexBits = std::array<uint32, (sizeof(FVertex) + sizeof(FSkinWeights)) / sizeof(uint32)>;
 
 struct FVertexBitsHash
 {
@@ -36,16 +35,23 @@ struct FVertexBitsHash
 class FMeshBuilder
 {
 public:
-	void AddTriangle(const FVertex (&Corners)[3])
+	/** Skin has the corners' weights, or is null for a mesh that is not skinned. */
+	void AddTriangle(const FVertex (&Corners)[3], const FSkinWeights* Skin)
 	{
-		for (const FVertex& Corner : Corners)
+		for (size_t Corner = 0; Corner < 3; ++Corner)
 		{
+			const FSkinWeights Weights = Skin != nullptr ? Skin[Corner] : FSkinWeights{};
 			FVertexBits Bits;
-			std::memcpy(Bits.data(), &Corner, sizeof(FVertex));
+			std::memcpy(Bits.data(), &Corners[Corner], sizeof(FVertex));
+			std::memcpy(Bits.data() + sizeof(FVertex) / sizeof(uint32), &Weights, sizeof(FSkinWeights));
 			const auto [It, bInserted] = IndexByVertex.try_emplace(Bits, static_cast<uint32>(Mesh.Vertices.size()));
 			if (bInserted)
 			{
-				Mesh.Vertices.push_back(Corner);
+				Mesh.Vertices.push_back(Corners[Corner]);
+				if (Skin != nullptr)
+				{
+					Mesh.SkinWeights.push_back(Weights);
+				}
 			}
 			Mesh.Indices.push_back(It->second);
 		}
@@ -57,12 +63,6 @@ private:
 	std::unordered_map<FVertexBits, uint32, FVertexBitsHash> IndexByVertex;
 };
 
-struct FSceneDeleter
-{
-	void operator()(ufbx_scene* Scene) const { ufbx_free_scene(Scene); }
-};
-using FScenePtr = std::unique_ptr<ufbx_scene, FSceneDeleter>;
-
 /** What an import left out. */
 struct FSkipped
 {
@@ -70,111 +70,9 @@ struct FSkipped
 	size_t Triangles = 0;
 };
 
-glm::vec3 ToVec3(const ufbx_vec3& Value)
-{
-	return glm::vec3(static_cast<float>(Value.x), static_cast<float>(Value.y), static_cast<float>(Value.z));
-}
-
 bool IsFinite(const glm::vec3& Value)
 {
 	return std::isfinite(Value.x) && std::isfinite(Value.y) && std::isfinite(Value.z);
-}
-
-std::string ToString(const ufbx_string& Text)
-{
-	return std::string(Text.data, Text.length);
-}
-
-/** The file format for a file name's extension, or UFBX_FILE_FORMAT_UNKNOWN. */
-ufbx_file_format GetFileFormat(std::string_view FileName)
-{
-	const size_t Dot = FileName.find_last_of('.');
-	if (Dot == std::string_view::npos || FileName.find_first_of("/\\", Dot) != std::string_view::npos)
-	{
-		return UFBX_FILE_FORMAT_UNKNOWN;
-	}
-	std::string Extension(FileName.substr(Dot));
-	for (char& Character : Extension)
-	{
-		if (Character >= 'A' && Character <= 'Z')
-		{
-			Character = static_cast<char>(Character - 'A' + 'a');
-		}
-	}
-	if (Extension == ".fbx")
-	{
-		return UFBX_FILE_FORMAT_FBX;
-	}
-	if (Extension == ".obj")
-	{
-		return UFBX_FILE_FORMAT_OBJ;
-	}
-	return UFBX_FILE_FORMAT_UNKNOWN;
-}
-
-/**
- * Loads a model with the engine's settings: metres, +Y up, the conversion applied to the geometry and the transforms
- * (so no node carries it), and FBX's unusual scale inheritance turned into ordinary transforms. Images inside the
- * file are only read with bTextures.
- */
-FScenePtr LoadScene(const uint8* Data,
-					size_t Size,
-					std::string_view FileName,
-					const std::vector<uint8>* MaterialLibrary,
-					bool bTextures,
-					std::string& OutError)
-{
-	const std::string Name(FileName);
-	ufbx_load_opts Options{};
-	Options.file_format = GetFileFormat(FileName);
-	if (Options.file_format == UFBX_FILE_FORMAT_UNKNOWN)
-	{
-		OutError = "'" + Name + "' is not a model file: meshes load from .fbx and .obj files";
-		return nullptr;
-	}
-	Options.no_format_from_content = true;
-	Options.no_format_from_extension = true;
-	Options.ignore_animation = true;
-	Options.ignore_embedded = !bTextures;
-	Options.load_external_files = false;
-	Options.generate_missing_normals = true;
-	Options.target_axes = ufbx_axes_right_handed_y_up;
-	Options.target_unit_meters = 1.0;
-	Options.space_conversion = UFBX_SPACE_CONVERSION_MODIFY_GEOMETRY;
-	Options.inherit_mode_handling = UFBX_INHERIT_MODE_HANDLING_COMPENSATE;
-	Options.obj_axes = ufbx_axes_right_handed_y_up;
-	Options.obj_unit_meters = 1.0;
-	if (MaterialLibrary != nullptr)
-	{
-		Options.obj_mtl_data.data = MaterialLibrary->data();
-		Options.obj_mtl_data.size = MaterialLibrary->size();
-	}
-
-	ufbx_error Error{};
-	FScenePtr Scene(ufbx_load_memory(Data, Size, &Options, &Error));
-	if (!Scene)
-	{
-		OutError = "Cannot read '" + Name + "': " + ToString(Error.description);
-		if (Error.info_length > 0)
-		{
-			OutError += " (" + std::string(Error.info, Error.info_length) + ")";
-		}
-	}
-	return Scene;
-}
-
-void AddSceneWarnings(const ufbx_scene& Scene, const std::string& Name, std::vector<std::string>& OutWarnings)
-{
-	for (size_t Index = 0; Index < Scene.metadata.warnings.count; ++Index)
-	{
-		const ufbx_warning& Warning = Scene.metadata.warnings.data[Index];
-		std::string Text = Name + ": " + ToString(Warning.description);
-		if (Warning.count > 1)
-		{
-			Text += " (" + std::to_string(Warning.count) + " times)";
-		}
-		OutWarnings.push_back(std::move(Text));
-	}
 }
 
 void AddSkippedWarnings(const FSkipped& Skipped, const std::string& Name, std::vector<std::string>& OutWarnings)
@@ -192,12 +90,124 @@ void AddSkippedWarnings(const FSkipped& Skipped, const std::string& Name, std::v
 }
 
 /**
+ * Reads the bones and weights of one part of a skinned mesh, whose vertices are placed in the model's space, as the
+ * mesh is in the file. Only bones the part uses are listed.
+ */
+class FSkinReader
+{
+public:
+	FSkinReader(const ufbx_node& InNode,
+				const ufbx_skin_deformer& InSkin,
+				const FSkeleton& InSkeleton,
+				const std::unordered_map<const ufbx_node*, int32>& InBoneByNode)
+		: Node(InNode), Skin(InSkin), Skeleton(InSkeleton), BoneByNode(InBoneByNode),
+		  ModelToGeometry(ufbx_matrix_invert(&InNode.geometry_to_world)), BoneByCluster(InSkin.clusters.count, Unknown)
+	{
+	}
+
+	/** Whether the mesh can be skinned: one that is flattened to nothing where it stands has no way back from there. */
+	static bool CanRead(const ufbx_node& Node)
+	{
+		const ufbx_real Determinant = ufbx_matrix_determinant(&Node.geometry_to_world);
+		return std::isfinite(Determinant) && std::abs(Determinant) > 1e-18;
+	}
+
+	/** The weights of one of the mesh's vertices. */
+	FSkinWeights Read(uint32 Vertex)
+	{
+		FSkinWeights Result;
+		Result.Weights.fill(0.0f);
+		float Total = 0.0f;
+		size_t NumKept = 0;
+		if (Vertex < Skin.vertices.count)
+		{
+			// They come heaviest first.
+			const ufbx_skin_vertex& Weights = Skin.vertices.data[Vertex];
+			for (uint32 Index = 0; Index < Weights.num_weights && NumKept < Result.Weights.size(); ++Index)
+			{
+				const ufbx_skin_weight& Weight = Skin.weights.data[Weights.weight_begin + Index];
+				const float Value = static_cast<float>(Weight.weight);
+				const int32 Bone = Value > 0.0f && std::isfinite(Value) ? GetClusterBone(Weight.cluster_index) : None;
+				if (Bone >= 0)
+				{
+					Result.Bones[NumKept] = static_cast<uint16>(Bone);
+					Result.Weights[NumKept] = Value;
+					Total += Value;
+					++NumKept;
+				}
+			}
+		}
+		if (NumKept == 0)
+		{
+			Result.Bones[0] = static_cast<uint16>(std::max(GetOwnBone(), 0));
+			Result.Weights[0] = 1.0f;
+			return Result;
+		}
+		for (float& Weight : Result.Weights)
+		{
+			Weight /= Total;
+		}
+		return Result;
+	}
+
+	std::vector<FSkinBone> TakeBones() { return std::move(Bones); }
+
+private:
+	static constexpr int32 None = -1;
+	static constexpr int32 Unknown = -2;
+
+	/** Index in Bones of the one a cluster of weights is for, or None. */
+	int32 GetClusterBone(uint32 Cluster)
+	{
+		int32& Bone = BoneByCluster[Cluster];
+		if (Bone == Unknown)
+		{
+			const ufbx_skin_cluster& Source = *Skin.clusters.data[Cluster];
+			const ufbx_matrix ModelToBone = ufbx_matrix_mul(&Source.geometry_to_bone, &ModelToGeometry);
+			Bone = AddBone(Source.bone_node, ModelToBone);
+		}
+		return Bone;
+	}
+
+	/** Index in Bones of the mesh's own node, which vertices without weights follow. */
+	int32 GetOwnBone()
+	{
+		if (OwnBone == Unknown)
+		{
+			OwnBone = AddBone(&Node, ufbx_matrix_invert(&Node.node_to_world));
+		}
+		return OwnBone;
+	}
+
+	int32 AddBone(const ufbx_node* BoneNode, const ufbx_matrix& ModelToBone)
+	{
+		const auto Found = BoneByNode.find(BoneNode);
+		if (Found == BoneByNode.end() || Bones.size() > std::numeric_limits<uint16>::max())
+		{
+			return None;
+		}
+		Bones.push_back({Skeleton.GetBones()[static_cast<size_t>(Found->second)].Name, ToMat4(ModelToBone)});
+		return static_cast<int32>(Bones.size() - 1);
+	}
+
+	const ufbx_node& Node;
+	const ufbx_skin_deformer& Skin;
+	const FSkeleton& Skeleton;
+	const std::unordered_map<const ufbx_node*, int32>& BoneByNode;
+	ufbx_matrix ModelToGeometry;
+	std::vector<int32> BoneByCluster;
+	int32 OwnBone = Unknown;
+	std::vector<FSkinBone> Bones;
+};
+
+/**
  * Adds a mesh's faces (all of them, or the listed ones), placed by Transform, counting the faces and triangles it
- * leaves out.
+ * leaves out. With a Skin, their vertices get its weights.
  */
 void AddFaces(const ufbx_mesh& Mesh,
 			  const ufbx_matrix& Transform,
 			  const ufbx_uint32_list* FaceIndices,
+			  FSkinReader* Skin,
 			  FMeshBuilder& Builder,
 			  FSkipped& OutSkipped)
 {
@@ -219,10 +229,16 @@ void AddFaces(const ufbx_mesh& Mesh,
 		for (uint32 Triangle = 0; Triangle < NumTriangles; ++Triangle)
 		{
 			FVertex Vertices[3];
+			FSkinWeights Weights[3];
 			for (uint32 Corner = 0; Corner < 3; ++Corner)
 			{
 				const uint32 Index = Corners[Triangle * 3 + Corner];
-				FVertex& Vertex = Vertices[bMirrored && Corner > 0 ? 3 - Corner : Corner];
+				const uint32 Place = bMirrored && Corner > 0 ? 3 - Corner : Corner;
+				FVertex& Vertex = Vertices[Place];
+				if (Skin != nullptr)
+				{
+					Weights[Place] = Skin->Read(Mesh.vertex_indices.data[Index]);
+				}
 				Vertex.Position =
 					ToVec3(ufbx_transform_position(&Transform, ufbx_get_vertex_vec3(&Mesh.vertex_position, Index)));
 				Vertex.Normal = Mesh.vertex_normal.exists
@@ -265,7 +281,7 @@ void AddFaces(const ufbx_mesh& Mesh,
 					Vertex.UV = glm::vec2(0.0f);
 				}
 			}
-			Builder.AddTriangle(Vertices);
+			Builder.AddTriangle(Vertices, Skin != nullptr ? Weights : nullptr);
 		}
 	}
 }
@@ -273,17 +289,6 @@ void AddFaces(const ufbx_mesh& Mesh,
 float ToUnit(ufbx_real Value, float Default)
 {
 	return std::isfinite(Value) ? std::clamp(static_cast<float>(Value), 0.0f, 1.0f) : Default;
-}
-
-/** Adds a name to Names and returns it, with " (2)", " (3)" and so on when it is taken. */
-std::string AddUniqueName(const std::string& Name, std::unordered_set<std::string>& Names)
-{
-	std::string Unique = Name;
-	for (int32 Repeat = 2; !Names.insert(Unique).second; ++Repeat)
-	{
-		Unique = Name + " (" + std::to_string(Repeat) + ")";
-	}
-	return Unique;
 }
 
 /** A texture's file as the model names it (forward slashes), or empty when it names none. */
@@ -547,7 +552,7 @@ std::string FindMaterialLibrary(const uint8* Data, size_t Size)
 	return std::string();
 }
 
-/** Visits a node's subtree, parents first, adding the nodes and the parts drawn at them. */
+/** Adds a file's nodes, and the parts drawn at them, to a model. */
 class FModelBuilder
 {
 public:
@@ -562,31 +567,31 @@ public:
 	{
 	}
 
-	void AddNode(const ufbx_node& Node, int32 Parent)
+	/** Nodes are the file's, with the model's Skeleton made from them (GetModelNodes, MakeModelSkeleton). */
+	void AddNodes(const std::vector<const ufbx_node*>& Nodes)
 	{
-		FModelNode Added;
-		Added.Name = ToString(Node.name);
-		Added.Parent = Parent;
-		// The transform relative to the parent node (at the top, to the file's root, which the conversion to metres
-		// and +Y up leaves as it is).
-		const ufbx_transform Transform =
-			ufbx_matrix_to_transform(Parent < 0 ? &Node.node_to_world : &Node.node_to_parent);
-		Added.Position = ToVec3(Transform.translation);
-		Added.Rotation = glm::normalize(glm::quat(static_cast<float>(Transform.rotation.w),
-												  static_cast<float>(Transform.rotation.x),
-												  static_cast<float>(Transform.rotation.y),
-												  static_cast<float>(Transform.rotation.z)));
-		Added.Scale = ToVec3(Transform.scale);
-		const int32 Index = static_cast<int32>(Model.Nodes.size());
-		Model.Nodes.push_back(Added);
-
-		if (Node.mesh != nullptr)
+		for (const ufbx_node* Node : Nodes)
 		{
-			AddParts(Node, Index);
+			BoneByNode.emplace(Node, static_cast<int32>(BoneByNode.size()));
 		}
-		for (size_t Child = 0; Child < Node.children.count; ++Child)
+		for (size_t Index = 0; Index < Nodes.size(); ++Index)
 		{
-			AddNode(*Node.children.data[Child], Index);
+			const ufbx_node& Node = *Nodes[Index];
+			FModelNode Added;
+			Added.Name = ToString(Node.name);
+			Added.Parent = Model.Skeleton.GetBones()[Index].Parent;
+			// The transform relative to the parent node (at the top, to the file's root, which the conversion to metres
+			// and +Y up leaves as it is).
+			const ufbx_transform Transform =
+				ufbx_matrix_to_transform(Added.Parent < 0 ? &Node.node_to_world : &Node.node_to_parent);
+			Added.Position = ToVec3(Transform.translation);
+			Added.Rotation = ToQuat(Transform.rotation);
+			Added.Scale = ToVec3(Transform.scale);
+			Model.Nodes.push_back(Added);
+			if (Node.mesh != nullptr)
+			{
+				AddParts(Node, static_cast<int32>(Index));
+			}
 		}
 	}
 
@@ -594,9 +599,10 @@ private:
 	void AddParts(const ufbx_node& Node, int32 NodeIndex)
 	{
 		const ufbx_mesh& Mesh = *Node.mesh;
-		const std::string NodeName = Model.Nodes[static_cast<size_t>(NodeIndex)].Name.empty()
-										 ? std::string("Node")
-										 : Model.Nodes[static_cast<size_t>(NodeIndex)].Name;
+		// Whether ufbx puts a node's mesh on a node of its own for the scale depends on the file's animations, which
+		// must not change a part's name.
+		const ufbx_string& Name = Node.is_scale_helper && Node.parent != nullptr ? Node.parent->name : Node.name;
+		const std::string NodeName = Name.length == 0 ? std::string("Node") : ToString(Name);
 		if (Mesh.material_parts.count <= 1)
 		{
 			AddPart(Node, NodeIndex, NodeName, 0, nullptr);
@@ -619,7 +625,18 @@ private:
 				 const ufbx_uint32_list* FaceIndices)
 	{
 		FMeshBuilder Builder;
-		AddFaces(*Node.mesh, Node.geometry_to_node, FaceIndices, Builder, Skipped);
+		const ufbx_skin_deformer* Skin =
+			Node.mesh->skin_deformers.count > 0 ? Node.mesh->skin_deformers.data[0] : nullptr;
+		if (Skin != nullptr && Skin->clusters.count > 0 && FSkinReader::CanRead(Node))
+		{
+			FSkinReader Reader(Node, *Skin, Model.Skeleton, BoneByNode);
+			AddFaces(*Node.mesh, Node.geometry_to_world, FaceIndices, &Reader, Builder, Skipped);
+			Builder.Mesh.SkinBones = Reader.TakeBones();
+		}
+		else
+		{
+			AddFaces(*Node.mesh, Node.geometry_to_node, FaceIndices, nullptr, Builder, Skipped);
+		}
 		if (Builder.Mesh.Indices.empty())
 		{
 			return;
@@ -655,24 +672,26 @@ private:
 	std::vector<std::string>& Warnings;
 	std::unordered_set<std::string> Names;
 	std::unordered_map<const ufbx_material*, int32> MaterialIndices;
+	/** Indices in the model's nodes, which are those of its skeleton's bones too. */
+	std::unordered_map<const ufbx_node*, int32> BoneByNode;
 };
 } // namespace
 
 bool IsModelFileName(std::string_view FileName)
 {
-	return GetFileFormat(FileName) != UFBX_FILE_FORMAT_UNKNOWN;
+	return GetModelFileFormat(FileName) != UFBX_FILE_FORMAT_UNKNOWN;
 }
 
 FMeshImportResult ImportMeshFromMemory(const uint8* Data, size_t Size, std::string_view FileName)
 {
 	FMeshImportResult Result;
 	const std::string Name(FileName);
-	const FScenePtr Scene = LoadScene(Data, Size, FileName, nullptr, /*bTextures*/ false, Result.Error);
+	const FModelScenePtr Scene = LoadModelScene(Data, Size, FileName, FModelSceneOptions{}, Result.Error);
 	if (!Scene)
 	{
 		return Result;
 	}
-	AddSceneWarnings(*Scene, Name, Result.Warnings);
+	AddModelSceneWarnings(*Scene, Name, Result.Warnings);
 
 	FMeshBuilder Builder;
 	FSkipped Skipped;
@@ -681,7 +700,7 @@ FMeshImportResult ImportMeshFromMemory(const uint8* Data, size_t Size, std::stri
 		const ufbx_node* Node = Scene->nodes.data[Index];
 		if (Node->mesh != nullptr)
 		{
-			AddFaces(*Node->mesh, Node->geometry_to_world, nullptr, Builder, Skipped);
+			AddFaces(*Node->mesh, Node->geometry_to_world, nullptr, nullptr, Builder, Skipped);
 		}
 	}
 	AddSkippedWarnings(Skipped, Name, Result.Warnings);
@@ -726,6 +745,12 @@ const FModelTexture* FModelData::FindTexture(std::string_view Name) const
 	return Found != Textures.end() ? &*Found : nullptr;
 }
 
+bool FModelData::IsAnimated() const
+{
+	return !Animations.empty() ||
+		   std::any_of(Parts.begin(), Parts.end(), [](const FModelPart& Part) { return Part.Mesh.IsSkinned(); });
+}
+
 FModelImportResult
 ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName, const FModelFileReader& ReadFile)
 {
@@ -733,7 +758,7 @@ ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName,
 	const std::string Name(FileName);
 
 	std::optional<std::vector<uint8>> MaterialLibrary;
-	if (ReadFile && GetFileFormat(FileName) == UFBX_FILE_FORMAT_OBJ)
+	if (ReadFile && GetModelFileFormat(FileName) == UFBX_FILE_FORMAT_OBJ)
 	{
 		const std::string Named = FindMaterialLibrary(Data, Size);
 		if (!Named.empty())
@@ -751,23 +776,28 @@ ImportModelFromMemory(const uint8* Data, size_t Size, std::string_view FileName,
 		}
 	}
 
-	const FScenePtr Scene = LoadScene(
-		Data, Size, FileName, MaterialLibrary ? &*MaterialLibrary : nullptr, /*bTextures*/ true, Result.Error);
+	FModelSceneOptions Options;
+	Options.MaterialLibrary = MaterialLibrary ? &*MaterialLibrary : nullptr;
+	Options.bTextures = true;
+	Options.bAnimations = true;
+	const FModelScenePtr Scene = LoadModelScene(Data, Size, FileName, Options, Result.Error);
 	if (!Scene)
 	{
 		return Result;
 	}
-	AddSceneWarnings(*Scene, Name, Result.Warnings);
+	AddModelSceneWarnings(*Scene, Name, Result.Warnings);
 
 	FModelData Model;
 	FSkipped Skipped;
 	const FEmbeddedTextures Embedded = AddTextures(*Scene, Model);
 	const bool bTexturesReplaceValues = Scene->metadata.file_format == UFBX_FILE_FORMAT_FBX;
 	FModelBuilder Builder(Model, Skipped, Embedded, bTexturesReplaceValues, Name, Result.Warnings);
-	const ufbx_node& Root = *Scene->root_node;
-	for (size_t Child = 0; Child < Root.children.count; ++Child)
+	const std::vector<const ufbx_node*> Nodes = GetModelNodes(*Scene);
+	Model.Skeleton = MakeModelSkeleton(Nodes);
+	Builder.AddNodes(Nodes);
+	for (FModelSceneAnimation& Animation : GetModelAnimations(*Scene))
 	{
-		Builder.AddNode(*Root.children.data[Child], -1);
+		Model.Animations.push_back(std::move(Animation.Name));
 	}
 	AddSkippedWarnings(Skipped, Name, Result.Warnings);
 	if (Model.Parts.empty())

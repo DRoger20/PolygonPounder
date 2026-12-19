@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Animation.h"
 #include "Core/AssetManager.h"
 #include "Core/GameExport.h"
 #include "Core/Reflection.h"
@@ -263,9 +264,16 @@ public:
 	/** File > Export Game...: asks for the folder (a dialog after this frame, or a typed path), then exports to it. */
 	void RequestExportGame();
 
+	/**
+	 * Poses the scene's skeletons as their players say, while it is not playing. Frames do it by themselves; whoever
+	 * else edits the scene and then asks where something is, or draws it, calls it in between.
+	 */
+	void UpdatePoses();
+
 	FEditorSession& GetSession() { return *Session; }
 	FEditorLog& GetLog() { return Log; }
 	FRenderer& GetRenderer() { return *Renderer; }
+	FAnimationLibrary& GetAnimations() { return Animations; }
 	FRenderDevice& GetDevice() { return Device; }
 	FAssetManager& GetAssets() { return Assets; }
 	const FTypeRegistry& GetTypes() const { return Types; }
@@ -321,6 +329,7 @@ private:
 	FTypeRegistry Types;
 	FAssetManager Assets;
 	std::unique_ptr<FRenderer> Renderer;
+	FAnimationLibrary Animations;
 	std::unique_ptr<FUiContext> Ui;
 	FEditorGameplay Gameplay;
 	FGameBuildSettings GameBuild;

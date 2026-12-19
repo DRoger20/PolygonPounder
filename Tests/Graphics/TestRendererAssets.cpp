@@ -203,6 +203,11 @@ TEST_CASE("Parts of models load as meshes, rereading a model only when it change
 	CHECK(Left != Right);
 	CHECK(Assets.Load(EAssetType::Mesh, "Models/Pair.obj#Left") == Left);
 	CHECK(Assets.GetAssetPath(EAssetType::Mesh, Right) == "Models/Pair.obj#Right");
+	const std::vector<std::string> Parts = {"Models/Pair.obj#Left", "Models/Pair.obj#Right"};
+	CHECK(Assets.ListParts(EAssetType::Mesh, "Models/Pair.obj#Right") == Parts);
+	CHECK(Assets.ListParts(EAssetType::Texture, "Models/Pair.obj").empty());
+	CHECK(Assets.ListParts(EAssetType::Mesh, "builtin:Cube").empty());
+	CHECK(Assets.ListParts(EAssetType::Mesh, "Models/Pair.png").empty());
 
 	std::vector<std::string> Logged;
 	FLog::SetSink([&Logged](ELogVerbosity, const char*, const std::string& Message) { Logged.push_back(Message); });
