@@ -74,6 +74,13 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   own kind. Scripts pass such a sum to `Physics.Raycast` and `OverlapSphere` to look in some layers only.
 - Refer to entities by path of names (`"Board/Ball"`, stable) or by the `"#index.generation"` handles responses give
   (they change after Undo, Redo, OpenScene and Stop).
+- A user interface is entities with a `Widget` component (where on the screen) and a `TextBlock` or `Image` (what is
+  there). Units are pixels of a screen 1080 high (shortest side), y down; anchors, 0 to 1, say which point of the parent
+  widget, or of the screen, it hangs from, and `Alignment` which point of the widget is held there. A score in the top
+  right corner: `"Widget": { "AnchorMin": [1, 0], "AnchorMax": [1, 0], "Alignment": [1, 0], "Position": [-30, 30],
+  "Size": [400, 60] }, "TextBlock": { "Text": "Score: 0", "FontSize": 44, "Justification": "Right" }`. Anchors 0, 0 and
+  1, 1 with size 0, 0 fill the parent: put a whole menu below such a widget and switch its `Visible`. Later entities are
+  drawn over earlier ones, children over their parent. Screenshots show the interface.
 - Read the `Warnings` of every response: a misspelt property or a wrong type is skipped, never fatal, and the warning
   names it. Fix and send `SetComponents` again.
 - `GetScene` shows the tree; `GetEntity` shows every value. `SaveScene { "Path": "Scenes/Main.scene.json" }` writes

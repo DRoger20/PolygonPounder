@@ -226,6 +226,7 @@ TEST_CASE("Type registration rejects duplicates and invalid descriptions")
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Mode>("Mode"); }());
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Speed>("Speed", "", EPropertyFlags::Color); }());
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Size", "", EPropertyFlags::Bits); }());
+	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Lines", "", EPropertyFlags::MultiLine); }());
 }
 
 TEST_CASE("Type registries are independent of each other")
@@ -269,9 +270,12 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 											"Joint",
 											"AudioSource",
 											"AudioListener",
+											"Widget",
+											"TextBlock",
+											"Image",
 											"Script",
 											"Actor"});
-	CHECK(Types.GetEnums().size() == 6);
+	CHECK(Types.GetEnums().size() == 8);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);
 
@@ -313,6 +317,13 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	}
 	CHECK(Types.FindComponentType("AudioSource")->FindProperty("Sound")->AssetType == EAssetType::Sound);
 	CHECK(Types.FindComponentType("Environment")->FindProperty("Map")->AssetType == EAssetType::Environment);
+	CHECK(Types.FindComponentType("TextBlock")->FindProperty("Text")->HasFlag(EPropertyFlags::MultiLine));
+	CHECK(Types.FindComponentType("TextBlock")->FindProperty("Font")->AssetType == EAssetType::Font);
+	CHECK(Types.FindComponentType("TextBlock")->FindProperty("Color")->HasFlag(EPropertyFlags::Color));
+	CHECK(Types.FindComponentType("TextBlock")->FindProperty("Justification")->Enum->Entries.size() == 3);
+	CHECK(Types.FindComponentType("TextBlock")->FindProperty("VerticalAlignment")->Enum->Entries.size() == 3);
+	CHECK(Types.FindComponentType("Image")->FindProperty("Texture")->AssetType == EAssetType::Texture);
+	CHECK(Types.FindComponentType("Image")->FindProperty("Color")->HasFlag(EPropertyFlags::Color));
 	const FComponentTypeInfo& Script = *Types.FindComponentType("Script");
 	REQUIRE(Script.Properties.size() == 1);
 	CHECK(Script.FindProperty("Scripts")->Type == EPropertyType::Scripts);
@@ -331,6 +342,7 @@ TEST_CASE("Property and asset types have display names")
 	CHECK(std::string(LexToString(EPropertyType::Asset)) == "Asset");
 	CHECK(std::string(LexToString(EAssetType::Sound)) == "Sound");
 	CHECK(std::string(LexToString(EAssetType::Environment)) == "Environment");
+	CHECK(std::string(LexToString(EAssetType::Font)) == "Font");
 	CHECK(std::string(LexToString(EPropertyType::Scripts)) == "Scripts");
 }
 
@@ -343,7 +355,7 @@ TEST_CASE("Property and asset type names parse back, and nothing else does")
 		CHECK(LexFromString(LexToString(Type), Parsed));
 		CHECK(Parsed == Type);
 	}
-	for (uint8 Index = 0; Index <= static_cast<uint8>(EAssetType::Sound); ++Index)
+	for (size_t Index = 0; Index < NumAssetTypes; ++Index)
 	{
 		const EAssetType Type = static_cast<EAssetType>(Index);
 		EAssetType Parsed = EAssetType::Mesh;

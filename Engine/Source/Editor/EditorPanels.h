@@ -5,6 +5,7 @@
 #include "Editor/EditorLog.h"
 #include "Editor/EditorScripting.h"
 #include "Editor/EditorSession.h"
+#include "Editor/PlaceActors.h"
 #include "Editor/TransformGizmo.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
@@ -41,6 +42,12 @@ bool EditorInputText(const char* Label,
 					 std::string& Text,
 					 ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None,
 					 const char* Hint = nullptr);
+
+/**
+ * ImGui::InputTextMultiline over a std::string, which grows as needed: Enter starts a new line. It is as high as the
+ * text, up to a few lines, beyond which it scrolls.
+ */
+bool EditorInputMultiLineText(const char* Label, std::string& Text);
 
 /**
  * A rotation as Unreal shows one: pitch, yaw and roll in degrees (FRotator's: around X, Y and Z). The angles set here
@@ -158,9 +165,10 @@ private:
  * Unreal's: hold the right mouse button to look around and fly with W, A, S and D (Q and E go down and up, the wheel
  * changes the speed); drag with Alt and the left button to orbit, with Alt and the right to come closer or go away, and
  * with the middle button to pan; scroll to zoom. The selection and its children are outlined, and F frames their
- * meshes. While the scene plays, the keyboard belongs to the game when the viewport has focus, unless the camera flies.
- * Drop something from the Place Actors panel, or a prefab or model file from the Content Browser, to place it where the
- * mouse points (GetPlacementPoint).
+ * meshes. Widgets are over the scene as in the game: the mouse drags them, and they have no gizmo. While the scene
+ * plays, the keyboard belongs to the game when the viewport has focus, unless the camera flies. Drop something from the
+ * Place Actors panel, or a prefab or model file from the Content Browser, to place it where the mouse points
+ * (GetPlacement).
  */
 class FViewportPanel
 {
@@ -174,6 +182,7 @@ public:
 
 	FEditorCamera& GetCamera() { return Camera; }
 	FTransformGizmo& GetGizmo() { return Gizmo; }
+	const FTransformGizmo& GetGizmo() const { return Gizmo; }
 
 	/**
 	 * Shows the scene through its camera (FScene::FindViewCamera), as the game sees it (a message says so if it has
@@ -197,16 +206,27 @@ public:
 	const glm::vec2& GetImageSize() const { return ImageSize; }
 
 	/**
-	 * Where something put at a pixel of the scene's image (from its top left) goes: where the editor camera sees the
-	 * ground there (FEditorCamera::GetGroundPoint).
+	 * Where something put at a pixel of the scene's image (from its top left) goes: in the world, where the editor
+	 * camera sees the ground there (FEditorCamera::GetGroundPoint), and widgets that far from the middle of the screen.
 	 */
-	glm::vec3 GetPlacementPoint(const glm::vec2& Pixel) const;
+	FPlacementOffset GetPlacement(const glm::vec2& Pixel) const;
+
+	/**
+	 * Shows the user interface over the scene (FRenderView::bDrawWidgets), where its widgets can be selected and
+	 * dragged. Without it, what they cover is in reach. A toolbar button too; the scene's camera always shows it.
+	 */
+	void SetShowWidgets(bool bShow) { bShowWidgets = bShow; }
+	bool IsShowingWidgets() const { return bShowWidgets; }
+
+	/** True while the mouse drags the selected widget: a gesture, whose changes are one undo step. */
+	bool IsDraggingWidget() const { return DragMode == EDragMode::Widget; }
 
 	/** The texture the scene was last rendered into (null before the first frame). */
 	nvrhi::ITexture* GetSceneTexture() const { return SceneTexture; }
 
 private:
-	/** A camera drag in progress: it started over the viewport and lasts while its button is held. */
+	/** A drag in progress, of the camera or a widget: it started over the viewport and lasts while its button is held.
+	 */
 	enum class EDragMode : uint8
 	{
 		None,
@@ -218,6 +238,8 @@ private:
 		Dolly,
 		/** The middle button. */
 		Pan,
+		/** The left button on a widget: moving it. */
+		Widget,
 	};
 
 	void AcceptDrops(FEditorSession& Session, const FAssetManager* Assets, const glm::vec2& Origin);
@@ -228,7 +250,10 @@ private:
 	FEditorCamera Camera;
 	FTransformGizmo Gizmo;
 	EDragMode DragMode = EDragMode::None;
+	/** FWidgetComponent::Position of the widget being dragged before the drag. */
+	glm::vec2 DragStart{0.0f};
 	bool bSceneCamera = false;
+	bool bShowWidgets = true;
 	bool bFocused = false;
 	bool bFocusRequested = false;
 	bool bSceneClicked = false;

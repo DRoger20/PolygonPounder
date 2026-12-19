@@ -1,7 +1,9 @@
 #include "Graphics/Renderer.h"
 
 #include "Core/Log.h"
+#include "Core/WidgetLayout.h"
 #include "Graphics/BindingConventions.h"
+#include "Graphics/WidgetRenderer.h"
 
 #include "AlphaTest_frag.spv.h"
 #include "Mesh_frag.spv.h"
@@ -121,11 +123,6 @@ void AddTransformedBounds(const FBounds& Local, const glm::mat4& Model, glm::vec
 		Min = glm::min(Min, World);
 		Max = glm::max(Max, World);
 	}
-}
-
-bool IsSRGBFormat(nvrhi::Format Format)
-{
-	return Format == nvrhi::Format::SRGBA8_UNORM || Format == nvrhi::Format::SBGRA8_UNORM;
 }
 
 /** True when a world matrix turns triangles inside out (an odd number of negative scales). */
@@ -359,7 +356,12 @@ bool FRenderer::Initialize()
 	FlatNormalTexture =
 		UploadTexture(FImageData::CreateSolid(1, 1, FColor8{128, 128, 255, 255}), false, false, "Flat Normal");
 	RebuildBindingSets(BoundEnvironment);
-	return DummyEnvironment && WhiteTexture && FlatNormalTexture && ViewBindingSet;
+	if (!DummyEnvironment || !WhiteTexture || !FlatNormalTexture || !ViewBindingSet)
+	{
+		return false;
+	}
+	WidgetRenderer = FWidgetRenderer::Create(Device, WhiteTexture);
+	return WidgetRenderer != nullptr;
 }
 
 nvrhi::TextureHandle
@@ -651,6 +653,16 @@ FEnvironmentId FRenderer::CreateEnvironment(const FHdrImage& Image, uint32 MaxWi
 bool FRenderer::IsValidEnvironment(FEnvironmentId Id) const
 {
 	return Id < Environments.size();
+}
+
+FFontId FRenderer::LoadFont(std::vector<uint8> Data, std::string Name)
+{
+	return WidgetRenderer->LoadFont(std::move(Data), std::move(Name));
+}
+
+bool FRenderer::IsValidFont(FFontId Id) const
+{
+	return WidgetRenderer->IsValidFont(Id);
 }
 
 FTextureId FRenderer::CreateTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB)
@@ -974,6 +986,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	{
 		CommandList->open();
 		CommandList->clearTextureFloat(ColorTarget, nvrhi::AllSubresources, nvrhi::Color(0.05f, 0.06f, 0.08f, 1.0f));
+		DrawWidgets(Scene, *ColorTarget, nullptr);
 		CommandList->close();
 		NvDevice->executeCommandList(CommandList);
 		return false;
@@ -1354,7 +1367,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	FTonemapConstants TonemapData{};
 	TonemapData.Exposure = Tonemap.Exposure;
 	TonemapData.Mode = static_cast<uint32>(Tonemap.Mode);
-	TonemapData.bEncodeSRGB = (Tonemap.Mode != ETonemapper::Linear && !IsSRGBFormat(TargetDesc.format)) ? 1u : 0u;
+	const bool bSRGBTarget = nvrhi::getFormatInfo(TargetDesc.format).isSRGB;
+	TonemapData.bEncodeSRGB = Tonemap.Mode != ETonemapper::Linear && !bSRGBTarget ? 1u : 0u;
 	CommandList->setPushConstants(&TonemapData, sizeof(TonemapData));
 	nvrhi::DrawArguments FullscreenArgs;
 	FullscreenArgs.vertexCount = 3;
@@ -1362,17 +1376,30 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 
 	if (bDrawOutline)
 	{
-		DrawOutline(Scene,
-					*ViewOverride,
-					ViewData.ViewProjection,
-					TargetFramebuffer,
-					OutlineGraphicsPipeline,
-					IsSRGBFormat(TargetDesc.format));
+		DrawOutline(
+			Scene, *ViewOverride, ViewData.ViewProjection, TargetFramebuffer, OutlineGraphicsPipeline, bSRGBTarget);
 	}
+	DrawWidgets(Scene, *ColorTarget, ViewOverride);
 
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
 	return true;
+}
+
+void FRenderer::DrawWidgets(const FScene& Scene, nvrhi::ITexture& ColorTarget, const FRenderView* View)
+{
+	FWidgetFrames Frames;
+	if (View != nullptr)
+	{
+		if (!View->bDrawWidgets)
+		{
+			return;
+		}
+		Frames.Entities = View->Outlined;
+		Frames.Color = View->OutlineColor;
+		Frames.Width = View->OutlineWidth;
+	}
+	WidgetRenderer->Draw(*CommandList, Scene, ColorTarget, Textures, Frames);
 }
 
 glm::mat4 MakePickMatrix(const glm::uvec2& ViewSize, const glm::uvec2& Pixel)
@@ -1442,6 +1469,14 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 		!(Pixel.x < static_cast<float>(ViewSize.x) && Pixel.y < static_cast<float>(ViewSize.y)))
 	{
 		return NullEntity;
+	}
+	if (View.bDrawWidgets)
+	{
+		if (const FEntity Widget = FindWidgetAt(Scene, LayoutWidgets(Scene, glm::vec2(ViewSize)), Pixel);
+			!Widget.IsNull())
+		{
+			return Widget;
+		}
 	}
 	if (!EnsurePickResources())
 	{

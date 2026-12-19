@@ -1,6 +1,7 @@
 #include "../EmbeddedFbx.h"
 #include "GraphicsTestUtils.h"
 
+#include "Core/Font.h"
 #include "Core/HdrImage.h"
 #include "Core/ImageIO.h"
 #include "Core/Log.h"
@@ -11,6 +12,7 @@
 #include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -60,7 +62,7 @@ f 1/1 2/2 3/3 4/4
 )";
 } // namespace
 
-TEST_CASE("Renderer assets provide built-in meshes and load texture and environment files")
+TEST_CASE("Renderer assets provide built-in meshes and load texture, environment and font files")
 {
 	REQUIRE_TEST_DEVICE(Device);
 	std::unique_ptr<FRenderer> Renderer = FRenderer::Create(*Device);
@@ -70,12 +72,15 @@ TEST_CASE("Renderer assets provide built-in meshes and load texture and environm
 	Project.WriteBytes("Textures/Red.png", EncodePng(FImageData::CreateSolid(8, 8, FColor8{255, 0, 0, 255})));
 	Project.WriteBytes("Hdr/Sky.hdr", EncodeHdr(FHdrImage::CreateSolid(16, 8, glm::vec3(0.5f, 0.6f, 0.7f))));
 	Project.WriteBytes("Textures/Broken.png", std::vector<uint8>(64, 0x42));
+	const std::span<const uint8> Roboto = GetDefaultFontData();
+	Project.WriteBytes("Title.ttf", std::vector<uint8>(Roboto.begin(), Roboto.end()));
 
 	FAssetManager Assets(Project.Root);
 	RegisterRendererAssets(Assets, *Renderer);
 	CHECK(Assets.HasLoader(EAssetType::Texture));
 	CHECK(Assets.HasLoader(EAssetType::Environment));
 	CHECK(Assets.HasLoader(EAssetType::Mesh));
+	CHECK(Assets.HasLoader(EAssetType::Font));
 
 	CHECK(Renderer->GetNumMeshes() == 3);
 	for (const char* Name : {"builtin:Cube", "builtin:Sphere", "builtin:Plane"})
@@ -88,6 +93,14 @@ TEST_CASE("Renderer assets provide built-in meshes and load texture and environm
 	CHECK(Renderer->IsValidTexture(Texture));
 	CHECK(Assets.Load(EAssetType::Texture, "Textures/Red.png") == Texture);
 	const FEnvironmentId Environment = Assets.Load(EAssetType::Environment, "Hdr/Sky.hdr");
+	const FFontId Font = Assets.Load(EAssetType::Font, "Title.ttf");
+	CHECK(Renderer->IsValidFont(Font));
+	CHECK(Assets.GetAssetPath(EAssetType::Font, Font) == "Title.ttf");
+	{
+		FScopedLogCapture Capture;
+		CHECK(Assets.Load(EAssetType::Font, "Textures/Red.png") == InvalidAssetId);
+		CHECK(Capture.Count("Red.png is no TrueType or OpenType font") == 1);
+	}
 	CHECK(Renderer->IsValidEnvironment(Environment));
 
 	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});

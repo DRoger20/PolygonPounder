@@ -3,7 +3,7 @@
 #include "Core/Components.h"
 #include "Core/Log.h"
 #include "Core/Prefab.h"
-#include "Editor/PlaceActors.h"
+#include "Core/WidgetLayout.h"
 #include "Gameplay/GameTypes.h"
 #include "Ui/ImGuiRenderer.h"
 
@@ -550,6 +550,10 @@ bool EditProperty(const FEditorSession& Session,
 		case EPropertyType::Quat:
 			return EditRotation(Property.GetRef<glm::quat>(Component));
 		case EPropertyType::String:
+			if (Property.HasFlag(EPropertyFlags::MultiLine))
+			{
+				return EditorInputMultiLineText("##Value", Property.GetRef<std::string>(Component));
+			}
 			return InputString("##Value", Property.GetRef<std::string>(Component));
 		case EPropertyType::Enum:
 			return EditEnum(Property, Component);
@@ -574,6 +578,22 @@ bool EditProperty(const FEditorSession& Session,
 bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags, const char* Hint)
 {
 	return InputString(Label, Text, Flags, Hint);
+}
+
+bool EditorInputMultiLineText(const char* Label, std::string& Text)
+{
+	constexpr std::ptrdiff_t MinLines = 2;
+	constexpr std::ptrdiff_t MaxLines = 6;
+	const std::ptrdiff_t NumLines = std::clamp(std::count(Text.begin(), Text.end(), '\n') + 1, MinLines, MaxLines);
+	const float Height =
+		static_cast<float>(NumLines) * ImGui::GetTextLineHeight() + 2.0f * ImGui::GetStyle().FramePadding.y;
+	return ImGui::InputTextMultiline(Label,
+									 Text.data(),
+									 Text.capacity() + 1,
+									 ImVec2(0.0f, Height),
+									 ImGuiInputTextFlags_CallbackResize,
+									 &ResizeStringCallback,
+									 &Text);
 }
 
 bool EditorInputRotation(const char* Label, glm::quat& Rotation)
@@ -1132,13 +1152,13 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session, const FAssetManager* A
 		return;
 	}
 	const ImVec2 Mouse = ImGui::GetMousePos();
-	const glm::vec3 Point = GetPlacementPoint(glm::vec2(Mouse.x - Origin.x, Mouse.y - Origin.y));
+	const FPlacementOffset Place = GetPlacement(glm::vec2(Mouse.x - Origin.x, Mouse.y - Origin.y));
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragPlaceActor))
 	{
 		const std::string_view Text(static_cast<const char*>(Payload->Data), static_cast<size_t>(Payload->DataSize));
 		if (const std::optional<FJson> Document = ParseJson(Text))
 		{
-			PlaceDocumentAndLog(Session, *Document, Point, "the dropped actor");
+			PlaceDocumentAndLog(Session, *Document, Place, "the dropped actor");
 		}
 	}
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
@@ -1152,7 +1172,8 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session, const FAssetManager* A
 		}
 		if (Loaded.Document)
 		{
-			PlaceDocumentAndLog(Session, *Loaded.Document, Point, "'" + Path + "'");
+			// A prefab's widgets are laid out already.
+			PlaceDocumentAndLog(Session, *Loaded.Document, FPlacementOffset{Place.World, {}}, "'" + Path + "'");
 		}
 		else
 		{
@@ -1162,11 +1183,11 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session, const FAssetManager* A
 	ImGui::EndDragDropTarget();
 }
 
-glm::vec3 FViewportPanel::GetPlacementPoint(const glm::vec2& Pixel) const
+FPlacementOffset FViewportPanel::GetPlacement(const glm::vec2& Pixel) const
 {
 	const glm::vec2 Size = glm::max(ImageSize, glm::vec2(1.0f));
 	const glm::vec2 Ndc(Pixel.x / Size.x * 2.0f - 1.0f, 1.0f - Pixel.y / Size.y * 2.0f);
-	return Camera.GetGroundPoint(Ndc, Size.x / Size.y);
+	return {Camera.GetGroundPoint(Ndc, Size.x / Size.y), (Pixel - Size * 0.5f) / GetWidgetScale(Size)};
 }
 
 void FViewportPanel::Draw(FEditorSession& Session,
@@ -1259,12 +1280,32 @@ void FViewportPanel::Draw(FEditorSession& Session,
 			}
 			Camera.Pan(Delta, Size.y);
 			break;
+		case EDragMode::Widget:
+			if (FWidgetComponent* Widget =
+					Session.GetScene().GetRegistry().FindComponent<FWidgetComponent>(Session.GetSelection());
+				Widget != nullptr && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			{
+				// Nothing until the mouse has moved enough to be no click.
+				const ImVec2 Dragged = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+				const glm::vec2 Position = DragStart + glm::vec2(Dragged.x, Dragged.y) / GetWidgetScale(Size);
+				if (Position != Widget->Position)
+				{
+					Widget->Position = Position;
+					Session.MarkModified("Move Widget");
+				}
+				break;
+			}
+			DragMode = EDragMode::None;
+			break;
 	}
 
 	// Shortcuts, unless a text field has the keyboard, a Ctrl (Cmd) shortcut is meant, or the game playing in here has
 	// it.
 	bFocused = ImGui::IsWindowFocused();
 	FEntity Selected = Session.GetSelection();
+	// Widgets are on the screen, not in the world: their transform means nothing.
+	const auto IsWidget = [&Session](FEntity Entity)
+	{ return Session.GetScene().GetRegistry().HasComponent<FWidgetComponent>(Entity); };
 	if ((bHovered || bFocused) && !Io.WantTextInput && !Io.KeyCtrl && !Session.IsPlaying() && !Gizmo.IsUsing() &&
 		DragMode != EDragMode::Look)
 	{
@@ -1280,7 +1321,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		{
 			Gizmo.Operation = EGizmoOperation::Scale;
 		}
-		else if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !Selected.IsNull())
+		else if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !Selected.IsNull() && !IsWidget(Selected))
 		{
 			// Around the meshes of the selection and its children, or a metre around an entity without any.
 			const std::vector<FEntity> Subtree = CollectSubtree(Session.GetScene(), Selected);
@@ -1331,11 +1372,19 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	{
 		bSceneCamera = !bSceneCamera;
 	}
+	ImGui::SameLine();
+	if (ToolbarButton("UI", "Show the user interface over the scene, to select and drag its widgets", bShowWidgets))
+	{
+		bShowWidgets = !bShowWidgets;
+	}
 
 	// Through the scene's camera the editor's tools (gizmo, picking, camera controls) have no view to work in.
 	FRenderView View = Camera.GetView();
+	View.bDrawWidgets = bShowWidgets;
+	// The frame of a widget is enough: those of the widgets in it would only clutter it.
 	View.Outlined = CollectSubtree(Session.GetScene(), Selected);
-	if (!bSceneCamera && !Selected.IsNull())
+	std::erase_if(View.Outlined, [&](FEntity Entity) { return Entity != Selected && IsWidget(Entity); });
+	if (!bSceneCamera && !Selected.IsNull() && !IsWidget(Selected))
 	{
 		glm::mat4 World = Session.GetScene().GetWorldMatrix(Selected);
 		if (Gizmo.Manipulate(View, glm::vec2(Origin.x, Origin.y), Size, World, Io.KeyCtrl))
@@ -1365,6 +1414,11 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		{
 			const glm::vec2 Pixel(Io.MousePos.x - Origin.x, Io.MousePos.y - Origin.y);
 			Session.Select(Renderer.Pick(Session.GetScene(), View, glm::uvec2(Width, Height), Pixel));
+			if (const FEntity Picked = Session.GetSelection(); !Picked.IsNull() && IsWidget(Picked))
+			{
+				DragMode = EDragMode::Widget;
+				DragStart = Session.GetScene().GetRegistry().GetComponent<FWidgetComponent>(Picked).Position;
+			}
 		}
 		// While flying, the wheel changes the speed instead.
 		if (DragMode != EDragMode::Look && Io.MouseWheel != 0.0f)

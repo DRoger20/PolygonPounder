@@ -15,6 +15,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -49,13 +50,15 @@ struct FRenderView
 	FCameraComponent Camera;
 	/**
 	 * Entities whose meshes get an outline (the editor's selection). The outline follows the whole silhouette, also
-	 * where other meshes hide it. Only the listed entities count, not their children.
+	 * where other meshes hide it. Widgets get a frame. Only the listed entities count, not their children.
 	 */
 	std::vector<FEntity> Outlined;
 	/** Outline colour, authored for display like UI colours; alpha blends it over the image. */
 	glm::vec4 OutlineColor{1.0f, 0.6f, 0.1f, 1.0f};
 	/** Outline thickness in pixels. */
 	int32 OutlineWidth = 2;
+	/** Draws the scene's user interface (its widgets) over the image, with a frame around the outlined widgets. */
+	bool bDrawWidgets = true;
 };
 
 /**
@@ -73,13 +76,15 @@ struct FTonemapSettings
 
 /** The constants of one mesh draw (defined in Renderer.cpp). */
 struct FObjectConstants;
+class FWidgetRenderer;
 
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
  * one directional light with PCSS soft shadows, screen space ambient occlusion, a constant ambient term and optional
  * image based lighting (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F) and then tone mapped into
  * the caller's target; every mode except ETonemapper::Linear also applies the sRGB transfer function unless the target
- * format is an sRGB format (which the hardware encodes).
+ * format is an sRGB format (which the hardware encodes). The scene's user interface (FWidgetComponent) is drawn over
+ * that (FWidgetRenderer).
  */
 class FRenderer
 {
@@ -126,19 +131,27 @@ public:
 	uint32 GetNumEnvironments() const { return static_cast<uint32>(Environments.size()); }
 
 	/**
+	 * Reads a TrueType or OpenType font file's bytes for the texts of the user interface (FTextBlockComponent), or
+	 * returns InvalidFontId after logging why it cannot. Name is for messages.
+	 */
+	FFontId LoadFont(std::vector<uint8> Data, std::string Name);
+
+	bool IsValidFont(FFontId Id) const;
+
+	/**
 	 * Renders the scene into ColorTarget (a 2D render target) as seen by View, or without one by the scene's first
 	 * camera entity. The depth buffer is managed internally and resized to match. Returns false if the target is
 	 * unusable (nothing is drawn) or there is no view and the scene has no camera (the target is then cleared to a
-	 * neutral colour so a presented frame is never garbage).
+	 * neutral colour, so a presented frame is never garbage, with the scene's user interface over it).
 	 */
 	bool Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const FRenderView* View = nullptr);
 
 	/**
-	 * The entity whose mesh is visible at a pixel, or NullEntity where no mesh is (or the pixel lies outside the
-	 * image). ViewSize is the size in pixels of the image View is shown at and Pixel a position in it from the top
-	 * left. Meshes are culled and depth tested as Render draws them, and holes in cutout surfaces and the invisible
-	 * parts of blended ones let clicks through. Only that pixel is rendered, but the call waits
-	 * for the GPU: it is meant for clicks, not for every frame.
+	 * The entity whose widget (FindWidgetAt, if View draws them) or else mesh is visible at a pixel, or NullEntity
+	 * where nothing is (or the pixel lies outside the image). ViewSize is the size in pixels of the image View is shown
+	 * at and Pixel a position in it from the top left. Meshes are culled and depth tested as Render draws them, and
+	 * holes in cutout surfaces and the invisible parts of blended ones let clicks through. Only that pixel is rendered,
+	 * but the call waits for the GPU: it is meant for clicks, not for every frame.
 	 */
 	FEntity Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& ViewSize, const glm::vec2& Pixel);
 
@@ -245,6 +258,8 @@ private:
 					 nvrhi::IFramebuffer* TargetFramebuffer,
 					 nvrhi::IGraphicsPipeline* Pipeline,
 					 bool bSRGBTarget);
+	/** Records the scene's user interface over the target into the open CommandList, if View (may be null) has it. */
+	void DrawWidgets(const FScene& Scene, nvrhi::ITexture& ColorTarget, const FRenderView* View);
 
 	FRenderDevice& Device;
 	nvrhi::ShaderHandle VertexShader;
@@ -320,4 +335,5 @@ private:
 	nvrhi::BindingLayoutHandle OutlineBindingLayout;
 	nvrhi::BindingSetHandle OutlineBindingSet;
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> OutlinePipelines;
+	std::unique_ptr<FWidgetRenderer> WidgetRenderer;
 };

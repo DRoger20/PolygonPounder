@@ -22,11 +22,6 @@ struct FImGuiConstants
 /** Binding sets of user textures not drawn for this many frames are released. */
 constexpr uint64 BindingSetLifetimeFrames = 120;
 
-bool IsSrgbFormat(nvrhi::Format Format)
-{
-	return Format == nvrhi::Format::SRGBA8_UNORM || Format == nvrhi::Format::SBGRA8_UNORM;
-}
-
 /**
  * ImGui's standard "reset render state" callback: identifies the request rather than doing anything, because every
  * draw command sets the complete graphics state anyway.
@@ -304,7 +299,7 @@ void FImGuiRenderer::Render(ImDrawData* DrawData, nvrhi::ITexture* Target)
 		Constants.Scale[1] = -2.0f / DrawData->DisplaySize.y;
 		Constants.Translate[0] = -1.0f - Origin.x * Constants.Scale[0];
 		Constants.Translate[1] = 1.0f - Origin.y * Constants.Scale[1];
-		Constants.Output[0] = IsSrgbFormat(Target->getDesc().format) ? 1.0f : 0.0f;
+		Constants.Output[0] = nvrhi::getFormatInfo(Target->getDesc().format).isSRGB ? 1.0f : 0.0f;
 
 		uint32 GlobalVertex = 0;
 		uint32 GlobalIndex = 0;

@@ -82,6 +82,9 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 							 "Box Trigger",
 							 "Sphere Trigger",
 							 "Ambient Sound",
+							 "Text",
+							 "Image",
+							 "Canvas Panel",
 							 "PlayerStart",
 							 "Pawn",
 							 "DefaultPawn",
@@ -124,7 +127,7 @@ TEST_CASE(
 		std::string Error;
 		std::vector<std::string> Warnings;
 		const size_t Before = CountEntities(Session.GetScene());
-		const FEntity Placed = PlaceDocument(Session, MakePlaceableDocument(Actor), Ground, Error, Warnings);
+		const FEntity Placed = PlaceDocument(Session, MakePlaceableDocument(Actor), {Ground, {}}, Error, Warnings);
 		CHECK(Error.empty());
 		for (const std::string& Warning : Warnings)
 		{
@@ -134,7 +137,11 @@ TEST_CASE(
 		CHECK(CountEntities(Session.GetScene()) == Before + 1);
 		CHECK(Session.GetSelection() == Placed);
 		CHECK(Fixture.GetRegistry().GetComponent<FNameComponent>(Placed).Name == Actor.Name);
-		CHECK(Near(Fixture.GetPosition(Placed), Ground + glm::vec3(0.0f, Actor.Lift, 0.0f)));
+		// Widgets are on the screen, not in the world.
+		const bool bWidget = Fixture.GetRegistry().HasComponent<FWidgetComponent>(Placed);
+		CHECK(bWidget == (Actor.Category == "User Interface"));
+		CHECK(
+			Near(Fixture.GetPosition(Placed), bWidget ? glm::vec3(0.0f) : Ground + glm::vec3(0.0f, Actor.Lift, 0.0f)));
 		CHECK(Session.GetUndoDescription() == "Place " + Actor.Name);
 	}
 
@@ -166,6 +173,13 @@ TEST_CASE(
 	const FEntity Sound = Scene.FindEntityByName("Ambient Sound");
 	CHECK(Registry.GetComponent<FAudioSourceComponent>(Sound).bLoop);
 
+	const FEntity Text = Scene.FindEntityByName("Text");
+	CHECK(Registry.GetComponent<FTextBlockComponent>(Text).Text == "Text");
+	CHECK(Registry.HasComponent<FImageComponent>(Scene.FindEntityByName("Image")));
+	const FWidgetComponent& Canvas = Registry.GetComponent<FWidgetComponent>(Scene.FindEntityByName("Canvas Panel"));
+	CHECK(Canvas.AnchorMax - Canvas.AnchorMin == glm::vec2(1.0f));
+	CHECK(Canvas.Size == glm::vec2(0.0f));
+
 	// Each was one step.
 	const size_t All = CountEntities(Scene);
 	REQUIRE(Session.Undo());
@@ -184,7 +198,7 @@ TEST_CASE("Placing a document moves its roots and not their children, and refuse
 	REQUIRE(Document.has_value());
 	std::string Error;
 	std::vector<std::string> Warnings;
-	const FEntity Root = PlaceDocument(Session, *Document, glm::vec3(10.0f, 0.0f, 0.0f), Error, Warnings);
+	const FEntity Root = PlaceDocument(Session, *Document, {glm::vec3(10.0f, 0.0f, 0.0f), {}}, Error, Warnings);
 	CHECK(Error.empty());
 	REQUIRE_FALSE(Root.IsNull());
 	const FScene& Scene = Session.GetScene();
@@ -207,7 +221,7 @@ TEST_CASE("Placing a document moves its roots and not their children, and refuse
 	{
 		CAPTURE(Text);
 		Error.clear();
-		CHECK(PlaceDocument(Session, *ParseJson(Text), glm::vec3(0.0f), Error, Warnings).IsNull());
+		CHECK(PlaceDocument(Session, *ParseJson(Text), {}, Error, Warnings).IsNull());
 		CHECK_FALSE(Error.empty());
 		CHECK(CountEntities(Session.GetScene()) == 0);
 		CHECK_FALSE(Session.CanUndo());
@@ -215,9 +229,40 @@ TEST_CASE("Placing a document moves its roots and not their children, and refuse
 	Error.clear();
 	const std::optional<FJson> Empty =
 		ParseJson(R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [] })");
-	CHECK(PlaceDocument(Session, *Empty, glm::vec3(0.0f), Error, Warnings).IsNull());
+	CHECK(PlaceDocument(Session, *Empty, {}, Error, Warnings).IsNull());
 	CHECK(Error == "There is nothing in it to place");
 	CHECK_FALSE(Session.CanUndo());
+}
+
+TEST_CASE("Widgets are placed on the screen, unless they stretch with it")
+{
+	FPlaceFixture Fixture;
+	FEditorSession& Session = *Fixture.Session;
+	const std::optional<FJson> Document = ParseJson(R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 0, "Name": "Score", "Components": { "Widget": { "AnchorMin": [0.5, 0.5], "AnchorMax": [0.5, 0.5],
+			"Position": [1, 2] }, "Transform": { "Position": [1, 2, 3] } } },
+		{ "Id": 1, "Name": "Icon", "Parent": 0, "Components": { "Widget": { "Position": [5, 5] } } },
+		{ "Id": 2, "Name": "Bare", "Components": { "Widget": {} } },
+		{ "Id": 3, "Name": "Bar", "Components": { "Widget": { "AnchorMax": [1, 0], "Position": [3, 4] } } },
+		{ "Id": 4, "Name": "Odd", "Components": { "Widget": { "Position": [1, "two"] } } } ] })");
+	REQUIRE(Document.has_value());
+	std::string Error;
+	std::vector<std::string> Warnings;
+	const FPlacementOffset Offset{glm::vec3(10.0f), glm::vec2(100.0f, -50.0f)};
+	REQUIRE_FALSE(PlaceDocument(Session, *Document, Offset, Error, Warnings).IsNull());
+	const auto Get = [&Session](const char* Name) -> const FWidgetComponent&
+	{
+		const FScene& Scene = Session.GetScene();
+		return Scene.GetRegistry().GetComponent<FWidgetComponent>(Scene.FindEntityByName(Name));
+	};
+	CHECK(Get("Score").Position == glm::vec2(101.0f, -48.0f));
+	CHECK(Near(Fixture.GetPosition(Session.GetScene().FindEntityByName("Score")), glm::vec3(1.0f, 2.0f, 3.0f)));
+	CHECK(Get("Icon").Position == glm::vec2(5.0f));
+	CHECK(Get("Bare").Position == glm::vec2(100.0f, -50.0f));
+	CHECK(Get("Bar").Position == glm::vec2(3.0f, 4.0f));
+	CHECK(Get("Odd").Position == glm::vec2(0.0f));
+	REQUIRE(Warnings.size() == 1);
+	CHECK(Warnings[0].find("Odd") != std::string::npos);
 }
 
 TEST_CASE("The Place Actors panel shows a category's actors or what a search finds, and clicks and drags them")

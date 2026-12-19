@@ -3,6 +3,7 @@
 #include "Core/Components.h"
 #include "Core/Json.h"
 #include "Core/Project.h"
+#include "Core/WidgetLayout.h"
 #include "Editor/Editor.h"
 
 #include "../TestChildProcess.h"
@@ -1518,7 +1519,7 @@ TEST_CASE(
 	const FEntity Clicked = Session.GetScene().FindEntityByName("Cube");
 	REQUIRE_FALSE(Clicked.IsNull());
 	CHECK(Session.GetSelection() == Clicked);
-	const glm::vec3 Middle = Viewport.GetPlacementPoint(Viewport.GetImageSize() * 0.5f);
+	const glm::vec3 Middle = Viewport.GetPlacement(Viewport.GetImageSize() * 0.5f).World;
 	CHECK(Middle.y == 0.0f);
 	CHECK(glm::length(PositionOf(Clicked) - (Middle + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
 
@@ -1534,7 +1535,7 @@ TEST_CASE(
 	REQUIRE_FALSE(Dropped.IsNull());
 	CHECK(Session.GetSelection() == Dropped);
 	CHECK(Session.GetUndoDescription() == "Place Sphere");
-	const glm::vec3 Ground = Viewport.GetPlacementPoint(Drop - glm::vec2(Rect.Min.x, Rect.Min.y));
+	const glm::vec3 Ground = Viewport.GetPlacement(Drop - glm::vec2(Rect.Min.x, Rect.Min.y)).World;
 	CHECK(Ground.y == 0.0f);
 	CHECK(glm::length(Ground - Middle) > 0.5f);
 	CHECK(glm::length(PositionOf(Dropped) - (Ground + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
@@ -1567,7 +1568,7 @@ TEST_CASE("Prefab files dragged from the Content Browser onto the viewport are p
 	REQUIRE_FALSE(Placed.IsNull());
 	CHECK(Session.GetSelection() == Placed);
 	const FViewportPanel& Viewport = Fixture.Editor->GetViewport();
-	const glm::vec3 Ground = Viewport.GetPlacementPoint(Drop - glm::vec2(Rect.Min.x, Rect.Min.y));
+	const glm::vec3 Ground = Viewport.GetPlacement(Drop - glm::vec2(Rect.Min.x, Rect.Min.y)).World;
 	CHECK(glm::length(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Placed).Position -
 					  (Ground + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
 
@@ -1578,5 +1579,72 @@ TEST_CASE("Prefab files dragged from the Content Browser onto the viewport are p
 	Fixture.DragAndDrop(*Notes, Drop);
 	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Error, "Cannot place 'Notes.txt'") == 1);
 	CHECK(Session.GetSelection() == Placed);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Widgets are placed, selected and dragged on the viewport's screen, and can be hidden to reach the scene")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	Fixture.Editor->GetPlaceActors().SetCategory("User Interface");
+	Fixture.Frames(3);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	const ImGuiWindow* Panel = ImGui::FindWindowByName(PlaceActorsPanelName);
+	REQUIRE(Panel != nullptr);
+	const std::optional<glm::vec2> Item =
+		Fixture.FindItem(PlaceActorsPanelName,
+						 ImHashStr("Image", 0, ImHashStr("User Interface", 0, Panel->ID)),
+						 Panel->Pos.x + Panel->Size.x - 12.0f);
+	REQUIRE(Item.has_value());
+
+	// Clicked: in the middle of the screen.
+	Fixture.Click(*Item);
+	FEntity Image = Session.GetScene().FindEntityByName("Image");
+	REQUIRE_FALSE(Image.IsNull());
+	const auto GetWidget = [&Session, &Image]() -> FWidgetComponent&
+	{ return Session.GetScene().GetRegistry().GetComponent<FWidgetComponent>(Image); };
+	const glm::vec2 Size = Viewport.GetImageSize();
+	const float Scale = GetWidgetScale(Size);
+	CHECK(glm::length(GetWidget().Position) * Scale < 1.0f);
+	CHECK(Session.GetUndoDescription() == "Place Image");
+
+	// A click selects it, and the mouse's little movements during one leave it where it is.
+	const ImRect Rect = Fixture.GetViewportRect();
+	const glm::vec2 Middle = glm::floor(glm::vec2(Rect.Min.x, Rect.Min.y) + Size * 0.5f);
+	Session.Select(NullEntity);
+	const glm::vec2 Before = GetWidget().Position;
+	Fixture.Drag(ImGuiMouseButton_Left, Middle, Middle + glm::vec2(2.0f, 1.0f));
+	CHECK(Session.GetSelection() == Image);
+	CHECK(GetWidget().Position == Before);
+	CHECK(Session.GetUndoDescription() == "Place Image");
+
+	// A drag moves it with the mouse, as one undo step, and the gizmo is not there to be dragged instead.
+	const glm::vec2 Moved(40.0f, -30.0f);
+	Fixture.Drag(ImGuiMouseButton_Left, Middle, Middle + Moved);
+	CHECK(glm::length(GetWidget().Position - (Before + Moved / Scale)) < 0.01f);
+	CHECK_FALSE(Viewport.IsDraggingWidget());
+	CHECK(Session.GetUndoDescription() == "Move Widget");
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetUndoDescription() == "Place Image");
+	Image = Session.GetScene().FindEntityByName("Image");
+	CHECK(GetWidget().Position == Before);
+
+	// F does not move the camera: there is nothing in the world to frame.
+	const glm::mat4 View = Viewport.GetCamera().GetView().CameraToWorld;
+	Session.Select(Image);
+	Fixture.MoveMouse(Middle);
+	Fixture.PressKey(ImGuiKey_F);
+	CHECK(Viewport.GetCamera().GetView().CameraToWorld == View);
+
+	// Hidden, it does not cover the box behind it.
+	Viewport.SetShowWidgets(false);
+	Fixture.Click(Middle);
+	CHECK(Session.GetSelection() == Session.GetScene().FindEntityByName("Box"));
+	Viewport.SetShowWidgets(true);
+	// The box's gizmo would take the click.
+	Session.Select(NullEntity);
+	Fixture.Click(Middle);
+	CHECK(Session.GetSelection() == Image);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

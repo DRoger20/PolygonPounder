@@ -675,7 +675,7 @@ int32 NativeGetScriptClass(uint64 Handle, int32 Index, const uint8** OutData, in
 
 bool IsAssetType(int32 Type)
 {
-	return Type >= 0 && Type <= static_cast<int32>(EAssetType::Sound);
+	return Type >= 0 && Type < static_cast<int32>(NumAssetTypes);
 }
 
 uint32 NativeLoadAsset(int32 Type, const uint8* Reference, int32 Length)

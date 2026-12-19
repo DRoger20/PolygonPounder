@@ -14,9 +14,40 @@
 
 namespace
 {
-FJson ToJson(const glm::vec3& Value)
+/** Adds Offset to the vector under Name, which is 0 when it is missing. What is malformed stays as it is. */
+template <typename TVector>
+void MoveProperty(FJson& Component, const char* Name, const TVector& Offset)
 {
-	return FJson::array({Value.x, Value.y, Value.z});
+	if (!Component.is_object())
+	{
+		return;
+	}
+	FJson& Value = Component[Name];
+	if (Value.is_null())
+	{
+		Value = FJson::array();
+		Value.insert(Value.end(), static_cast<size_t>(TVector::length()), 0.0f);
+	}
+	if (!Value.is_array() || Value.size() != static_cast<size_t>(TVector::length()) ||
+		!std::all_of(Value.begin(), Value.end(), [](const FJson& Element) { return Element.is_number(); }))
+	{
+		return;
+	}
+	for (glm::length_t Index = 0; Index < TVector::length(); ++Index)
+	{
+		FJson& Element = Value[static_cast<size_t>(Index)];
+		Element = Element.get<float>() + Offset[Index];
+	}
+}
+
+/** Moves an entity that has a Widget component on the screen, unless it stretches with it. */
+void MoveWidget(FJson& Widget, const glm::vec2& Offset)
+{
+	const FJson Corner = FJson::array({0.0f, 0.0f});
+	if (Widget.is_object() && Widget.value("AnchorMin", Corner) == Widget.value("AnchorMax", Corner))
+	{
+		MoveProperty(Widget, "Position", Offset);
+	}
 }
 
 bool ContainsIgnoringCase(std::string_view Text, std::string_view Part)
@@ -38,6 +69,16 @@ FPlaceableActor MakeShape(std::string Name, const char* Mesh, FJson Collider, fl
 			"A built-in mesh, solid: add a RigidBody to make it fall",
 			FJson{{"MeshRenderer", FJson{{"Mesh", Mesh}}}, {"Collider", std::move(Collider)}},
 			Lift};
+}
+
+/** A widget in the middle of the screen, or where Widget's values put it, with the components that fill it. */
+FPlaceableActor MakeWidget(std::string Name, std::string Tooltip, const FJson& Widget, FJson Components)
+{
+	const FJson Middle = FJson::array({0.5f, 0.5f});
+	FJson Values{{"AnchorMin", Middle}, {"AnchorMax", Middle}, {"Alignment", Middle}};
+	Values.update(Widget);
+	Components["Widget"] = std::move(Values);
+	return {std::move(Name), "User Interface", std::move(Tooltip), std::move(Components), 0.0f};
 }
 } // namespace
 
@@ -89,6 +130,25 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 		 "A sound that plays where it stands, from the start and over and over: set its Sound",
 		 FJson{{"AudioSource", FJson{{"Loop", true}, {"PlayOnStart", true}}}},
 		 0.0f},
+		MakeWidget("Text",
+				   "A text over the game: drag it in the viewport, and set what it says in its TextBlock",
+				   FJson{{"Size", FJson::array({400.0f, 60.0f})}},
+				   FJson{{"TextBlock",
+						  FJson{{"Text", "Text"},
+								{"FontSize", 40.0f},
+								{"Justification", "Center"},
+								{"VerticalAlignment", "Center"}}}}),
+		MakeWidget("Image",
+				   "A picture over the game, or without a texture a rectangle of its colour",
+				   FJson{{"Size", FJson::array({200.0f, 200.0f})}},
+				   FJson{{"Image", FJson::object()}}),
+		MakeWidget("Canvas Panel",
+				   "A widget as large as the screen that shows nothing itself: put others below it in the Outliner to "
+				   "show and hide them together",
+				   FJson{{"AnchorMin", FJson::array({0.0f, 0.0f})},
+						 {"AnchorMax", FJson::array({1.0f, 1.0f})},
+						 {"Size", FJson::array({0.0f, 0.0f})}},
+				   FJson::object()),
 	};
 
 	for (const UClass* Class : Classes.GetClasses())
@@ -114,7 +174,7 @@ FJson MakePlaceableDocument(const FPlaceableActor& Actor)
 	{
 		Transform = FJson::object();
 	}
-	Transform["Position"] = ToJson(glm::vec3(0.0f, Actor.Lift, 0.0f));
+	Transform["Position"] = FJson::array({0.0f, Actor.Lift, 0.0f});
 
 	FJson Entity{{"Id", 0}, {"Name", Actor.Name}, {"Components", std::move(Components)}};
 	return FJson{{"Format", FSceneSerializer::FormatName},
@@ -124,7 +184,7 @@ FJson MakePlaceableDocument(const FPlaceableActor& Actor)
 
 FEntity PlaceDocument(FEditorSession& Session,
 					  const FJson& Document,
-					  const glm::vec3& Offset,
+					  const FPlacementOffset& Offset,
 					  std::string& OutError,
 					  std::vector<std::string>& OutWarnings)
 {
@@ -154,27 +214,17 @@ FEntity PlaceDocument(FEditorSession& Session,
 			{
 				continue;
 			}
+			if (const auto Widget = Components.find("Widget"); Widget != Components.end())
+			{
+				MoveWidget(*Widget, Offset.Widget);
+				continue;
+			}
 			FJson& Transform = Components["Transform"];
 			if (Transform.is_null())
 			{
 				Transform = FJson::object();
 			}
-			if (!Transform.is_object())
-			{
-				continue;
-			}
-			FJson& Position = Transform["Position"];
-			if (Position.is_null())
-			{
-				Position = ToJson(Offset);
-			}
-			else if (Position.is_array() && Position.size() == 3 &&
-					 std::all_of(
-						 Position.begin(), Position.end(), [](const FJson& Value) { return Value.is_number(); }))
-			{
-				Position = ToJson(
-					glm::vec3(Position[0].get<float>(), Position[1].get<float>(), Position[2].get<float>()) + Offset);
-			}
+			MoveProperty(Transform, "Position", Offset.World);
 		}
 	}
 
@@ -188,8 +238,10 @@ FEntity PlaceDocument(FEditorSession& Session,
 	return Root;
 }
 
-FEntity
-PlaceDocumentAndLog(FEditorSession& Session, const FJson& Document, const glm::vec3& Offset, const std::string& Source)
+FEntity PlaceDocumentAndLog(FEditorSession& Session,
+							const FJson& Document,
+							const FPlacementOffset& Offset,
+							const std::string& Source)
 {
 	std::string Error;
 	std::vector<std::string> Warnings;
@@ -219,7 +271,12 @@ std::optional<FJson> FPlaceActorsPanel::Draw(const FClassRegistry& Classes)
 
 	// The categories down the left, as Unreal's tabs are, and what the chosen one has to their right.
 	const std::vector<FPlaceableActor> Actors = GetPlaceableActors(Classes);
-	const float CategoryWidth = ImGui::CalcTextSize("All Classes").x + ImGui::GetStyle().FramePadding.x * 4.0f;
+	float CategoryWidth = 0.0f;
+	for (const char* Name : PlaceActorCategories)
+	{
+		CategoryWidth = std::max(CategoryWidth, ImGui::CalcTextSize(Name).x);
+	}
+	CategoryWidth += ImGui::GetStyle().FramePadding.x * 4.0f;
 	ImGui::BeginGroup();
 	for (const char* Name : PlaceActorCategories)
 	{

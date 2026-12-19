@@ -393,6 +393,76 @@ struct FAudioListenerComponent
 {
 };
 
+/**
+ * A rectangle of the game's user interface over the scene, as a slot of Unreal's canvas panel: laid out against the
+ * rectangle of the closest entity above it with a Widget, or the whole screen. What it shows is its Image and its
+ * TextBlock (the text over the image), and its children's widgets come after it, over it. Its transform is not used.
+ *
+ * Units are pixels of a screen whose shortest side has 1080 of them: on other screens everything is scaled by the
+ * shortest side / 1080, as Unreal's default DPI scaling does, so the interface looks the same on every window. Y points
+ * down, from the top left.
+ */
+struct FWidgetComponent
+{
+	/**
+	 * Where in the parent's rectangle it hangs from: 0 to 1, from the top left. With AnchorMin equal to AnchorMax it
+	 * keeps its size; where they differ it stretches with the parent between them, Size added to that span.
+	 */
+	glm::vec2 AnchorMin{0.0f};
+	glm::vec2 AnchorMax{0.0f};
+	/** Where its Alignment point is, from the point between the anchors that Alignment picks. */
+	glm::vec2 Position{0.0f};
+	glm::vec2 Size{200.0f, 50.0f};
+	/** The point of the rectangle that Position places: 0, 0 is its top left, 1, 1 its bottom right. */
+	glm::vec2 Alignment{0.0f};
+	/** Hidden widgets show nothing, and nor do the widgets below them. */
+	bool bVisible = true;
+};
+
+/** Identifies a font loaded by the renderer. */
+using FFontId = uint32;
+inline constexpr FFontId InvalidFontId = 0xFFFFFFFFu;
+
+/** How the lines of a text sit in the width of its widget. */
+enum class ETextJustify : uint8
+{
+	Left,
+	Center,
+	Right,
+};
+
+/** Where something sits in the height of its widget. */
+enum class EVerticalAlignment : uint8
+{
+	Top,
+	Center,
+	Bottom,
+};
+
+/** Text in the entity's widget (FWidgetComponent), after Unreal's TextBlock. Lines break at "\n". */
+struct FTextBlockComponent
+{
+	std::string Text;
+	/** A TrueType or OpenType font; none is the engine's, Roboto. */
+	FFontId FontId = InvalidFontId;
+	/** The em size, in widget units. */
+	float FontSize = 24.0f;
+	/** Authored for display, as UI colours are; alpha fades the text. */
+	glm::vec4 Color{1.0f};
+	ETextJustify Justification = ETextJustify::Left;
+	EVerticalAlignment VerticalAlignment = EVerticalAlignment::Top;
+	/** Breaks lines between words to keep them within the widget's width. */
+	bool bAutoWrapText = false;
+};
+
+/** An image filling the entity's widget (FWidgetComponent), after Unreal's Image; without a texture, a rectangle. */
+struct FImageComponent
+{
+	FTextureId TextureId = InvalidTextureId;
+	/** Multiplies the texture. Authored for display, as UI colours are; alpha fades it. */
+	glm::vec4 Color{1.0f};
+};
+
 /** A saved value for one public field (or settable property) of a C# script, or one UPROPERTY of a C++ class. */
 struct FScriptField
 {

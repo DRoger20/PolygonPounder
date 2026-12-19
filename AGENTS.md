@@ -18,9 +18,9 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), fonts and the layout of text and user interfaces (`FFont`, `LayoutText`, `LayoutWidgets`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`) |
-| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`) |
+| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and the one of games' user interfaces it owns (`FWidgetRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
@@ -35,6 +35,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME [--csharp]]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` compiles the code and exports the game without a window. It reads the project's `Project.json` (start scene, C++ module, script assemblies), compiles C++ code that is not compiled for it when it opens a window, and gives play mode the physics, audio and scripting modules the build has; `GameBuild.json` and `PolygonPounder.cmake` next to it say how games compile against this build |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
+| `Engine/Content` | Files the engine carries, with their licences: its font, Roboto Medium, embedded in Core (`GetDefaultFontData`) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless); `Samples/FallingBlocks` is a game project made entirely through the editor's agent API (open it with `Editor --project Samples/FallingBlocks`) |
 | `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers; `PPGameModule.cmake`: `PP_GenerateClasses` and `PP_AddGameModule`, for the engine and for games; `PPGameBuild.cmake`: writes `GameBuild.json` and `PolygonPounder.cmake`; `PPEngineBuildId.cmake`; `PPSanitizers.cmake`; `PPEmbedFile.cmake`: a file's bytes as a C++ array) |
@@ -163,9 +164,9 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   fragment shader with a receiver plane depth bias. Cascades are not implemented yet.
 - Frame order in `FRenderer::Render`: shadow map, depth pre-pass (same vertex shader as the colour pass so depths are
   bit identical; the colour pass uses LessOrEqual), SSAO + two blur passes, HDR colour (sky, solid, blended),
-  tonemap. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
+  tonemap, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
   light.
-- UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
+- Editor and debug UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
   is created on the first frame) and shows engine textures through `GetTextureId`. ImGui colours are authored for
   direct display: the shader linearises them for sRGB targets. UI draws over the target without clearing it.
   Without a window ImGui keeps its clipboard in memory (`IMGUI_DISABLE_WIN32_DEFAULT_CLIPBOARD_FUNCTIONS`), so tests
@@ -204,7 +205,8 @@ Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`), ImGuiz
 `5b473bc`; no recent release tags exist), nativefiledialog-extended v1.4.1 (editor only; xdg-desktop-portal on Linux,
 with X11 parent windows).
 The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`). ufbx v0.24.0 (FBX and OBJ mesh import, compiled as C in `PolygonPounderUfbx`).
-The editor's font is Roboto Medium (Apache License 2.0) from ImGui's `misc/fonts`.
+Fonts are read with stb_truetype (`Core/Font.cpp` only). The engine's font, also the editor's, is Roboto Medium
+(Apache License 2.0), in `Engine/Content/Fonts` with its licence.
 
 ## Reflection and JSON
 
@@ -329,6 +331,26 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   replacing and refusing modules), `Tests/Editor/TestEditorGameplay.cpp`, and the end to end
   `Tests/Scripting/Editor/TestCppGame.cpp`, which compiles a template project with the real compiler, plays it, changes
   it while it plays, and runs the exported game.
+
+## User interface
+
+- A game's interface is made of entities, after Unreal's UMG: `FWidgetComponent` (a canvas panel's slot: anchors, position,
+  size, alignment) gives an entity a rectangle, and `FImageComponent` and `FTextBlockComponent` fill it, the text over the
+  image. The Transform means nothing to them. Rectangles are laid out against the closest widget above, or the screen,
+  in widget units: pixels where the screen's shortest side has 1080, scaled with it elsewhere (`GetWidgetScale`). Y
+  points down. `LayoutWidgets` (`Core/WidgetLayout.h`) gives them in the order they are drawn, which is the scene
+  file's and the Outliner's, parents before children; `FindWidgetAt` is the widget at a point. Everything that asks
+  where a widget is uses these two, so what is drawn and what is clicked agree.
+- `FFont` (`Core/Font.h`) reads TTF and OTF files and makes a signed distance field per glyph on first use, in one
+  1024 x 1024 atlas per font, so one image is sharp at every size; a full atlas leaves further glyphs out, with a
+  warning. `LayoutText` (`Core/TextLayout.h`) takes UTF-8 and does lines, wrapping, justification and kerning, left to
+  right only: no shaping for scripts that need it. `InvalidFontId` is the engine's font.
+- `FWidgetRenderer` draws both as instanced rectangles in batches per texture, after the tonemap: colours and image
+  files look as authored on sRGB and UNORM targets alike (textures are read through an RGBA8_UNORM view, and the shader
+  linearises for sRGB targets). `GetAtlasVersion` tells it when to copy an atlas again. `FRenderer::Render` draws it in
+  every view, also without a camera (a menu scene needs none), unless `FRenderView::bDrawWidgets` is false.
+- Tests: `TestFont.cpp`, `TestTextLayout.cpp`, `TestWidgetLayout.cpp` (no GPU) and `Graphics/TestWidgetRenderer.cpp`,
+  which checks pixels on a 270 pixel target, where a pixel is four units.
 
 ## Scripting
 
@@ -493,16 +515,17 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - The editor looks and is laid out like Unreal's, and its panels have Unreal's names: the Outliner (the entity tree)
   top right with the Details panel (the inspector) below it, the Content Browser and the Output Log along the bottom,
   the viewport in the middle with Place Actors left of it, and the main toolbar (Save, Compile, and icon buttons to
-  play, pause, step and stop) below the menus. `Editor/EditorStyle.h` gives ImGui Unreal's dark greys with a blue accent, and Roboto, which ImGui's
-  sources carry and `PP_EmbedFile` (`cmake/PPEmbedFile.cmake`) embeds at build time. The dock space is named after the
+  play, pause, step and stop) below the menus. `Editor/EditorStyle.h` gives ImGui Unreal's dark greys with a blue accent, and the
+  engine's font, Roboto. The dock space is named after the
   default layout's version (`EditorLayout.3`): change the name with the layout, or ini files keep the old one.
 - Place Actors (`Editor/PlaceActors.h`) offers the engine's entities by Unreal's categories (an empty actor, a camera, a
-  player start, lights, the built-in shapes with colliders, trigger volumes, an ambient sound) and every placeable
-  actor class under All Classes (`GetPlaceableActors`), each a prefab document (`MakePlaceableDocument`). A click places
+  player start, lights, the built-in shapes with colliders, trigger volumes, an ambient sound, the widgets of a user
+  interface) and every placeable actor class under All Classes (`GetPlaceableActors`), each a prefab document (`MakePlaceableDocument`). A click places
   one where the middle of the viewport sees the ground, a drag where it is dropped; prefab and model files dragged from
   the Content Browser onto the viewport are placed the same way. `PlaceDocument` moves the document's roots to the
   point as one undo step ("Place Cube"); the point is where the camera's ray meets the plane y = 0, within 100 m, else
-  in front of the camera (`FEditorCamera::GetGroundPoint`), and `Lift` makes things stand on it.
+  in front of the camera (`FEditorCamera::GetGroundPoint`), and `Lift` makes things stand on it. Widgets go to that
+  point of the screen instead (`FPlacementOffset`).
 - Panels (`Editor/EditorPanels.h`) draw one ImGui window each and change the scene only through the session; tree
   edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`),
   `PP_ASSET` (a project relative path) and `PP_PLACE_ACTOR` (a prefab document as text). The inspector is driven
@@ -525,6 +548,10 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
   (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped). The selection and its
   descendants are outlined, and F frames their meshes (`FRenderer::GetWorldBounds`).
+- Widgets in the viewport: it draws the user interface over the scene as a game window of its shape would (the UI button
+  hides it, to reach what it covers), a click selects the widget at a point before any mesh, and dragging moves it
+  (`FWidgetComponent::Position`, one undo step). Widgets have no gizmo, and only the selected one gets a frame. Whatever
+  holds an edit open until a drag ends belongs in `FEditor::IsGestureActive`.
 - Play mode runs `FEditorDesc::PlaySystems` (a factory filling an `FEngineLoop`) on the edited scene itself, so the
   panels show and edit it live; `FEditorSession::BeginPlay`/`EndPlay` stop recording history and restore the
   pre-play snapshot afterwards. The loop is destroyed (systems newest first, `FEngineLoop`'s guarantee) before the

@@ -52,7 +52,11 @@ enum class EAssetType : uint8
 	Texture,
 	Environment,
 	Sound,
+	Font,
 };
+
+/** How many asset types there are. */
+inline constexpr size_t NumAssetTypes = static_cast<size_t>(EAssetType::Font) + 1;
 
 const char* LexToString(EPropertyType Type);
 const char* LexToString(EAssetType Type);
@@ -102,6 +106,8 @@ enum class EPropertyFlags : uint8
 	Bits = 1 << 2,
 	/** Scripts that are C++ gameplay classes (FActorClassComponent). */
 	Native = 1 << 3,
+	/** A String that may have several lines (editors show a field in which Enter starts a new one). */
+	MultiLine = 1 << 4,
 };
 
 constexpr EPropertyFlags operator|(EPropertyFlags A, EPropertyFlags B)
@@ -411,6 +417,8 @@ TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Descri
 			  "Only UInt32 properties can be sets of bits");
 	PP_CHECKF(!Property.HasFlag(EPropertyFlags::Native) || Property.Type == EPropertyType::Scripts,
 			  "Only Scripts properties can hold C++ classes");
+	PP_CHECKF(!Property.HasFlag(EPropertyFlags::MultiLine) || Property.Type == EPropertyType::String,
+			  "Only String properties can have several lines");
 	return *this;
 }
 

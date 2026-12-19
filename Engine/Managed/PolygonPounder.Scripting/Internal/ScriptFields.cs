@@ -273,7 +273,7 @@ internal static unsafe class ScriptFields
 				decoded = size == sizeof(ulong) ? (object)new Entity(*(ulong*)value) : null;
 				break;
 			case FieldType.Asset:
-				bool knownType = assetType >= (int)AssetType.Mesh && assetType <= (int)AssetType.Sound;
+				bool knownType = Enum.IsDefined((AssetType)assetType);
 				decoded = knownType && size == sizeof(uint)
 					? (object)new Asset((AssetType)assetType, *(uint*)value)
 					: null;

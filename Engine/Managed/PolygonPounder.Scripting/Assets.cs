@@ -14,6 +14,8 @@ public enum AssetType
 	Environment,
 	/// <summary>A sound.</summary>
 	Sound,
+	/// <summary>A TrueType or OpenType font, for text.</summary>
+	Font,
 }
 
 /// <summary>A loaded asset. <c>default(Asset)</c> is no asset.</summary>

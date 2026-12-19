@@ -151,7 +151,7 @@ bool WriteMember(T& Member, const FDynamicValue& Value, UWorld& World)
 			PPClassPrivate::bIsObjectPointer<decltype(Class::Member)>,                                                 \
 		"A UPROPERTY cannot have this type. These can: bool, int32, uint32, float, FVector2D, FVector, FVector4, "     \
 		"FQuat, FRotator, FString, FEntity, FMeshAsset, FTextureAsset, FEnvironmentAsset, FSoundAsset, "               \
-		"TSubclassOf, and pointers to actors and components")
+		"FFontAsset, TSubclassOf, and pointers to actors and components")
 
 /** Describes one member for a UClass. */
 template <auto Member>

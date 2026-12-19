@@ -197,8 +197,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	if (const std::optional<FJson> Clicked = PlaceActors.Draw(Gameplay.GetClasses()))
 	{
 		// Where the middle of the viewport looks.
-		PlaceDocumentAndLog(
-			*Session, *Clicked, Viewport.GetPlacementPoint(Viewport.GetImageSize() * 0.5f), "the actor");
+		PlaceDocumentAndLog(*Session, *Clicked, Viewport.GetPlacement(Viewport.GetImageSize() * 0.5f), "the actor");
 	}
 	Viewport.Draw(*Session, *Renderer, Device, &Assets);
 	if (IsPlaying() && Viewport.IsUsingSceneCamera() && Viewport.WasSceneClicked())
@@ -258,7 +257,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	// Text fields take Ctrl+Z for themselves (their routes win over global ones). A gesture in progress keeps its
 	// changes until it ends.
-	const bool bGesture = ImGui::IsAnyItemActive() || Viewport.GetGizmo().IsUsing();
+	const bool bGesture = IsGestureActive();
 	constexpr ImGuiInputFlags HistoryFlags = ImGuiInputFlags_RouteGlobal | ImGuiInputFlags_Repeat;
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Z, HistoryFlags) && !bGesture)
 	{
@@ -291,7 +290,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	DrawPopups();
 	// Once no gesture holds them, the frame's edits (a gizmo drag, a dragged number, a typed name) become one undo
 	// step.
-	if (Session->HasUncommittedChanges() && !ImGui::IsAnyItemActive() && !Viewport.GetGizmo().IsUsing())
+	if (Session->HasUncommittedChanges() && !IsGestureActive())
 	{
 		Session->Commit();
 	}
@@ -790,6 +789,11 @@ void FEditor::DrawDockSpace()
 		ImGui::DockBuilderFinish(DockSpaceId);
 	}
 	ImGui::DockSpaceOverViewport(DockSpaceId, MainViewport);
+}
+
+bool FEditor::IsGestureActive() const
+{
+	return ImGui::IsAnyItemActive() || Viewport.GetGizmo().IsUsing() || Viewport.IsDraggingWidget();
 }
 
 void FEditor::DrawPopups()

@@ -42,6 +42,19 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											{"Alpha", ETextureChannel::Alpha},
 										});
 
+	Types.RegisterEnum<ETextJustify>("TextJustify",
+									 {
+										 {"Left", ETextJustify::Left},
+										 {"Center", ETextJustify::Center},
+										 {"Right", ETextJustify::Right},
+									 });
+	Types.RegisterEnum<EVerticalAlignment>("VerticalAlignment",
+										   {
+											   {"Top", EVerticalAlignment::Top},
+											   {"Center", EVerticalAlignment::Center},
+											   {"Bottom", EVerticalAlignment::Bottom},
+										   });
+
 	Types.RegisterEnum<EAlphaMode>("AlphaMode",
 								   {
 									   {"Opaque", EAlphaMode::Opaque},
@@ -194,6 +207,34 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FAudioSourceComponent::Rolloff>("Rolloff", "Strength of the distance falloff");
 
 	Types.RegisterComponent<FAudioListenerComponent>("AudioListener", "The ears that hear spatial sounds");
+
+	Types
+		.RegisterComponent<FWidgetComponent>(
+			"Widget", "A rectangle of the user interface, laid out against its parent widget's or the screen")
+		.Property<&FWidgetComponent::AnchorMin>("AnchorMin",
+												"Where it hangs from in the parent: 0 to 1, from the top left")
+		.Property<&FWidgetComponent::AnchorMax>("AnchorMax",
+												"Unlike AnchorMin, it stretches with the parent between them")
+		.Property<&FWidgetComponent::Position>("Position", "Where the Alignment point is, from the anchors")
+		.Property<&FWidgetComponent::Size>("Size", "Added to the span of the anchors")
+		.Property<&FWidgetComponent::Alignment>("Alignment",
+												"The point Position places: 0, 0 top left, 1, 1 bottom right")
+		.Property<&FWidgetComponent::bVisible>("Visible", "Hides it, and the widgets below it");
+
+	Types.RegisterComponent<FTextBlockComponent>("TextBlock", "Text in the entity's widget")
+		.Property<&FTextBlockComponent::Text>("Text", "", EPropertyFlags::MultiLine)
+		.AssetProperty<&FTextBlockComponent::FontId>("Font", EAssetType::Font, "None is the engine's, Roboto")
+		.Property<&FTextBlockComponent::FontSize>("FontSize", "Em size, in widget units")
+		.Property<&FTextBlockComponent::Color>("Color", "Authored for display", EPropertyFlags::Color)
+		.Property<&FTextBlockComponent::Justification>("Justification")
+		.Property<&FTextBlockComponent::VerticalAlignment>("VerticalAlignment")
+		.Property<&FTextBlockComponent::bAutoWrapText>("AutoWrapText",
+													   "Breaks lines between words at the widget's width");
+
+	Types.RegisterComponent<FImageComponent>("Image", "An image filling the entity's widget")
+		.AssetProperty<&FImageComponent::TextureId>("Texture", EAssetType::Texture, "None draws a rectangle of Color")
+		.Property<&FImageComponent::Color>(
+			"Color", "Multiplies the texture; authored for display", EPropertyFlags::Color);
 
 	Types.RegisterComponent<FScriptComponent>("Script", "Runs C# script classes on the entity")
 		.Property<&FScriptComponent::Scripts>(

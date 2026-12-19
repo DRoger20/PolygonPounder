@@ -65,6 +65,11 @@ public:
   `PlaySoundAtLocation(LoadAsset<FSoundAsset>("Sounds/Hit.wav"), Location)`, `GetInput()` (keys as C#'s `Key` names in
   `Platform/Input.h`), `GetTimeSeconds()`, `QuitGame()`. `Destroy()` ends an actor and its children; `Cast<T>` and
   `IsValid` work as in Unreal.
+- The user interface (score, menus) is entities too: a Widget component for the place on the screen with a TextBlock or an
+  Image in it, made in the editor (Place Actors > User Interface). Code changes them like any component:
+  `GetWorld()->FindActor("Score")->FindComponent<FTextBlockComponent>()->Text = "Score: " + std::to_string(Score);`, and
+  `FindComponent<FWidgetComponent>()->bVisible = false` hides a widget with everything below it. Find the actor once, in
+  `BeginPlay`, and keep it in a `UPROPERTY()` pointer.
 - Properties: only `ObjectMacros.h`'s types (bool, int32, uint32, float, FVector2D, FVector, FVector4, FQuat, FRotator,
   FString, FEntity, asset handles, actor and component pointers, TSubclassOf). Another type is a compile error on the
   member's line. Renaming a property loses the values scenes saved for it (a warning names them).

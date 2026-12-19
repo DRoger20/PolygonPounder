@@ -33,7 +33,7 @@
  *
  * - UPROPERTY(EditAnywhere): the editor shows it, and scenes keep the values set there. Its type is bool, int32,
  *   uint32, float, FVector2D, FVector, FVector4, FQuat, FRotator, FString, FEntity, an asset (FMeshAsset,
- * FTextureAsset, FEnvironmentAsset, FSoundAsset), a pointer to an actor class, or TSubclassOf.
+ *   FTextureAsset, FEnvironmentAsset, FSoundAsset, FFontAsset), a pointer to an actor class, or TSubclassOf.
  * - UPROPERTY(VisibleAnywhere): tools can read it while the game plays, but not set it.
  * - Pointers to actors and components marked UPROPERTY(), with or without those, become null when what they point to is
  *   destroyed. Others are left dangling.

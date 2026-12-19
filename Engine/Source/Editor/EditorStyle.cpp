@@ -1,6 +1,6 @@
 #include "Editor/EditorStyle.h"
 
-#include "EditorFontData.h"
+#include "Core/Font.h"
 
 #include <cstdio>
 
@@ -98,6 +98,8 @@ ImFont* AddEditorFont(ImFontAtlas& Atlas)
 	// The data is the program's: the atlas only reads it.
 	Config.FontDataOwnedByAtlas = false;
 	std::snprintf(Config.Name, sizeof(Config.Name), "Roboto Medium");
+	// Unreal's editor font, Roboto, which is the engine's own.
+	const std::span<const uint8> FontData = GetDefaultFontData();
 	return Atlas.AddFontFromMemoryTTF(
-		const_cast<unsigned char*>(EditorFontData), static_cast<int>(sizeof(EditorFontData)), EditorFontSize, &Config);
+		const_cast<uint8*>(FontData.data()), static_cast<int>(FontData.size()), EditorFontSize, &Config);
 }

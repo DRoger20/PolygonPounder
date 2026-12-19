@@ -159,6 +159,50 @@ TEST_CASE("EditorInputText edits a std::string of any length")
 	CHECK(Text.find(Long) != std::string::npos);
 }
 
+TEST_CASE("EditorInputMultiLineText grows with its lines, which Enter starts")
+{
+	FHeadlessImGui Ui;
+	std::string Text;
+	bool bFocus = true;
+	float Height = 0.0f;
+	const auto Frame = [&]
+	{
+		Ui.Frame(
+			[&]
+			{
+				ImGui::Begin("Text");
+				if (std::exchange(bFocus, false))
+				{
+					ImGui::SetKeyboardFocusHere();
+				}
+				EditorInputMultiLineText("##Text", Text);
+				Height = ImGui::GetItemRectSize().y;
+				ImGui::End();
+			});
+	};
+	// Focus is requested in one frame and the field becomes active in the next.
+	Frame();
+	Frame();
+	const float EmptyHeight = Height;
+	for (const char* Line : {"one", "two", "three", "four"})
+	{
+		ImGui::GetIO().AddInputCharactersUTF8(Line);
+		Frame();
+		ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, true);
+		Frame();
+		ImGui::GetIO().AddKeyEvent(ImGuiKey_Enter, false);
+		Frame();
+	}
+	CHECK(Text == "one\ntwo\nthree\nfour\n");
+	const float LineHeight = ImGui::GetTextLineHeight();
+	CHECK(Height == doctest::Approx(EmptyHeight + 3.0f * LineHeight));
+
+	// Beyond a few lines it scrolls.
+	Text = std::string(50, '\n');
+	Frame();
+	CHECK(Height == doctest::Approx(EmptyHeight + 4.0f * LineHeight));
+}
+
 TEST_CASE("EditorInputRotation edits pitch, yaw and roll, and keeps its angles while dragging past 90 degrees")
 {
 	FHeadlessImGui Ui;

@@ -124,6 +124,24 @@ public sealed class ApiCoverage : Script
 		character.StepHeight = 0.5f;
 		Check(character.Move.Z == 2 && character.StepHeight == 0.5f, "a character's settings");
 		Entity.RemoveComponent<Character>();
+
+		Widget widget = Entity.AddComponent<Widget>();
+		Check(widget.Visible && widget.Size == new Vector2(200, 50), "a new widget is visible");
+		widget.AnchorMin = widget.AnchorMax = widget.Alignment = new Vector2(1, 0);
+		widget.Position = new Vector2(-20, 20);
+		Check(widget.AnchorMax.X == 1 && widget.Position == new Vector2(-20, 20), "a widget's place");
+		TextBlock text = Entity.AddComponent<TextBlock>();
+		Check(text.Text == "" && !text.Font.IsValid && text.Font.Type == AssetType.Font, "a new text is empty");
+		text.Text = "Score: 10\nÜber";
+		text.Justification = TextJustify.Right;
+		text.VerticalAlignment = VerticalAlignment.Bottom;
+		Check(text.Text == "Score: 10\nÜber" && text.Justification == TextJustify.Right, "a text's settings");
+		Image image = Entity.AddComponent<Image>();
+		image.Color = new Vector4(0, 0, 0, 0.5f);
+		Check(image.Color.W == 0.5f && !image.Texture.IsValid, "an image's settings");
+		Entity.RemoveComponent<Image>();
+		Entity.RemoveComponent<TextBlock>();
+		Entity.RemoveComponent<Widget>();
 		Check(Entity.HasComponent<ScriptComponent>(), "the Script component");
 	}
 

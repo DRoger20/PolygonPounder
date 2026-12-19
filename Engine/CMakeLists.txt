@@ -17,6 +17,12 @@ endif()
 target_link_libraries(PolygonPounderCore PRIVATE PolygonPounderUfbx)
 target_compile_definitions(PolygonPounderCore PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 PP_ApplyCompileOptions(PolygonPounderCore)
+# The engine's font (GetDefaultFontData), Roboto Medium (Apache License 2.0, Content/Fonts/LICENSE.txt): text needs no
+# font file at run time, and the editor uses it too.
+PP_EmbedFile(PolygonPounderCore
+	INPUT "${CMAKE_CURRENT_SOURCE_DIR}/Content/Fonts/Roboto-Medium.ttf"
+	OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Generated/DefaultFont/DefaultFontData.h"
+	VARIABLE DefaultFontData)
 
 file(GLOB_RECURSE PP_PLATFORM_SOURCES CONFIGURE_DEPENDS Source/Platform/*.cpp)
 file(GLOB_RECURSE PP_PLATFORM_HEADERS CONFIGURE_DEPENDS Source/Platform/*.h)
@@ -106,7 +112,7 @@ if (PP_WITH_GRAPHICS)
 	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
 	PP_CompileShaders(PolygonPounderGraphics
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
-		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag)
+		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Widget.vert Shaders/Widget.frag)
 endif()
 
 if (PP_WITH_GRAPHICS)
@@ -198,11 +204,6 @@ if (PP_WITH_EDITOR)
 	target_link_libraries(PolygonPounderEditor PUBLIC
 		PolygonPounder::Ui PolygonPounder::Gameplay PolygonPounderImGuizmo)
 	PP_ApplyCompileOptions(PolygonPounderEditor)
-	# Unreal's editor font, Roboto (Apache License 2.0), which ImGui's sources carry.
-	PP_EmbedFile(PolygonPounderEditor
-		INPUT "${imgui_SOURCE_DIR}/misc/fonts/Roboto-Medium.ttf"
-		OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Generated/EditorFont/EditorFontData.h"
-		VARIABLE EditorFontData)
 
 	# The editor with the optional modules the build has for play mode (FEditorInstance), as the app and the end to
 	# end tests run it; the editor library itself depends on none of them.

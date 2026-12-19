@@ -1,0 +1,2 @@
+# Binary files that Git must never convert.
+*.ttf binary

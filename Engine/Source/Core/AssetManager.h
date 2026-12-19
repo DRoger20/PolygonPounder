@@ -95,5 +95,5 @@ private:
 	const FTypeTable& GetTable(EAssetType Type) const { return Tables[static_cast<size_t>(Type)]; }
 
 	std::filesystem::path ProjectRoot;
-	FTypeTable Tables[static_cast<size_t>(EAssetType::Sound) + 1];
+	FTypeTable Tables[NumAssetTypes];
 };

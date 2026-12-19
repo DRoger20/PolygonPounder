@@ -48,6 +48,8 @@ const char* LexToString(EAssetType Type)
 			return "Environment";
 		case EAssetType::Sound:
 			return "Sound";
+		case EAssetType::Font:
+			return "Font";
 	}
 	return "Unknown";
 }
@@ -68,7 +70,7 @@ bool LexFromString(std::string_view Text, EPropertyType& OutType)
 
 bool LexFromString(std::string_view Text, EAssetType& OutType)
 {
-	for (uint8 Index = 0; Index <= static_cast<uint8>(EAssetType::Sound); ++Index)
+	for (size_t Index = 0; Index < NumAssetTypes; ++Index)
 	{
 		const EAssetType Type = static_cast<EAssetType>(Index);
 		if (Text == LexToString(Type))

@@ -289,6 +289,8 @@ private:
 	void DrawToolbar();
 	void DrawDockSpace();
 	void DrawPopups();
+	/** True while a gesture goes on whose edits are one undo step: a UI item in use, or a drag in the viewport. */
+	bool IsGestureActive() const;
 	/** Runs Action now, or after asking when the scene has unsaved changes. */
 	void RunOrConfirm(EPendingAction Action);
 	void RunAction(EPendingAction Action);

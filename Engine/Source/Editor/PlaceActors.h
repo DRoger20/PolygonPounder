@@ -3,6 +3,7 @@
 #include "Core/Json.h"
 #include "Core/Scene.h"
 
+#include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 #include <array>
@@ -28,18 +29,31 @@ struct FPlaceableActor
 };
 
 /** The categories of the Place Actors panel, in its order. The last lists the game's actor classes and the engine's. */
-inline constexpr std::array<const char*, 6> PlaceActorCategories = {
-	"Basic", "Lights", "Shapes", "Volumes", "Audio", "All Classes"};
+inline constexpr std::array<const char*, 7> PlaceActorCategories = {
+	"Basic", "Lights", "Shapes", "Volumes", "Audio", "User Interface", "All Classes"};
 
 /**
  * What the Place Actors panel offers: the engine's entities (an empty actor, a camera, a player start, lights, the
- * built-in shapes with colliders, trigger volumes, an ambient sound), then under "All Classes" an entity running each
- * placeable actor class of Classes (UClass::IsPlaceable) but AActor itself, which is the empty actor.
+ * built-in shapes with colliders, trigger volumes, an ambient sound, the widgets of a user interface), then under "All
+ * Classes" an entity running each placeable actor class of Classes (UClass::IsPlaceable) but AActor itself, which is
+ * the empty actor.
  */
 std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes);
 
 /** The prefab document of one entity, Actor, standing at the origin: its position is Lift above it. */
 FJson MakePlaceableDocument(const FPlaceableActor& Actor);
+
+/** How far what is placed moves from where its document has it. */
+struct FPlacementOffset
+{
+	/** In the world, in metres. */
+	glm::vec3 World{0.0f};
+	/**
+	 * On the screen, in widget units, for roots that are widgets, which are nowhere in the world. Those that stretch
+	 * with the screen stay as they are.
+	 */
+	glm::vec2 Widget{0.0f};
+};
 
 /**
  * Adds a prefab document to the session's scene with its roots moved by Offset, as one undo step named "Place <the
@@ -48,13 +62,15 @@ FJson MakePlaceableDocument(const FPlaceableActor& Actor);
  */
 FEntity PlaceDocument(FEditorSession& Session,
 					  const FJson& Document,
-					  const glm::vec3& Offset,
+					  const FPlacementOffset& Offset,
 					  std::string& OutError,
 					  std::vector<std::string>& OutWarnings);
 
 /** PlaceDocument, logging (under Editor) why it failed and what it warned about. Source names the document there. */
-FEntity
-PlaceDocumentAndLog(FEditorSession& Session, const FJson& Document, const glm::vec3& Offset, const std::string& Source);
+FEntity PlaceDocumentAndLog(FEditorSession& Session,
+							const FJson& Document,
+							const FPlacementOffset& Offset,
+							const std::string& Source);
 
 /**
  * The Place Actors panel: what GetPlaceableActors offers, by category, with a search box that looks through all of

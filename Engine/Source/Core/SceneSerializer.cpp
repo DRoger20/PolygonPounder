@@ -455,7 +455,7 @@ bool ReadScriptFields(const FJson& Json,
 			if (AssetTypeIt == FieldJson.end() || !AssetTypeIt->is_string() ||
 				!LexFromString(AssetTypeIt->get_ref<const std::string&>(), AssetType))
 			{
-				Skip("needs an \"AssetType\": Mesh, Texture, Environment or Sound");
+				Skip("needs an \"AssetType\": Mesh, Texture, Environment, Sound or Font");
 				continue;
 			}
 			Value = MakeDynamicValue(Type, AssetType);

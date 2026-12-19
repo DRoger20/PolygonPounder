@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 namespace
@@ -187,6 +188,17 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 							 return InvalidAssetId;
 						 }
 						 return Renderer.CreateEnvironment(*Image);
+					 });
+
+	Assets.SetLoader(EAssetType::Font,
+					 [&Renderer](const std::filesystem::path& File) -> uint32
+					 {
+						 std::optional<std::vector<uint8>> Bytes = ReadFile(File);
+						 if (!Bytes)
+						 {
+							 return InvalidAssetId;
+						 }
+						 return Renderer.LoadFont(std::move(*Bytes), PathToUtf8(File.filename()));
 					 });
 
 	Assets.SetLoader(EAssetType::Mesh,
