@@ -275,6 +275,28 @@ TEST_CASE("Setting a world matrix moves an entity under its parent")
 	std::filesystem::remove(std::filesystem::temp_directory_path() / "pp_editor_world.scene.json");
 }
 
+TEST_CASE("An entity can be moved under a parent of any size and rotation")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	FScene& Scene = Session.GetScene();
+	const FEntity Parent = Session.CreateEntity("Parent");
+	const FEntity Child = Session.CreateEntity("Child", Parent);
+	const glm::mat4 Target = glm::translate(glm::mat4(1.0f), glm::vec3(1.0f, 2.0f, 3.0f));
+	int32 NumRefused = 0;
+	for (int32 Index = 1; Index <= 500; ++Index)
+	{
+		// Most of these have no exact inverse, and that must not matter.
+		FTransformComponent& Transform = Scene.GetRegistry().GetComponent<FTransformComponent>(Parent);
+		const float Number = static_cast<float>(Index);
+		Transform.Scale = glm::vec3(0.07f * Number, 0.13f * Number, 0.11f * Number);
+		Transform.Rotation = glm::angleAxis(0.1f * Number, glm::normalize(glm::vec3(1.0f, 2.0f, 3.0f)));
+		NumRefused += Session.SetWorldMatrix(Child, Target) ? 0 : 1;
+	}
+	CHECK(NumRefused == 0);
+	CHECK(Near(glm::vec3(Scene.GetWorldMatrix(Child)[3]), glm::vec3(1.0f, 2.0f, 3.0f)));
+}
+
 TEST_CASE("Renaming sets the name, adding a name component if needed")
 {
 	const FTypeRegistry Types = MakeTypes();

@@ -4,6 +4,8 @@
 #include "Core/Components.h"
 #include "Core/Prefab.h"
 
+#include <glm/gtc/matrix_inverse.hpp>
+
 #include <algorithm>
 
 FEditorSession::FEditorSession(const FTypeRegistry& InTypes, IAssetResolver* InAssets)
@@ -171,8 +173,9 @@ bool FEditorSession::SetWorldMatrix(FEntity Entity, const glm::mat4& World)
 	{
 		return false;
 	}
+	// A general inverse rounds the last row too, and what is left is then no transform for FromMatrix.
 	const glm::mat4 Local =
-		Scene->GetParent(Entity).IsNull() ? World : glm::inverse(Scene->GetParentMatrix(Entity)) * World;
+		Scene->GetParent(Entity).IsNull() ? World : glm::affineInverse(Scene->GetParentMatrix(Entity)) * World;
 	const std::optional<FTransformComponent> Transform = FTransformComponent::FromMatrix(Local);
 	if (!Transform)
 	{
