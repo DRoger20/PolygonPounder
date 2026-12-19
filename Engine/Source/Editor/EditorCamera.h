@@ -35,6 +35,13 @@ public:
 	 */
 	void Fly(const glm::vec3& Direction, float DeltaSeconds);
 
+	/**
+	 * Where something put at a point of the view goes: where the ray from the camera through it meets the ground (the
+	 * plane y = 0) within MaxGroundDistance, else Distance along the ray. Ndc is the point in normalised device
+	 * coordinates, -1 to 1 with +y up; AspectRatio is the view's width over its height.
+	 */
+	glm::vec3 GetGroundPoint(const glm::vec2& Ndc, float AspectRatio) const;
+
 	/** Changes the flying speed by steps of 25% (positive is faster), between MinFlySpeed and MaxFlySpeed. */
 	void ChangeFlySpeed(float Steps);
 	float GetFlySpeed() const { return FlySpeed; }
@@ -65,6 +72,8 @@ public:
 	static constexpr float MinFlySpeed = 0.1f;
 	static constexpr float MaxFlySpeed = 500.0f;
 	static constexpr float DefaultFlySpeed = 5.0f;
+	/** The farthest ground GetGroundPoint puts things on, in metres. */
+	static constexpr float MaxGroundDistance = 100.0f;
 
 private:
 	glm::vec3 Target{0.0f};

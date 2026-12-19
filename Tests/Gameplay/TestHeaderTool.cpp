@@ -196,6 +196,50 @@ class UBase : public UActorComponent
 	CHECK(Base.Properties[0].Name == "brave");
 }
 
+TEST_CASE("The header tool reads whether a class is placeable, and refuses both at once")
+{
+	const FParsedHeader Header = ParseHeader(R"(#include "Manager.generated.h"
+UCLASS(NotPlaceable)
+class AManager : public AActor
+{
+	GENERATED_BODY()
+};
+
+UCLASS(Placeable, Blueprintable)
+class AShown : public AManager
+{
+	GENERATED_BODY()
+};
+
+UCLASS()
+class AOther : public AManager
+{
+	GENERATED_BODY()
+};
+)",
+											 "Manager.h");
+	CHECK(Header.Errors.empty());
+	REQUIRE(Header.Classes.size() == 3);
+	CHECK(Header.Classes[0].bNotPlaceable);
+	CHECK_FALSE(Header.Classes[0].bPlaceable);
+	CHECK(Header.Classes[1].bPlaceable);
+	CHECK_FALSE(Header.Classes[1].bNotPlaceable);
+	CHECK_FALSE(Header.Classes[2].bPlaceable);
+	CHECK_FALSE(Header.Classes[2].bNotPlaceable);
+
+	const FParsedHeader Both = ParseHeader(R"(#include "Both.generated.h"
+UCLASS(Placeable, NotPlaceable)
+class ABoth : public AActor
+{
+	GENERATED_BODY()
+};
+)",
+										   "Both.h");
+	REQUIRE(Both.Errors.size() == 1);
+	CHECK(Both.Errors[0].Line == 2);
+	CHECK(Both.Errors[0].Message == "a class cannot be both Placeable and NotPlaceable");
+}
+
 TEST_CASE("The header tool leaves headers without classes alone")
 {
 	const FParsedHeader Header = ParseHeader("#pragma once\nstruct FData { int32 Value = 0; };\n", "Data.h");
@@ -297,7 +341,7 @@ TEST_CASE("The header tool writes the code of a module")
 	// Errors in a class point to its header.
 	CHECK(Contains(Code, "#line 14 \""));
 	CHECK(Contains(Code, "/Source/Door.h\""));
-	CHECK(Contains(Code, "GetCreateFunction<ADoor, false>()"));
+	CHECK(Contains(Code, "GetCreateFunction<ADoor, false>(), EClassPlacement::Inherit"));
 	CHECK(Contains(Code, "OutClasses.push_back(ADoor::StaticClass());"));
 	CHECK(Contains(Code, "PP_IMPLEMENT_GAME_MODULE(GetGameClasses)"));
 }

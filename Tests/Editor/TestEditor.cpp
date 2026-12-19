@@ -164,6 +164,36 @@ struct FEditorFixture
 		return std::nullopt;
 	}
 
+	/**
+	 * Where an item of a panel is, found by moving the mouse down a column of the panel, at X, until it hovers the
+	 * item.
+	 */
+	std::optional<glm::vec2> FindItem(const char* WindowName, ImGuiID Id, float X)
+	{
+		const ImGuiWindow* Window = ImGui::FindWindowByName(WindowName);
+		REQUIRE(Window != nullptr);
+		for (float Y = Window->Pos.y; Y < Window->Pos.y + Window->Size.y; Y += 4.0f)
+		{
+			MoveMouse(glm::vec2(X, Y));
+			if (ImGui::GetCurrentContext()->HoveredId == Id)
+			{
+				return glm::vec2(X, Y);
+			}
+		}
+		return std::nullopt;
+	}
+
+	/** Drags with the left button from an item to a point, over a few frames, and lets go. */
+	void DragAndDrop(const glm::vec2& From, const glm::vec2& To)
+	{
+		MoveMouse(From);
+		SetButton(ImGuiMouseButton_Left, true);
+		MoveMouse(From + glm::vec2(20.0f, 0.0f));
+		MoveMouse(To + glm::vec2(1.0f, 1.0f));
+		MoveMouse(To);
+		SetButton(ImGuiMouseButton_Left, false);
+	}
+
 	/** The screen rectangle the viewport shows the scene in. */
 	ImRect GetViewportRect() const
 	{
@@ -219,14 +249,15 @@ TEST_CASE("The editor draws Unreal's layout with the scene in the viewport, with
 	REQUIRE(SceneTexture != nullptr);
 	CHECK(SceneTexture->getDesc().width == static_cast<uint32>(Viewport->ContentRegionRect.GetWidth()));
 	CHECK(SceneTexture->getDesc().height == static_cast<uint32>(Viewport->ContentRegionRect.GetHeight()));
-	for (const char* Panel : {OutlinerPanelName, DetailsPanelName, ContentBrowserPanelName, OutputLogPanelName})
+	for (const char* Panel :
+		 {OutlinerPanelName, DetailsPanelName, ContentBrowserPanelName, OutputLogPanelName, PlaceActorsPanelName})
 	{
 		const ImGuiWindow* Window = ImGui::FindWindowByName(Panel);
 		REQUIRE(Window != nullptr);
 		CHECK(Window->DockIsActive);
 	}
-	// The toolbar runs along the top, below the menus; the Outliner is top right with the Details below it, and the
-	// Content Browser and the log are along the bottom, with the browser in front.
+	// The toolbar runs along the top, below the menus; Place Actors is left of the viewport, the Outliner top right
+	// with the Details below it, and the Content Browser and the log are along the bottom, with the browser in front.
 	const ImGuiWindow* Toolbar = ImGui::FindWindowByName(MainToolbarName);
 	REQUIRE(Toolbar != nullptr);
 	CHECK(Toolbar->Pos.y > 0.0f);
@@ -242,6 +273,11 @@ TEST_CASE("The editor draws Unreal's layout with the scene in the viewport, with
 	const ImGuiWindow* ContentBrowser = ImGui::FindWindowByName(ContentBrowserPanelName);
 	CHECK(ContentBrowser->Pos.y >= Viewport->Pos.y + Viewport->Size.y);
 	CHECK(ContentBrowser->Pos.x + ContentBrowser->Size.x <= Outliner->Pos.x);
+	const ImGuiWindow* PlaceActors = ImGui::FindWindowByName(PlaceActorsPanelName);
+	CHECK(PlaceActors->Pos.x == 0.0f);
+	CHECK(PlaceActors->Pos.x + PlaceActors->Size.x <= Viewport->Pos.x);
+	CHECK(PlaceActors->Pos.y == Viewport->Pos.y);
+	CHECK(ContentBrowser->Pos.x == 0.0f);
 	CHECK(ContentBrowser->DockTabIsVisible);
 	CHECK_FALSE(static_cast<bool>(ImGui::FindWindowByName(OutputLogPanelName)->DockTabIsVisible));
 	CHECK(ImGui::FindWindowByName(OutputLogPanelName)->DockNode == ContentBrowser->DockNode);
@@ -1343,4 +1379,90 @@ TEST_CASE("The first C++ class is not made while the game plays")
 	CHECK_FALSE(std::filesystem::exists(Fixture.Project / "Source"));
 	Editor.Stop();
 	CHECK(Editor.CreateClass("Door", "Actor").bSuccess);
+}
+
+TEST_CASE(
+	"The Place Actors panel places a clicked actor where the viewport looks, and a dragged one where it is dropped")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	Fixture.Editor->GetPlaceActors().SetCategory("Shapes");
+	Fixture.Frames(3);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	const ImGuiWindow* Panel = ImGui::FindWindowByName(PlaceActorsPanelName);
+	REQUIRE(Panel != nullptr);
+	// The actors are right of the categories.
+	const float Column = Panel->Pos.x + Panel->Size.x - 12.0f;
+	const auto ItemId = [Panel](const char* Name) { return ImHashStr(Name, 0, ImHashStr("Shapes", 0, Panel->ID)); };
+	const auto PositionOf = [&Session](FEntity Entity)
+	{ return Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Entity).Position; };
+
+	// Clicked: on the ground where the middle of the viewport looks, standing on it.
+	const std::optional<glm::vec2> Cube = Fixture.FindItem(PlaceActorsPanelName, ItemId("Cube"), Column);
+	REQUIRE(Cube.has_value());
+	Fixture.Click(*Cube);
+	const FEntity Clicked = Session.GetScene().FindEntityByName("Cube");
+	REQUIRE_FALSE(Clicked.IsNull());
+	CHECK(Session.GetSelection() == Clicked);
+	const glm::vec3 Middle = Viewport.GetPlacementPoint(Viewport.GetImageSize() * 0.5f);
+	CHECK(Middle.y == 0.0f);
+	CHECK(glm::length(PositionOf(Clicked) - (Middle + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
+
+	// Dragged onto the viewport: on the ground under the mouse.
+	const std::optional<glm::vec2> Sphere = Fixture.FindItem(PlaceActorsPanelName, ItemId("Sphere"), Column);
+	REQUIRE(Sphere.has_value());
+	const ImRect Rect = Fixture.GetViewportRect();
+	// ImGui keeps the mouse on whole pixels.
+	const glm::vec2 Drop =
+		glm::floor(glm::vec2(Rect.Min.x + Rect.GetWidth() * 0.7f, Rect.Min.y + Rect.GetHeight() * 0.75f));
+	Fixture.DragAndDrop(*Sphere, Drop);
+	const FEntity Dropped = Session.GetScene().FindEntityByName("Sphere");
+	REQUIRE_FALSE(Dropped.IsNull());
+	CHECK(Session.GetSelection() == Dropped);
+	CHECK(Session.GetUndoDescription() == "Place Sphere");
+	const glm::vec3 Ground = Viewport.GetPlacementPoint(Drop - glm::vec2(Rect.Min.x, Rect.Min.y));
+	CHECK(Ground.y == 0.0f);
+	CHECK(glm::length(Ground - Middle) > 0.5f);
+	CHECK(glm::length(PositionOf(Dropped) - (Ground + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Prefab files dragged from the Content Browser onto the viewport are placed where they are dropped")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	std::ofstream(Fixture.Project / "Crate.prefab.json") << R"({ "Format": "PolygonPounderScene", "Version": 2,
+		"Entities": [ { "Id": 0, "Name": "Crate", "Components": { "Transform": { "Position": [0, 0.5, 0] },
+		"MeshRenderer": { "Mesh": "builtin:Cube" } } } ] })";
+	std::ofstream(Fixture.Project / "Notes.txt") << "Not a prefab";
+	Fixture.Editor->GetContentBrowser().Refresh();
+	Fixture.Frames(3);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const ImGuiWindow* Browser = ImGui::FindWindowByName(ContentBrowserPanelName);
+	REQUIRE(Browser != nullptr);
+	const float Column = Browser->Pos.x + 30.0f;
+	const ImRect Rect = Fixture.GetViewportRect();
+	// ImGui keeps the mouse on whole pixels.
+	const glm::vec2 Drop =
+		glm::floor(glm::vec2(Rect.Min.x + Rect.GetWidth() * 0.3f, Rect.Min.y + Rect.GetHeight() * 0.7f));
+
+	const std::optional<glm::vec2> Crate = Fixture.FindItem(
+		ContentBrowserPanelName, ImHashStr("Crate.prefab.json##Crate.prefab.json", 0, Browser->ID), Column);
+	REQUIRE(Crate.has_value());
+	Fixture.DragAndDrop(*Crate, Drop);
+	const FEntity Placed = Session.GetScene().FindEntityByName("Crate");
+	REQUIRE_FALSE(Placed.IsNull());
+	CHECK(Session.GetSelection() == Placed);
+	const FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	const glm::vec3 Ground = Viewport.GetPlacementPoint(Drop - glm::vec2(Rect.Min.x, Rect.Min.y));
+	CHECK(glm::length(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Placed).Position -
+					  (Ground + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
+
+	// What is no prefab is not placed, and the log says why.
+	const std::optional<glm::vec2> Notes =
+		Fixture.FindItem(ContentBrowserPanelName, ImHashStr("Notes.txt##Notes.txt", 0, Browser->ID), Column);
+	REQUIRE(Notes.has_value());
+	Fixture.DragAndDrop(*Notes, Drop);
+	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Error, "Cannot place 'Notes.txt'") == 1);
+	CHECK(Session.GetSelection() == Placed);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

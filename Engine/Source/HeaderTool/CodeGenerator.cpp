@@ -79,7 +79,9 @@ void AppendClass(std::string& Code, const FModuleHeader& Header, const FParsedCl
 	AppendLine(Class.Line);
 	Code += "\tstatic const UClass Class(" + Quote(Class.Name) + ", " + Quote(Class.Description) + ", " +
 			Quote(Header.IncludePath) + ", Super::StaticClass(), GetCreateFunction<" + Cpp + ", " +
-			(Class.bAbstract ? "true" : "false") + ">(), TGeneratedClass<" + Cpp + ">::GetProperties());\n";
+			(Class.bAbstract ? "true" : "false") + ">(), EClassPlacement::" +
+			(Class.bPlaceable ? "Placeable" : (Class.bNotPlaceable ? "NotPlaceable" : "Inherit")) +
+			", TGeneratedClass<" + Cpp + ">::GetProperties());\n";
 	Code += "\treturn &Class;\n}\n";
 }
 

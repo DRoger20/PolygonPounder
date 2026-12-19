@@ -2,9 +2,12 @@
 
 #include "Core/Components.h"
 #include "Core/Log.h"
+#include "Core/Prefab.h"
+#include "Editor/PlaceActors.h"
 #include "Ui/ImGuiRenderer.h"
 
 #include <imgui.h>
+#include <imgui_internal.h>
 
 #include <glm/gtc/quaternion.hpp>
 #include <glm/gtc/type_ptr.hpp>
@@ -219,14 +222,18 @@ int ResizeStringCallback(ImGuiInputTextCallbackData* Data)
 }
 
 /** InputText over a std::string, growing it as needed. */
-bool InputString(const char* Label, std::string& Text, ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None)
+bool InputString(const char* Label,
+				 std::string& Text,
+				 ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None,
+				 const char* Hint = nullptr)
 {
-	return ImGui::InputText(Label,
-							Text.data(),
-							Text.capacity() + 1,
-							Flags | ImGuiInputTextFlags_CallbackResize,
-							&ResizeStringCallback,
-							&Text);
+	return ImGui::InputTextWithHint(Label,
+									Hint,
+									Text.data(),
+									Text.capacity() + 1,
+									Flags | ImGuiInputTextFlags_CallbackResize,
+									&ResizeStringCallback,
+									&Text);
 }
 
 /** Starts a property row: the name in the first column, the widget (full width) in the second. */
@@ -568,9 +575,9 @@ bool EditProperty(const FEditorSession& Session,
 }
 } // namespace
 
-bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags)
+bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags, const char* Hint)
 {
-	return InputString(Label, Text, Flags);
+	return InputString(Label, Text, Flags, Hint);
 }
 
 bool EditorInputBits(const char* Label, uint32& Bits)
@@ -1065,7 +1072,55 @@ std::vector<FEntity> CollectSubtree(const FScene& Scene, FEntity Root)
 }
 } // namespace
 
-void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device)
+void FViewportPanel::AcceptDrops(FEditorSession& Session, const FAssetManager* Assets, const glm::vec2& Origin)
+{
+	if (!ImGui::BeginDragDropTargetCustom(ImRect(Origin.x, Origin.y, Origin.x + ImageSize.x, Origin.y + ImageSize.y),
+										  ImGui::GetID("##SceneDrop")))
+	{
+		return;
+	}
+	const ImVec2 Mouse = ImGui::GetMousePos();
+	const glm::vec3 Point = GetPlacementPoint(glm::vec2(Mouse.x - Origin.x, Mouse.y - Origin.y));
+	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragPlaceActor))
+	{
+		const std::string_view Text(static_cast<const char*>(Payload->Data), static_cast<size_t>(Payload->DataSize));
+		if (const std::optional<FJson> Document = ParseJson(Text))
+		{
+			PlaceDocumentAndLog(Session, *Document, Point, "the dropped actor");
+		}
+	}
+	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
+	{
+		const std::string Path = ReadAssetPayload(*Payload);
+		FPrefabDocumentResult Loaded = LoadPrefabDocument(
+			Assets != nullptr ? Assets->GetProjectRoot() : std::filesystem::path(), MakeProjectPath(Assets, Path));
+		for (const std::string& Warning : Loaded.Warnings)
+		{
+			PP_LOG(Editor, Warning, "'%s': %s", Path.c_str(), Warning.c_str());
+		}
+		if (Loaded.Document)
+		{
+			PlaceDocumentAndLog(Session, *Loaded.Document, Point, "'" + Path + "'");
+		}
+		else
+		{
+			PP_LOG(Editor, Error, "Cannot place '%s': %s", Path.c_str(), Loaded.Error.c_str());
+		}
+	}
+	ImGui::EndDragDropTarget();
+}
+
+glm::vec3 FViewportPanel::GetPlacementPoint(const glm::vec2& Pixel) const
+{
+	const glm::vec2 Size = glm::max(ImageSize, glm::vec2(1.0f));
+	const glm::vec2 Ndc(Pixel.x / Size.x * 2.0f - 1.0f, 1.0f - Pixel.y / Size.y * 2.0f);
+	return Camera.GetGroundPoint(Ndc, Size.x / Size.y);
+}
+
+void FViewportPanel::Draw(FEditorSession& Session,
+						  FRenderer& Renderer,
+						  FRenderDevice& Device,
+						  const FAssetManager* Assets)
 {
 	Gizmo.BeginFrame();
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
@@ -1093,6 +1148,7 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 	const ImVec2 Origin = ImGui::GetCursorScreenPos();
 	const ImVec2 End(Origin.x + static_cast<float>(Width), Origin.y + static_cast<float>(Height));
 	const glm::vec2 Size(static_cast<float>(Width), static_cast<float>(Height));
+	ImageSize = Size;
 	ImGui::GetWindowDrawList()->AddImage(ImTextureRef(FImGuiRenderer::GetTextureId(SceneTexture)), Origin, End);
 	const ImGuiIO& Io = ImGui::GetIO();
 	const bool bHovered = ImGui::IsWindowHovered() && ImGui::IsMouseHoveringRect(Origin, End);
@@ -1255,6 +1311,12 @@ void FViewportPanel::Draw(FEditorSession& Session, FRenderer& Renderer, FRenderD
 		{
 			Camera.Zoom(Io.MouseWheel);
 		}
+	}
+
+	// Things dropped here are placed where the mouse points, on the ground.
+	if (!bSceneCamera)
+	{
+		AcceptDrops(Session, Assets, glm::vec2(Origin.x, Origin.y));
 	}
 
 	if (!bSceneCamera)

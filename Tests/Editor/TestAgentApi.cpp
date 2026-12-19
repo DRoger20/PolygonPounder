@@ -350,6 +350,22 @@ TEST_CASE("Agents list and describe classes, reload and compile the code")
 	REQUIRE(Actor != Classes["Classes"].end());
 	CHECK((*Actor)["Parent"] == "Object");
 	CHECK((*Actor)["Header"] == "Gameplay/Actor.h");
+	CHECK_FALSE(Actor->contains("NotPlaceable"));
+	const auto Find = [&Classes](std::string_view Name)
+	{
+		for (const FJson& Class : Classes["Classes"])
+		{
+			if (Class["Name"].is_string() && Class["Name"].get<std::string>() == Name)
+			{
+				return Class;
+			}
+		}
+		return FJson::object();
+	};
+	CHECK(Find("GameModeBase")["NotPlaceable"] == true);
+	CHECK(Find("PlayerController")["NotPlaceable"] == true);
+	CHECK(Find("ActorComponent")["Abstract"] == true);
+	CHECK_FALSE(Find("ActorComponent").contains("NotPlaceable"));
 	CHECK(Fixture.Ok("DescribeClass", FJson{{"Class", "Actor"}})["Component"] == "Actor");
 	CHECK(Contains(Fixture.Error("ReloadCode"), "no code"));
 	CHECK(Contains(Fixture.Error("Compile"), "no code to compile"));

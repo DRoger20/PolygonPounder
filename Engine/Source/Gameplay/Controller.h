@@ -10,7 +10,7 @@ class APawn;
  * What controls a pawn, after Unreal's: the player (APlayerController) or code. It is an actor without a place of its
  * own, holding where it looks (the control rotation), which its pawn turns with.
  */
-UCLASS()
+UCLASS(NotPlaceable)
 class AController : public AActor
 {
 	GENERATED_BODY()

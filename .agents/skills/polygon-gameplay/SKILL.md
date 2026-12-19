@@ -48,6 +48,9 @@ public:
 - Actors (`A`) are an entity's behaviour: one per entity, the first class of its Actor component that derives from
   `AActor`. Components (`U`, deriving from `UActorComponent`) are reusable parts: as many as the entity lists, plus the
   ones its actor makes in its constructor with `CreateDefaultSubobject<UHealth>("Health")`.
+- `UCLASS(Abstract)` is a base for others only. The editor offers every other actor class in its Place Actors panel
+  (All Classes) and for Actor components, except `UCLASS(NotPlaceable)` ones and their subclasses: classes the game
+  makes itself, as the game mode and the controllers are. A subclass says `UCLASS(Placeable)` to be offered again.
 - Constructors only set members and make components: there is no entity, world or position yet. Do the rest in
   `BeginPlay`, when every object of the scene exists and has its saved values.
 - Override `Tick` (every frame; `PrimaryActorTick` can slow it down or turn it off), `FixedTick` (with physics, for

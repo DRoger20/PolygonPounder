@@ -13,7 +13,7 @@ class APlayerController;
  * when the game starts. It makes the player's controller and gives it a pawn, before anything begins to play; then it
  * plays like any actor, as the place for the game's rules and score. Derive from it to change what the player gets.
  */
-UCLASS()
+UCLASS(NotPlaceable)
 class AGameModeBase : public AActor
 {
 	GENERATED_BODY()

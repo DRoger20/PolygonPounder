@@ -1,7 +1,14 @@
 #include "../LogCapture.h"
+#include "Gameplay/Character.h"
+#include "Gameplay/CharacterMovementComponent.h"
 #include "Gameplay/ClassRegistry.h"
+#include "Gameplay/GameModeBase.h"
+#include "Gameplay/InputComponent.h"
 #include "Gameplay/Object.h"
+#include "Gameplay/PlayerController.h"
+#include "Gameplay/PlayerStart.h"
 #include "TestActors.h"
+#include "TestFramework.h"
 
 #include <doctest/doctest.h>
 
@@ -39,10 +46,31 @@ TEST_CASE("Classes know their names, bases and descriptions")
 	CHECK(UObject::StaticClass()->GetSuperClass() == nullptr);
 }
 
+TEST_CASE("Classes are placeable unless they or a base class say NotPlaceable, and Placeable undoes that")
+{
+	CHECK(ATestActor::StaticClass()->IsPlaceable());
+	CHECK(AActor::StaticClass()->IsPlaceable());
+	CHECK_FALSE(UObject::StaticClass()->IsPlaceable());
+	CHECK_FALSE(AAbstractActor::StaticClass()->IsPlaceable());
+	CHECK_FALSE(UActorComponent::StaticClass()->IsPlaceable());
+	CHECK_FALSE(AUnplacedActor::StaticClass()->IsPlaceable());
+	CHECK_FALSE(AStillUnplacedActor::StaticClass()->IsPlaceable());
+	CHECK(APlacedAgainActor::StaticClass()->IsPlaceable());
+	// The game framework's classes that the game makes itself.
+	CHECK_FALSE(AGameModeBase::StaticClass()->IsPlaceable());
+	CHECK_FALSE(ATestGameMode::StaticClass()->IsPlaceable());
+	CHECK_FALSE(AController::StaticClass()->IsPlaceable());
+	CHECK_FALSE(APlayerController::StaticClass()->IsPlaceable());
+	CHECK_FALSE(UInputComponent::StaticClass()->IsPlaceable());
+	CHECK(APlayerStart::StaticClass()->IsPlaceable());
+	CHECK(ACharacter::StaticClass()->IsPlaceable());
+	CHECK(UCharacterMovementComponent::StaticClass()->IsPlaceable());
+}
+
 TEST_CASE("Classes are compared by name, so that each image can have its own copy of them")
 {
-	const UClass Copy("Actor", "", "Test.h", UObject::StaticClass(), nullptr, {});
-	const UClass Derived("ModuleActor", "", "Test.h", &Copy, nullptr, {});
+	const UClass Copy("Actor", "", "Test.h", UObject::StaticClass(), nullptr, EClassPlacement::Inherit, {});
+	const UClass Derived("ModuleActor", "", "Test.h", &Copy, nullptr, EClassPlacement::Inherit, {});
 	CHECK(Derived.IsChildOf(AActor::StaticClass()));
 	CHECK(AActor::StaticClass()->IsChildOf(&Copy));
 }
@@ -108,33 +136,29 @@ TEST_CASE("The registry has the engine's classes, and finds others by name once 
 
 	std::vector<const UClass*> Classes;
 	GetTestGameplayClasses(Classes);
-	CHECK(Classes.size() == 8);
+	CHECK(Classes.size() == 11);
 	for (const UClass* Class : Classes)
 	{
 		CHECK(Registry.Add(Class));
 	}
 	CHECK(Registry.Find("TestActor") == ATestActor::StaticClass());
-	// Sorted by name, without the abstract ones.
+	// Sorted by name, without the abstract ones and those the game makes itself (NotPlaceable, and their subclasses).
 	CHECK(Registry.GetPlaceableClasses() == std::vector<std::string>{"Actor",
 																	 "Character",
 																	 "CharacterMovementComponent",
-																	 "Controller",
 																	 "DefaultPawn",
 																	 "DerivedActor",
-																	 "GameModeBase",
-																	 "InputComponent",
 																	 "Pawn",
-																	 "PlayerController",
+																	 "PlacedAgainActor",
 																	 "PlayerStart",
 																	 "RecorderComponent",
 																	 "TestActor",
 																	 "TestCharacter",
-																	 "TestGameMode",
 																	 "TestPawn",
 																	 "TestProjectile"});
 
 	// A second class of a name is refused, and the first stays.
-	const UClass Impostor("TestActor", "", "Test.h", AActor::StaticClass(), nullptr, {});
+	const UClass Impostor("TestActor", "", "Test.h", AActor::StaticClass(), nullptr, EClassPlacement::Inherit, {});
 	{
 		FScopedLogCapture Log;
 		CHECK_FALSE(Registry.Add(&Impostor));

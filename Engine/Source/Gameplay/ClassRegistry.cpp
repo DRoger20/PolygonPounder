@@ -56,7 +56,7 @@ std::vector<std::string> FClassRegistry::GetPlaceableClasses() const
 	std::vector<std::string> Names;
 	for (const UClass* Class : Classes)
 	{
-		if (!Class->IsAbstract())
+		if (Class->IsPlaceable())
 		{
 			Names.push_back(Class->GetName());
 		}

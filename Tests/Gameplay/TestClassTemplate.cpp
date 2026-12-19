@@ -85,7 +85,7 @@ TEST_CASE("New classes need a free PascalCase name and a parent that is an actor
 	const FSourceFolder Folder;
 	FClassRegistry Classes;
 	// A class that is neither an actor nor a component.
-	const UClass Plain("Plain", "", "Plain.h", UObject::StaticClass(), nullptr, {});
+	const UClass Plain("Plain", "", "Plain.h", UObject::StaticClass(), nullptr, EClassPlacement::Inherit, {});
 	REQUIRE(Classes.Add(&Plain));
 	const auto Error = [&](std::string_view Name, std::string_view Parent)
 	{

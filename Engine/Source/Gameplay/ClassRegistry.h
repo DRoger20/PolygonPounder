@@ -28,7 +28,8 @@ public:
 	/** Every class, sorted by name. */
 	const std::vector<const UClass*>& GetClasses() const { return Classes; }
 
-	/** The names of the classes an entity can be given: actors and components that are not abstract. */
+	/** The names of the classes the editor offers for entities: placeable actors and components (UClass::IsPlaceable).
+	 */
 	std::vector<std::string> GetPlaceableClasses() const;
 
 	/** The editable properties of a class with the values new objects have, or nothing for an unknown or abstract

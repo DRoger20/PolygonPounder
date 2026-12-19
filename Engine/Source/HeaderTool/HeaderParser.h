@@ -32,6 +32,9 @@ struct FParsedClass
 	/** Where its GENERATED_BODY is. */
 	int32 BodyLine = 0;
 	bool bAbstract = false;
+	/** UCLASS(Placeable) or UCLASS(NotPlaceable); neither leaves it as its base class is. */
+	bool bPlaceable = false;
+	bool bNotPlaceable = false;
 	std::vector<FParsedProperty> Properties;
 };
 

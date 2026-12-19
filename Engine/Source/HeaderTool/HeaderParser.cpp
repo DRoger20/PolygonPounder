@@ -397,6 +397,15 @@ private:
 			{
 				Class.bAbstract = true;
 			}
+			else if (Specifier.Name == "Placeable" || Specifier.Name == "NotPlaceable")
+			{
+				bool& bSaid = Specifier.Name == "Placeable" ? Class.bPlaceable : Class.bNotPlaceable;
+				bSaid = true;
+				if (Class.bPlaceable && Class.bNotPlaceable)
+				{
+					Fail(Specifier.Line, "a class cannot be both Placeable and NotPlaceable");
+				}
+			}
 			else if (std::find(Ignored.begin(), Ignored.end(), Specifier.Name) == Ignored.end())
 			{
 				Fail(Specifier.Line, "UCLASS has no specifier called " + Specifier.Name);

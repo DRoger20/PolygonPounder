@@ -27,7 +27,7 @@ enum EInputEvent : uint8
  *
  * The objects whose functions are bound must outlive the bindings, as an actor's own functions do.
  */
-UCLASS()
+UCLASS(NotPlaceable)
 class UInputComponent : public UActorComponent
 {
 	GENERATED_BODY()

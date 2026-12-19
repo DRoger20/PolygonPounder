@@ -9,9 +9,12 @@ UClass::UClass(std::string InName,
 			   std::string InHeader,
 			   const UClass* InSuper,
 			   FCreateFunction InCreate,
+			   EClassPlacement InPlacement,
 			   std::vector<FClassProperty> InProperties)
 	: Name(std::move(InName)), Description(std::move(InDescription)), Header(std::move(InHeader)), Super(InSuper),
-	  Create(InCreate), Properties(std::move(InProperties))
+	  Create(InCreate), bPlaceable(InPlacement == EClassPlacement::Inherit ? (Super == nullptr || Super->bPlaceable)
+																		   : InPlacement == EClassPlacement::Placeable),
+	  Properties(std::move(InProperties))
 {
 }
 
@@ -77,6 +80,7 @@ const UObject& UClass::GetDefaultObject() const
 
 const UClass* UObject::StaticClass()
 {
-	static const UClass Class("Object", "The base of gameplay classes", "Gameplay/Object.h", nullptr, nullptr, {});
+	static const UClass Class(
+		"Object", "The base of gameplay classes", "Gameplay/Object.h", nullptr, nullptr, EClassPlacement::Inherit, {});
 	return &Class;
 }

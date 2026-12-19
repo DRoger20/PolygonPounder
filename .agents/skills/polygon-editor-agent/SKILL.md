@@ -95,7 +95,8 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - Code: `CreateClass { "Name": "Door", "Parent": "Actor" }` writes `Source/Door.h` and `Door.cpp` (a project without
   C++ code is prepared for it first); edit them with file tools, then `Compile` (its `Output` has the compilers' errors
   with file and line; on a failure the code that ran before stays). `ListClasses` lists the C++ classes (`Classes`, with
-  each one's `Parent`) and the C# ones (`Scripts`); `DescribeClass` gives a class's fields in the format scenes store
+  each one's `Parent`; `Abstract` and `NotPlaceable` ones, which the game makes itself, are not for entities) and the
+  C# ones (`Scripts`); `DescribeClass` gives a class's fields in the format scenes store
   them and the component that runs it: give an entity a C++ class with `"Actor": { "Classes": [ { "Class": "Door" } ] }`.
   Compiled while playing, C++ code is loaded when play stops; `ReloadCode` loads what was compiled elsewhere.
 - `GetLog { "Since": N }` returns new log lines (script exceptions, warnings) and `Next` for the following call.

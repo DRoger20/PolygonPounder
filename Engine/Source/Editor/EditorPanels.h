@@ -20,12 +20,13 @@
 
 /*
  * The editor's panels. Each draws one ImGui window into the current frame and changes the scene only through the
- * session. Drag and drop payloads between them: EditorDragEntity (an FEntity) and EditorDragAsset (a project relative
- * path, without a terminating NUL).
+ * session. Drag and drop payloads between them: EditorDragEntity (an FEntity), EditorDragAsset (a project relative
+ * path, without a terminating NUL) and EditorDragPlaceActor (a prefab document as text, from the Place Actors panel).
  */
 
 inline constexpr const char* EditorDragEntity = "PP_ENTITY";
 inline constexpr const char* EditorDragAsset = "PP_ASSET";
+inline constexpr const char* EditorDragPlaceActor = "PP_PLACE_ACTOR";
 
 // The panels' window names, which are Unreal's.
 inline constexpr const char* OutlinerPanelName = "Outliner";
@@ -33,9 +34,13 @@ inline constexpr const char* DetailsPanelName = "Details";
 inline constexpr const char* ViewportPanelName = "Viewport";
 inline constexpr const char* ContentBrowserPanelName = "Content Browser";
 inline constexpr const char* OutputLogPanelName = "Output Log";
+inline constexpr const char* PlaceActorsPanelName = "Place Actors";
 
-/** ImGui::InputText over a std::string, which grows as needed. */
-bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None);
+/** ImGui::InputText over a std::string, which grows as needed. Hint is shown greyed while it is empty. */
+bool EditorInputText(const char* Label,
+					 std::string& Text,
+					 ImGuiInputTextFlags Flags = ImGuiInputTextFlags_None,
+					 const char* Hint = nullptr);
 
 /**
  * A set of 32 things, one for each bit: shows the numbers (from 0) of those in it, and opens a list of all to tick.
@@ -146,6 +151,8 @@ private:
  * changes the speed); drag with Alt and the left button to orbit, with Alt and the right to come closer or go away, and
  * with the middle button to pan; scroll to zoom. The selection and its children are outlined, and F frames their
  * meshes. While the scene plays, the keyboard belongs to the game when the viewport has focus, unless the camera flies.
+ * Drop something from the Place Actors panel, or a prefab or model file from the Content Browser, to place it where the
+ * mouse points (GetPlacementPoint).
  */
 class FViewportPanel
 {
@@ -153,7 +160,9 @@ public:
 	/** TargetFormat is the format of the frame the UI is drawn into, so the scene's colours come out right on it. */
 	explicit FViewportPanel(nvrhi::Format InTargetFormat) : TargetFormat(InTargetFormat) {}
 
-	void Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device);
+	/** Assets, when given, is the project's: dropped files are relative to its root. */
+	void
+	Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device, const FAssetManager* Assets = nullptr);
 
 	FEditorCamera& GetCamera() { return Camera; }
 	FTransformGizmo& GetGizmo() { return Gizmo; }
@@ -171,6 +180,15 @@ public:
 
 	/** True while the right mouse button flies the camera, which then has the keyboard. */
 	bool IsFlying() const { return DragMode == EDragMode::Look; }
+
+	/** The size of the scene's image in the last frame drawn, in pixels. */
+	const glm::vec2& GetImageSize() const { return ImageSize; }
+
+	/**
+	 * Where something put at a pixel of the scene's image (from its top left) goes: where the editor camera sees the
+	 * ground there (FEditorCamera::GetGroundPoint).
+	 */
+	glm::vec3 GetPlacementPoint(const glm::vec2& Pixel) const;
 
 	/** The texture the scene was last rendered into (null before the first frame). */
 	nvrhi::ITexture* GetSceneTexture() const { return SceneTexture; }
@@ -190,8 +208,11 @@ private:
 		Pan,
 	};
 
+	void AcceptDrops(FEditorSession& Session, const FAssetManager* Assets, const glm::vec2& Origin);
+
 	nvrhi::Format TargetFormat;
 	nvrhi::TextureHandle SceneTexture;
+	glm::vec2 ImageSize{1.0f};
 	FEditorCamera Camera;
 	FTransformGizmo Gizmo;
 	EDragMode DragMode = EDragMode::None;

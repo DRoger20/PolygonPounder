@@ -10,6 +10,7 @@
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
 #include "Editor/GameBuild.h"
+#include "Editor/PlaceActors.h"
 #include "Gameplay/ClassTemplate.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
@@ -253,6 +254,7 @@ public:
 	const FTypeRegistry& GetTypes() const { return Types; }
 	FViewportPanel& GetViewport() { return Viewport; }
 	FContentBrowser& GetContentBrowser() { return ContentBrowser; }
+	FPlaceActorsPanel& GetPlaceActors() { return PlaceActors; }
 	FUiContext& GetUi() { return *Ui; }
 
 private:
@@ -308,6 +310,7 @@ private:
 	std::unique_ptr<FEditorSession> Session;
 	FViewportPanel Viewport;
 	FContentBrowser ContentBrowser;
+	FPlaceActorsPanel PlaceActors;
 	FPlaySystemsFactory PlaySystems;
 	/** The play systems, while playing. Declared after the session so it goes first. */
 	std::unique_ptr<FEngineLoop> PlayLoop;

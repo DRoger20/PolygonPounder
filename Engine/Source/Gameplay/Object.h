@@ -62,6 +62,18 @@ struct FClassProperty
 };
 
 /**
+ * Whether the editor offers a class for entities, as UCLASS(Placeable) and UCLASS(NotPlaceable) say, after Unreal's.
+ * Classes the game makes itself, such as game modes and controllers, are not placeable.
+ */
+enum class EClassPlacement : uint8
+{
+	/** As the base class is. */
+	Inherit,
+	Placeable,
+	NotPlaceable,
+};
+
+/**
  * A class of gameplay objects: its name, its base class, its properties and how to make one. The header tool writes the
  * code that fills it in, from UCLASS and UPROPERTY; T::StaticClass() returns it.
  *
@@ -79,6 +91,7 @@ public:
 		   std::string InHeader,
 		   const UClass* InSuper,
 		   FCreateFunction InCreate,
+		   EClassPlacement InPlacement,
 		   std::vector<FClassProperty> InProperties);
 	~UClass();
 
@@ -100,6 +113,10 @@ public:
 
 	bool IsAbstract() const { return Create == nullptr; }
 
+	/** The editor offers it for entities: it is not abstract, and neither it nor a base class is NotPlaceable, unless
+	 * it or a class between them is Placeable. */
+	bool IsPlaceable() const { return !IsAbstract() && bPlaceable; }
+
 	/** Every property, the base class's first. */
 	std::vector<const FClassProperty*> GetProperties() const;
 	const FClassProperty* FindProperty(std::string_view PropertyName) const;
@@ -116,6 +133,7 @@ private:
 	std::string Header;
 	const UClass* Super;
 	FCreateFunction Create;
+	bool bPlaceable;
 	std::vector<FClassProperty> Properties;
 	/** Made when first asked for. */
 	mutable std::unique_ptr<UObject> DefaultObject;

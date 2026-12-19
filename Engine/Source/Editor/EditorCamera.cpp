@@ -55,6 +55,27 @@ void FEditorCamera::Fly(const glm::vec3& Direction, float DeltaSeconds)
 	Target += Move * FlySpeed * DeltaSeconds;
 }
 
+glm::vec3 FEditorCamera::GetGroundPoint(const glm::vec2& Ndc, float AspectRatio) const
+{
+	const float TanHalfFov = std::tan(glm::radians(Lens.FovYDegrees) * 0.5f);
+	const glm::mat4 CameraToWorld = GetCameraToWorld();
+	const glm::vec3 Direction = glm::normalize(
+		glm::vec3(CameraToWorld * glm::vec4(Ndc.x * TanHalfFov * AspectRatio, Ndc.y * TanHalfFov, -1.0f, 0.0f)));
+	const glm::vec3 Position(CameraToWorld[3]);
+	if (Direction.y < 0.0f && Position.y > 0.0f)
+	{
+		const float Along = -Position.y / Direction.y;
+		if (Along <= MaxGroundDistance)
+		{
+			// Exactly on it, whatever rounding says.
+			glm::vec3 Point = Position + Direction * Along;
+			Point.y = 0.0f;
+			return Point;
+		}
+	}
+	return Position + Direction * Distance;
+}
+
 void FEditorCamera::ChangeFlySpeed(float Steps)
 {
 	FlySpeed = std::clamp(FlySpeed * std::pow(1.25f, Steps), MinFlySpeed, MaxFlySpeed);

@@ -258,7 +258,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   components become null when their object goes. Property types are `ObjectMacros.h`'s list; anything else is a compile
   error on the member's own line (`PP_CHECK_PROPERTY_TYPE` in the generated code). Unreal's names (`FVector`, `FRotator`,
   `FString`, `TSubclassOf`, `TObjectPtr`, `Cast`, `IsValid`) are in `Gameplay/GameTypes.h` and `Object.h`, in metres
-  with +Y up.
+  with +Y up. `UCLASS(NotPlaceable)` classes, and those deriving from them unless they say `UCLASS(Placeable)`, are not
+  offered for entities (`UClass::IsPlaceable`): the game mode, the controllers and the input component are made by
+  the game itself.
 - The header tool (`HeaderTool/`) reads the headers of a module and writes `<Header>.generated.h` (what
   `GENERATED_BODY` stands for) and `<Module>.gen.cpp` (each `StaticClass()`, its properties through
   `TGeneratedClass<T>`, and with `--game` the module's entry points). Its errors look like a compiler's and name the
@@ -482,13 +484,20 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   by New and Open. Snapshots cost a full serialisation per step; switch to deltas if scenes outgrow that.
 - The editor looks and is laid out like Unreal's, and its panels have Unreal's names: the Outliner (the entity tree)
   top right with the Details panel (the inspector) below it, the Content Browser and the Output Log along the bottom,
-  the viewport in the middle, and the main toolbar (Save, Compile, and icon buttons to play, pause, step and stop)
-  below the menus. `Editor/EditorStyle.h` gives ImGui Unreal's dark greys with a blue accent, and Roboto, which ImGui's
+  the viewport in the middle with Place Actors left of it, and the main toolbar (Save, Compile, and icon buttons to
+  play, pause, step and stop) below the menus. `Editor/EditorStyle.h` gives ImGui Unreal's dark greys with a blue accent, and Roboto, which ImGui's
   sources carry and `PP_EmbedFile` (`cmake/PPEmbedFile.cmake`) embeds at build time. The dock space is named after the
-  default layout's version (`EditorLayout.2`): change the name with the layout, or ini files keep the old one.
+  default layout's version (`EditorLayout.3`): change the name with the layout, or ini files keep the old one.
+- Place Actors (`Editor/PlaceActors.h`) offers the engine's entities by Unreal's categories (an empty actor, a camera, a
+  player start, lights, the built-in shapes with colliders, trigger volumes, an ambient sound) and every placeable
+  actor class under All Classes (`GetPlaceableActors`), each a prefab document (`MakePlaceableDocument`). A click places
+  one where the middle of the viewport sees the ground, a drag where it is dropped; prefab and model files dragged from
+  the Content Browser onto the viewport are placed the same way. `PlaceDocument` moves the document's roots to the
+  point as one undo step ("Place Cube"); the point is where the camera's ray meets the plane y = 0, within 100 m, else
+  in front of the camera (`FEditorCamera::GetGroundPoint`), and `Lift` makes things stand on it.
 - Panels (`Editor/EditorPanels.h`) draw one ImGui window each and change the scene only through the session; tree
-  edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`) and
-  `PP_ASSET` (a project relative path). The inspector is driven entirely by reflection, so a registered component
+  edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`),
+  `PP_ASSET` (a project relative path) and `PP_PLACE_ACTOR` (a prefab document as text). The inspector is driven entirely by reflection, so a registered component
   needs no editor code; transient properties are shown read-only.
 - The viewport renders the scene with `FEditorCamera` (a camera that is not in the scene) through `FRenderView` into a
   texture of the panel's size, sRGB when the frame is sRGB. Its controls are Unreal's: the right button looks around

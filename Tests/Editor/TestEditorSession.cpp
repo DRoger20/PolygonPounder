@@ -1008,6 +1008,45 @@ TEST_CASE("Flying moves the editor camera along its own axes at its speed, up an
 	CHECK(Camera.GetPosition() == Before);
 }
 
+TEST_CASE("The editor camera puts things where it sees the ground, or in front of it where it sees none near")
+{
+	FEditorCamera Camera;
+	Camera.Frame(glm::vec3(0.0f), 1.0f);
+	REQUIRE(Camera.GetPitch() < 0.0f);
+	const float Aspect = 16.0f / 9.0f;
+
+	// The middle of the view looks at the target, on the ground.
+	CHECK(Near(Camera.GetGroundPoint(glm::vec2(0.0f), Aspect), glm::vec3(0.0f)));
+
+	// Lower and to the right is nearer and to the right, on the ground too.
+	const glm::vec3 Point = Camera.GetGroundPoint(glm::vec2(0.5f, -0.5f), Aspect);
+	CHECK(Point.y == 0.0f);
+	const glm::mat4 CameraToWorld = Camera.GetCameraToWorld();
+	CHECK(glm::dot(Point, glm::vec3(CameraToWorld[0])) > 0.1f);
+	CHECK(glm::length(Point - Camera.GetPosition()) < Camera.GetDistance());
+	// The point is on the ray through that point of the view: it projects back to it.
+	const glm::vec3 Local = glm::vec3(glm::inverse(CameraToWorld) * glm::vec4(Point, 1.0f));
+	const float TanHalfFov = std::tan(glm::radians(Camera.Lens.FovYDegrees) * 0.5f);
+	CHECK(Local.x / -Local.z / (TanHalfFov * Aspect) == doctest::Approx(0.5f));
+	CHECK(Local.y / -Local.z / TanHalfFov == doctest::Approx(-0.5f));
+
+	// Looking up, there is no ground: the target's distance along the ray.
+	Camera.Orbit(0.0f, 1.0f - Camera.GetPitch());
+	CHECK(Near(Camera.GetGroundPoint(glm::vec2(0.0f), Aspect), Camera.GetTarget()));
+
+	// Ground farther than MaxGroundDistance is no ground either: high up, looking almost level.
+	Camera.Orbit(0.0f, -0.01f - Camera.GetPitch());
+	Camera.Fly(glm::vec3(0.0f, 1.0f, 0.0f), 60.0f / Camera.GetFlySpeed());
+	REQUIRE(Camera.GetPosition().y > 50.0f);
+	CHECK(Near(Camera.GetGroundPoint(glm::vec2(0.0f), Aspect), Camera.GetTarget()));
+
+	// Below the ground, it is not seen from behind.
+	Camera.Orbit(0.0f, -0.5f - Camera.GetPitch());
+	Camera.Fly(glm::vec3(0.0f, -1.0f, 0.0f), 100.0f / Camera.GetFlySpeed());
+	REQUIRE(Camera.GetPosition().y < 0.0f);
+	CHECK(Near(Camera.GetGroundPoint(glm::vec2(0.0f), Aspect), Camera.GetTarget()));
+}
+
 TEST_CASE("The editor camera's flying speed changes in steps, within limits")
 {
 	FEditorCamera Camera;

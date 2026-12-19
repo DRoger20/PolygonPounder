@@ -136,3 +136,24 @@ class AAbstractActor : public AActor
 {
 	GENERATED_BODY()
 };
+
+/** Made by the game, as a game mode is: the editor does not offer it. */
+UCLASS(NotPlaceable)
+class AUnplacedActor : public AActor
+{
+	GENERATED_BODY()
+};
+
+/** Placeable again, below a class that is not. */
+UCLASS(Placeable)
+class APlacedAgainActor : public AUnplacedActor
+{
+	GENERATED_BODY()
+};
+
+/** Not placeable, as its base. */
+UCLASS()
+class AStillUnplacedActor : public AUnplacedActor
+{
+	GENERATED_BODY()
+};

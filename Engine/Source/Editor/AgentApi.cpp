@@ -1273,8 +1273,8 @@ void FAgentApi::AddCodeCommands()
 {
 	Add("ListClasses",
 		"The classes entities can run: Classes has the C++ ones for Actor components (the engine's and the game's, "
-		"with "
-		"the class each derives from), and Scripts the names of the C# ones for Script components",
+		"with the class each derives from; Abstract and NotPlaceable ones are not for entities), and Scripts the names "
+		"of the C# ones for Script components",
 		Arguments(),
 		false,
 		[this](FAgentCall& Call)
@@ -1292,6 +1292,11 @@ void FAgentApi::AddCodeCommands()
 				if (Class->IsAbstract())
 				{
 					Entry["Abstract"] = true;
+				}
+				else if (!Class->IsPlaceable())
+				{
+					// The game makes these itself, as the world makes the game mode.
+					Entry["NotPlaceable"] = true;
 				}
 				Classes.push_back(std::move(Entry));
 			}

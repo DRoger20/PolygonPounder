@@ -21,7 +21,11 @@
 //
 // The comments become the descriptions the editor shows. To the compiler the marks themselves are nothing.
 
-/** Before a class deriving from UObject. UCLASS(Abstract) is a class only others derive from. */
+/**
+ * Before a class deriving from UObject. UCLASS(Abstract) is a class only others derive from. UCLASS(NotPlaceable) is
+ * one the editor does not offer for entities, because the game makes its objects itself (a game mode, a controller);
+ * the classes deriving from it are not placeable either, unless they say UCLASS(Placeable).
+ */
 #define UCLASS(...)
 
 /**

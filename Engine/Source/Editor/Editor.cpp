@@ -169,7 +169,13 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	DrawDockSpace();
 	DrawOutlinerPanel(*Session, &Assets);
 	DrawDetailsPanel(*Session, &Assets, Scripting, &Gameplay);
-	Viewport.Draw(*Session, *Renderer, Device);
+	if (const std::optional<FJson> Clicked = PlaceActors.Draw(Gameplay.GetClasses()))
+	{
+		// Where the middle of the viewport looks.
+		PlaceDocumentAndLog(
+			*Session, *Clicked, Viewport.GetPlacementPoint(Viewport.GetImageSize() * 0.5f), "the actor");
+	}
+	Viewport.Draw(*Session, *Renderer, Device, &Assets);
 	// The log before the browser: of the windows sharing a dock node, the one created last comes to the front.
 	DrawOutputLogPanel(Log);
 	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw())
@@ -705,7 +711,7 @@ void FEditor::DrawDockSpace()
 {
 	const ImGuiViewport* MainViewport = ImGui::GetMainViewport();
 	// Named after the default layout's version, so that ini files saved with an older layout get this one.
-	const ImGuiID DockSpaceId = ImHashStr("EditorLayout.2");
+	const ImGuiID DockSpaceId = ImHashStr("EditorLayout.3");
 	// The default layout, unless the ini file brought one. Unreal's: the Outliner top right with the Details below it,
 	// the Content Browser and the log along the bottom, the viewport in the middle.
 	if (ImGui::DockBuilderGetNode(DockSpaceId) == nullptr)
@@ -717,6 +723,8 @@ void FEditor::DrawDockSpace()
 		const ImGuiID Right = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Right, 0.25f, nullptr, &Center);
 		const ImGuiID Outliner = ImGui::DockBuilderSplitNode(Right, ImGuiDir_Up, 0.4f, nullptr, &Details);
 		const ImGuiID Bottom = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Down, 0.28f, nullptr, &Center);
+		const ImGuiID Left = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Left, 0.25f, nullptr, &Center);
+		ImGui::DockBuilderDockWindow(PlaceActorsPanelName, Left);
 		ImGui::DockBuilderDockWindow(OutlinerPanelName, Outliner);
 		ImGui::DockBuilderDockWindow(DetailsPanelName, Details);
 		ImGui::DockBuilderDockWindow(ContentBrowserPanelName, Bottom);
