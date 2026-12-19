@@ -345,13 +345,17 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 
 ## User interface
 
-- A game's interface is made of entities, after Unreal's UMG: `FWidgetComponent` (a canvas panel's slot: anchors, position,
-  size, alignment) gives an entity a rectangle, and `FImageComponent` and `FTextBlockComponent` fill it, the text over the
-  image. The Transform means nothing to them. Rectangles are laid out against the closest widget above, or the screen,
-  in widget units: pixels where the screen's shortest side has 1080, scaled with it elsewhere (`GetWidgetScale`). Y
-  points down. `LayoutWidgets` (`Core/WidgetLayout.h`) gives them in the order they are drawn, which is the scene
-  file's and the Outliner's, parents before children; `FindWidgetAt` is the widget at a point. Everything that asks
-  where a widget is uses these two, so what is drawn and what is clicked agree.
+- A game's interface is made of entities, after Unreal's UMG: `FWidgetComponent` (a canvas panel's slot: anchors,
+  position, size, alignment) gives an entity a rectangle, and `FImageComponent`, `FProgressBarComponent` and
+  `FTextBlockComponent` fill it, each over the one before. The Transform means nothing to them. Rectangles are laid out
+  against the closest widget above, or the screen, in widget units: pixels where the screen's shortest side has 1080,
+  scaled with it elsewhere (`GetWidgetScale`). Y points down. `LayoutWidgets` (`Core/WidgetLayout.h`) gives them in the
+  order they are drawn, which is the scene file's and the Outliner's, parents before children; `FindWidgetAt` is the
+  widget at a point. Everything that asks where a widget is uses these two, so what is drawn and what is clicked agree.
+- Progress bars: `FProgressBarComponent` is the filled part of one (`Percent` from 0 to 1, Unreal's fill types, a
+  border), and the entity's Image what it fills. `GetProgressBarFill` says where it is and which part of its texture shows
+  there: the texture covers the whole bar and is uncovered, not stretched, as Unreal's masked fill. The border is in
+  whole pixels, so it is as wide on every side.
 - Buttons: `FButtonComponent` makes a widget one, with a colour for its Image in each state, as Unreal's button styles.
   `FWidgetInput` (`Core/WidgetInput.h`) turns the mouse into events once per frame (hovered, unhovered, pressed, released,
   clicked: down and up on the same button) and keeps `State`. The button under the cursor is the widget `FindWidgetAt`
@@ -366,7 +370,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   1024 x 1024 atlas per font, so one image is sharp at every size; a full atlas leaves further glyphs out, with a
   warning. `LayoutText` (`Core/TextLayout.h`) takes UTF-8 and does lines, wrapping, justification and kerning, left to
   right only: no shaping for scripts that need it. `InvalidFontId` is the engine's font.
-- `FWidgetRenderer` draws both as instanced rectangles in batches per texture, after the tonemap: colours and image
+- `FWidgetRenderer` draws all of them as instanced rectangles in batches per texture, after the tonemap: colours and image
   files look as authored on sRGB and UNORM targets alike (textures are read through an RGBA8_UNORM view, and the shader
   linearises for sRGB targets). `GetAtlasVersion` tells it when to copy an atlas again. `FRenderer::Render` draws it in
   every view, also without a camera (a menu scene needs none), unless `FRenderView::bDrawWidgets` is false.

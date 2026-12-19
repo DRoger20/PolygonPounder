@@ -3,6 +3,7 @@
 
 #include <doctest/doctest.h>
 
+#include <limits>
 #include <string>
 #include <vector>
 
@@ -182,11 +183,85 @@ TEST_CASE("The widget at a point is the topmost that shows something there")
 	Registry.GetComponent<FImageComponent>(Frame).Color.a = 0.5f;
 	CHECK(Find(160.0f, 160.0f) == Frame);
 
-	// A button can be one without showing it, as one that lights up when the cursor comes.
+	// A progress bar counts where it is empty too.
 	Registry.GetComponent<FImageComponent>(Frame).Color.a = 0.0f;
+	FProgressBarComponent& Bar = Registry.AddComponent<FProgressBarComponent>(Frame);
+	CHECK(Find(160.0f, 160.0f) == Frame);
+	Bar.FillColor.a = 0.0f;
+	CHECK(Find(160.0f, 160.0f) == Panel);
+	Registry.RemoveComponent<FProgressBarComponent>(Frame);
+
+	// A button can be one without showing it, as one that lights up when the cursor comes.
 	CHECK(Find(160.0f, 160.0f) == Panel);
 	Registry.AddComponent<FButtonComponent>(Frame);
 	CHECK(Find(160.0f, 160.0f) == Frame);
+}
+
+TEST_CASE("Progress bars fill the way they are told, as far as their percent says")
+{
+	const FWidgetRect Rect{NullEntity, glm::vec2(100.0f, 50.0f), glm::vec2(200.0f, 40.0f)};
+	FProgressBarComponent Bar;
+	Bar.Percent = 0.25f;
+	struct FCase
+	{
+		EProgressBarFillType Type;
+		glm::vec2 Min;
+		glm::vec2 Size;
+		glm::vec4 UV;
+	};
+	const FCase Cases[] = {
+		{EProgressBarFillType::LeftToRight, {100.0f, 50.0f}, {50.0f, 40.0f}, {0.0f, 0.0f, 0.25f, 1.0f}},
+		{EProgressBarFillType::RightToLeft, {250.0f, 50.0f}, {50.0f, 40.0f}, {0.75f, 0.0f, 1.0f, 1.0f}},
+		{EProgressBarFillType::TopToBottom, {100.0f, 50.0f}, {200.0f, 10.0f}, {0.0f, 0.0f, 1.0f, 0.25f}},
+		{EProgressBarFillType::BottomToTop, {100.0f, 80.0f}, {200.0f, 10.0f}, {0.0f, 0.75f, 1.0f, 1.0f}},
+		{EProgressBarFillType::FillFromCenter, {175.0f, 65.0f}, {50.0f, 10.0f}, {0.375f, 0.375f, 0.625f, 0.625f}},
+		{EProgressBarFillType::FillFromCenterHorizontal, {175.0f, 50.0f}, {50.0f, 40.0f}, {0.375f, 0.0f, 0.625f, 1.0f}},
+		{EProgressBarFillType::FillFromCenterVertical, {100.0f, 65.0f}, {200.0f, 10.0f}, {0.0f, 0.375f, 1.0f, 0.625f}},
+	};
+	for (const FCase& Case : Cases)
+	{
+		CAPTURE(static_cast<int32>(Case.Type));
+		Bar.BarFillType = Case.Type;
+		const FProgressBarFill Fill = GetProgressBarFill(Bar, Rect, 1.0f);
+		CHECK(Fill.Min == Case.Min);
+		CHECK(Fill.Size == Case.Size);
+		CHECK(glm::vec4(Fill.MinUV, Fill.MaxUV) == Case.UV);
+
+		// Full is all of it, whichever way it got there.
+		FProgressBarComponent Full = Bar;
+		Full.Percent = 1.0f;
+		const FProgressBarFill All = GetProgressBarFill(Full, Rect, 1.0f);
+		CHECK(All.Min == Rect.Min);
+		CHECK(All.Size == Rect.Size);
+	}
+}
+
+TEST_CASE("Progress bars are never more than full or less than empty, and keep their border")
+{
+	const FWidgetRect Rect{NullEntity, glm::vec2(100.0f, 50.0f), glm::vec2(200.0f, 40.0f)};
+	FProgressBarComponent Bar;
+	const auto GetWidth = [&Bar, &Rect](float Percent)
+	{
+		Bar.Percent = Percent;
+		return GetProgressBarFill(Bar, Rect, 1.0f).Size.x;
+	};
+	CHECK(GetWidth(0.0f) == 0.0f);
+	CHECK(GetWidth(-3.0f) == 0.0f);
+	CHECK(GetWidth(std::numeric_limits<float>::quiet_NaN()) == 0.0f);
+	CHECK(GetWidth(1.5f) == 200.0f);
+	CHECK(GetWidth(std::numeric_limits<float>::infinity()) == 200.0f);
+
+	// The border scales with the screen, in whole pixels: 3 of 2 x 1.25 and 8 of 6 x 1.25.
+	Bar.Percent = 0.5f;
+	Bar.BorderPadding = glm::vec2(6.0f, 2.0f);
+	const FProgressBarFill Fill = GetProgressBarFill(Bar, Rect, 1.25f);
+	CHECK(Fill.Min == glm::vec2(108.0f, 53.0f));
+	CHECK(Fill.Size == glm::vec2(92.0f, 34.0f));
+	// One wider than the bar leaves nothing, and there are none that stick out.
+	Bar.BorderPadding = glm::vec2(500.0f);
+	CHECK(GetProgressBarFill(Bar, Rect, 1.0f).Size == glm::vec2(0.0f));
+	Bar.BorderPadding = glm::vec2(-10.0f);
+	CHECK(GetProgressBarFill(Bar, Rect, 1.0f).Min == Rect.Min);
 }
 
 TEST_CASE("A scene has a user interface once it has a widget, visible or not")

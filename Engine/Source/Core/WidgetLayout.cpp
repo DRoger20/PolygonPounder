@@ -40,8 +40,10 @@ void LayoutEntity(const FScene& Scene,
 bool TakesMouse(const FRegistry& Registry, FEntity Entity)
 {
 	const FImageComponent* Image = Registry.FindComponent<FImageComponent>(Entity);
+	const FProgressBarComponent* Bar = Registry.FindComponent<FProgressBarComponent>(Entity);
 	const FTextBlockComponent* Text = Registry.FindComponent<FTextBlockComponent>(Entity);
 	return Registry.HasComponent<FButtonComponent>(Entity) || (Image != nullptr && Image->Color.a > 0.0f) ||
+		   (Bar != nullptr && Bar->FillColor.a > 0.0f) ||
 		   (Text != nullptr && !Text->Text.empty() && Text->Color.a > 0.0f);
 }
 } // namespace
@@ -81,6 +83,48 @@ std::vector<FWidgetRect> LayoutWidgets(const FScene& Scene, const glm::vec2& Scr
 		LayoutEntity(Scene, Root, glm::vec2(0.0f), ScreenSize, Scale, Rects);
 	}
 	return Rects;
+}
+
+FProgressBarFill GetProgressBarFill(const FProgressBarComponent& Bar, const FWidgetRect& Rect, float Scale)
+{
+	// Written so that NaN is nothing too.
+	const float Filled = Bar.Percent > 0.0f ? std::min(Bar.Percent, 1.0f) : 0.0f;
+	glm::vec2 Low(0.0f);
+	glm::vec2 High(1.0f);
+	const auto FillFromMiddle = [Filled, &Low, &High](int32 Axis)
+	{
+		Low[Axis] = 0.5f - Filled / 2.0f;
+		High[Axis] = 0.5f + Filled / 2.0f;
+	};
+	switch (Bar.BarFillType)
+	{
+		case EProgressBarFillType::LeftToRight:
+			High.x = Filled;
+			break;
+		case EProgressBarFillType::RightToLeft:
+			Low.x = 1.0f - Filled;
+			break;
+		case EProgressBarFillType::TopToBottom:
+			High.y = Filled;
+			break;
+		case EProgressBarFillType::BottomToTop:
+			Low.y = 1.0f - Filled;
+			break;
+		case EProgressBarFillType::FillFromCenter:
+			FillFromMiddle(0);
+			FillFromMiddle(1);
+			break;
+		case EProgressBarFillType::FillFromCenterHorizontal:
+			FillFromMiddle(0);
+			break;
+		case EProgressBarFillType::FillFromCenterVertical:
+			FillFromMiddle(1);
+			break;
+	}
+	// In whole pixels, so that the border is as wide on one side as on the other.
+	const glm::vec2 Padding = glm::round(glm::max(Bar.BorderPadding, glm::vec2(0.0f)) * Scale);
+	const glm::vec2 Inner = glm::max(Rect.Size - 2.0f * Padding, glm::vec2(0.0f));
+	return FProgressBarFill{Rect.Min + Padding + Low * Inner, (High - Low) * Inner, Low, High};
 }
 
 FEntity FindWidgetAt(const FScene& Scene, std::span<const FWidgetRect> Layout, const glm::vec2& Point)

@@ -324,6 +324,15 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 			Quad.Color = Button != nullptr ? GetButtonColor(*Button, Image->Color) : Image->Color;
 			AddQuad(GetTextureBindingSet(Image->TextureId, Textures), false, Quad);
 		}
+		if (const FProgressBarComponent* Bar = Registry.FindComponent<FProgressBarComponent>(Rect.Entity))
+		{
+			const FProgressBarFill Fill = GetProgressBarFill(*Bar, Rect, Scale);
+			FQuad Quad;
+			Quad.Rect = glm::vec4(Fill.Min, Fill.Size);
+			Quad.UV = glm::vec4(Fill.MinUV, Fill.MaxUV);
+			Quad.Color = Bar->FillColor;
+			AddQuad(GetTextureBindingSet(Bar->FillTextureId, Textures), false, Quad);
+		}
 		if (const FTextBlockComponent* Text = Registry.FindComponent<FTextBlockComponent>(Rect.Entity))
 		{
 			AddText(Rect, *Text, Scale);

@@ -164,6 +164,70 @@ TEST_CASE("A button's image has the colour of its state")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("Progress bars fill over their image and under their text, inside their border")
+{
+	REQUIRE_WIDGET_FIXTURE(Fixture);
+	const FEntity Widget = Fixture.AddWidget(glm::vec2(50.0f), glm::vec2(100.0f, 20.0f));
+	FProgressBarComponent& Bar = Fixture.Scene.GetRegistry().AddComponent<FProgressBarComponent>(Widget);
+	Bar.Percent = 0.5f;
+	Bar.FillColor = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+	Fixture.Render();
+	CHECK(Fixture.GetInk() == glm::ivec4(50, 50, 99, 69));
+	CHECK(PixelNear(Fixture.At(99, 60), 0, 255, 0, 1));
+
+	Fixture.AddImage(Widget, Red);
+	Bar.BorderPadding = glm::vec2(2.0f * UnitsPerPixel);
+	Fixture.Render();
+	// 96 pixels of bar between two borders of two.
+	CHECK(PixelNear(Fixture.At(51, 60), 255, 0, 0, 1));
+	CHECK(PixelNear(Fixture.At(52, 52), 0, 255, 0, 1));
+	CHECK(PixelNear(Fixture.At(99, 67), 0, 255, 0, 1));
+	CHECK(PixelNear(Fixture.At(100, 60), 255, 0, 0, 1));
+	CHECK(PixelNear(Fixture.At(80, 51), 255, 0, 0, 1));
+	CHECK(PixelNear(Fixture.At(80, 68), 255, 0, 0, 1));
+	CHECK(PixelNear(Fixture.At(149, 69), 255, 0, 0, 1));
+
+	Fixture.AddText(Widget, "IIIIIIII", 16.0f).Color = glm::vec4(0.0f, 0.0f, 1.0f, 1.0f);
+	Fixture.Render();
+	bool bBlueOverGreen = false;
+	for (uint32 X = 52; X < 100; ++X)
+	{
+		bBlueOverGreen |= PixelNear(Fixture.At(X, 60), 0, 0, 255, 2);
+	}
+	CHECK(bBlueOverGreen);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A progress bar uncovers its texture rather than stretching it")
+{
+	REQUIRE_WIDGET_FIXTURE(Fixture);
+	// Red on the left, green on the right.
+	FImageData Picture = FImageData::CreateSolid(8, 8, FColor8{255, 0, 0, 255});
+	for (uint32 X = 4; X < 8; ++X)
+	{
+		for (uint32 Y = 0; Y < 8; ++Y)
+		{
+			Picture.SetPixel(X, Y, FColor8{0, 255, 0, 255});
+		}
+	}
+	const FEntity Widget = Fixture.AddWidget(glm::vec2(0.0f), glm::vec2(80.0f));
+	FProgressBarComponent& Bar = Fixture.Scene.GetRegistry().AddComponent<FProgressBarComponent>(Widget);
+	Bar.FillTextureId = Fixture.Renderer->CreateTexture(Picture, false, true);
+	Bar.FillColor = White;
+	Bar.Percent = 0.75f;
+	Fixture.Render();
+	CHECK(PixelNear(Fixture.At(30, 40), 255, 0, 0, 2));
+	CHECK(PixelNear(Fixture.At(50, 40), 0, 255, 0, 2));
+	CHECK(PixelNear(Fixture.At(59, 40), 0, 255, 0, 2));
+	CHECK(PixelNear(Fixture.At(60, 40), 0, 0, 0, 1));
+	Bar.BarFillType = EProgressBarFillType::RightToLeft;
+	Fixture.Render();
+	CHECK(PixelNear(Fixture.At(19, 40), 0, 0, 0, 1));
+	CHECK(PixelNear(Fixture.At(20, 40), 255, 0, 0, 2));
+	CHECK(PixelNear(Fixture.At(79, 40), 0, 255, 0, 2));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("Images show their texture upright, tinted, and as its file looks on every target")
 {
 	REQUIRE_WIDGET_FIXTURE(Fixture);

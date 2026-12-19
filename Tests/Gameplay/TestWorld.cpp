@@ -522,13 +522,16 @@ TEST_CASE("Gameplay code changes the user interface, whose entities are actors w
 	const FEntity Score = Fixture.Scene.CreateEntity("Score");
 	Fixture.Scene.GetRegistry().AddComponent<FWidgetComponent>(Score);
 	Fixture.Scene.GetRegistry().AddComponent<FTextBlockComponent>(Score).Text = "Score: 0";
+	Fixture.Scene.GetRegistry().AddComponent<FProgressBarComponent>(Score);
 	Fixture.Start();
 	Fixture.Tick();
 
 	AActor* Actor = Fixture.World->FindActor("Score");
 	REQUIRE(Actor != nullptr);
 	Actor->FindComponent<FTextBlockComponent>()->Text = "Score: " + std::to_string(10);
+	Actor->FindComponent<FProgressBarComponent>()->Percent = 0.1f;
 	Actor->FindComponent<FWidgetComponent>()->bVisible = false;
+	CHECK(Fixture.Scene.GetRegistry().GetComponent<FProgressBarComponent>(Score).Percent == 0.1f);
 	CHECK(Fixture.Scene.GetRegistry().GetComponent<FTextBlockComponent>(Score).Text == "Score: 10");
 	CHECK_FALSE(Fixture.Scene.GetRegistry().GetComponent<FWidgetComponent>(Score).bVisible);
 }

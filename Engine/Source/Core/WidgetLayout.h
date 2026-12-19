@@ -7,6 +7,8 @@
 #include <span>
 #include <vector>
 
+struct FProgressBarComponent;
+
 /** Where a widget (FWidgetComponent) is on the screen, in pixels from the top left. */
 struct FWidgetRect
 {
@@ -32,8 +34,20 @@ bool HasWidgets(const FScene& Scene);
  */
 std::vector<FWidgetRect> LayoutWidgets(const FScene& Scene, const glm::vec2& ScreenSize);
 
+/** The filled part of a progress bar, in pixels, and the part of its texture that shows there: 0 to 1. */
+struct FProgressBarFill
+{
+	glm::vec2 Min{0.0f};
+	glm::vec2 Size{0.0f};
+	glm::vec2 MinUV{0.0f};
+	glm::vec2 MaxUV{1.0f};
+};
+
+/** What is filled of the bar of a widget that is at Rect, on a screen with Scale pixels to a widget unit. */
+FProgressBarFill GetProgressBarFill(const FProgressBarComponent& Bar, const FWidgetRect& Rect, float Scale);
+
 /**
- * The widget drawn last at a point, or NullEntity. Only buttons and widgets that show something count: an Image or a
- * text whose colour is not fully transparent.
+ * The widget drawn last at a point, or NullEntity. Only buttons and widgets that show something count: an Image, a
+ * progress bar (its empty part too) or a text whose colour is not fully transparent.
  */
 FEntity FindWidgetAt(const FScene& Scene, std::span<const FWidgetRect> Layout, const glm::vec2& Point);

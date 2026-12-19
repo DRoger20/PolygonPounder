@@ -70,6 +70,9 @@ public:
   `GetWorld()->FindActor("Score")->FindComponent<FTextBlockComponent>()->Text = "Score: " + std::to_string(Score);`, and
   `FindComponent<FWidgetComponent>()->bVisible = false` hides a widget with everything below it. Find the actor once, in
   `BeginPlay`, and keep it in a `UPROPERTY()` pointer.
+- Health and loading bars (Place Actors > User Interface > Progress Bar) have a ProgressBar component:
+  `HealthBar->FindComponent<FProgressBarComponent>()->Percent = Health / MaxHealth;`, from 0 to 1. `BarFillType` is the
+  way it fills; the empty part is the entity's Image, and a TextBlock on it is drawn over both.
 - Buttons (Place Actors > User Interface > Button) are widgets with a Button component. Bind their actor's events in
   `BeginPlay`, as a `UButton`'s: `GetWorld()->FindActor("Play")->OnClicked.AddDynamic(this, &AMenu::StartGame);`, and
   `OnPressed`, `OnReleased`, `OnHovered` and `OnUnhovered` alike. `AddWeakLambda(this, [this]() { ... })` takes any

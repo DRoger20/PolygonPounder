@@ -397,8 +397,9 @@ struct FAudioListenerComponent
 
 /**
  * A rectangle of the game's user interface over the scene, as a slot of Unreal's canvas panel: laid out against the
- * rectangle of the closest entity above it with a Widget, or the whole screen. What it shows is its Image and its
- * TextBlock (the text over the image), and its children's widgets come after it, over it. Its transform is not used.
+ * rectangle of the closest entity above it with a Widget, or the whole screen. What it shows is its Image, over that
+ * the filled part of its ProgressBar and over both its TextBlock, and its children's widgets come after it, over it.
+ * Its transform is not used.
  *
  * Units are pixels of a screen whose shortest side has 1080 of them: on other screens everything is scaled by the
  * shortest side / 1080, as Unreal's default DPI scaling does, so the interface looks the same on every window. Y points
@@ -463,6 +464,38 @@ struct FImageComponent
 	FTextureId TextureId = InvalidTextureId;
 	/** Multiplies the texture. Authored for display, as UI colours are; alpha fades it. */
 	glm::vec4 Color{1.0f};
+};
+
+/** Which way a progress bar fills as its Percent grows. */
+enum class EProgressBarFillType : uint8
+{
+	LeftToRight,
+	RightToLeft,
+	TopToBottom,
+	BottomToTop,
+	/** From the middle to all sides. */
+	FillFromCenter,
+	/** From the middle to the left and the right. */
+	FillFromCenterHorizontal,
+	/** From the middle up and down. */
+	FillFromCenterVertical,
+};
+
+/**
+ * A bar in the entity's widget (FWidgetComponent) that shows how much of something there is, such as health or what has
+ * loaded, after Unreal's ProgressBar. This is its filled part; what it fills is the entity's Image, behind it.
+ */
+struct FProgressBarComponent
+{
+	/** How much is filled: 0 to 1, and no more or less than that is drawn for other values. */
+	float Percent = 0.0f;
+	EProgressBarFillType BarFillType = EProgressBarFillType::LeftToRight;
+	/** Covers the whole bar, and shows where it is filled; none is plain colour. */
+	FTextureId FillTextureId = InvalidTextureId;
+	/** Multiplies the texture. Authored for display, as UI colours are; alpha fades it. */
+	glm::vec4 FillColor{0.0f, 0.5f, 1.0f, 1.0f};
+	/** Space between the widget's sides and the bar, in widget units: what shows of the Image around a full bar. */
+	glm::vec2 BorderPadding{0.0f};
 };
 
 /** What the mouse does to a button. */

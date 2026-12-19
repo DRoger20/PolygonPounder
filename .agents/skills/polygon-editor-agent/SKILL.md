@@ -82,6 +82,9 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   1, 1 with size 0, 0 fill the parent: put a whole menu below such a widget and switch its `Visible`. Later entities are
   drawn over earlier ones, children over their parent. Screenshots show the interface, with `"Camera": "Scene"` also in
   a scene without a camera.
+- A health or loading bar is a widget with a `ProgressBar` component over an `Image`, which is the empty part: `"Widget": {
+  "Size": [400, 32] }, "Image": { "Color": [0.2, 0.2, 0.2, 0.8] }, "ProgressBar": { "Percent": 0.75, "FillColor": [0.8,
+  0.15, 0.1, 1], "BorderPadding": [4, 4] }`. `BarFillType` is the way it fills (`LeftToRight`, `BottomToTop`...).
 - A button is a widget with a `Button` component, whose colours its Image takes while the mouse is on it: `"Widget": {
   "Size": [240, 64] }, "Image": { "Color": [0.1, 0.35, 0.75, 1] }, "TextBlock": { "Text": "Play", "Justification":
   "Center", "VerticalAlignment": "Center" }, "Button": { "HoveredColor": [0.2, 0.48, 0.9, 1], "PressedColor": [0.06, 0.24,

@@ -55,6 +55,18 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											   {"Bottom", EVerticalAlignment::Bottom},
 										   });
 
+	Types.RegisterEnum<EProgressBarFillType>(
+		"ProgressBarFillType",
+		{
+			{"LeftToRight", EProgressBarFillType::LeftToRight},
+			{"RightToLeft", EProgressBarFillType::RightToLeft},
+			{"TopToBottom", EProgressBarFillType::TopToBottom},
+			{"BottomToTop", EProgressBarFillType::BottomToTop},
+			{"FillFromCenter", EProgressBarFillType::FillFromCenter},
+			{"FillFromCenterHorizontal", EProgressBarFillType::FillFromCenterHorizontal},
+			{"FillFromCenterVertical", EProgressBarFillType::FillFromCenterVertical},
+		});
+
 	Types.RegisterEnum<EButtonState>("ButtonState",
 									 {
 										 {"Normal", EButtonState::Normal},
@@ -244,6 +256,19 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.AssetProperty<&FImageComponent::TextureId>("Texture", EAssetType::Texture, "None draws a rectangle of Color")
 		.Property<&FImageComponent::Color>(
 			"Color", "Multiplies the texture; authored for display", EPropertyFlags::Color);
+
+	Types
+		.RegisterComponent<FProgressBarComponent>(
+			"ProgressBar",
+			"The filled part of a bar in the entity's widget, over its Image: health, or what has loaded")
+		.Property<&FProgressBarComponent::Percent>("Percent", "How much is filled: 0 to 1")
+		.Property<&FProgressBarComponent::BarFillType>("BarFillType", "Which way it fills")
+		.AssetProperty<&FProgressBarComponent::FillTextureId>(
+			"FillTexture", EAssetType::Texture, "Covers the whole bar, and shows where it is filled")
+		.Property<&FProgressBarComponent::FillColor>(
+			"FillColor", "Multiplies the texture; authored for display", EPropertyFlags::Color)
+		.Property<&FProgressBarComponent::BorderPadding>("BorderPadding",
+														 "Between the widget's sides and the bar, in widget units");
 
 	Types
 		.RegisterComponent<FButtonComponent>("Button",

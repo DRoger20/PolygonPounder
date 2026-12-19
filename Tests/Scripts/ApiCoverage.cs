@@ -139,6 +139,14 @@ public sealed class ApiCoverage : Script
 		Image image = Entity.AddComponent<Image>();
 		image.Color = new Vector4(0, 0, 0, 0.5f);
 		Check(image.Color.W == 0.5f && !image.Texture.IsValid, "an image's settings");
+		ProgressBar bar = Entity.AddComponent<ProgressBar>();
+		Check(bar.Percent == 0 && bar.BarFillType == ProgressBarFillType.LeftToRight, "a new progress bar is empty");
+		bar.Percent = 0.75f;
+		bar.BarFillType = ProgressBarFillType.BottomToTop;
+		bar.BorderPadding = new Vector2(4, 2);
+		Check(bar.Percent == 0.75f && bar.BarFillType == ProgressBarFillType.BottomToTop && bar.BorderPadding.Y == 2 &&
+			!bar.FillTexture.IsValid, "a progress bar's settings");
+		Entity.RemoveComponent<ProgressBar>();
 		Button button = Entity.AddComponent<Button>();
 		Check(button.Enabled && button.State == ButtonState.Normal, "a new button is enabled, and nothing is on it");
 		button.HoveredColor = new Vector4(1, 1, 0, 1);

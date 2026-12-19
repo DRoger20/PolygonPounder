@@ -25,16 +25,16 @@ struct FWidgetFrames
 };
 
 /**
- * Draws a scene's user interface over an image: its widgets (LayoutWidgets) with their Images and TextBlocks. FRenderer
- * owns one, and draws it last. Colours are authored for display and images shown as their files look, whatever the
- * target's format; tone mapping does not touch them.
+ * Draws a scene's user interface over an image: its widgets (LayoutWidgets) with their Images, ProgressBars and
+ * TextBlocks. FRenderer owns one, and draws it last. Colours are authored for display and images shown as their files
+ * look, whatever the target's format; tone mapping does not touch them.
  */
 class FWidgetRenderer
 {
 public:
 	/**
-	 * WhiteTexture stands in where an Image has no texture. Returns nullptr (after logging) if the pipeline resources
-	 * cannot be created.
+	 * WhiteTexture stands in where an Image or a ProgressBar has no texture. Returns nullptr (after logging) if the
+	 * pipeline resources cannot be created.
 	 */
 	static std::unique_ptr<FWidgetRenderer> Create(FRenderDevice& Device, nvrhi::TextureHandle WhiteTexture);
 

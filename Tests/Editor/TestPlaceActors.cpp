@@ -71,25 +71,10 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 {
 	const FClassRegistry Classes;
 	const std::vector<FPlaceableActor> Actors = GetPlaceableActors(Classes);
-	for (const char* Name : {"Empty Actor",
-							 "Camera",
-							 "Player Start",
-							 "Directional Light",
-							 "Environment",
-							 "Cube",
-							 "Sphere",
-							 "Plane",
-							 "Box Trigger",
-							 "Sphere Trigger",
-							 "Ambient Sound",
-							 "Text",
-							 "Image",
-							 "Button",
-							 "Canvas Panel",
-							 "PlayerStart",
-							 "Pawn",
-							 "DefaultPawn",
-							 "Character"})
+	for (const char* Name : {"Empty Actor",	  "Camera",		 "Player Start", "Directional Light", "Environment",
+							 "Cube",		  "Sphere",		 "Plane",		 "Box Trigger",		  "Sphere Trigger",
+							 "Ambient Sound", "Text",		 "Image",		 "Progress Bar",	  "Button",
+							 "Canvas Panel",  "PlayerStart", "Pawn",		 "DefaultPawn",		  "Character"})
 	{
 		CHECK_MESSAGE(FindActor(Actors, Name) != nullptr, Name);
 	}
@@ -177,6 +162,10 @@ TEST_CASE(
 	const FEntity Text = Scene.FindEntityByName("Text");
 	CHECK(Registry.GetComponent<FTextBlockComponent>(Text).Text == "Text");
 	CHECK(Registry.HasComponent<FImageComponent>(Scene.FindEntityByName("Image")));
+	const FEntity Bar = Scene.FindEntityByName("Progress Bar");
+	REQUIRE(Registry.HasComponent<FProgressBarComponent>(Bar));
+	CHECK(Registry.GetComponent<FProgressBarComponent>(Bar).Percent == 0.5f);
+	CHECK(Registry.HasComponent<FImageComponent>(Bar));
 	const FEntity Button = Scene.FindEntityByName("Button");
 	REQUIRE(Registry.HasComponent<FButtonComponent>(Button));
 	CHECK(Registry.HasComponent<FImageComponent>(Button));

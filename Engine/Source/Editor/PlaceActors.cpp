@@ -143,6 +143,16 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 				   FJson{{"Size", FJson::array({200.0f, 200.0f})}},
 				   FJson{{"Image", FJson::object()}}),
 		MakeWidget(
+			"Progress Bar",
+			"A bar over the game that fills as the Percent of its ProgressBar goes from 0 to 1: health, or what has "
+			"loaded",
+			FJson{{"Size", FJson::array({400.0f, 32.0f})}},
+			FJson{{"Image", FJson{{"Color", FJson::array({0.2f, 0.2f, 0.2f, 0.8f})}}},
+				  {"ProgressBar",
+				   FJson{{"Percent", 0.5f},
+						 {"FillColor", FJson::array({0.1f, 0.35f, 0.75f, 1.0f})},
+						 {"BorderPadding", FJson::array({4.0f, 4.0f})}}}}),
+		MakeWidget(
 			"Button",
 			"A button over the game: clicks call its actor's OnClicked in C++, and OnButtonClicked of C# scripts "
 			"on it or above it",
