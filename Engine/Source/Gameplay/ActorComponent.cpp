@@ -4,9 +4,9 @@
 
 #include <utility>
 
-bool FTickFunction::Advance(float DeltaSeconds, float& OutSeconds)
+bool FTickFunction::Advance(float DeltaSeconds, bool bGamePaused, float& OutSeconds)
 {
-	if (!bCanEverTick)
+	if (!bCanEverTick || (bGamePaused && !bTickEvenWhenPaused))
 	{
 		return false;
 	}

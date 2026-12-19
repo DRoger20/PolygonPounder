@@ -48,6 +48,15 @@ public abstract class Script
 	{
 	}
 
+	/// <summary>
+	/// Called every frame in place of <see cref="OnUpdate"/> while the game is paused
+	/// (<see cref="Application.IsPaused"/>), with the frame time in seconds: for what goes on then, such as the key that
+	/// closes a pause menu.
+	/// </summary>
+	protected internal virtual void OnPausedUpdate(float deltaTime)
+	{
+	}
+
 	/// <summary>Called every fixed physics step with the step length in seconds.</summary>
 	protected internal virtual void OnFixedUpdate(float deltaTime)
 	{

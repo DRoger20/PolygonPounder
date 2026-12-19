@@ -374,6 +374,8 @@ struct FAudioSourceComponent
 	bool bLoop = false;
 	/** Starts playing the first time the audio engine sees this component. */
 	bool bPlayOnStart = true;
+	/** Plays on while the game is paused, as a menu's music does, rather than waiting for the game to play on. */
+	bool bPlayWhenPaused = false;
 	bool bSpatial = true;
 	EAudioAttenuation Attenuation = EAudioAttenuation::Inverse;
 	/** Distance in metres up to which the sound plays at full volume. */

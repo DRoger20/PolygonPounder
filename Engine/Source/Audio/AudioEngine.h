@@ -96,8 +96,11 @@ public:
 	 * Synchronises voices with the scene: starts new sources whose bPlayOnStart is set, applies every source's
 	 * settings and world position, stops voices whose entity or component is gone, moves the listener, and reclaims
 	 * finished voices. In Silent mode it also consumes DeltaSeconds worth of mixed audio.
+	 *
+	 * While the game is paused, sounds in its world wait where they are: every voice but those of sources with
+	 * bPlayWhenPaused and of PlayOneShot. They go on with the first update in which it is not.
 	 */
-	void Update(FScene& Scene, double DeltaSeconds);
+	void Update(FScene& Scene, double DeltaSeconds, bool bGamePaused = false);
 
 	/**
 	 * Manual mode only: mixes OutInterleaved.size() / GetNumChannels() frames into OutInterleaved, whose size must be
@@ -132,13 +135,14 @@ private:
 	std::unique_ptr<FImpl> Impl;
 };
 
-/** Runs FAudioEngine::Update from the variable rate update of the engine loop. */
+/** Runs FAudioEngine::Update from the engine loop, once per frame. */
 class FAudioSystem : public FSystem
 {
 public:
 	explicit FAudioSystem(std::unique_ptr<FAudioEngine> InEngine) : Engine(std::move(InEngine)) {}
 
 	void OnUpdate(FScene& Scene, double DeltaSeconds) override { Engine->Update(Scene, DeltaSeconds); }
+	void OnPausedUpdate(FScene& Scene, double DeltaSeconds) override { Engine->Update(Scene, DeltaSeconds, true); }
 
 	FAudioEngine& GetEngine() { return *Engine; }
 	const FAudioEngine& GetEngine() const { return *Engine; }

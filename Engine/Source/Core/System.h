@@ -34,6 +34,16 @@ public:
 		(void)Scene;
 		(void)DeltaSeconds;
 	}
+
+	/**
+	 * Called in place of OnUpdate, with the real frame time, while the game is paused (FEngineLoop::SetPaused). Put
+	 * what goes on then here, such as the menu that lets it play on.
+	 */
+	virtual void OnPausedUpdate(FScene& Scene, double DeltaSeconds)
+	{
+		(void)Scene;
+		(void)DeltaSeconds;
+	}
 };
 
 /**
@@ -57,10 +67,20 @@ public:
 	/** Removes and destroys the system. Returns false if it is not registered. */
 	bool RemoveSystem(const FSystem* System);
 
-	/** Runs one frame: every system's begin, N fixed updates, then one variable update. */
+	/**
+	 * Runs one frame: every system's begin, N fixed updates, then one variable update. A paused frame has no fixed
+	 * updates and the systems' paused update.
+	 */
 	void Tick(FScene& Scene, double FrameDeltaSeconds);
 
 	uint64 GetFrameCount() const { return FrameCount; }
+
+	/**
+	 * Pauses the game from the next frame on, or lets it play on, as a game's own code asks for while its pause menu is
+	 * open: time stops for everything that does not ask for more (OnPausedUpdate). The frames go on.
+	 */
+	void SetPaused(bool bInPaused) { bPaused = bInPaused; }
+	bool IsPaused() const { return bPaused; }
 
 	/**
 	 * Asks whoever drives the loop to end the session, as a game's Application.Quit does: a game then exits and the
@@ -86,6 +106,7 @@ private:
 	FFixedTimestepClock Clock;
 	std::vector<std::unique_ptr<FSystem>> Systems;
 	uint64 FrameCount = 0;
+	bool bPaused = false;
 	bool bQuitRequested = false;
 	bool bWantsMouseCapture = false;
 };

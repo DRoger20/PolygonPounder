@@ -207,6 +207,8 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FAudioSourceComponent::Pitch>("Pitch", "Playback rate multiplier")
 		.Property<&FAudioSourceComponent::bLoop>("Loop")
 		.Property<&FAudioSourceComponent::bPlayOnStart>("PlayOnStart")
+		.Property<&FAudioSourceComponent::bPlayWhenPaused>("PlayWhenPaused",
+														   "Plays on while the game is paused, as a menu's music")
 		.Property<&FAudioSourceComponent::bSpatial>("Spatial", "Panned and attenuated by position")
 		.Property<&FAudioSourceComponent::Attenuation>("Attenuation")
 		.Property<&FAudioSourceComponent::MinDistance>("MinDistance", "Metres of full volume")

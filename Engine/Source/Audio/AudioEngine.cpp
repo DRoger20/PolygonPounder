@@ -43,7 +43,12 @@ struct FVoice
 	FSoundId SoundId = InvalidSoundId;
 	/** NullEntity for one-shots. */
 	FEntity Owner = NullEntity;
+	/** Paused with SetPaused. */
 	bool bPaused = false;
+	/** It goes on while the game is paused. */
+	bool bPlayWhenPaused = false;
+	/** miniaudio plays it: it is not paused, and neither is the game, unless it plays then. */
+	bool bRunning = false;
 };
 
 /**
@@ -74,6 +79,7 @@ glm::vec3 GetWorldPosition(const FScene& Scene, FEntity Entity)
 void ApplySourceSettings(FVoice& Voice, const FAudioSourceComponent& Source, const glm::vec3& Position)
 {
 	ma_sound* Sound = &Voice.Sound;
+	Voice.bPlayWhenPaused = Source.bPlayWhenPaused;
 	ma_sound_set_volume(Sound, std::max(Source.Volume, 0.0f));
 	ma_sound_set_pitch(Sound, std::max(Source.Pitch, MinPitch));
 	ma_sound_set_looping(Sound, Source.bLoop ? MA_TRUE : MA_FALSE);
@@ -103,6 +109,8 @@ struct FAudioEngine::FImpl
 	/** Sources that have already had their chance to play on start. */
 	std::unordered_set<FEntity> SeenSources;
 	bool bVoiceLimitWarned = false;
+	/** As of the latest update. */
+	bool bGamePaused = false;
 
 	std::vector<float> SilentScratch;
 	double SilentFrameRemainder = 0.0;
@@ -200,6 +208,24 @@ struct FAudioEngine::FImpl
 		return Found != EntityVoices.end() ? Found->second : nullptr;
 	}
 
+	/** Starts or holds a voice, as it and the game are paused or not. */
+	void UpdateRunning(FVoice& Voice) const
+	{
+		const bool bShouldRun = !Voice.bPaused && (!bGamePaused || Voice.bPlayWhenPaused);
+		if (bShouldRun != Voice.bRunning)
+		{
+			Voice.bRunning = bShouldRun;
+			if (bShouldRun)
+			{
+				ma_sound_start(&Voice.Sound);
+			}
+			else
+			{
+				ma_sound_stop(&Voice.Sound);
+			}
+		}
+	}
+
 	static bool IsFinished(const FVoice& Voice) { return ma_sound_at_end(&Voice.Sound) == MA_TRUE; }
 
 	bool StartEntityVoice(const FScene& Scene, FEntity Entity, const FAudioSourceComponent& Source)
@@ -214,7 +240,7 @@ struct FAudioEngine::FImpl
 			return false;
 		}
 		ApplySourceSettings(*Voice, Source, GetWorldPosition(Scene, Entity));
-		ma_sound_start(&Voice->Sound);
+		UpdateRunning(*Voice);
 		EntityVoices[Entity] = Voice;
 		return true;
 	}
@@ -485,14 +511,7 @@ void FAudioEngine::SetPaused(FEntity Entity, bool bPaused)
 		return;
 	}
 	Voice->bPaused = bPaused;
-	if (bPaused)
-	{
-		ma_sound_stop(&Voice->Sound);
-	}
-	else
-	{
-		ma_sound_start(&Voice->Sound);
-	}
+	Impl->UpdateRunning(*Voice);
 }
 
 bool FAudioEngine::IsPlaying(FEntity Entity) const
@@ -530,8 +549,9 @@ bool FAudioEngine::PlayOneShot(FSoundId Sound, float Volume)
 	FAudioSourceComponent Settings;
 	Settings.Volume = Volume;
 	Settings.bSpatial = false;
+	Settings.bPlayWhenPaused = true;
 	ApplySourceSettings(*Voice, Settings, glm::vec3(0.0f));
-	ma_sound_start(&Voice->Sound);
+	Impl->UpdateRunning(*Voice);
 	return true;
 }
 
@@ -545,13 +565,14 @@ bool FAudioEngine::PlayOneShotAt(FSoundId Sound, const glm::vec3& Position, floa
 	FAudioSourceComponent Settings;
 	Settings.Volume = Volume;
 	ApplySourceSettings(*Voice, Settings, Position);
-	ma_sound_start(&Voice->Sound);
+	Impl->UpdateRunning(*Voice);
 	return true;
 }
 
-void FAudioEngine::Update(FScene& Scene, double DeltaSeconds)
+void FAudioEngine::Update(FScene& Scene, double DeltaSeconds, bool bGamePaused)
 {
 	FRegistry& Registry = Scene.GetRegistry();
+	Impl->bGamePaused = bGamePaused;
 
 	// Reclaim finished voices and those whose source is gone. A source whose sound changed restarts with the new one.
 	std::vector<FEntity> Restarts;
@@ -602,6 +623,13 @@ void FAudioEngine::Update(FScene& Scene, double DeltaSeconds)
 		Impl->StartEntityVoice(Scene, Entity, Registry.GetComponent<FAudioSourceComponent>(Entity));
 	}
 
+	for (const std::unique_ptr<FVoice>& Voice : Impl->Voices)
+	{
+		if (!FImpl::IsFinished(*Voice))
+		{
+			Impl->UpdateRunning(*Voice);
+		}
+	}
 	Impl->UpdateListener(Scene);
 
 	if (Impl->Mode == EAudioOutputMode::Silent && DeltaSeconds > 0.0)
@@ -635,6 +663,7 @@ void FAudioEngine::Reset()
 {
 	Impl->DestroyAllVoices();
 	Impl->SeenSources.clear();
+	Impl->bGamePaused = false;
 }
 
 void FAudioEngine::SetMasterVolume(float Volume)

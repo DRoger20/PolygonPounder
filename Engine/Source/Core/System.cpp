@@ -41,11 +41,13 @@ bool FEngineLoop::RemoveSystem(const FSystem* System)
 
 void FEngineLoop::Tick(FScene& Scene, double FrameDeltaSeconds)
 {
+	// A system that pauses the game or lets it play on does so for whole frames.
+	const bool bPausedFrame = bPaused;
 	for (const std::unique_ptr<FSystem>& System : Systems)
 	{
 		System->OnBeginFrame(Scene);
 	}
-	const int32 Steps = Clock.Advance(FrameDeltaSeconds);
+	const int32 Steps = bPausedFrame ? 0 : Clock.Advance(FrameDeltaSeconds);
 	for (int32 Step = 0; Step < Steps; ++Step)
 	{
 		for (const std::unique_ptr<FSystem>& System : Systems)
@@ -55,7 +57,15 @@ void FEngineLoop::Tick(FScene& Scene, double FrameDeltaSeconds)
 	}
 	for (const std::unique_ptr<FSystem>& System : Systems)
 	{
-		System->OnUpdate(Scene, FrameDeltaSeconds < 0.0 ? 0.0 : FrameDeltaSeconds);
+		const double DeltaSeconds = FrameDeltaSeconds < 0.0 ? 0.0 : FrameDeltaSeconds;
+		if (bPausedFrame)
+		{
+			System->OnPausedUpdate(Scene, DeltaSeconds);
+		}
+		else
+		{
+			System->OnUpdate(Scene, DeltaSeconds);
+		}
 	}
 	++FrameCount;
 }

@@ -30,7 +30,10 @@ public:
 	/** Pauses or resumes the entity's source, keeping its position. Does nothing if it is not playing. */
 	virtual void SetPaused(FEntity Entity, bool bPaused) = 0;
 
-	/** True while the entity's source is producing sound (started, not paused, not finished). */
+	/**
+	 * True while the entity's source plays: started, not paused with SetPaused, not finished. A source that waits while
+	 * the game is paused (FAudioSourceComponent::bPlayWhenPaused) still plays, as far as the game is concerned.
+	 */
 	virtual bool IsPlaying(FEntity Entity) const = 0;
 
 	virtual bool IsPaused(FEntity Entity) const = 0;
@@ -38,10 +41,16 @@ public:
 	/** Seconds into the sound the entity's source has played (wrapping when looping), or 0 when stopped. */
 	virtual double GetPlaybackPosition(FEntity Entity) const = 0;
 
-	/** Plays a sound once, unattenuated and unpanned (UI, music stings). Returns false if it cannot play. */
+	/**
+	 * Plays a sound once, unattenuated and unpanned (UI, music stings), also while the game is paused. Returns false if
+	 * it cannot play.
+	 */
 	virtual bool PlayOneShot(FSoundId Sound, float Volume = 1.0f) = 0;
 
-	/** Plays a sound once at a fixed world position with the default source distance settings. */
+	/**
+	 * Plays a sound once at a fixed world position with the default source distance settings. It waits while the game
+	 * is paused.
+	 */
 	virtual bool PlayOneShotAt(FSoundId Sound, const glm::vec3& Position, float Volume = 1.0f) = 0;
 
 	virtual bool IsSoundLoaded(FSoundId Sound) const = 0;

@@ -74,6 +74,8 @@ FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& In
 	if (Desc.Loop != nullptr)
 	{
 		WorldDesc.Quit = [Loop = Desc.Loop]() { Loop->RequestQuit(); };
+		WorldDesc.SetPaused = [Loop = Desc.Loop](bool bPaused) { Loop->SetPaused(bPaused); };
+		WorldDesc.IsPaused = [Loop = Desc.Loop]() { return Loop->IsPaused(); };
 		WorldDesc.CaptureMouse = [Loop = Desc.Loop](bool bCaptured) { Loop->SetWantsMouseCapture(bCaptured); };
 	}
 	World = std::make_unique<UWorld>(Scene, std::move(WorldDesc));
@@ -97,4 +99,10 @@ void FGameplaySessionSystem::OnUpdate(FScene& InScene, double DeltaSeconds)
 {
 	(void)InScene;
 	World->Update(DeltaSeconds);
+}
+
+void FGameplaySessionSystem::OnPausedUpdate(FScene& InScene, double DeltaSeconds)
+{
+	(void)InScene;
+	World->UpdatePaused(DeltaSeconds);
 }

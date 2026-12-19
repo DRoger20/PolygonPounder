@@ -52,7 +52,7 @@ float APlayerController::GetInputKeyValue(FKey Key) const
 	return GetWorld() != nullptr ? Key.GetValue(GetWorld()->GetInput()) : 0.0f;
 }
 
-void APlayerController::TickPlayerInput()
+void APlayerController::TickPlayerInput(bool bGamePaused)
 {
 	UWorld* PlayWorld = GetWorld();
 	if (PlayWorld == nullptr || IsPendingKill())
@@ -68,14 +68,28 @@ void APlayerController::TickPlayerInput()
 	// The pawn's bindings come first, as they do in Unreal.
 	const FInputState& Input = PlayWorld->GetInput();
 	const FPlayerInput& Mappings = PlayWorld->GetPlayerInput();
-	if (const APawn* CurrentPawn = GetPawn();
-		IsValid(CurrentPawn) && CurrentPawn->InputEnabled() && IsValid(CurrentPawn->GetInputComponent()))
+	if (const APawn* CurrentPawn = GetPawn(); IsValid(CurrentPawn) && IsValid(CurrentPawn->GetInputComponent()))
 	{
-		CurrentPawn->GetInputComponent()->ProcessInput(Input, Mappings);
+		UInputComponent& PawnInput = *CurrentPawn->GetInputComponent();
+		if (CurrentPawn->InputEnabled())
+		{
+			PawnInput.ProcessInput(Input, Mappings, bGamePaused);
+		}
+		else
+		{
+			PawnInput.SkipInput(Input, Mappings);
+		}
 	}
 	if (IsValid(InputComponent))
 	{
-		InputComponent->ProcessInput(Input, Mappings);
+		InputComponent->ProcessInput(Input, Mappings, bGamePaused);
+	}
+
+	if (bGamePaused)
+	{
+		RotationInput = FRotator();
+		PlayWorld->GetScene().SetActiveCamera(FindViewCamera());
+		return;
 	}
 
 	// Unreal's directions: positive yaw input turns right, where yaw grows to the left here, and positive pitch input

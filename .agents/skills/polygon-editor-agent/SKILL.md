@@ -100,8 +100,9 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   audio and C# scripts run as in the game. While playing, `GetEntity`'s `RunningClasses` (C++) and `RunningScripts`
   (C#) list what the entity's objects hold now (class and current values), so keep game state (score, lives, game over)
   in `UPROPERTY(VisibleAnywhere)` members or public script fields where an agent can read it. `GetWorld()->QuitGame()`
-  or a script calling `Application.Quit()` ends play: `Step` stops there and its result has
-  `"Quit": true`.
+  or a script calling `Application.Quit()` ends play: `Step` stops there and its result has `"Quit": true`. While the
+  game has paused itself (`SetGamePaused`, `Application.IsPaused`) the result has `"GamePaused": true`: frames go on, but
+  nothing moves until the game's menu lets it play on.
 - Playing it: `SetInput { "Keys": ["Left", "Space"] }` holds those keys (and releases all others) from the next
   `Step` on, as C#'s `Input` reads them: a key that goes down is "pressed" in exactly one frame. Hold a key for one
   `Step { "Frames": 1 }` and release it with `SetInput { "Keys": [] }` to tap it. `MouseButtons` and

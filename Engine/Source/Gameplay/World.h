@@ -47,6 +47,9 @@ struct FWorldDesc
 	std::function<std::vector<FEntity>(std::string_view Path)> Instantiate;
 	/** What QuitGame does. Optional. */
 	std::function<void()> Quit;
+	/** What SetGamePaused does, and whether the game is paused now. Optional, both or neither. */
+	std::function<void(bool bPaused)> SetPaused;
+	std::function<bool()> IsPaused;
 	/**
 	 * Captures the mouse for the game or lets it go (FEngineLoop::SetWantsMouseCapture): called every frame, after the
 	 * input is processed, with whether the player's controller wants it, as its bShowMouseCursor says. Without a player
@@ -145,8 +148,10 @@ public:
 
 	// ---- The game ----
 
-	/** Seconds the game has played. */
+	/** Seconds the game has played, without those it was paused. */
 	float GetTimeSeconds() const { return static_cast<float>(TimeSeconds); }
+	/** Seconds since the game started, those it was paused included. */
+	float GetUnpausedTimeSeconds() const { return static_cast<float>(UnpausedTimeSeconds); }
 	/** Seconds since the last frame, as Tick gets them. */
 	float GetDeltaSeconds() const { return DeltaSeconds; }
 
@@ -171,6 +176,14 @@ public:
 	/** Ends the game; in the editor, stops playing. */
 	void QuitGame();
 
+	/**
+	 * Pauses the game from the next frame on, or lets it play on, as Unreal's SetGamePaused: physics, ticks, timers,
+	 * game time and the sounds in the world wait. What goes on is the user interface with its buttons' events, input
+	 * bindings with bExecuteWhenPaused, ticks with bTickEvenWhenPaused and PlaySound2D. False if it cannot be paused.
+	 */
+	bool SetGamePaused(bool bPaused);
+	bool IsPaused() const { return Desc.IsPaused && Desc.IsPaused(); }
+
 	// ---- Physics ----
 
 	/**
@@ -191,7 +204,7 @@ public:
 
 	// ---- Sounds and other assets ----
 
-	/** Plays a sound once, the same wherever the listener is; false if it cannot. */
+	/** Plays a sound once, the same wherever the listener is, also while the game is paused; false if it cannot. */
 	bool PlaySound2D(FSoundAsset Sound, float Volume = 1.0f);
 	/** Plays a sound once at a place in the world. */
 	bool PlaySoundAtLocation(FSoundAsset Sound, const FVector& Location, float Volume = 1.0f);
@@ -224,7 +237,9 @@ public:
 	 * time), tells of the buttons the mouse used, passes the player's input on, ticks, and then calls the timers that
 	 * are due.
 	 */
-	void Update(double InDeltaSeconds);
+	void Update(double InDeltaSeconds) { RunFrame(InDeltaSeconds, false); }
+	/** Each frame while the game is paused: the same for what goes on then. */
+	void UpdatePaused(double InDeltaSeconds) { RunFrame(InDeltaSeconds, true); }
 
 private:
 	friend class AActor;
@@ -252,6 +267,7 @@ private:
 	}
 	uint32 LoadAssetId(EAssetType Type, std::string_view Path);
 
+	void RunFrame(double InDeltaSeconds, bool bGamePaused);
 	/** Makes objects for what is new in the scene, ends those whose entity or class is gone, and starts the new ones.
 	 */
 	void FollowScene();
@@ -314,5 +330,6 @@ private:
 	uint64 DeliveredStep = 0;
 	uint64 DeliveredWidgetInput = 0;
 	double TimeSeconds = 0.0;
+	double UnpausedTimeSeconds = 0.0;
 	float DeltaSeconds = 0.0f;
 };

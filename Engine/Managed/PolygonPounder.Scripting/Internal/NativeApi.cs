@@ -11,7 +11,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeApi
 {
-	public const uint CurrentVersion = 7;
+	public const uint CurrentVersion = 8;
 
 	public uint StructSize;
 	public uint Version;
@@ -67,6 +67,9 @@ internal unsafe struct NativeApi
 	public delegate* unmanaged[Cdecl]<ulong, int, byte**, int*, int> GetScriptClass;
 
 	public delegate* unmanaged[Cdecl]<int> RequestQuit;
+
+	public delegate* unmanaged[Cdecl]<int> GetPaused;
+	public delegate* unmanaged[Cdecl]<int, void> SetPaused;
 }
 
 /// <summary>Status codes returned by the native functions.</summary>

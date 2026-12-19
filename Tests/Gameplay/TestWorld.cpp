@@ -593,3 +593,91 @@ TEST_CASE("What the mouse does to a button calls the events of its actor, in the
 	CHECK_FALSE(Fixture.Scene.GetRegistry().IsValid(Play));
 	Frame(false);
 }
+
+TEST_CASE("While the game is paused, time stands still for actors but not for those that tick even then")
+{
+	FWorldFixture Fixture;
+	const FEntity Door = Fixture.AddEntity("Door", {{"TestActor", {}}, {"RecorderComponent", {}}});
+	Fixture.Start();
+	Fixture.Tick(0.5);
+	ATestActor* Actor = Fixture.Get(Door);
+	REQUIRE(Actor != nullptr);
+	int32 TimerCalls = 0;
+	FTimerHandle Timer;
+	Fixture.World->GetTimerManager().SetTimer(Timer, [&TimerCalls]() { ++TimerCalls; }, 1.0f);
+	Actor->Recorder->PrimaryComponentTick.bTickEvenWhenPaused = true;
+	TakeGameplayEvents();
+	URecorderComponent::bRecordTicks = true;
+
+	Fixture.TickPaused(2.0);
+	CHECK(TakeGameplayEvents() == FEvents{"Door Recorder.Tick"});
+	CHECK(Actor->NumTicks == 1);
+	CHECK(TimerCalls == 0);
+	CHECK(Fixture.World->GetTimeSeconds() == doctest::Approx(0.5f));
+	CHECK(Fixture.World->GetUnpausedTimeSeconds() == doctest::Approx(2.5f));
+	CHECK(Fixture.World->GetDeltaSeconds() == 2.0f);
+
+	// What joins or leaves the game meanwhile does so.
+	const FEntity Late = Fixture.AddEntity("Late", {{"TestActor", {}}});
+	Actor->Destroy();
+	Fixture.TickPaused();
+	const FEvents Events = TakeGameplayEvents();
+	CHECK(std::count(Events.begin(), Events.end(), "Late BeginPlay") == 1);
+	CHECK(std::count(Events.begin(), Events.end(), "Door EndPlay Destroyed") == 1);
+	CHECK(std::count(Events.begin(), Events.end(), "Late Tick") == 0);
+	CHECK(Fixture.Get(Late)->NumTicks == 0);
+
+	Fixture.Tick(0.25);
+	CHECK(Fixture.Get(Late)->NumTicks == 1);
+	CHECK(Fixture.Get(Late)->LastTick == 0.25f);
+	CHECK(TimerCalls == 0);
+	Fixture.Tick(0.75);
+	CHECK(TimerCalls == 1);
+	CHECK(Fixture.World->GetTimeSeconds() == doctest::Approx(1.5f));
+}
+
+TEST_CASE("The world asks what runs it to pause, and cannot pause without it")
+{
+	FWorldFixture Fixture;
+	Fixture.Start();
+	CHECK_FALSE(Fixture.World->SetGamePaused(true));
+	CHECK_FALSE(Fixture.World->IsPaused());
+
+	bool bPaused = false;
+	Fixture.Desc.SetPaused = [&bPaused](bool bInPaused) { bPaused = bInPaused; };
+	Fixture.Desc.IsPaused = [&bPaused]() { return bPaused; };
+	Fixture.Start();
+	CHECK(Fixture.World->SetGamePaused(true));
+	CHECK(bPaused);
+	CHECK(Fixture.World->IsPaused());
+	CHECK(Fixture.World->SetGamePaused(false));
+	CHECK_FALSE(Fixture.World->IsPaused());
+}
+
+TEST_CASE("Buttons are heard of while the game is paused")
+{
+	FWorldFixture Fixture;
+	const FEntity Play = Fixture.Scene.CreateEntity("Play");
+	Fixture.Scene.GetRegistry().AddComponent<FWidgetComponent>(Play).Size = FVector2D(100.0f);
+	Fixture.Scene.GetRegistry().AddComponent<FButtonComponent>(Play);
+	FWidgetInput Mouse;
+	FWidgetPointer Pointer;
+	Pointer.ScreenSize = FVector2D(1080.0f);
+	Pointer.Position = FVector2D(50.0f);
+	Fixture.Desc.WidgetInput = &Mouse;
+	Fixture.Start();
+	Fixture.TickPaused();
+	int32 NumClicks = 0;
+	AActor* Button = Fixture.World->GetActor(Play);
+	REQUIRE(Button != nullptr);
+	Button->OnClicked.AddWeakLambda(Button, [&NumClicks]() { ++NumClicks; });
+
+	Pointer.bPressed = Pointer.bDown = true;
+	Mouse.Update(Fixture.Scene, Pointer);
+	Fixture.TickPaused();
+	Pointer.bPressed = Pointer.bDown = false;
+	Pointer.bReleased = true;
+	Mouse.Update(Fixture.Scene, Pointer);
+	Fixture.TickPaused();
+	CHECK(NumClicks == 1);
+}

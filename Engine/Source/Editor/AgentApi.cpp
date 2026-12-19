@@ -1078,7 +1078,7 @@ void FAgentApi::AddFileAndPlayCommands()
 
 	Add("Step",
 		"While playing: runs the game for Frames frames of DeltaSeconds each (fixed updates at 60 per second). If the "
-		"game quits, play stops there and the result has Quit set",
+		"game quits, play stops there and the result has Quit set; while the game has paused itself, GamePaused",
 		Arguments({{"Frames", Property("integer", "How many frames (default 1)")},
 				   {"DeltaSeconds", Property("number", "The length of a frame (default 1/60)")}}),
 		false,
@@ -1103,6 +1103,10 @@ void FAgentApi::AddFileAndPlayCommands()
 				return true;
 			}
 			Call.Result["Frame"] = Editor.GetPlayFrameCount();
+			if (Editor.IsGamePaused())
+			{
+				Call.Result["GamePaused"] = true;
+			}
 			return true;
 		});
 

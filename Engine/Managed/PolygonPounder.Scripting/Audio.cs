@@ -71,8 +71,8 @@ public static unsafe class Audio
 	}
 
 	/// <summary>
-	/// Plays a sound once at the given volume, neither attenuated nor panned (user interface sounds, music stings).
-	/// Returns false if it cannot play: no sound, or every voice is busy.
+	/// Plays a sound once at the given volume, neither attenuated nor panned (user interface sounds, music stings),
+	/// also while the game is paused. Returns false if it cannot play: no sound, or every voice is busy.
 	/// </summary>
 	public static bool PlayOneShot(Asset sound, float volume = 1) => PlayOneShot(sound, null, volume);
 

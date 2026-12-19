@@ -169,6 +169,16 @@ void UWorld::QuitGame()
 	}
 }
 
+bool UWorld::SetGamePaused(bool bPaused)
+{
+	if (!Desc.SetPaused)
+	{
+		return false;
+	}
+	Desc.SetPaused(bPaused);
+	return true;
+}
+
 // ---- Physics ----
 
 bool UWorld::LineTraceSingle(
@@ -274,10 +284,11 @@ void UWorld::FixedUpdate(double FixedDeltaSeconds)
 	FreeEndedObjects();
 }
 
-void UWorld::Update(double InDeltaSeconds)
+void UWorld::RunFrame(double InDeltaSeconds, bool bGamePaused)
 {
 	DeltaSeconds = static_cast<float>(InDeltaSeconds);
-	TimeSeconds += InDeltaSeconds;
+	UnpausedTimeSeconds += InDeltaSeconds;
+	TimeSeconds += bGamePaused ? 0.0 : InDeltaSeconds;
 	FollowScene();
 	DeliverButtonEvents();
 	// Input first, so that pawns move in the frame their keys are pressed.
@@ -286,7 +297,7 @@ void UWorld::Update(double InDeltaSeconds)
 	{
 		if (!Player->bPendingKill)
 		{
-			Player->TickPlayerInput();
+			Player->TickPlayerInput(bGamePaused);
 		}
 	}
 	if (Desc.CaptureMouse)
@@ -300,20 +311,23 @@ void UWorld::Update(double InDeltaSeconds)
 	{
 		AActor& Actor = *Actors[Index];
 		float Seconds = 0.0f;
-		if (!Actor.bPendingKill && Actor.PrimaryActorTick.Advance(DeltaSeconds, Seconds))
+		if (!Actor.bPendingKill && Actor.PrimaryActorTick.Advance(DeltaSeconds, bGamePaused, Seconds))
 		{
 			Actor.Tick(Seconds);
 		}
 		for (size_t Part = 0; Part < Actor.Components.size() && !Actor.bPendingKill; ++Part)
 		{
 			UActorComponent& Component = *Actor.Components[Part];
-			if (!Component.bPendingKill && Component.PrimaryComponentTick.Advance(DeltaSeconds, Seconds))
+			if (!Component.bPendingKill && Component.PrimaryComponentTick.Advance(DeltaSeconds, bGamePaused, Seconds))
 			{
 				Component.TickComponent(Seconds);
 			}
 		}
 	}
-	TimerManager.Tick(DeltaSeconds);
+	if (!bGamePaused)
+	{
+		TimerManager.Tick(DeltaSeconds);
+	}
 	FreeEndedObjects();
 }
 

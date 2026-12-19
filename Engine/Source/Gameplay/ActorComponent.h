@@ -23,12 +23,14 @@ struct FTickFunction
 	bool bCanEverTick = true;
 	/** Seconds between ticks, or 0 to tick every frame. Tick then gets the time since the last one. */
 	float TickInterval = 0.0f;
+	/** Ticks on while the game is paused (UWorld::SetGamePaused), as a pause menu that moves does. */
+	bool bTickEvenWhenPaused = false;
 
 private:
 	friend class UWorld;
 
 	/** A frame passes: true if it is time to tick, with the seconds since the last time. */
-	bool Advance(float DeltaSeconds, float& OutSeconds);
+	bool Advance(float DeltaSeconds, bool bGamePaused, float& OutSeconds);
 
 	float SecondsSinceTick = 0.0f;
 };

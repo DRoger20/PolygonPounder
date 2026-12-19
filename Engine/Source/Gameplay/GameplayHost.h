@@ -63,7 +63,10 @@ struct FGameplaySessionDesc
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
 	const FWidgetInput* WidgetInput = nullptr;
-	/** The loop it runs in, which UWorld::QuitGame asks to quit and the player's controller to capture the mouse. */
+	/**
+	 * The loop it runs in, which UWorld::QuitGame asks to quit, SetGamePaused to pause, and the player's controller to
+	 * capture the mouse.
+	 */
 	FEngineLoop* Loop = nullptr;
 	/** The project's game mode class and input mappings (see FWorldDesc). */
 	std::string GameMode;
@@ -88,6 +91,7 @@ public:
 
 	void OnFixedUpdate(FScene& InScene, double FixedDeltaSeconds) override;
 	void OnUpdate(FScene& InScene, double DeltaSeconds) override;
+	void OnPausedUpdate(FScene& InScene, double DeltaSeconds) override;
 
 private:
 	FGameplayHost& Host;

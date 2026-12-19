@@ -431,6 +431,33 @@ TEST_CASE("When the game quits during a Step, play stops and the agent is told")
 	CHECK(Contains(Fixture.Error("Step"), "Not playing"));
 }
 
+TEST_CASE("The agent API says when the game has paused itself, which the editor's own pause is not")
+{
+	FAgentFixture Fixture;
+	Fixture.PlaySystems = [](FScene&, FEngineLoop& Loop)
+	{
+		struct FPauseInThirdUpdate final : FSystem
+		{
+			explicit FPauseInThirdUpdate(FEngineLoop& InLoop) : Loop(InLoop) {}
+			void OnUpdate(FScene&, double) override { Loop.SetPaused(++Updates == 3); }
+			void OnPausedUpdate(FScene&, double) override { Loop.SetPaused(false); }
+			FEngineLoop& Loop;
+			int32 Updates = 0;
+		};
+		Loop.AddSystem(std::make_unique<FPauseInThirdUpdate>(Loop));
+	};
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	CHECK_FALSE(Fixture.Editor->IsGamePaused());
+	Fixture.Ok("Play");
+	CHECK_FALSE(Fixture.Ok("Step", FJson{{"Frames", 2}}).contains("GamePaused"));
+	CHECK(Fixture.Ok("Step")["GamePaused"] == true);
+	CHECK(Fixture.Editor->IsGamePaused());
+	CHECK_FALSE(Fixture.Editor->IsPaused());
+	const FJson Stepped = Fixture.Ok("Step");
+	CHECK(Stepped["Frame"] == 4);
+	CHECK_FALSE(Stepped.contains("GamePaused"));
+}
+
 TEST_CASE("Agents export the game once the project is ready, and hear when the scene is not saved")
 {
 	{

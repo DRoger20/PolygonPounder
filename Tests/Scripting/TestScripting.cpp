@@ -324,8 +324,8 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	Host->SetAudio(Audio.get());
 #endif
 
-	int32 Quits = 0;
-	Host->SetQuitHandler([&Quits] { ++Quits; });
+	FEngineLoop Loop;
+	Host->SetLoop(&Loop);
 
 	// One frame to establish the cursor, then a frame in which A and the left button go down.
 	Input.SetCursorPosition(glm::dvec2(97.0, 46.0));
@@ -347,8 +347,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	CHECK(CountLog(ELogVerbosity::Log, "API coverage info") == 1);
 	CHECK(CountLog(ELogVerbosity::Warning, "API coverage warning") == 1);
 	CHECK(CountLog(ELogVerbosity::Error, "API coverage error") == 1);
-	CHECK(Quits == 1);
-	Host->SetQuitHandler(nullptr);
+	CHECK(Loop.IsQuitRequested());
+	CHECK_FALSE(Loop.IsPaused());
+	Host->SetLoop(nullptr);
 #if defined(PP_TEST_WITH_PHYSICS)
 	// The world goes away before the fixture's host does.
 	Host->SetPhysics(nullptr);
@@ -775,6 +776,60 @@ TEST_CASE_FIXTURE(FScriptFixture, "Application.Quit asks the session's loop to q
 	CHECK(NameOf(Scene, Quitter) == "Nobody to quit");
 	CHECK(CountLog(ELogVerbosity::Warning, "Application.Quit was called, but nothing runs this session") == 1);
 	CHECK(CountErrors() == 0);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "While the game is paused, scripts get OnPausedUpdate and game time stands still")
+{
+	AddScripted("Clock", "TestScripts.TimeLogger");
+	FEngineLoop Loop(0.25);
+	FScriptSessionDesc Session;
+	Session.Loop = &Loop;
+	Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, Session));
+	const auto Tick = [&]()
+	{
+		Log.clear();
+		Loop.Tick(Scene, 0.25);
+		std::string Messages;
+		for (const FLogLine& Line : Log)
+		{
+			Messages += (Messages.empty() ? "" : "; ") + Line.Message;
+		}
+		return Messages;
+	};
+	CHECK(Tick() == "Fixed; Update 0.25 at 0 of 0, frame 0");
+	Loop.SetPaused(true);
+	CHECK(Tick() == "Paused 0.25 at 0.25 of 0.25, frame 1");
+	CHECK(Tick() == "Paused 0.25 at 0.25 of 0.5, frame 2");
+	// New scripts start, as they do otherwise.
+	AddScripted("Late", "TestScripts.TimeLogger");
+	const std::string Late = "Paused 0.25 at 0.25 of 0.75, frame 3";
+	CHECK(Tick() == Late + "; " + Late);
+	Scene.DestroyEntity(Scene.FindEntityByName("Late"));
+	Loop.SetPaused(false);
+	CHECK(Tick() == "Fixed; Update 0.25 at 0.25 of 1, frame 4");
+	CHECK(Tick() == "Fixed; Update 0.25 at 0.5 of 1.25, frame 5");
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Application.IsPaused pauses the session's loop, and only warns without a session")
+{
+	const FEntity Pauser = AddScripted("Pauser", "TestScripts.Pauser");
+	{
+		FEngineLoop Loop;
+		FScriptSessionDesc Session;
+		Session.Loop = &Loop;
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, Session));
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK(Loop.IsPaused());
+		CHECK(NameOf(Scene, Pauser) == "Paused");
+		CHECK(CountErrors() == 0);
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK_FALSE(Loop.IsPaused());
+		CHECK(CountLog(ELogVerbosity::Error, "Paused' threw in OnPausedUpdate") == 1);
+	}
+	CHECK(CountLog(ELogVerbosity::Warning, "Application.IsPaused") == 0);
+	Update();
+	CHECK(NameOf(Scene, Pauser) == "Nobody to pause");
+	CHECK(CountLog(ELogVerbosity::Warning, "Application.IsPaused was set, but nothing runs this session") == 1);
 }
 
 TEST_CASE_FIXTURE(FScriptFixture, "Scripts of a button and of what is above it hear what the mouse does to it")

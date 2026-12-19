@@ -449,6 +449,73 @@ TEST_CASE_FIXTURE(FAudioFixture, "Pausing a source holds its playback position u
 	CHECK_FALSE(Engine->IsPaused(Entity));
 }
 
+TEST_CASE_FIXTURE(FAudioFixture, "While the game is paused, the sounds in its world wait where they are")
+{
+	const FSoundId Quiet = MakeConstantSound(*Engine, 0.25f, 48000);
+	const FSoundId Loud = MakeConstantSound(*Engine, 0.5f, 48000);
+	const auto UpdatePaused = [this]() { Engine->Update(Scene, 1.0 / 60.0, true); };
+	const FEntity World = MakeSource(Loud);
+	const FEntity Menu = MakeSource(Quiet);
+	Source(Menu).bPlayWhenPaused = true;
+	Update();
+	CHECK(Render(*Engine, 4800)[2000 * 2] == doctest::Approx(0.75f).epsilon(0.001));
+	const double Position = Engine->GetPlaybackPosition(World);
+
+	UpdatePaused();
+	CHECK(Render(*Engine, 4800)[2000 * 2] == doctest::Approx(0.25f).epsilon(0.001));
+	CHECK(Engine->GetPlaybackPosition(World) == doctest::Approx(Position));
+	CHECK(Engine->GetPlaybackPosition(Menu) == doctest::Approx(0.2).epsilon(0.01));
+	// It still plays as far as the game is concerned, and is not paused by itself.
+	CHECK(Engine->IsPlaying(World));
+	CHECK_FALSE(Engine->IsPaused(World));
+
+	// Sounds that start meanwhile wait too, but not those of the interface.
+	const FSoundId Click = MakeConstantSound(*Engine, 0.125f, 4700);
+	const FEntity Late = MakeSource(Loud);
+	REQUIRE(Engine->PlayOneShotAt(Click, glm::vec3(0.0f)));
+	REQUIRE(Engine->PlayOneShot(Click));
+	UpdatePaused();
+	CHECK(Engine->IsPlaying(Late));
+	CHECK(Render(*Engine, 4800)[2000 * 2] == doctest::Approx(0.375f).epsilon(0.001));
+	UpdatePaused();
+	CHECK(Engine->GetNumActiveVoices() == 4);
+
+	// A source that is paused by itself stays so, and one may be set to play while the game is paused at any time.
+	Engine->SetPaused(Late, true);
+	Source(Menu).bPlayWhenPaused = false;
+	Source(World).bPlayWhenPaused = true;
+	UpdatePaused();
+	CHECK(Render(*Engine, 4800)[2000 * 2] == doctest::Approx(0.5f).epsilon(0.001));
+	Update();
+	CHECK(Engine->IsPaused(Late));
+	Render(*Engine, 4800);
+	Update();
+	CHECK(Engine->GetNumActiveVoices() == 3);
+	CHECK(Render(*Engine, 4800)[2000 * 2] == doctest::Approx(0.75f).epsilon(0.001));
+	Engine->SetPaused(Late, false);
+	CHECK(Render(*Engine, 4800)[2000 * 2] == doctest::Approx(1.25f).epsilon(0.001));
+
+	// Sounds of the next session play, however this one ended.
+	UpdatePaused();
+	Engine->Reset();
+	REQUIRE(Engine->PlayOneShotAt(Loud, glm::vec3(0.0f)));
+	Render(*Engine, WarmUpFrames);
+	CHECK_FALSE(IsSilent(Render(*Engine, 512)));
+}
+
+TEST_CASE_FIXTURE(FAudioFixture, "A source resumed while the game is paused waits for the game")
+{
+	const FEntity Entity = MakeSource(MakeConstantSound(*Engine, 0.5f, 48000));
+	Update();
+	Engine->SetPaused(Entity, true);
+	Engine->Update(Scene, 1.0 / 60.0, true);
+	Engine->SetPaused(Entity, false);
+	CHECK(Engine->IsPlaying(Entity));
+	CHECK(IsSilent(Render(*Engine, 512)));
+	Update();
+	CHECK_FALSE(IsSilent(Render(*Engine, 512)));
+}
+
 TEST_CASE_FIXTURE(FAudioFixture, "Removing a source or destroying its entity stops the voice")
 {
 	const FSoundId Sound = MakeConstantSound(*Engine, 0.5f, 48000);
@@ -780,6 +847,13 @@ TEST_CASE("The audio system updates the audio engine from the engine loop")
 	CHECK(System->GetEngine().IsPlaying(Entity));
 	const FAudioSystem& ConstSystem = *System;
 	CHECK(ConstSystem.GetEngine().GetNumActiveVoices() == 1);
+
+	Loop.SetPaused(true);
+	Loop.Tick(Scene, 1.0 / 60.0);
+	CHECK(IsSilent(Render(System->GetEngine(), 512)));
+	Loop.SetPaused(false);
+	Loop.Tick(Scene, 1.0 / 60.0);
+	CHECK_FALSE(IsSilent(Render(System->GetEngine(), 512)));
 }
 
 TEST_CASE("Audio assets load sound files through the asset manager once each")

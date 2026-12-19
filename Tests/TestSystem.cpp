@@ -27,6 +27,12 @@ public:
 		LastDelta = DeltaSeconds;
 	}
 
+	void OnPausedUpdate(FScene&, double DeltaSeconds) override
+	{
+		Log.push_back(Name + ":paused");
+		LastDelta = DeltaSeconds;
+	}
+
 	double LastFixedDelta = 0.0;
 	double LastDelta = 0.0;
 
@@ -85,6 +91,44 @@ TEST_CASE("Engine loop runs update even when no fixed step is due, and clamps ne
 	Loop.Tick(Scene, -5.0);
 	CHECK(Log == std::vector<std::string>{"A:begin", "A:update"});
 	CHECK(System->LastDelta == 0.0);
+}
+
+TEST_CASE("A paused engine loop runs frames without fixed updates, from the next frame on")
+{
+	class FPauseSystem : public FSystem
+	{
+	public:
+		explicit FPauseSystem(FEngineLoop& InLoop) : Loop(InLoop) {}
+		void OnUpdate(FScene&, double) override { Loop.SetPaused(true); }
+		void OnPausedUpdate(FScene&, double) override { Loop.SetPaused(false); }
+
+	private:
+		FEngineLoop& Loop;
+	};
+
+	std::vector<std::string> Log;
+	FEngineLoop Loop(0.01, 8);
+	Loop.AddSystem(std::make_unique<FPauseSystem>(Loop));
+	FRecordingSystem* System =
+		static_cast<FRecordingSystem*>(Loop.AddSystem(std::make_unique<FRecordingSystem>("A", Log)));
+	FScene Scene;
+	CHECK_FALSE(Loop.IsPaused());
+	Loop.Tick(Scene, 0.016);
+	CHECK(Log == std::vector<std::string>{"A:begin", "A:fixed", "A:update"});
+	CHECK(Loop.IsPaused());
+
+	Log.clear();
+	Loop.Tick(Scene, 5.0);
+	CHECK(Log == std::vector<std::string>{"A:begin", "A:paused"});
+	CHECK(System->LastDelta == 5.0);
+	CHECK_FALSE(Loop.IsPaused());
+	CHECK(Loop.GetFrameCount() == 2);
+
+	// The fixed steps go on where they were: the paused time is not caught up on.
+	Log.clear();
+	Loop.Tick(Scene, 0.005);
+	CHECK(Log == std::vector<std::string>{"A:begin", "A:fixed", "A:update"});
+	CHECK(Loop.GetFixedAlpha() == doctest::Approx(0.1).epsilon(0.001));
 }
 
 TEST_CASE("Engine loop can add and remove systems")

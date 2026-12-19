@@ -116,6 +116,7 @@ struct FWorldFixture
 	void Start() { World = std::make_unique<UWorld>(Scene, Desc); }
 
 	void Tick(double Seconds = 0.1) { World->Update(Seconds); }
+	void TickPaused(double Seconds = 0.1) { World->UpdatePaused(Seconds); }
 
 	ATestActor* Get(FEntity Entity) { return Cast<ATestActor>(World->GetActor(Entity)); }
 };

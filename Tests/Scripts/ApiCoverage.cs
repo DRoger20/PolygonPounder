@@ -228,6 +228,9 @@ public sealed class ApiCoverage : Script
 
 		Check(!Audio.Play(speaker) && !Audio.IsPlaying(speaker), "Play fails while the source has no sound");
 		speaker.GetComponent<AudioSource>().Sound = sound;
+		speaker.GetComponent<AudioSource>().PlayWhenPaused = true;
+		Check(speaker.GetComponent<AudioSource>().PlayWhenPaused, "PlayWhenPaused");
+		speaker.GetComponent<AudioSource>().PlayWhenPaused = false;
 		Check(Audio.Play(speaker) && Audio.IsPlaying(speaker) && !Audio.IsPaused(speaker), "Play");
 		Check(Audio.GetPlaybackPosition(speaker) == 0, "a source that has not mixed yet is at the start");
 		Audio.Pause(speaker);
@@ -454,7 +457,8 @@ public sealed class ApiCoverage : Script
 
 	private void CheckTimeAndLog()
 	{
-		Check(Time.DeltaTime == 0.25f && Time.FrameCount == 0 && Time.TotalTime == 0, "Time in the first update");
+		Check(Time.DeltaTime == 0.25f && Time.FrameCount == 0 && Time.TotalTime == 0 && Time.UnpausedTime == 0,
+			"Time in the first update");
 		Log.Info("API coverage info");
 		Log.Warning("API coverage warning");
 		Log.Error("API coverage error");
@@ -463,6 +467,11 @@ public sealed class ApiCoverage : Script
 	private void CheckApplication()
 	{
 		Check(Application.Quit(), "Application.Quit reaches what runs the game");
+		Check(!Application.IsPaused, "Application.IsPaused of a game that plays");
+		Application.IsPaused = true;
+		Check(Application.IsPaused, "Application.IsPaused once it is set");
+		Application.IsPaused = false;
+		Check(!Application.IsPaused, "Application.IsPaused once it plays on");
 	}
 
 	private void Run(string area, Action checks)

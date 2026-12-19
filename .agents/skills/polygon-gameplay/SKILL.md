@@ -134,6 +134,13 @@ public:
   (`SetupInputComponent`) go on meanwhile, so bind the menu's key there. A game that starts with a scene of nothing but
   widgets needs no camera, and without a game mode it never captures the mouse. In the editor Shift+F1 frees the mouse
   and a click in the viewport gives it back.
+- A pause menu: in the controller's `SetupInputComponent`, `GetInputComponent()->BindKey(EKey::Escape, IE_Pressed, this,
+  &AHeroController::TogglePause).bExecuteWhenPaused = true;`, and `TogglePause` calls
+  `GetWorld()->SetGamePaused(!GetWorld()->IsPaused())`, shows the menu's widget and sets `bShowMouseCursor` (no
+  `DisableInput` is needed). From the next frame on physics, ticks, timers, `GetTimeSeconds` and sounds in the world
+  wait. Buttons' events go on, and so do bindings with `bExecuteWhenPaused`, ticks with
+  `PrimaryActorTick.bTickEvenWhenPaused` (or a component's), `PlaySound2D` and audio sources with `PlayWhenPaused` (the
+  menu's music); `GetUnpausedTimeSeconds` is the clock for a menu that moves.
 - `ACharacter` walks with the engine's character physics: its `CharacterMovement` component adds a Character component
   and a capsule (origin at the feet) if the entity has none, and sets `MaxWalkSpeed`, `JumpZVelocity` and
   `bOrientRotationToMovement`. A plain `APawn` collects movement input (`ConsumeMovementInputVector`) for code of yours

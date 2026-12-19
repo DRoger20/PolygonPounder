@@ -244,6 +244,69 @@ TEST_CASE("A click on a button of a game's menu goes to its scripts, and is no s
 }
 
 #if PP_TEST_WITH_PHYSICS
+TEST_CASE("A game's pause menu stops what falls, and its button lets it fall on")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	std::filesystem::copy_file(PP_TEST_SCRIPTS_ASSEMBLY, Project.Root / "Game.dll");
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "Main.json", "ScriptAssemblies": ["Game.dll"] })");
+	Project.Write("Main.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Menu", "Components": {
+			"Widget": { "AnchorMax": [1, 1], "Size": [0, 0], "Visible": false },
+			"Script": { "Scripts": [ { "Class": "TestScripts.PauseMenu" } ] } } },
+		{ "Id": 2, "Name": "Resume", "Parent": 1, "Components": {
+			"Widget": { "Size": [100, 100] }, "Image": {}, "Button": {} } },
+		{ "Id": 3, "Name": "Ball", "Components": {
+			"Transform": { "Position": [0, 50, 0] }, "RigidBody": {}, "Collider": { "Shape": "Sphere" } } }
+	] })");
+	FInputState Input;
+	Input.SetScreenSize(glm::dvec2(1080.0));
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
+	Desc.Input = &Input;
+	FScopedLogCapture Capture;
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	FScene& Scene = Game->GetScene();
+	const FEntity Ball = Scene.FindEntityByName("Ball");
+	const FEntity Menu = Scene.FindEntityByName("Menu");
+	const auto GetHeight = [&]() { return Scene.GetRegistry().GetComponent<FTransformComponent>(Ball).Position.y; };
+	const auto IsMenuOpen = [&]() { return Scene.GetRegistry().GetComponent<FWidgetComponent>(Menu).bVisible; };
+	const auto Run = [&](int32 NumFrames, bool bKey, bool bButton)
+	{
+		for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+		{
+			Input.BeginFrame();
+			Input.SetCursorPosition(glm::dvec2(50.0));
+			Input.SetKey(EKey::P, bKey);
+			Input.SetMouseButton(EMouseButton::Left, bButton);
+			Game->Update(FrameSeconds);
+		}
+	};
+	Run(30, false, false);
+	CHECK(GetHeight() < 49.0f);
+
+	for (const bool bWithButton : {true, false})
+	{
+		CAPTURE(bWithButton);
+		Run(1, true, false);
+		CHECK(IsMenuOpen());
+		const float Height = GetHeight();
+		Run(30, false, false);
+		CHECK(GetHeight() == Height);
+		Run(1, !bWithButton, bWithButton);
+		Run(1, false, false);
+		CHECK_FALSE(IsMenuOpen());
+		Run(5, false, false);
+		CHECK(GetHeight() < Height);
+		// It goes on from where it was: it has not caught up on the time of the menu, half a second at 5 m/s or more.
+		CHECK(GetHeight() > Height - 2.0f);
+	}
+	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
+}
+
 TEST_CASE("A game's colliders take their shapes from the meshes the renderer loaded")
 {
 	REQUIRE_TEST_DEVICE(Device);

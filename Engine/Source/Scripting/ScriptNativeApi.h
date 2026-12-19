@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 7;
+	static constexpr uint32 CurrentVersion = 8;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -135,10 +135,14 @@ struct FScriptNativeApi
 	int32 (*GetScriptClass)(uint64 Entity, int32 Index, const uint8** OutData, int32* OutLength);
 
 	/**
-	 * Application.Quit: asks whatever runs the session to end it (FScriptHost::SetQuitHandler). Returns 1 if something
-	 * handles it, or 0 (after logging a warning) if nothing does.
+	 * Application.Quit: asks whatever runs the session to end it (FScriptHost::SetLoop). Returns 1 if something does,
+	 * or 0 (after logging a warning) if nothing does.
 	 */
 	int32 (*RequestQuit)();
+
+	/** Application.IsPaused: 1 or 0; setting it without anything that runs the session only logs a warning. */
+	int32 (*GetPaused)();
+	void (*SetPaused)(int32 bPaused);
 };
 
 /** Script lifecycle events passed to FScriptManagedApi::CallScript. */
@@ -162,6 +166,8 @@ enum class EScriptEvent : int32
 	ButtonPressed = 11,
 	ButtonReleased = 12,
 	ButtonClicked = 13,
+	/** In place of Update while the game is paused. */
+	PausedUpdate = 14,
 };
 
 /**
@@ -176,7 +182,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 7;
+	static constexpr uint32 CurrentVersion = 8;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;
@@ -187,7 +193,12 @@ struct FScriptManagedApi
 	intptr_t (*CreateScript)(uint64 Entity, const uint8* ClassName, int32 Length) = nullptr;
 	/** 0 if the event ran, 1 if the script threw (logged), negative for an unknown handle or event. */
 	int32 (*CallScript)(intptr_t Script, int32 Event, float DeltaSeconds) = nullptr;
-	void (*SetTime)(double TotalSeconds, float DeltaSeconds, float FixedDeltaSeconds, int64 FrameCount) = nullptr;
+	/** UnpausedSeconds counts those the game was paused, which TotalSeconds does not. */
+	void (*SetTime)(double TotalSeconds,
+					double UnpausedSeconds,
+					float DeltaSeconds,
+					float FixedDeltaSeconds,
+					int64 FrameCount) = nullptr;
 	int32 (*GetLiveScriptCount)() = nullptr;
 	/** Frees every instance without calling OnDestroy and unloads the script assemblies. */
 	void (*Shutdown)() = nullptr;

@@ -172,25 +172,31 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	// 5. A menu: its class frees the mouse, keeps the pawn still and starts the game once its button is clicked.
 	Game.Ok("CreateClass", FJson{{"Name", "MainMenu"}, {"Parent", "Actor"}});
 	const std::filesystem::path MenuSource = Game.Root / "Source/MainMenu.cpp";
-	ReplaceInFile(Game.Root / "Source/MainMenu.h",
-				  "	void BeginPlay() override;",
-				  "	void BeginPlay() override;\n\n	void StartGame();\n\n	UPROPERTY(VisibleAnywhere)\n"
-				  "	bool bStarted = false;");
+	ReplaceInFile(
+		Game.Root / "Source/MainMenu.h",
+		"	void BeginPlay() override;",
+		"	void BeginPlay() override;\n\n	void StartGame();\n	void TogglePause();\n\n	UPROPERTY(VisibleAnywhere)\n"
+		"	bool bStarted = false;");
 	ReplaceInFile(MenuSource,
 				  "#include \"MainMenu.h\"",
-				  "#include \"MainMenu.h\"\n\n#include \"Gameplay/Pawn.h\"\n"
+				  "#include \"MainMenu.h\"\n\n#include \"Gameplay/InputComponent.h\"\n#include \"Gameplay/Pawn.h\"\n"
 				  "#include \"Gameplay/PlayerController.h\"\n#include \"Gameplay/World.h\"");
 	ReplaceInFile(MenuSource,
 				  "	Super::BeginPlay();\n}",
 				  "	Super::BeginPlay();\n"
 				  "	GetWorld()->FindActor(\"Play\")->OnClicked.AddDynamic(this, &AMainMenu::StartGame);\n"
+				  "	GetWorld()->GetFirstPlayerController()->GetInputComponent()->BindKey(\n"
+				  "		EKey::P, IE_Pressed, this, &AMainMenu::TogglePause).bExecuteWhenPaused = true;\n"
 				  "	GetWorld()->GetFirstPlayerController()->bShowMouseCursor = true;\n"
 				  "	GetWorld()->GetPlayerPawn()->DisableInput(GetWorld()->GetFirstPlayerController());\n}\n\n"
 				  "void AMainMenu::StartGame()\n{\n"
 				  "	bStarted = true;\n"
 				  "	FindComponent<FWidgetComponent>()->bVisible = false;\n"
 				  "	GetWorld()->GetFirstPlayerController()->bShowMouseCursor = false;\n"
-				  "	GetWorld()->GetPlayerPawn()->EnableInput(GetWorld()->GetFirstPlayerController());\n}");
+				  "	GetWorld()->GetPlayerPawn()->EnableInput(GetWorld()->GetFirstPlayerController());\n}\n\n"
+				  "void AMainMenu::TogglePause()\n{\n"
+				  "	GetWorld()->SetGamePaused(!GetWorld()->IsPaused());\n"
+				  "	FindComponent<FWidgetComponent>()->bVisible = GetWorld()->IsPaused();\n}");
 	Game.Ok("Compile");
 	Game.Ok("CreateEntity",
 			FJson{{"Name", "Menu"},
@@ -220,6 +226,27 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	CHECK(Menu["RunningClasses"][0]["Fields"]["Started"]["Value"] == true);
 	CHECK(Menu["Components"]["Widget"]["Visible"] == false);
 	CHECK(GetPawnPosition() != Start);
+
+	// P pauses the game and shows the menu again, and P lets it play on: what turns and flies waits meanwhile.
+	const auto PressPause = [&]()
+	{
+		Game.Ok("SetInput", FJson{{"Keys", {"W", "P"}}});
+		const bool bPaused = Game.Ok("Step").contains("GamePaused");
+		Game.Ok("SetInput", FJson{{"Keys", {"W"}}});
+		return bPaused;
+	};
+	CHECK(PressPause());
+	const glm::vec3 Paused = GetPawnPosition();
+	const float Yaw = GetYaw(Game, "Cube");
+	CHECK(Game.Ok("Step", FJson{{"Frames", 10}})["GamePaused"] == true);
+	CHECK(GetPawnPosition() == Paused);
+	CHECK(GetYaw(Game, "Cube") == Yaw);
+	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Menu"}})["Components"]["Widget"]["Visible"] == true);
+	CHECK_FALSE(PressPause());
+	Game.Ok("Step", FJson{{"Frames", 10}});
+	CHECK(GetPawnPosition() != Paused);
+	CHECK(GetYaw(Game, "Cube") != Yaw);
+	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Menu"}})["Components"]["Widget"]["Visible"] == false);
 	Game.Ok("Stop");
 	Game.Ok("SaveScene");
 

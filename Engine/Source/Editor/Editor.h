@@ -137,6 +137,8 @@ public:
 	/** Pausing keeps the play systems but stops running them. Only while playing. */
 	void SetPaused(bool bInPaused);
 	bool IsPaused() const { return bPaused; }
+	/** Whether the game has paused itself (UWorld::SetGamePaused, Application.IsPaused): its frames still run. */
+	bool IsGamePaused() const { return PlayLoop != nullptr && PlayLoop->IsPaused(); }
 
 	/** While paused: the next frame runs the systems for one fixed time step. */
 	void StepFrame();

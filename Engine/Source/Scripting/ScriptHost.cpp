@@ -18,7 +18,6 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
-#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -202,8 +201,8 @@ struct FScriptContext
 	const FInputState* Input = nullptr;
 	IPhysicsWorld* Physics = nullptr;
 	IAudioEngine* Audio = nullptr;
-	/** Ends the session when a script calls Application.Quit; empty when nothing would. */
-	std::function<void()> Quit;
+	/** The loop of the session, which Application ends and pauses; null when nothing would. */
+	FEngineLoop* Loop = nullptr;
 	/** Keeps strings returned to C# alive until the next call that returns one. */
 	std::string Scratch;
 	/** Keeps entity lists returned to C# alive until the next call that returns one. */
@@ -1037,13 +1036,28 @@ int32 NativeSetMasterVolume(float Volume)
 
 int32 NativeRequestQuit()
 {
-	if (GContext == nullptr || !GContext->Quit)
+	if (GContext == nullptr || GContext->Loop == nullptr)
 	{
 		PP_LOG(Script, Warning, "Application.Quit was called, but nothing runs this session to end it");
 		return 0;
 	}
-	GContext->Quit();
+	GContext->Loop->RequestQuit();
 	return 1;
+}
+
+int32 NativeGetPaused()
+{
+	return GContext != nullptr && GContext->Loop != nullptr && GContext->Loop->IsPaused() ? 1 : 0;
+}
+
+void NativeSetPaused(int32 bPaused)
+{
+	if (GContext == nullptr || GContext->Loop == nullptr)
+	{
+		PP_LOG(Script, Warning, "Application.IsPaused was set, but nothing runs this session to pause it");
+		return;
+	}
+	GContext->Loop->SetPaused(bPaused != 0);
 }
 
 FScriptNativeApi MakeNativeApi()
@@ -1092,6 +1106,8 @@ FScriptNativeApi MakeNativeApi()
 	Api.GetScriptCount = &NativeGetScriptCount;
 	Api.GetScriptClass = &NativeGetScriptClass;
 	Api.RequestQuit = &NativeRequestQuit;
+	Api.GetPaused = &NativeGetPaused;
+	Api.SetPaused = &NativeSetPaused;
 	return Api;
 }
 
@@ -1254,6 +1270,8 @@ struct FScriptHost::FImpl
 	std::vector<FEntity> Order;
 
 	double TotalSeconds = 0.0;
+	/** The same with the time the game was paused. */
+	double UnpausedSeconds = 0.0;
 	float FixedDeltaSeconds = 0.0f;
 	int64 FrameCount = 0;
 	/** The physics step whose collision events were delivered last, so each step's events go out exactly once. */
@@ -1676,9 +1694,20 @@ struct FScriptHost::FImpl
 		DeliveredWidgetInput = Input != nullptr ? Input->GetUpdateCount() : 0;
 	}
 
+	void RunFrame(FScene& Scene, EScriptEvent UpdateEvent, double DeltaSeconds)
+	{
+		const FSceneScope Scope(Context, Scene);
+		PublishTime(static_cast<float>(DeltaSeconds));
+		Sync(Scene);
+		DeliverButtonEvents(Scene);
+		Broadcast(Scene, UpdateEvent, static_cast<float>(DeltaSeconds));
+		UnpausedSeconds += DeltaSeconds;
+		++FrameCount;
+	}
+
 	void PublishTime(float DeltaSeconds)
 	{
-		ManagedApi.SetTime(TotalSeconds, DeltaSeconds, FixedDeltaSeconds, FrameCount);
+		ManagedApi.SetTime(TotalSeconds, UnpausedSeconds, DeltaSeconds, FixedDeltaSeconds, FrameCount);
 	}
 };
 
@@ -1821,13 +1850,13 @@ void FScriptHost::FixedUpdate(FScene& Scene, double FixedDeltaSeconds)
 
 void FScriptHost::Update(FScene& Scene, double DeltaSeconds)
 {
-	const FImpl::FSceneScope Scope(Impl->Context, Scene);
-	Impl->PublishTime(static_cast<float>(DeltaSeconds));
-	Impl->Sync(Scene);
-	Impl->DeliverButtonEvents(Scene);
-	Impl->Broadcast(Scene, EScriptEvent::Update, static_cast<float>(DeltaSeconds));
+	Impl->RunFrame(Scene, EScriptEvent::Update, DeltaSeconds);
 	Impl->TotalSeconds += DeltaSeconds;
-	++Impl->FrameCount;
+}
+
+void FScriptHost::UpdatePaused(FScene& Scene, double DeltaSeconds)
+{
+	Impl->RunFrame(Scene, EScriptEvent::PausedUpdate, DeltaSeconds);
 }
 
 void FScriptHost::DestroyAllScripts(FScene& Scene)
@@ -1865,9 +1894,9 @@ void FScriptHost::SetAudio(IAudioEngine* Audio)
 	Impl->Context.Audio = Audio;
 }
 
-void FScriptHost::SetQuitHandler(std::function<void()> Handler)
+void FScriptHost::SetLoop(FEngineLoop* Loop)
 {
-	Impl->Context.Quit = std::move(Handler);
+	Impl->Context.Loop = Loop;
 }
 
 uint32 FScriptHost::GetNumScripts() const
@@ -1954,10 +1983,7 @@ FScriptSessionSystem::FScriptSessionSystem(FScriptHost& InHost, FScene& InScene,
 	SessionHost.SetAudio(Desc.Audio);
 	SessionHost.SetInput(Desc.Input);
 	SessionHost.SetWidgetInput(Desc.WidgetInput);
-	if (Desc.Loop != nullptr)
-	{
-		SessionHost.SetQuitHandler([Loop = Desc.Loop] { Loop->RequestQuit(); });
-	}
+	SessionHost.SetLoop(Desc.Loop);
 }
 
 FScriptSessionSystem::~FScriptSessionSystem()
@@ -1968,5 +1994,5 @@ FScriptSessionSystem::~FScriptSessionSystem()
 	SessionHost.SetAudio(nullptr);
 	SessionHost.SetInput(nullptr);
 	SessionHost.SetWidgetInput(nullptr);
-	SessionHost.SetQuitHandler(nullptr);
+	SessionHost.SetLoop(nullptr);
 }

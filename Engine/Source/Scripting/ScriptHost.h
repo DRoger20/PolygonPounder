@@ -10,7 +10,6 @@
 #include "Core/System.h"
 
 #include <filesystem>
-#include <functional>
 #include <memory>
 #include <optional>
 #include <string_view>
@@ -107,6 +106,9 @@ public:
 	/** Creates and starts instances for new scripts, runs OnUpdate on every started script, advances script time. */
 	void Update(FScene& Scene, double DeltaSeconds);
 
+	/** The same while the game is paused, with OnPausedUpdate: game time (Time.TotalTime) stands still. */
+	void UpdatePaused(FScene& Scene, double DeltaSeconds);
+
 	/** Runs OnDestroy for every script instance and frees them, e.g. before unloading a scene. */
 	void DestroyAllScripts(FScene& Scene);
 
@@ -126,10 +128,10 @@ public:
 	void SetAudio(IAudioEngine* Audio);
 
 	/**
-	 * What Application.Quit does: called when a script asks to end the game, such as FEngineLoop::RequestQuit on the
-	 * session's loop. Without one (empty, the default), Application.Quit only logs a warning.
+	 * The loop the scripts run in, which Application.Quit asks to quit and Application.IsPaused pauses. With none
+	 * (the default), they only log a warning. Must outlive the host, or be taken away again.
 	 */
-	void SetQuitHandler(std::function<void()> Handler);
+	void SetLoop(FEngineLoop* Loop);
 
 	/** Script instances currently alive, as counted by the managed side. */
 	uint32 GetNumScripts() const;
@@ -173,7 +175,7 @@ private:
 	std::unique_ptr<FImpl> Impl;
 };
 
-/** Runs a script host from the engine loop: OnFixedUpdate in fixed steps and OnUpdate once per frame. */
+/** Runs a script host from the engine loop: OnFixedUpdate in fixed steps and OnUpdate, or OnPausedUpdate, per frame. */
 class FScriptSystem : public FSystem
 {
 public:
@@ -181,6 +183,7 @@ public:
 
 	void OnFixedUpdate(FScene& Scene, double FixedDeltaSeconds) override { Host.FixedUpdate(Scene, FixedDeltaSeconds); }
 	void OnUpdate(FScene& Scene, double DeltaSeconds) override { Host.Update(Scene, DeltaSeconds); }
+	void OnPausedUpdate(FScene& Scene, double DeltaSeconds) override { Host.UpdatePaused(Scene, DeltaSeconds); }
 
 private:
 	FScriptHost& Host;
@@ -193,7 +196,7 @@ struct FScriptSessionDesc
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
 	const FWidgetInput* WidgetInput = nullptr;
-	/** The loop the session runs in, which Application.Quit requests to quit (FEngineLoop::RequestQuit). */
+	/** The loop the session runs in (FScriptHost::SetLoop). */
 	FEngineLoop* Loop = nullptr;
 };
 

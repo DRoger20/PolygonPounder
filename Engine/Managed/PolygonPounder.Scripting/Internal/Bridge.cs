@@ -13,14 +13,14 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ManagedApi
 {
-	public const uint CurrentVersion = 7;
+	public const uint CurrentVersion = 8;
 
 	public uint StructSize;
 	public uint Version;
 	public delegate* unmanaged[Cdecl]<byte*, int, int> LoadScriptAssembly;
 	public delegate* unmanaged[Cdecl]<ulong, byte*, int, nint> CreateScript;
 	public delegate* unmanaged[Cdecl]<nint, int, float, int> CallScript;
-	public delegate* unmanaged[Cdecl]<double, float, float, long, void> SetTime;
+	public delegate* unmanaged[Cdecl]<double, double, float, float, long, void> SetTime;
 	public delegate* unmanaged[Cdecl]<int> GetLiveScriptCount;
 	public delegate* unmanaged[Cdecl]<void> Shutdown;
 	public delegate* unmanaged[Cdecl]<nint, byte*, int, int, int, void*, int, int> SetScriptField;
@@ -54,6 +54,7 @@ internal static unsafe class Bridge
 	private const int EventButtonPressed = 11;
 	private const int EventButtonReleased = 12;
 	private const int EventButtonClicked = 13;
+	private const int EventPausedUpdate = 14;
 
 	private const int StatusOk = 0;
 	private const int StatusScriptThrew = 1;
@@ -187,6 +188,9 @@ internal static unsafe class Bridge
 					break;
 				case EventUpdate:
 					script.OnUpdate(deltaTime);
+					break;
+				case EventPausedUpdate:
+					script.OnPausedUpdate(deltaTime);
 					break;
 				case EventFixedUpdate:
 					script.OnFixedUpdate(deltaTime);
@@ -358,9 +362,11 @@ internal static unsafe class Bridge
 	}
 
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
-	private static void SetTime(double totalTime, float deltaTime, float fixedDeltaTime, long frameCount)
+	private static void SetTime(
+		double totalTime, double unpausedTime, float deltaTime, float fixedDeltaTime, long frameCount)
 	{
 		Time.TotalTime = totalTime;
+		Time.UnpausedTime = unpausedTime;
 		Time.DeltaTime = deltaTime;
 		Time.FixedDeltaTime = fixedDeltaTime;
 		Time.FrameCount = frameCount;
@@ -432,6 +438,7 @@ internal static unsafe class Bridge
 		UnloadScriptAssemblies();
 		s_UnloadingContexts.Clear();
 		Time.TotalTime = 0;
+		Time.UnpausedTime = 0;
 		Time.DeltaTime = 0;
 		Time.FixedDeltaTime = 0;
 		Time.FrameCount = 0;
@@ -507,6 +514,7 @@ internal static unsafe class Bridge
 		EventButtonPressed => "OnButtonPressed",
 		EventButtonReleased => "OnButtonReleased",
 		EventButtonClicked => "OnButtonClicked",
+		EventPausedUpdate => "OnPausedUpdate",
 		_ => "OnDestroy",
 	};
 

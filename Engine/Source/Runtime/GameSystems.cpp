@@ -33,6 +33,7 @@ public:
 	FSessionAudioSystem& operator=(const FSessionAudioSystem&) = delete;
 
 	void OnUpdate(FScene& Scene, double DeltaSeconds) override { Engine.Update(Scene, DeltaSeconds); }
+	void OnPausedUpdate(FScene& Scene, double DeltaSeconds) override { Engine.Update(Scene, DeltaSeconds, true); }
 
 private:
 	FAudioEngine& Engine;

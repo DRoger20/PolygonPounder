@@ -302,6 +302,13 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `ACharacter`'s `UCharacterMovementComponent` turns movement input into its Character component's `Move` and jumps from
   the ground. `FTimerManager` (`GetWorld()->GetTimerManager()`) calls what is due after the ticks, and `SetLifeSpan` uses
   it; `FMath` and `FRandomStream` are Unreal's math helpers.
+- Pausing: `UWorld::SetGamePaused` and C#'s `Application.IsPaused` set one flag, `FEngineLoop::SetPaused`, which counts
+  from the next frame on. A paused frame has `OnBeginFrame` and `OnPausedUpdate` of every system and nothing else, so a
+  system that does not know of pausing (physics) waits by itself. `UWorld` follows the scene, delivers button events and
+  processes input in both kinds of frames (`RunFrame`); while paused only ticks with `bTickEvenWhenPaused` and bindings
+  with `bExecuteWhenPaused` are called, and timers, `GetTimeSeconds` and the control rotation stand still. A key that
+  comes up in a frame its binding skips (paused, or `DisableInput`) is owed: its `IE_Released` is called once input is
+  processed again. The editor's pause is another thing: it does not tick the loop at all.
 - Game modules: a game's code is a library of its own (`PP_AddGameModule`, `Binaries/<Name>.dll`/`.so`/`.dylib`,
   `GetGameModulePath`) with its own copy of the engine's static libraries; the program exports nothing, and the module
   only its two entry points (an exported symbol list on macOS, a version script on Linux: otherwise macOS shares the
@@ -426,12 +433,14 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   the host to what the session has (`FScriptSessionDesc`: physics, audio, input, buttons), and when destroyed runs every
   OnDestroy and disconnects it. Add it after the systems of those so `FEngineLoop` destroys it first. Given the loop it
   runs in, it also makes C#'s
-  `Application.Quit` call `FEngineLoop::RequestQuit` (`FScriptHost::SetQuitHandler`); whoever drives the loop checks
+  `Application.Quit` call `FEngineLoop::RequestQuit` (`FScriptHost::SetLoop`); whoever drives the loop checks
   `IsQuitRequested` after each tick: `FGame` reports it to the Player, which exits, and the editor stops playing (`Step`
-  then answers with `Quit`). Without a handler Quit returns false and logs a warning.
+  then answers with `Quit`). Without a loop Quit returns false and logs a warning.
 - Programs that ship scripting call `PP_CopyEngineAssembly` (cmake/PPDotNet.cmake): it copies the engine's managed
   assembly into a `Managed` folder next to the executable, found at run time through `GetExecutablePath()`
   (Platform/ExecutablePath.h), never through a build path. Only tests use `PP_MANAGED_DIR`.
+- Pausing from scripts: in a paused frame the host runs `UpdatePaused`, the same as `Update` with `OnPausedUpdate` in place
+  of `OnUpdate`; `Time.TotalTime` stands still and `Time.UnpausedTime` does not (see Pausing under C++ gameplay).
 - Audio from scripts: the C# `Audio` class (Play/Stop/Pause/Resume an entity's AudioSource, IsPlaying, IsPaused,
   GetPlaybackPosition, PlayOneShot/PlayOneShotAt, GetDuration, MasterVolume) works through the host's `IAudioEngine`
   (`FScriptHostDesc::Audio`, `SetAudio`). Sounds are `Asset`s of type Sound, loaded with `Assets.Load`.
@@ -511,6 +520,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - Gameplay edits `FAudioSourceComponent` and calls `Play`/`Stop`/`SetPaused` on the engine; `Update` does the rest.
   `bPlayOnStart` fires once per component instance. `EAudioAttenuation::None` maps to the inverse curve with zero
   rolloff, because miniaudio's own "none" model also disables panning.
+- While the game is paused (`Update`'s `bGamePaused`), voices wait unless their source has `bPlayWhenPaused` or they are
+  2D one-shots. That is separate from a source's own `SetPaused`: `IsPlaying` stays true. Only `UpdateRunning` starts and
+  stops a voice's `ma_sound`.
 - Spatial sounds are gain smoothed over 8 ms by miniaudio: tests render a warm-up block before measuring levels.
 - Other modules use audio only through `IAudioEngine` (`Core/AudioTypes.h`), which `FAudioEngine` implements, so
   nothing but the game depends on the optional audio module.

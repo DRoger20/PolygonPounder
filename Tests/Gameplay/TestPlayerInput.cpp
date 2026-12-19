@@ -163,3 +163,73 @@ TEST_CASE("Input components call what is bound: actions and keys first, then eve
 	Component.ClearAxisBindings();
 	CHECK_FALSE(Component.HasBindings());
 }
+
+TEST_CASE("Bindings skip the input of a paused game, unless they say otherwise, and owe the releases they missed")
+{
+	FPlayerInput Mappings;
+	Mappings.AddActionMapping("Fire", EKey::Space);
+	Mappings.AddAxisMapping("MoveRight", EKey::D, 1.0f);
+	UInputComponent Component;
+	std::vector<std::string> Calls;
+	const auto Say = [&Calls](const char* What) { return [&Calls, What]() { Calls.push_back(What); }; };
+	Component.BindAction("Fire", IE_Pressed, Say("Fire"));
+	Component.BindAction("Fire", IE_Released, Say("StopFire"));
+	Component.BindKey(EKey::Escape, IE_Pressed, Say("Menu")).bExecuteWhenPaused = true;
+	Component.BindAxis("MoveRight", [&Calls](float) { Calls.push_back("Move"); });
+	Component.BindAxis("MoveRight", [&Calls](float) { Calls.push_back("Scroll"); }).bExecuteWhenPaused = true;
+
+	FInputState Input;
+	enum class EFrame
+	{
+		Playing,
+		Paused,
+		Disabled
+	};
+	const auto Frame = [&](EFrame Kind)
+	{
+		Calls.clear();
+		if (Kind == EFrame::Disabled)
+		{
+			Component.SkipInput(Input, Mappings);
+		}
+		else
+		{
+			Component.ProcessInput(Input, Mappings, Kind == EFrame::Paused);
+		}
+		Input.BeginFrame();
+		return Calls;
+	};
+	using FCalls = std::vector<std::string>;
+	Input.SetKey(EKey::D, true);
+	Input.SetKey(EKey::Space, true);
+	CHECK(Frame(EFrame::Playing) == FCalls{"Fire", "Move", "Scroll"});
+	CHECK(Component.GetAxisValue("MoveRight") == 1.0f);
+
+	// Space comes up while the game is paused: the gun hears of it once the game plays on, and once only.
+	Input.SetKey(EKey::Space, false);
+	Input.SetKey(EKey::Escape, true);
+	CHECK(Frame(EFrame::Paused) == FCalls{"Menu", "Scroll"});
+	CHECK(Component.GetAxisValue("MoveRight") == 0.0f);
+	CHECK(Frame(EFrame::Paused) == FCalls{"Scroll"});
+	CHECK(Frame(EFrame::Playing) == FCalls{"StopFire", "Move", "Scroll"});
+	CHECK(Frame(EFrame::Playing) == FCalls{"Move", "Scroll"});
+
+	// A press nobody heard of has no release to tell of either.
+	Input.SetKey(EKey::Space, true);
+	CHECK(Frame(EFrame::Paused) == FCalls{"Scroll"});
+	Input.SetKey(EKey::Space, false);
+	CHECK(Frame(EFrame::Paused) == FCalls{"Scroll"});
+	CHECK(Frame(EFrame::Playing) == FCalls{"Move", "Scroll"});
+
+	// The same with input that is for nobody here, and with a key that is pressed again before anybody listens.
+	Input.SetKey(EKey::Space, true);
+	CHECK(Frame(EFrame::Playing) == FCalls{"Fire", "Move", "Scroll"});
+	Input.SetKey(EKey::Space, false);
+	CHECK(Frame(EFrame::Disabled).empty());
+	CHECK(Component.GetAxisValue("MoveRight") == 0.0f);
+	Input.SetKey(EKey::Space, true);
+	CHECK(Frame(EFrame::Disabled).empty());
+	CHECK(Frame(EFrame::Playing) == FCalls{"StopFire", "Move", "Scroll"});
+	Input.SetKey(EKey::Space, false);
+	CHECK(Frame(EFrame::Playing) == FCalls{"StopFire", "Move", "Scroll"});
+}

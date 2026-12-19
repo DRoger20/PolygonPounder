@@ -65,9 +65,10 @@ public:
 
 	/**
 	 * For the world, every frame before the actors tick: passes input to the pawn's input component and then its own,
-	 * turns the control rotation and the pawn, and points the scene's camera. Sets up its input the first time.
+	 * turns the control rotation and the pawn, and points the scene's camera. Sets up its input the first time. While
+	 * the game is paused, only the bindings with bExecuteWhenPaused are called, and nothing turns.
 	 */
-	void TickPlayerInput();
+	void TickPlayerInput(bool bGamePaused = false);
 
 private:
 	/** The entity with the camera to look through, or none. */

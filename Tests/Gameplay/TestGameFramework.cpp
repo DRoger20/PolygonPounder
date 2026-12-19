@@ -257,6 +257,70 @@ TEST_CASE("A pawn whose input is disabled hears nothing, while its controller's 
 	CHECK(Pawn->InputEnabled());
 }
 
+TEST_CASE("While the game is paused, only the bindings that ask for it are called, and nothing turns")
+{
+	FGameFixture Fixture;
+	Fixture.Start();
+	Fixture.Tick();
+	ATestPawn* Pawn = Cast<ATestPawn>(Fixture.World->GetPlayerPawn());
+	APlayerController* Player = Fixture.World->GetFirstPlayerController();
+	REQUIRE(Pawn != nullptr);
+	int32 NumToggled = 0;
+	Player->GetInputComponent()->BindKey(EKey::P, IE_Pressed, [&NumToggled]() { ++NumToggled; }).bExecuteWhenPaused =
+		true;
+	int32 NumShown = 0;
+	Player->GetInputComponent()->BindKey(EKey::P, IE_Pressed, [&NumShown]() { ++NumShown; });
+	Fixture.Input.SetKey(EKey::W, true);
+	Fixture.Input.SetKey(EKey::Space, true);
+	Fixture.Tick();
+	CHECK(Pawn->LastForward == 1.0f);
+	CHECK(Pawn->NumFired == 1);
+	const FRotator Before = Player->GetControlRotation();
+	const FVector Moved = Pawn->ConsumeMovementInputVector();
+
+	Fixture.MoveMouse(30.0, -20.0);
+	Fixture.Input.SetKey(EKey::P, true);
+	Fixture.Input.SetKey(EKey::Space, false);
+	Player->AddYawInput(50.0f);
+	Fixture.TickPaused();
+	CHECK(NumToggled == 1);
+	CHECK(NumShown == 0);
+	CHECK(Pawn->NumStopped == 0);
+	CHECK(Player->GetControlRotation().Yaw == Before.Yaw);
+	CHECK(Player->GetControlRotation().Pitch == Before.Pitch);
+	CHECK(Pawn->GetPendingMovementInputVector() == FVector(0.0f));
+	CHECK(Moved != FVector(0.0f));
+
+	// The turn asked for meanwhile is lost, but not that the pawn's key came up.
+	Fixture.Input.BeginFrame();
+	Fixture.Tick();
+	CHECK(Player->GetControlRotation().Yaw == Before.Yaw);
+	CHECK(Pawn->NumStopped == 1);
+	CHECK(Pawn->LastForward == 1.0f);
+}
+
+TEST_CASE("A pawn hears that a key came up while its input was disabled")
+{
+	FGameFixture Fixture;
+	Fixture.Start();
+	Fixture.Input.SetKey(EKey::Space, true);
+	Fixture.Tick();
+	ATestPawn* Pawn = Cast<ATestPawn>(Fixture.World->GetPlayerPawn());
+	REQUIRE(Pawn != nullptr);
+	CHECK(Pawn->NumFired == 1);
+	Pawn->DisableInput(Fixture.World->GetFirstPlayerController());
+	Fixture.Input.BeginFrame();
+	Fixture.Input.SetKey(EKey::Space, false);
+	Fixture.Tick();
+	CHECK(Pawn->NumStopped == 0);
+	Fixture.Input.BeginFrame();
+	Pawn->EnableInput(Fixture.World->GetFirstPlayerController());
+	Fixture.Tick();
+	CHECK(Pawn->NumStopped == 1);
+	Fixture.Tick();
+	CHECK(Pawn->NumStopped == 1);
+}
+
 TEST_CASE("The mouse turns the control rotation and the pawn, and the camera below the pawn looks along")
 {
 	FGameFixture Fixture;
