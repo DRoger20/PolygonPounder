@@ -1212,7 +1212,8 @@ void FAgentApi::AddFileAndPlayCommands()
 								 [MouseOver](const FWidgetRect& Rect) { return Rect.Entity == MouseOver; });
 				if (Found == Layout.end())
 				{
-					return Call.Fail("\"MouseOver\" must be an entity with a Widget that is visible");
+					return Call.Fail("\"MouseOver\" must be an entity with a Widget that is visible, and one in the "
+									 "world where the game's camera sees it");
 				}
 				Position = glm::dvec2(Found->Min + Found->Size * 0.5f);
 			}
@@ -1301,7 +1302,7 @@ void FAgentApi::AddFileAndPlayCommands()
 			Image.Height = TargetHeight;
 			const bool bRead = Device.ReadbackTexture(Target, Image.Pixels);
 			Device.EndOffscreenFrame();
-			if (!bRendered && !(CameraName == "Scene" && HasWidgets(Scene)))
+			if (!bRendered && !(CameraName == "Scene" && HasScreenWidgets(Scene)))
 			{
 				return Call.Fail(CameraName == "Scene" ? "The scene has no camera"
 													   : "Rendering failed; GetLog says why");

@@ -163,12 +163,12 @@ private:
  * the mouse (nothing clears the selection), and drag the selection's gizmo handles to move, rotate or scale it (W, E
  * and R, or the toolbar, switch between them; hold Ctrl to snap). Delete deletes the selection. The camera works as
  * Unreal's: hold the right mouse button to look around and fly with W, A, S and D (Q and E go down and up, the wheel
- * changes the speed); drag with Alt and the left button to orbit, with Alt and the right to come closer or go away, and
- * with the middle button to pan; scroll to zoom. The selection and its children are outlined, and F frames their
- * meshes. Widgets are over the scene as in the game: the mouse drags them, and they have no gizmo. While the scene
- * plays, the keyboard belongs to the game when the viewport has focus, unless the camera flies. Drop something from the
- * Place Actors panel, or a prefab or model file from the Content Browser, to place it where the mouse points
- * (GetPlacement).
+ * changes the speed); drag with Alt and the left button to orbit, with Alt and the right to come closer or go away,
+ * and with the middle button to pan; scroll to zoom. The selection and its children are outlined, and F frames their
+ * meshes. Widgets are over the scene as in the game: the mouse drags them, and only those in the world (EWidgetSpace)
+ * have the gizmo. While the scene plays, the keyboard belongs to the game when the viewport has focus, unless the
+ * camera flies. Drop something from the Place Actors panel, or a prefab or model file from the Content Browser, to
+ * place it where the mouse points (GetPlacement).
  */
 class FViewportPanel
 {

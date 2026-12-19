@@ -52,6 +52,18 @@ struct FCameraComponent
 	glm::mat4 GetProjectionMatrix(float AspectRatio) const;
 };
 
+/** What a camera sees: where it is, and the settings of a camera entity (FScene::GetCameraView) or a tool's camera. */
+struct FCameraView
+{
+	/** Camera to world transform. The camera looks down its local -Z with +Y up, like a camera entity. */
+	glm::mat4 CameraToWorld{1.0f};
+	/** Projection settings and clear colour, as a camera component holds them. */
+	FCameraComponent Camera;
+
+	/** From the world to the clip space of an image of this aspect ratio. */
+	glm::mat4 GetViewProjectionMatrix(float AspectRatio) const;
+};
+
 /** Infinitely distant light shining along the entity's local -Z axis. */
 struct FDirectionalLightComponent
 {
@@ -395,11 +407,24 @@ struct FAudioListenerComponent
 {
 };
 
+/** What a widget is laid out on. */
+enum class EWidgetSpace : uint8
+{
+	/** The rectangle of the closest widget above it, or the whole screen. */
+	Screen,
+	/**
+	 * The point of the screen where its entity is in the world, as a name over a character. It is as large there as
+	 * anywhere else on the screen, however far away that is.
+	 */
+	World,
+};
+
 /**
  * A rectangle of the game's user interface over the scene, as a slot of Unreal's canvas panel: laid out against the
  * rectangle of the closest entity above it with a Widget, or the whole screen. What it shows is its Image, over that
  * the filled part of its ProgressBar and over both its TextBlock, and its children's widgets come after it, over it.
- * Its transform is not used.
+ * Its transform is not used, except in the world (EWidgetSpace::World): then the entity's place takes the place of
+ * the rectangle above it, as one without any size, so that only Position and Alignment say where it is from there.
  *
  * Units are pixels of a screen whose shortest side has 1080 of them: on other screens everything is scaled by the
  * shortest side / 1080, as Unreal's default DPI scaling does, so the interface looks the same on every window. Y points
@@ -420,6 +445,15 @@ struct FWidgetComponent
 	glm::vec2 Alignment{0.0f};
 	/** Hidden widgets show nothing, and nor do the widgets below them. */
 	bool bVisible = true;
+
+	EWidgetSpace Space = EWidgetSpace::Screen;
+	/**
+	 * In the world, surfaces nearer to the camera than its entity hide it and the widgets below it, so keep the entity
+	 * out of meshes: above a character's head. Without this it shows through walls. Blended surfaces hide nothing.
+	 */
+	bool bHideBehindObjects = true;
+	/** In the world, it is not shown when its entity is farther from the camera than this, in metres; 0 is no limit. */
+	float MaxDrawDistance = 0.0f;
 };
 
 /** Identifies a font loaded by the renderer. */

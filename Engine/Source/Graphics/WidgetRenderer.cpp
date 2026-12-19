@@ -86,11 +86,11 @@ bool FWidgetRenderer::Initialize()
 	{
 		return false;
 	}
-	const auto MakeAttribute = [](const char* Name, size_t Offset)
+	const auto MakeAttribute = [](const char* Name, size_t Offset, nvrhi::Format Format = nvrhi::Format::RGBA32_FLOAT)
 	{
 		return nvrhi::VertexAttributeDesc()
 			.setName(Name)
-			.setFormat(nvrhi::Format::RGBA32_FLOAT)
+			.setFormat(Format)
 			.setOffset(static_cast<uint32>(Offset))
 			.setElementStride(sizeof(FQuad))
 			.setIsInstanced(true);
@@ -99,6 +99,7 @@ bool FWidgetRenderer::Initialize()
 		MakeAttribute("RECT", offsetof(FQuad, Rect)),
 		MakeAttribute("TEXCOORD", offsetof(FQuad, UV)),
 		MakeAttribute("COLOR", offsetof(FQuad, Color)),
+		MakeAttribute("DEPTH", offsetof(FQuad, Depth), nvrhi::Format::R32_FLOAT),
 	};
 	InputLayout = NvDevice->createInputLayout(Attributes, static_cast<uint32>(std::size(Attributes)), VertexShader);
 
@@ -195,7 +196,9 @@ nvrhi::IBindingSet* FWidgetRenderer::GetTextureBindingSet(FTextureId Id, std::sp
 nvrhi::IGraphicsPipeline* FWidgetRenderer::GetPipeline(nvrhi::IFramebuffer* Framebuffer)
 {
 	const nvrhi::FramebufferInfoEx& Info = Framebuffer->getFramebufferInfo();
-	nvrhi::GraphicsPipelineHandle& Pipeline = Pipelines[static_cast<uint32>(Info.colorFormats.at(0))];
+	const bool bHasDepth = Info.depthFormat != nvrhi::Format::UNKNOWN;
+	nvrhi::GraphicsPipelineHandle& Pipeline =
+		Pipelines[static_cast<uint32>(Info.colorFormats.at(0)) << 8 | static_cast<uint32>(Info.depthFormat)];
 	if (!Pipeline)
 	{
 		nvrhi::GraphicsPipelineDesc Desc;
@@ -205,8 +208,9 @@ nvrhi::IGraphicsPipeline* FWidgetRenderer::GetPipeline(nvrhi::IFramebuffer* Fram
 		Desc.primType = nvrhi::PrimitiveType::TriangleStrip;
 		Desc.bindingLayouts = {BindingLayout};
 		Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
-		Desc.renderState.depthStencilState.depthTestEnable = false;
+		Desc.renderState.depthStencilState.depthTestEnable = bHasDepth;
 		Desc.renderState.depthStencilState.depthWriteEnable = false;
+		Desc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::LessOrEqual;
 		nvrhi::BlendState::RenderTarget& Blend = Desc.renderState.blendState.targets[0];
 		Blend.blendEnable = true;
 		Blend.srcBlend = nvrhi::BlendFactor::SrcAlpha;
@@ -279,6 +283,7 @@ void FWidgetRenderer::AddText(const FWidgetRect& Rect, const FTextBlockComponent
 		Quad.UV =
 			glm::vec4(glm::vec2(Glyph.AtlasPosition), glm::vec2(Glyph.AtlasPosition + Glyph.AtlasSize)) / AtlasSize;
 		Quad.Color = Text.Color;
+		Quad.Depth = Rect.Depth;
 		AddQuad(Font->BindingSet, true, Quad);
 	}
 }
@@ -303,13 +308,13 @@ void FWidgetRenderer::AddFrame(const FWidgetRect& Rect, const FWidgetFrames& Fra
 
 void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 						   const FScene& Scene,
-						   nvrhi::ITexture& Target,
+						   const FWidgetTarget& Target,
 						   std::span<const nvrhi::TextureHandle> Textures,
 						   const FWidgetFrames& Frames)
 {
-	const nvrhi::TextureDesc& TargetDesc = Target.getDesc();
+	const nvrhi::TextureDesc& TargetDesc = Target.Color.getDesc();
 	const glm::vec2 TargetSize(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height));
-	const std::vector<FWidgetRect> Layout = LayoutWidgets(Scene, TargetSize);
+	const std::vector<FWidgetRect> Layout = LayoutWidgets(Scene, TargetSize, Target.View);
 	Quads.clear();
 	Batches.clear();
 	const FRegistry& Registry = Scene.GetRegistry();
@@ -322,6 +327,7 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 			Quad.Rect = glm::vec4(Rect.Min, Rect.Size);
 			const FButtonComponent* Button = Registry.FindComponent<FButtonComponent>(Rect.Entity);
 			Quad.Color = Button != nullptr ? GetButtonColor(*Button, Image->Color) : Image->Color;
+			Quad.Depth = Rect.Depth;
 			AddQuad(GetTextureBindingSet(Image->TextureId, Textures), false, Quad);
 		}
 		if (const FProgressBarComponent* Bar = Registry.FindComponent<FProgressBarComponent>(Rect.Entity))
@@ -331,6 +337,7 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 			Quad.Rect = glm::vec4(Fill.Min, Fill.Size);
 			Quad.UV = glm::vec4(Fill.MinUV, Fill.MaxUV);
 			Quad.Color = Bar->FillColor;
+			Quad.Depth = Rect.Depth;
 			AddQuad(GetTextureBindingSet(Bar->FillTextureId, Textures), false, Quad);
 		}
 		if (const FTextBlockComponent* Text = Registry.FindComponent<FTextBlockComponent>(Rect.Entity))
@@ -338,7 +345,7 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 			AddText(Rect, *Text, Scale);
 		}
 	}
-	// Over everything, so that the frame of a covered widget shows too.
+	// Over everything, so that the frame of a covered widget shows too, and of one behind a wall.
 	for (const FWidgetRect& Rect : Layout)
 	{
 		if (std::find(Frames.Entities.begin(), Frames.Entities.end(), Rect.Entity) != Frames.Entities.end())
@@ -351,8 +358,13 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 		return;
 	}
 
-	nvrhi::FramebufferHandle Framebuffer =
-		Device.GetDevice()->createFramebuffer(nvrhi::FramebufferDesc().addColorAttachment(&Target));
+	nvrhi::FramebufferDesc FramebufferDesc;
+	FramebufferDesc.addColorAttachment(&Target.Color);
+	if (Target.Depth != nullptr)
+	{
+		FramebufferDesc.setDepthAttachment(Target.Depth);
+	}
+	nvrhi::FramebufferHandle Framebuffer = Device.GetDevice()->createFramebuffer(FramebufferDesc);
 	nvrhi::IGraphicsPipeline* Pipeline = Framebuffer ? GetPipeline(Framebuffer) : nullptr;
 	if (Pipeline == nullptr || !EnsureQuadBuffer())
 	{

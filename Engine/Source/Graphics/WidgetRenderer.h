@@ -24,6 +24,16 @@ struct FWidgetFrames
 	int32 Width = 2;
 };
 
+/** What the user interface is drawn over. */
+struct FWidgetTarget
+{
+	nvrhi::ITexture& Color;
+	/** Of the scene in Color, as large as it: what hides widgets in the world. Null where there is none. */
+	nvrhi::ITexture* Depth = nullptr;
+	/** What Color shows; null is what the scene's camera sees. */
+	const FCameraView* View = nullptr;
+};
+
 /**
  * Draws a scene's user interface over an image: its widgets (LayoutWidgets) with their Images, ProgressBars and
  * TextBlocks. FRenderer owns one, and draws it last. Colours are authored for display and images shown as their files
@@ -47,12 +57,12 @@ public:
 	bool IsValidFont(FFontId Id) const { return Id < Fonts.size(); }
 
 	/**
-	 * Records the scene's user interface into the open CommandList, over what Target has. Textures are the renderer's,
-	 * by FTextureId: typeless RGBA8 ones.
+	 * Records the scene's user interface into the open CommandList, over what Target shows. Textures are the
+	 * renderer's, by FTextureId: typeless RGBA8 ones.
 	 */
 	void Draw(nvrhi::ICommandList& CommandList,
 			  const FScene& Scene,
-			  nvrhi::ITexture& Target,
+			  const FWidgetTarget& Target,
 			  std::span<const nvrhi::TextureHandle> Textures,
 			  const FWidgetFrames& Frames);
 
@@ -63,6 +73,8 @@ private:
 		glm::vec4 Rect{0.0f};
 		glm::vec4 UV{0.0f, 0.0f, 1.0f, 1.0f};
 		glm::vec4 Color{1.0f};
+		/** FWidgetRect::Depth. */
+		float Depth = 0.0f;
 	};
 
 	/** Quads in a row that read the same texture. */
@@ -105,7 +117,7 @@ private:
 	nvrhi::InputLayoutHandle InputLayout;
 	nvrhi::BindingLayoutHandle BindingLayout;
 	nvrhi::SamplerHandle Sampler;
-	/** By the target's format. */
+	/** By the target's format and that of its depth. */
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> Pipelines;
 	nvrhi::BufferHandle QuadBuffer;
 	/** By FTextureId; InvalidTextureId is the white texture. */

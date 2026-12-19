@@ -277,7 +277,7 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 											"Button",
 											"Script",
 											"Actor"});
-	CHECK(Types.GetEnums().size() == 10);
+	CHECK(Types.GetEnums().size() == 11);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);
 

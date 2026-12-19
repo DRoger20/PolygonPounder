@@ -69,3 +69,8 @@ glm::mat4 FCameraComponent::GetProjectionMatrix(float AspectRatio) const
 {
 	return glm::perspectiveRH_ZO(glm::radians(FovYDegrees), AspectRatio, NearPlane, FarPlane);
 }
+
+glm::mat4 FCameraView::GetViewProjectionMatrix(float AspectRatio) const
+{
+	return Camera.GetProjectionMatrix(AspectRatio) * glm::inverse(CameraToWorld);
+}

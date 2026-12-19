@@ -150,7 +150,7 @@ void ApplyHierarchyActions(FEditorSession& Session,
 		switch (Action.Kind)
 		{
 			case FHierarchyAction::EKind::Reparent:
-				if (Action.Entity != Action.Target && !Session.SetParent(Action.Entity, Action.Target))
+				if (Action.Entity != Action.Target && !Session.SetParent(Action.Entity, Action.Target, true))
 				{
 					PP_LOG(Editor, Warning, "Cannot move an entity under its own descendant");
 				}
@@ -1304,9 +1304,14 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	// it.
 	bFocused = ImGui::IsWindowFocused();
 	FEntity Selected = Session.GetSelection();
-	// Widgets are on the screen, not in the world: their transform means nothing.
 	const auto IsWidget = [&Session](FEntity Entity)
 	{ return Session.GetScene().GetRegistry().HasComponent<FWidgetComponent>(Entity); };
+	// Widgets are on the screen, where their transform means nothing, but for those that say they are in the world.
+	const auto HasPlaceInWorld = [&Session](FEntity Entity)
+	{
+		const FWidgetComponent* Widget = Session.GetScene().GetRegistry().FindComponent<FWidgetComponent>(Entity);
+		return !Entity.IsNull() && (Widget == nullptr || Widget->Space == EWidgetSpace::World);
+	};
 	if ((bHovered || bFocused) && !Io.WantTextInput && !Io.KeyCtrl && !Session.IsPlaying() && !Gizmo.IsUsing() &&
 		DragMode != EDragMode::Look)
 	{
@@ -1322,7 +1327,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		{
 			Gizmo.Operation = EGizmoOperation::Scale;
 		}
-		else if (ImGui::IsKeyPressed(ImGuiKey_F, false) && !Selected.IsNull() && !IsWidget(Selected))
+		else if (ImGui::IsKeyPressed(ImGuiKey_F, false) && HasPlaceInWorld(Selected))
 		{
 			// Around the meshes of the selection and its children, or a metre around an entity without any.
 			const std::vector<FEntity> Subtree = CollectSubtree(Session.GetScene(), Selected);
@@ -1385,7 +1390,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	// The frame of a widget is enough: those of the widgets in it would only clutter it.
 	View.Outlined = CollectSubtree(Session.GetScene(), Selected);
 	std::erase_if(View.Outlined, [&](FEntity Entity) { return Entity != Selected && IsWidget(Entity); });
-	if (!bSceneCamera && !Selected.IsNull() && !IsWidget(Selected))
+	if (!bSceneCamera && HasPlaceInWorld(Selected))
 	{
 		glm::mat4 World = Session.GetScene().GetWorldMatrix(Selected);
 		if (Gizmo.Manipulate(View, glm::vec2(Origin.x, Origin.y), Size, World, Io.KeyCtrl))
@@ -1415,7 +1420,8 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		{
 			const glm::vec2 Pixel(Io.MousePos.x - Origin.x, Io.MousePos.y - Origin.y);
 			Session.Select(Renderer.Pick(Session.GetScene(), View, glm::uvec2(Width, Height), Pixel));
-			if (const FEntity Picked = Session.GetSelection(); !Picked.IsNull() && IsWidget(Picked))
+			// The gizmo moves those in the world.
+			if (const FEntity Picked = Session.GetSelection(); !Picked.IsNull() && !HasPlaceInWorld(Picked))
 			{
 				DragMode = EDragMode::Widget;
 				DragStart = Session.GetScene().GetRegistry().GetComponent<FWidgetComponent>(Picked).Position;
@@ -1438,7 +1444,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	{
 		Renderer.Render(Session.GetScene(), SceneTexture, &View);
 	}
-	else if (!Renderer.Render(Session.GetScene(), SceneTexture) && !HasWidgets(Session.GetScene()))
+	else if (!Renderer.Render(Session.GetScene(), SceneTexture) && !HasScreenWidgets(Session.GetScene()))
 	{
 		const char* Message = "The scene has no camera";
 		const ImVec2 TextSize = ImGui::CalcTextSize(Message);

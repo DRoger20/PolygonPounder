@@ -130,6 +130,13 @@ public sealed class ApiCoverage : Script
 		widget.AnchorMin = widget.AnchorMax = widget.Alignment = new Vector2(1, 0);
 		widget.Position = new Vector2(-20, 20);
 		Check(widget.AnchorMax.X == 1 && widget.Position == new Vector2(-20, 20), "a widget's place");
+		Check(widget.Space == WidgetSpace.Screen && widget.HideBehindObjects && widget.MaxDrawDistance == 0,
+			"a new widget is on the screen");
+		widget.Space = WidgetSpace.World;
+		widget.HideBehindObjects = false;
+		widget.MaxDrawDistance = 30;
+		Check(widget.Space == WidgetSpace.World && !widget.HideBehindObjects && widget.MaxDrawDistance == 30,
+			"a widget in the world");
 		TextBlock text = Entity.AddComponent<TextBlock>();
 		Check(text.Text == "" && !text.Font.IsValid && text.Font.Type == AssetType.Font, "a new text is empty");
 		text.Text = "Score: 10\nÜber";

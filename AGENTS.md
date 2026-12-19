@@ -173,9 +173,10 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   never touch the system clipboard; the GLFW backend installs the real one for windows. On macOS ImGui reads Cmd as
   Ctrl (`ConfigMacOSXBehaviors`), so tests that press Ctrl shortcuts press `ImGuiMod_Super` there.
   `FRenderer::Render` takes an optional `FRenderView` to draw from a camera that is not in the scene (the editor's).
-- Picking (`FRenderer::Pick`) renders entity ids into a 1x1 `R32_UINT` target: `MakePickMatrix` blows the picked
-  pixel up to the whole clip square, so only that pixel is rasterised, with the colour pass's culling and depth test.
-  It waits for the GPU, so it is for clicks only.
+- Picking (`FRenderer::Pick`) renders entity ids into a 1x1 `R32_UINT` target: `MakePickMatrix` blows the picked pixel
+  up to the whole clip square, so only that pixel is rasterised, with the colour pass's culling and depth test. A widget
+  in the world is picked unless a mesh nearer than it is there: the depth buffer is cleared to the widget's depth to
+  ask. It waits for the GPU, so it is for clicks only.
 - Outlines (`FRenderView::Outlined`) come after the tonemap: the listed entities' meshes are drawn into an R8 mask
   (culled, not depth tested, so hidden parts are outlined too), and a fullscreen pass blends the outline colour over
   pixels outside the mask that have a masked pixel within `OutlineWidth`. The colour is authored for display and
@@ -352,6 +353,13 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   scaled with it elsewhere (`GetWidgetScale`). Y points down. `LayoutWidgets` (`Core/WidgetLayout.h`) gives them in the
   order they are drawn, which is the scene file's and the Outliner's, parents before children; `FindWidgetAt` is the
   widget at a point. Everything that asks where a widget is uses these two, so what is drawn and what is clicked agree.
+- Widgets in the world: `EWidgetSpace::World` makes the point of the screen where the widget's entity is take the place
+  of the rectangle above it, for a name or a health bar over a character. They keep their size, whatever the distance,
+  up to `MaxDrawDistance`. `LayoutWidgets` needs the view for them (`FCameraView`, by default `FScene::GetCameraView`,
+  so clicks and drawing must be given the same one) and puts them first, the farthest before the others, under all that
+  is on the screen. `FWidgetRect::Depth` is their entity's depth: `FWidgetRenderer` tests every quad against the scene's
+  depth buffer, with 0 for what nothing hides (`bHideBehindObjects` off, widgets on the screen). Games' clicks know no
+  depth buffer, so a button in the world takes the mouse behind a wall too; `FRenderer::Pick` does hide them.
 - Progress bars: `FProgressBarComponent` is the filled part of one (`Percent` from 0 to 1, Unreal's fill types, a
   border), and the entity's Image what it fills. `GetProgressBarFill` says where it is and which part of its texture shows
   there: the texture covers the whole bar and is uncovered, not stretched, as Unreal's masked fill. The border is in
@@ -373,7 +381,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - `FWidgetRenderer` draws all of them as instanced rectangles in batches per texture, after the tonemap: colours and image
   files look as authored on sRGB and UNORM targets alike (textures are read through an RGBA8_UNORM view, and the shader
   linearises for sRGB targets). `GetAtlasVersion` tells it when to copy an atlas again. `FRenderer::Render` draws it in
-  every view, also without a camera (a menu scene needs none), unless `FRenderView::bDrawWidgets` is false.
+  every view, also without a camera (a menu scene needs none, `HasScreenWidgets`), unless `FRenderView::bDrawWidgets` is
+  false.
 - Tests: `TestFont.cpp`, `TestTextLayout.cpp`, `TestWidgetLayout.cpp`, `TestWidgetInput.cpp` (no GPU),
   `Graphics/TestWidgetRenderer.cpp`, which checks pixels on a 270 pixel target, where a pixel is four units, and menus
   that are clicked in whole games in `TestGame.cpp` (C#) and `TestCppGame.cpp` (C++).
@@ -586,8 +595,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   descendants are outlined, and F frames their meshes (`FRenderer::GetWorldBounds`).
 - Widgets in the viewport: it draws the user interface over the scene as a game window of its shape would (the UI button
   hides it, to reach what it covers), a click selects the widget at a point before any mesh, and dragging moves it
-  (`FWidgetComponent::Position`, one undo step). Widgets have no gizmo, and only the selected one gets a frame. Whatever
-  holds an edit open until a drag ends belongs in `FEditor::IsGestureActive`.
+  (`FWidgetComponent::Position`, one undo step). Only widgets in the world have a gizmo, which moves their entity, and
+  the mouse does not drag them; only the selected widget gets a frame. Whatever holds an edit open until a drag ends
+  belongs in `FEditor::IsGestureActive`.
 - Play mode runs `FEditorDesc::PlaySystems` (a factory filling an `FEngineLoop`) on the edited scene itself, so the
   panels show and edit it live; `FEditorSession::BeginPlay`/`EndPlay` stop recording history and restore the
   pre-play snapshot afterwards. The loop is destroyed (systems newest first, `FEngineLoop`'s guarantee) before the

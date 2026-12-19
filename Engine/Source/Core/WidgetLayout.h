@@ -15,6 +15,11 @@ struct FWidgetRect
 	FEntity Entity;
 	glm::vec2 Min{0.0f};
 	glm::vec2 Size{0.0f};
+	/**
+	 * How deep in the view it is, as depth buffers hold it: surfaces nearer than that hide it. 0, as near as can be,
+	 * for widgets that nothing hides.
+	 */
+	float Depth = 0.0f;
 
 	bool Contains(const glm::vec2& Point) const
 	{
@@ -25,14 +30,22 @@ struct FWidgetRect
 /** Pixels to a widget unit on a screen of this size: its shortest side / 1080, as Unreal's default DPI scaling. */
 float GetWidgetScale(const glm::vec2& ScreenSize);
 
-/** Whether the scene has a user interface, visible or not: it then has something to show without a camera. */
-bool HasWidgets(const FScene& Scene);
+/**
+ * Whether the scene has widgets on the screen rather than in the world (EWidgetSpace), visible or not: it then has
+ * something to show without a camera.
+ */
+bool HasScreenWidgets(const FScene& Scene);
 
 /**
- * Lays out the scene's widgets on a screen of ScreenSize pixels, in the order they are drawn: that of scene files and
- * the editor's Outliner, each before the widgets below it. Hidden widgets, and the widgets below them, are left out.
+ * Lays out the scene's widgets on a screen of ScreenSize pixels, in the order they are drawn: first those in the world,
+ * the farthest first, then those on the screen in the order of scene files and the editor's Outliner, and each before
+ * the widgets below it. Hidden widgets, and the widgets below them, are left out.
+ *
+ * View is what the screen shows, for the widgets in the world; null is what the scene's camera sees
+ * (FScene::GetCameraView). Those in front of and behind what it sees, and all of them without a camera, are left out.
  */
-std::vector<FWidgetRect> LayoutWidgets(const FScene& Scene, const glm::vec2& ScreenSize);
+std::vector<FWidgetRect>
+LayoutWidgets(const FScene& Scene, const glm::vec2& ScreenSize, const FCameraView* View = nullptr);
 
 /** The filled part of a progress bar, in pixels, and the part of its texture that shows there: 0 to 1. */
 struct FProgressBarFill

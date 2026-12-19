@@ -264,13 +264,189 @@ TEST_CASE("Progress bars are never more than full or less than empty, and keep t
 	CHECK(GetProgressBarFill(Bar, Rect, 1.0f).Min == Rect.Min);
 }
 
-TEST_CASE("A scene has a user interface once it has a widget, visible or not")
+TEST_CASE("A scene has something to show without a camera once it has a widget on the screen, visible or not")
 {
 	FScene Scene;
-	CHECK_FALSE(HasWidgets(Scene));
+	CHECK_FALSE(HasScreenWidgets(Scene));
 	const FEntity Widget = AddWidget(Scene, FWidgetComponent{});
 	Scene.GetRegistry().GetComponent<FWidgetComponent>(Widget).bVisible = false;
-	CHECK(HasWidgets(Scene));
+	CHECK(HasScreenWidgets(Scene));
+
+	// One in the world is nowhere without a camera, and nor is what it holds.
+	const FEntity Inner = AddWidget(Scene, FWidgetComponent{}, Widget);
+	Scene.GetRegistry().GetComponent<FWidgetComponent>(Widget).Space = EWidgetSpace::World;
+	CHECK_FALSE(HasScreenWidgets(Scene));
+	REQUIRE(Scene.SetParent(Inner, NullEntity));
+	CHECK(HasScreenWidgets(Scene));
+	Scene.DestroyEntity(Inner);
 	Scene.DestroyEntity(Widget);
-	CHECK_FALSE(HasWidgets(Scene));
+	CHECK_FALSE(HasScreenWidgets(Scene));
+}
+
+namespace
+{
+/** A camera 10 m in front of the origin that sees 10 m up and down there, so that 54 pixels of Screen are a metre. */
+struct FWorldWidgetFixture
+{
+	FWorldWidgetFixture()
+	{
+		Camera = Scene.CreateEntity("Camera");
+		GetPosition(Camera) = glm::vec3(0.0f, 0.0f, 10.0f);
+		Scene.GetRegistry().AddComponent<FCameraComponent>(Camera).FovYDegrees = 90.0f;
+	}
+
+	glm::vec3& GetPosition(FEntity Entity)
+	{
+		return Scene.GetRegistry().GetComponent<FTransformComponent>(Entity).Position;
+	}
+
+	FWidgetComponent& GetWidget(FEntity Entity) { return Scene.GetRegistry().GetComponent<FWidgetComponent>(Entity); }
+
+	/** A widget in the world of 100 x 20, the middle of its bottom edge at Position. */
+	FEntity AddTag(const glm::vec3& Position, FEntity Parent = NullEntity)
+	{
+		FWidgetComponent Widget;
+		Widget.Space = EWidgetSpace::World;
+		Widget.Size = glm::vec2(100.0f, 20.0f);
+		Widget.Alignment = glm::vec2(0.5f, 1.0f);
+		const FEntity Entity = AddWidget(Scene, Widget, Parent);
+		GetPosition(Entity) = Position;
+		return Entity;
+	}
+
+	std::vector<FWidgetRect> Layout() const { return LayoutWidgets(Scene, Screen); }
+
+	FScene Scene;
+	FEntity Camera;
+};
+} // namespace
+
+TEST_CASE("Widgets in the world hang from where their entity is on the screen, as large as ever")
+{
+	FWorldWidgetFixture Fixture;
+	const FEntity Character = Fixture.Scene.CreateEntity("Character");
+	const FEntity Tag = Fixture.AddTag(glm::vec3(0.0f, 2.0f, 0.0f), Character);
+	// 2 m up from the middle of the screen, and 5 m to the right once its character walks there.
+	CheckRect(Fixture.Layout().at(0), glm::vec2(910.0f, 412.0f), glm::vec2(100.0f, 20.0f));
+	Fixture.GetPosition(Character).x = 5.0f;
+	CheckRect(Fixture.Layout().at(0), glm::vec2(1180.0f, 412.0f), glm::vec2(100.0f, 20.0f));
+	// Twice as far away it moves half as much, and keeps its size.
+	Fixture.GetPosition(Character).z = -10.0f;
+	CheckRect(Fixture.Layout().at(0), glm::vec2(1045.0f, 466.0f), glm::vec2(100.0f, 20.0f));
+
+	// There is nothing to be anchored to or to stretch with: Position, in widget units, and Alignment place it.
+	FWidgetComponent& Widget = Fixture.GetWidget(Tag);
+	Widget.AnchorMax = glm::vec2(1.0f);
+	Widget.Position = glm::vec2(10.0f, -6.0f);
+	CheckRect(Fixture.Layout().at(0), glm::vec2(1055.0f, 460.0f), glm::vec2(100.0f, 20.0f));
+	Widget.Alignment = glm::vec2(0.0f);
+	const std::vector<FWidgetRect> Small = LayoutWidgets(Fixture.Scene, Screen * 0.5f);
+	CheckRect(Small.at(0), glm::vec2(553.0f, 240.0f), glm::vec2(50.0f, 10.0f));
+
+	// Always on a whole pixel, where its character is between two.
+	Fixture.GetPosition(Character) = glm::vec3(0.01f, 0.013f, 0.0f);
+	Widget.Position = glm::vec2(0.0f);
+	const FWidgetRect Rect = Fixture.Layout().at(0);
+	CHECK(Rect.Min == glm::round(Rect.Min));
+}
+
+TEST_CASE("Widgets below one in the world are laid out in it, and those in the world wherever they are themselves")
+{
+	FWorldWidgetFixture Fixture;
+	const FEntity Tag = Fixture.AddTag(glm::vec3(0.0f));
+	const FEntity Bar = AddWidget(
+		Fixture.Scene, MakeWidget(glm::vec2(0.0f, 1.0f), glm::vec2(0.0f, 4.0f), glm::vec2(100.0f, 8.0f)), Tag);
+	// Their transforms mean nothing.
+	Fixture.GetPosition(Bar) = glm::vec3(3.0f);
+	const FEntity Other = Fixture.AddTag(glm::vec3(0.0f, 1.0f, 0.0f), Tag);
+	const FEntity Panel = AddWidget(Fixture.Scene, MakeWidget(glm::vec2(0.5f), glm::vec2(0.0f), glm::vec2(10.0f)));
+	const FEntity InPanel = Fixture.AddTag(glm::vec3(0.0f, -1.0f, 0.0f), Panel);
+
+	const std::vector<FWidgetRect> Layout = Fixture.Layout();
+	// Those on the screen are over all that are in the world, whatever they are below.
+	CHECK(GetOrder(Layout) == std::vector<FEntity>{Tag, Bar, Other, InPanel, Panel});
+	CheckRect(Layout.at(0), glm::vec2(910.0f, 520.0f), glm::vec2(100.0f, 20.0f));
+	CheckRect(Layout.at(1), glm::vec2(910.0f, 544.0f), glm::vec2(100.0f, 8.0f));
+	CheckRect(Layout.at(2), glm::vec2(910.0f, 466.0f), glm::vec2(100.0f, 20.0f));
+	CheckRect(Layout.at(3), glm::vec2(910.0f, 574.0f), glm::vec2(100.0f, 20.0f));
+
+	// Hiding one hides those below it, in the world too.
+	Fixture.GetWidget(Tag).bVisible = false;
+	CHECK(GetOrder(Fixture.Layout()) == std::vector<FEntity>{InPanel, Panel});
+	Fixture.GetWidget(Panel).bVisible = false;
+	CHECK(Fixture.Layout().empty());
+}
+
+TEST_CASE("Widgets in the world are drawn from far to near, with how deep they are")
+{
+	FWorldWidgetFixture Fixture;
+	const FEntity Near = Fixture.AddTag(glm::vec3(0.0f, 0.0f, 5.0f));
+	const FEntity Far = Fixture.AddTag(glm::vec3(0.0f, 0.0f, -20.0f));
+	const FEntity Middle = Fixture.AddTag(glm::vec3(0.0f));
+	const FEntity Beside = Fixture.AddTag(glm::vec3(1.0f, 0.0f, 0.0f));
+	const FEntity Below = AddWidget(Fixture.Scene, FWidgetComponent{}, Far);
+	const std::vector<FWidgetRect> Layout = Fixture.Layout();
+	REQUIRE(GetOrder(Layout) == std::vector<FEntity>{Far, Below, Middle, Beside, Near});
+	CHECK(Layout[0].Depth > Layout[2].Depth);
+	CHECK(Layout[1].Depth == Layout[0].Depth);
+	CHECK(Layout[3].Depth == doctest::Approx(Layout[2].Depth));
+	CHECK(Layout[2].Depth > Layout[4].Depth);
+	CHECK(Layout[4].Depth > 0.0f);
+	CHECK(Layout[0].Depth < 1.0f);
+
+	// What shows through everything, and what is on the screen, has no depth.
+	Fixture.GetWidget(Far).bHideBehindObjects = false;
+	AddWidget(Fixture.Scene, FWidgetComponent{});
+	const std::vector<FWidgetRect> Through = Fixture.Layout();
+	CHECK(Through.at(0).Entity == Far);
+	CHECK(Through.at(0).Depth == 0.0f);
+	CHECK(Through.at(1).Depth == 0.0f);
+	CHECK(Through.back().Depth == 0.0f);
+}
+
+TEST_CASE("Widgets in the world are left out where the camera does not see their entity, or from too far")
+{
+	FWorldWidgetFixture Fixture;
+	const FEntity Tag = Fixture.AddTag(glm::vec3(0.0f));
+	const auto IsShown = [&Fixture](float Z)
+	{
+		Fixture.GetPosition(Fixture.Scene.FindEntityByName("Widget")).z = Z;
+		return !Fixture.Layout().empty();
+	};
+	CHECK(IsShown(0.0f));
+	// Behind the camera, at it, nearer than its near plane and farther than its far plane.
+	CHECK_FALSE(IsShown(20.0f));
+	CHECK_FALSE(IsShown(10.0f));
+	CHECK_FALSE(IsShown(9.95f));
+	CHECK(IsShown(9.85f));
+	CHECK(IsShown(-980.0f));
+	CHECK_FALSE(IsShown(-995.0f));
+	CHECK_FALSE(IsShown(std::numeric_limits<float>::quiet_NaN()));
+	CHECK_FALSE(IsShown(std::numeric_limits<float>::infinity()));
+
+	Fixture.GetWidget(Tag).MaxDrawDistance = 12.0f;
+	CHECK(IsShown(-1.9f));
+	CHECK_FALSE(IsShown(-2.1f));
+	Fixture.GetWidget(Tag).MaxDrawDistance = 0.0f;
+	CHECK(IsShown(0.0f));
+
+	// Another view than the scene's camera has, from the other side: what was on the left is on the right.
+	Fixture.GetPosition(Tag) = glm::vec3(-5.0f, 0.0f, 0.0f);
+	FCameraView Behind;
+	Behind.Camera.FovYDegrees = 90.0f;
+	Behind.CameraToWorld = glm::mat4(glm::vec4(-1.0f, 0.0f, 0.0f, 0.0f),
+									 glm::vec4(0.0f, 1.0f, 0.0f, 0.0f),
+									 glm::vec4(0.0f, 0.0f, -1.0f, 0.0f),
+									 glm::vec4(0.0f, 0.0f, -10.0f, 1.0f));
+	CheckRect(Fixture.Layout().at(0), glm::vec2(640.0f, 520.0f), glm::vec2(100.0f, 20.0f));
+	CheckRect(
+		LayoutWidgets(Fixture.Scene, Screen, &Behind).at(0), glm::vec2(1180.0f, 520.0f), glm::vec2(100.0f, 20.0f));
+
+	// A screen without any size, and a scene without a camera, show none of them.
+	CHECK(LayoutWidgets(Fixture.Scene, glm::vec2(0.0f)).empty());
+	CHECK(LayoutWidgets(Fixture.Scene, glm::vec2(0.0f, 100.0f)).empty());
+	AddWidget(Fixture.Scene, FWidgetComponent{});
+	Fixture.Scene.DestroyEntity(Fixture.Camera);
+	CHECK(Fixture.Layout().size() == 1);
+	CHECK(LayoutWidgets(Fixture.Scene, Screen, &Behind).size() == 2);
 }

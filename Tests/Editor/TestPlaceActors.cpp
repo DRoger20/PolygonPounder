@@ -71,10 +71,11 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 {
 	const FClassRegistry Classes;
 	const std::vector<FPlaceableActor> Actors = GetPlaceableActors(Classes);
-	for (const char* Name : {"Empty Actor",	  "Camera",		 "Player Start", "Directional Light", "Environment",
-							 "Cube",		  "Sphere",		 "Plane",		 "Box Trigger",		  "Sphere Trigger",
-							 "Ambient Sound", "Text",		 "Image",		 "Progress Bar",	  "Button",
-							 "Canvas Panel",  "PlayerStart", "Pawn",		 "DefaultPawn",		  "Character"})
+	for (const char* Name :
+		 {"Empty Actor", "Camera",		 "Player Start", "Directional Light", "Environment",   "Cube",
+		  "Sphere",		 "Plane",		 "Box Trigger",	 "Sphere Trigger",	  "Ambient Sound", "Text",
+		  "Image",		 "Progress Bar", "Button",		 "Name Tag",		  "Canvas Panel",  "PlayerStart",
+		  "Pawn",		 "DefaultPawn",	 "Character"})
 	{
 		CHECK_MESSAGE(FindActor(Actors, Name) != nullptr, Name);
 	}
@@ -123,11 +124,13 @@ TEST_CASE(
 		CHECK(CountEntities(Session.GetScene()) == Before + 1);
 		CHECK(Session.GetSelection() == Placed);
 		CHECK(Fixture.GetRegistry().GetComponent<FNameComponent>(Placed).Name == Actor.Name);
-		// Widgets are on the screen, not in the world.
-		const bool bWidget = Fixture.GetRegistry().HasComponent<FWidgetComponent>(Placed);
-		CHECK(bWidget == (Actor.Category == "User Interface"));
-		CHECK(
-			Near(Fixture.GetPosition(Placed), bWidget ? glm::vec3(0.0f) : Ground + glm::vec3(0.0f, Actor.Lift, 0.0f)));
+		// Widgets are on the screen, not in the world, but for the one that is there.
+		const FWidgetComponent* Widget = Fixture.GetRegistry().FindComponent<FWidgetComponent>(Placed);
+		CHECK((Widget != nullptr) == (Actor.Category == "User Interface"));
+		const bool bOnScreen = Widget != nullptr && Widget->Space == EWidgetSpace::Screen;
+		CHECK(bOnScreen == (Widget != nullptr && Actor.Name != "Name Tag"));
+		CHECK(Near(Fixture.GetPosition(Placed),
+				   bOnScreen ? glm::vec3(0.0f) : Ground + glm::vec3(0.0f, Actor.Lift, 0.0f)));
 		CHECK(Session.GetUndoDescription() == "Place " + Actor.Name);
 	}
 
@@ -228,7 +231,7 @@ TEST_CASE("Placing a document moves its roots and not their children, and refuse
 	CHECK_FALSE(Session.CanUndo());
 }
 
-TEST_CASE("Widgets are placed on the screen, unless they stretch with it")
+TEST_CASE("Widgets are placed on the screen, unless they stretch with it, and in the world if they are there")
 {
 	FPlaceFixture Fixture;
 	FEditorSession& Session = *Fixture.Session;
@@ -238,7 +241,9 @@ TEST_CASE("Widgets are placed on the screen, unless they stretch with it")
 		{ "Id": 1, "Name": "Icon", "Parent": 0, "Components": { "Widget": { "Position": [5, 5] } } },
 		{ "Id": 2, "Name": "Bare", "Components": { "Widget": {} } },
 		{ "Id": 3, "Name": "Bar", "Components": { "Widget": { "AnchorMax": [1, 0], "Position": [3, 4] } } },
-		{ "Id": 4, "Name": "Odd", "Components": { "Widget": { "Position": [1, "two"] } } } ] })");
+		{ "Id": 4, "Name": "Odd", "Components": { "Widget": { "Position": [1, "two"] } } },
+		{ "Id": 5, "Name": "Tag", "Components": { "Widget": { "Space": "World", "Position": [0, -5] },
+			"Transform": { "Position": [0, 2, 0] } } } ] })");
 	REQUIRE(Document.has_value());
 	std::string Error;
 	std::vector<std::string> Warnings;
@@ -255,6 +260,8 @@ TEST_CASE("Widgets are placed on the screen, unless they stretch with it")
 	CHECK(Get("Bare").Position == glm::vec2(100.0f, -50.0f));
 	CHECK(Get("Bar").Position == glm::vec2(3.0f, 4.0f));
 	CHECK(Get("Odd").Position == glm::vec2(0.0f));
+	CHECK(Get("Tag").Position == glm::vec2(0.0f, -5.0f));
+	CHECK(Near(Fixture.GetPosition(Session.GetScene().FindEntityByName("Tag")), glm::vec3(10.0f, 12.0f, 10.0f)));
 	REQUIRE(Warnings.size() == 1);
 	CHECK(Warnings[0].find("Odd") != std::string::npos);
 }

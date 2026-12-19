@@ -16,6 +16,8 @@ TEST_CASE("Actors have a place in the world, whatever their parents do")
 
 	REQUIRE(Child->AttachToActor(Parent));
 	CHECK(Child->GetAttachParentActor() == Parent);
+	CHECK(Parent->GetAttachedActors() == std::vector<AActor*>{Child});
+	CHECK(Child->GetAttachedActors().empty());
 	CheckNear(Child->GetActorLocation(), FVector(1.0f, 2.0f, 3.0f));
 	CheckNear(Child->GetActorScale3D(), FVector(1.0f));
 	CHECK(Child->GetActorRotation().Yaw == doctest::Approx(0.0f));
@@ -38,6 +40,7 @@ TEST_CASE("Actors have a place in the world, whatever their parents do")
 	CheckNear(Child->GetActorLocation(), FVector(-4.0f, 1.0f, 1.0f));
 	REQUIRE(Child->AttachToActor(nullptr));
 	CHECK(Child->GetAttachParentActor() == nullptr);
+	CHECK(Parent->GetAttachedActors().empty());
 	CheckNear(Child->GetActorLocation(), FVector(-4.0f, 1.0f, 1.0f));
 }
 

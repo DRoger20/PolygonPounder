@@ -1676,3 +1676,78 @@ TEST_CASE("Widgets are placed, selected and dragged on the viewport's screen, an
 	CHECK(Session.GetSelection() == Image);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+TEST_CASE("What is dragged onto another entity in the Outliner keeps its place in the world")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const FEntity Character = Session.CreateEntity("Character");
+	const FEntity Tag = Session.CreateEntity("Tag");
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	Registry.GetComponent<FTransformComponent>(Character).Position = glm::vec3(3.0f, 1.0f, -2.0f);
+	Registry.GetComponent<FTransformComponent>(Tag).Position = glm::vec3(3.0f, 2.5f, -2.0f);
+	Fixture.Frames(3);
+
+	const ImGuiWindow* Outliner = ImGui::FindWindowByName(OutlinerPanelName);
+	REQUIRE(Outliner != nullptr);
+	const auto FindRow = [&](FEntity Entity)
+	{
+		const int32 Index = static_cast<int32>(Entity.Index);
+		const int32 Generation = static_cast<int32>(Entity.Generation);
+		const ImGuiID Id = ImHashData(&Generation, sizeof(Generation), ImHashData(&Index, sizeof(Index), Outliner->ID));
+		return Fixture.FindItem(OutlinerPanelName, ImHashStr("##Entity", 0, Id), Outliner->Pos.x + 60.0f);
+	};
+	const std::optional<glm::vec2> From = FindRow(Tag);
+	const std::optional<glm::vec2> To = FindRow(Character);
+	REQUIRE(From.has_value());
+	REQUIRE(To.has_value());
+	Fixture.DragAndDrop(*From, *To);
+	Fixture.Frames(1);
+	CHECK(Session.GetScene().GetParent(Tag) == Character);
+	const glm::vec3 Position = Registry.GetComponent<FTransformComponent>(Tag).Position;
+	CHECK(glm::distance(Position, glm::vec3(0.0f, 1.5f, 0.0f)) < 1e-5f);
+	CHECK(Session.GetUndoDescription() == "Reparent");
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A widget in the world is selected with a click and has the gizmo, not the mouse, to move it")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	const FEntity Tag = Session.CreateEntity("Tag");
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	FWidgetComponent Widget;
+	Widget.Space = EWidgetSpace::World;
+	Widget.Alignment = glm::vec2(0.5f, 1.0f);
+	Widget.Size = glm::vec2(300.0f, 200.0f);
+	Registry.AddComponent<FWidgetComponent>(Tag, Widget);
+	Registry.AddComponent<FImageComponent>(Tag);
+	const glm::vec3 Place(1.0f, 2.0f, 3.0f);
+	Registry.GetComponent<FTransformComponent>(Tag).Position = Place;
+	Session.Select(Tag);
+
+	// F puts it into the middle of the view, where its feet are then.
+	Fixture.Frames(2);
+	const ImRect Rect = Fixture.GetViewportRect();
+	const glm::vec2 Middle = glm::floor(glm::vec2(Rect.Min.x, Rect.Min.y) + Viewport.GetImageSize() * 0.5f);
+	Fixture.MoveMouse(Middle);
+	Fixture.PressKey(ImGuiKey_F);
+	const glm::mat4 Camera = Viewport.GetCamera().GetView().CameraToWorld;
+	const glm::vec3 ToTag = glm::normalize(Place - glm::vec3(Camera[3]));
+	CHECK(glm::dot(ToTag, -glm::vec3(Camera[2])) > 0.9999f);
+
+	// Dragging from the widget itself selects it and moves nothing.
+	Session.Select(NullEntity);
+	const glm::vec2 OnWidget = Middle - glm::vec2(0.0f, 12.0f);
+	Fixture.Drag(ImGuiMouseButton_Left, OnWidget, OnWidget + glm::vec2(60.0f, -40.0f));
+	CHECK(Session.GetSelection() == Tag);
+	CHECK(Registry.GetComponent<FWidgetComponent>(Tag).Position == glm::vec2(0.0f));
+	CHECK(Registry.GetComponent<FTransformComponent>(Tag).Position == Place);
+
+	// The gizmo at its feet does: the square between its axes moves it across the view.
+	Fixture.Drag(ImGuiMouseButton_Left, Middle, Middle + glm::vec2(60.0f, -40.0f));
+	CHECK(glm::distance(Registry.GetComponent<FTransformComponent>(Tag).Position, Place) > 0.05f);
+	CHECK(Registry.GetComponent<FWidgetComponent>(Tag).Position == glm::vec2(0.0f));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

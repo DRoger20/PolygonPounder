@@ -55,6 +55,8 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											   {"Bottom", EVerticalAlignment::Bottom},
 										   });
 
+	Types.RegisterEnum<EWidgetSpace>("WidgetSpace", {{"Screen", EWidgetSpace::Screen}, {"World", EWidgetSpace::World}});
+
 	Types.RegisterEnum<EProgressBarFillType>(
 		"ProgressBarFillType",
 		{
@@ -240,7 +242,13 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FWidgetComponent::Size>("Size", "Added to the span of the anchors")
 		.Property<&FWidgetComponent::Alignment>("Alignment",
 												"The point Position places: 0, 0 top left, 1, 1 bottom right")
-		.Property<&FWidgetComponent::bVisible>("Visible", "Hides it, and the widgets below it");
+		.Property<&FWidgetComponent::bVisible>("Visible", "Hides it, and the widgets below it")
+		.Property<&FWidgetComponent::Space>(
+			"Space", "Screen, or World to hang from its entity's place in the world, as a name over a character")
+		.Property<&FWidgetComponent::bHideBehindObjects>("HideBehindObjects",
+														 "In the world: what is in front of its entity hides it")
+		.Property<&FWidgetComponent::MaxDrawDistance>("MaxDrawDistance",
+													  "In the world: hides it from farther away, in metres; 0 never");
 
 	Types.RegisterComponent<FTextBlockComponent>("TextBlock", "Text in the entity's widget")
 		.Property<&FTextBlockComponent::Text>("Text", "", EPropertyFlags::MultiLine)

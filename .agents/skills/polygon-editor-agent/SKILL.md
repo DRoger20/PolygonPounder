@@ -85,6 +85,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - A health or loading bar is a widget with a `ProgressBar` component over an `Image`, which is the empty part: `"Widget": {
   "Size": [400, 32] }, "Image": { "Color": [0.2, 0.2, 0.2, 0.8] }, "ProgressBar": { "Percent": 0.75, "FillColor": [0.8,
   0.15, 0.1, 1], "BorderPadding": [4, 4] }`. `BarFillType` is the way it fills (`LeftToRight`, `BottomToTop`...).
+- A name over a character is a child entity of it, with `"Transform": { "Position": [0, 1.2, 0] }, "Widget": { "Space":
+  "World", "Alignment": [0.5, 1], "Size": [300, 40] }, "TextBlock": { "Text": "Astrid", "Justification": "Center" }`.
+  The widget hangs from where its entity is in the world: above the head and not inside a mesh, which would hide it
+  (`HideBehindObjects`). Anchors mean nothing there. A health bar goes below it, as a widget of its own.
 - A button is a widget with a `Button` component, whose colours its Image takes while the mouse is on it: `"Widget": {
   "Size": [240, 64] }, "Image": { "Color": [0.1, 0.35, 0.75, 1] }, "TextBlock": { "Text": "Play", "Justification":
   "Center", "VerticalAlignment": "Center" }, "Button": { "HoveredColor": [0.2, 0.48, 0.9, 1], "PressedColor": [0.06, 0.24,

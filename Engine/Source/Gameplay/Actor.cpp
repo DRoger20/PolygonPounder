@@ -88,6 +88,22 @@ AActor* AActor::GetAttachParentActor() const
 	return HasEntity() ? World->GetActor(Scene->GetParent(Entity)) : nullptr;
 }
 
+std::vector<AActor*> AActor::GetAttachedActors() const
+{
+	std::vector<AActor*> Actors;
+	if (HasEntity())
+	{
+		for (const FEntity Child : Scene->GetChildren(Entity))
+		{
+			if (AActor* Actor = World->GetActor(Child))
+			{
+				Actors.push_back(Actor);
+			}
+		}
+	}
+	return Actors;
+}
+
 bool AActor::AttachToActor(AActor* Parent)
 {
 	if (!HasEntity() || (Parent != nullptr && !Parent->HasEntity()))

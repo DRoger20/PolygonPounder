@@ -39,6 +39,15 @@ struct FButtonFixture
 		return Entity;
 	}
 
+	/** Puts a button at a place in the world, its top left corner there. */
+	void MoveIntoWorld(FEntity Button, const glm::vec3& Position)
+	{
+		FWidgetComponent& Widget = Scene.GetRegistry().GetComponent<FWidgetComponent>(Button);
+		Widget.Space = EWidgetSpace::World;
+		Widget.Position = glm::vec2(0.0f);
+		Scene.GetRegistry().GetComponent<FTransformComponent>(Button).Position = Position;
+	}
+
 	FButtonComponent& GetButton(FEntity Entity) { return Scene.GetRegistry().GetComponent<FButtonComponent>(Entity); }
 
 	/** A frame with the mouse at a place, its button down or up. Returns what happened: "Play Hovered, Play Pressed".
@@ -224,4 +233,28 @@ TEST_CASE("The lost mouse lets go of what it held")
 	Fixture.Pointer.bReleased = false;
 	Fixture.Pointer.Position = OnPlay;
 	CHECK(Fixture.Update() == "Play Hovered, Play Released");
+}
+
+TEST_CASE("A button in the world is where the game's camera sees its entity, under those on the screen")
+{
+	FButtonFixture Fixture;
+	const FEntity Door = Fixture.AddButton("Door", 0.0f);
+	Fixture.MoveIntoWorld(Door, glm::vec3(0.0f));
+	const glm::vec2 Middle = Fixture.Pointer.ScreenSize * 0.5f + glm::vec2(50.0f);
+	// Nothing sees it yet.
+	CHECK(Fixture.Frame(Middle).empty());
+	const FEntity Camera = Fixture.Scene.CreateEntity("Camera");
+	Fixture.Scene.GetRegistry().AddComponent<FCameraComponent>(Camera);
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Camera).Position.z = 5.0f;
+	CHECK(Fixture.Frame(Middle) == "Door Hovered");
+	CHECK(Fixture.Frame(Middle, true) == "Door Pressed");
+	CHECK(Fixture.Frame(Middle) == "Door Released, Door Clicked");
+
+	// The camera turns away, and it leaves the cursor.
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Camera).Position.x = 3.0f;
+	CHECK(Fixture.Frame(Middle) == "Door Unhovered");
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Camera).Position.x = 0.0f;
+	const FEntity Menu = Fixture.AddButton("Menu", 960.0f);
+	Fixture.Scene.GetRegistry().GetComponent<FWidgetComponent>(Menu).Position.y = 540.0f;
+	CHECK(Fixture.Frame(Middle) == "Menu Hovered");
 }

@@ -963,34 +963,21 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 
 	const FRegistry& Registry = Scene.GetRegistry();
 
-	// The view: the caller's, or the scene's (FScene::FindViewCamera).
-	bool bHasCamera = false;
-	FCameraComponent Camera;
-	glm::mat4 CameraToWorld(1.0f);
-	if (ViewOverride != nullptr)
-	{
-		bHasCamera = true;
-		Camera = ViewOverride->Camera;
-		CameraToWorld = ViewOverride->CameraToWorld;
-	}
-	else if (const FEntity ViewCamera = Scene.FindViewCamera(); !ViewCamera.IsNull())
-	{
-		bHasCamera = true;
-		Camera = Registry.GetComponent<FCameraComponent>(ViewCamera);
-		CameraToWorld = Scene.GetWorldMatrix(ViewCamera);
-	}
-
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
 
-	if (!bHasCamera)
+	// The view: the caller's, or the scene's.
+	const std::optional<FCameraView> CameraView = ViewOverride != nullptr ? *ViewOverride : Scene.GetCameraView();
+	if (!CameraView)
 	{
 		CommandList->open();
 		CommandList->clearTextureFloat(ColorTarget, nvrhi::AllSubresources, nvrhi::Color(0.05f, 0.06f, 0.08f, 1.0f));
-		DrawWidgets(Scene, *ColorTarget, nullptr);
+		DrawWidgets(Scene, *ColorTarget, nullptr, nullptr);
 		CommandList->close();
 		NvDevice->executeCommandList(CommandList);
 		return false;
 	}
+	const FCameraComponent& Camera = CameraView->Camera;
+	const glm::mat4& CameraToWorld = CameraView->CameraToWorld;
 
 	if (!EnsureDepthTexture(TargetDesc.width, TargetDesc.height) ||
 		!EnsureHdrTexture(TargetDesc.width, TargetDesc.height))
@@ -1043,7 +1030,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	const glm::mat4 View = glm::inverse(CameraToWorld);
 
 	FViewConstants ViewData{};
-	ViewData.ViewProjection = Camera.GetProjectionMatrix(Aspect) * View;
+	ViewData.ViewProjection = CameraView->GetViewProjectionMatrix(Aspect);
 	ViewData.CameraPosition = glm::vec4(glm::vec3(CameraToWorld[3]), 1.0f);
 	ViewData.InverseViewProjection = glm::inverse(ViewData.ViewProjection);
 	const FGpuEnvironment* ActiveEnvironment = nullptr;
@@ -1379,14 +1366,17 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		DrawOutline(
 			Scene, *ViewOverride, ViewData.ViewProjection, TargetFramebuffer, OutlineGraphicsPipeline, bSRGBTarget);
 	}
-	DrawWidgets(Scene, *ColorTarget, ViewOverride);
+	DrawWidgets(Scene, *ColorTarget, DepthTexture, ViewOverride);
 
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
 	return true;
 }
 
-void FRenderer::DrawWidgets(const FScene& Scene, nvrhi::ITexture& ColorTarget, const FRenderView* View)
+void FRenderer::DrawWidgets(const FScene& Scene,
+							nvrhi::ITexture& ColorTarget,
+							nvrhi::ITexture* Depth,
+							const FRenderView* View)
 {
 	FWidgetFrames Frames;
 	if (View != nullptr)
@@ -1399,7 +1389,7 @@ void FRenderer::DrawWidgets(const FScene& Scene, nvrhi::ITexture& ColorTarget, c
 		Frames.Color = View->OutlineColor;
 		Frames.Width = View->OutlineWidth;
 	}
-	WidgetRenderer->Draw(*CommandList, Scene, ColorTarget, Textures, Frames);
+	WidgetRenderer->Draw(*CommandList, Scene, {ColorTarget, Depth, View}, Textures, Frames);
 }
 
 glm::mat4 MakePickMatrix(const glm::uvec2& ViewSize, const glm::uvec2& Pixel)
@@ -1470,10 +1460,16 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 	{
 		return NullEntity;
 	}
+	FEntity Widget;
+	float WidgetDepth = 0.0f;
 	if (View.bDrawWidgets)
 	{
-		if (const FEntity Widget = FindWidgetAt(Scene, LayoutWidgets(Scene, glm::vec2(ViewSize)), Pixel);
-			!Widget.IsNull())
+		const std::vector<FWidgetRect> Layout = LayoutWidgets(Scene, glm::vec2(ViewSize), &View);
+		Widget = FindWidgetAt(Scene, Layout, Pixel);
+		const auto Rect = std::find_if(
+			Layout.begin(), Layout.end(), [Widget](const FWidgetRect& Other) { return Other.Entity == Widget; });
+		WidgetDepth = Rect != Layout.end() ? Rect->Depth : 0.0f;
+		if (!Widget.IsNull() && WidgetDepth <= 0.0f)
 		{
 			return Widget;
 		}
@@ -1515,36 +1511,49 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 	}
 
 	const float Aspect = static_cast<float>(ViewSize.x) / static_cast<float>(ViewSize.y);
-	const glm::mat4 ViewProjection = MakePickMatrix(ViewSize, glm::uvec2(Pixel)) *
-									 View.Camera.GetProjectionMatrix(Aspect) * glm::inverse(View.CameraToWorld);
+	const glm::mat4 ViewProjection = MakePickMatrix(ViewSize, glm::uvec2(Pixel)) * View.GetViewProjectionMatrix(Aspect);
 
-	CommandList->open();
-	CommandList->clearTextureUInt(PickTarget, nvrhi::AllSubresources, 0);
-	CommandList->clearDepthStencilTexture(PickDepth, nvrhi::AllSubresources, true, 1.0f, false, 0);
-	nvrhi::GraphicsState State;
-	State.framebuffer = PickFramebuffer;
-	State.viewport.addViewportAndScissorRect(nvrhi::Viewport(1.0f, 1.0f));
-	for (size_t Index = 0; Index < Draws.size(); ++Index)
+	// The entity of the nearest mesh at the pixel, of those nearer than a depth.
+	const auto FindMesh = [&](float Depth, bool bWithBlended)
 	{
-		const FPickDraw& Draw = Draws[Index];
-		State.pipeline = Draw.Pipeline;
-		State.bindings = {SilhouetteBindingSet, Draw.MaterialSet};
-		FObjectConstants Object =
-			MakeShapeConstants(ViewProjection * Draw.World, *Draw.MeshRenderer, GetVisibleCutoff(*Draw.MeshRenderer));
-		Object.Id = static_cast<uint32>(Index) + 1;
-		DrawMesh(State, Draw.MeshRenderer->MeshId, Object);
-	}
-	CommandList->close();
-	Device.GetDevice()->executeCommandList(CommandList);
+		CommandList->open();
+		CommandList->clearTextureUInt(PickTarget, nvrhi::AllSubresources, 0);
+		CommandList->clearDepthStencilTexture(PickDepth, nvrhi::AllSubresources, true, Depth, false, 0);
+		nvrhi::GraphicsState State;
+		State.framebuffer = PickFramebuffer;
+		State.viewport.addViewportAndScissorRect(nvrhi::Viewport(1.0f, 1.0f));
+		for (size_t Index = 0; Index < Draws.size(); ++Index)
+		{
+			const FPickDraw& Draw = Draws[Index];
+			if (!bWithBlended && Draw.MeshRenderer->AlphaMode == EAlphaMode::Blend)
+			{
+				continue;
+			}
+			State.pipeline = Draw.Pipeline;
+			State.bindings = {SilhouetteBindingSet, Draw.MaterialSet};
+			FObjectConstants Object = MakeShapeConstants(
+				ViewProjection * Draw.World, *Draw.MeshRenderer, GetVisibleCutoff(*Draw.MeshRenderer));
+			Object.Id = static_cast<uint32>(Index) + 1;
+			DrawMesh(State, Draw.MeshRenderer->MeshId, Object);
+		}
+		CommandList->close();
+		Device.GetDevice()->executeCommandList(CommandList);
 
-	std::vector<uint8> Pixels;
-	uint32 Id = 0;
-	if (!Device.ReadbackTexture(PickTarget, Pixels) || Pixels.size() < sizeof(Id))
+		std::vector<uint8> Pixels;
+		uint32 Id = 0;
+		if (!Device.ReadbackTexture(PickTarget, Pixels) || Pixels.size() < sizeof(Id))
+		{
+			return NullEntity;
+		}
+		std::memcpy(&Id, Pixels.data(), sizeof(Id));
+		return Id == 0 || Id > Draws.size() ? NullEntity : Draws[Id - 1].Entity;
+	};
+	// Widgets are drawn over blended surfaces, which leave no depth to hide them with.
+	if (!Widget.IsNull() && FindMesh(WidgetDepth, false).IsNull())
 	{
-		return NullEntity;
+		return Widget;
 	}
-	std::memcpy(&Id, Pixels.data(), sizeof(Id));
-	return Id == 0 || Id > Draws.size() ? NullEntity : Draws[Id - 1].Entity;
+	return FindMesh(1.0f, true);
 }
 
 std::optional<FBounds> FRenderer::GetWorldBounds(const FScene& Scene, std::span<const FEntity> Entities) const

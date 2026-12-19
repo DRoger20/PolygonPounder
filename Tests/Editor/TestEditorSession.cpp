@@ -185,6 +185,40 @@ TEST_CASE("Reparenting refuses cycles and keeps the scene unchanged then")
 	std::filesystem::remove(std::filesystem::temp_directory_path() / "pp_editor_reparent.scene.json");
 }
 
+TEST_CASE("Reparenting keeps the place under the parent, or in the world when asked to")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Character = Session.CreateEntity("Character");
+	const FEntity Tag = Session.CreateEntity("Tag");
+	const auto GetTransform = [&Session](FEntity Entity) -> FTransformComponent&
+	{ return Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Entity); };
+	GetTransform(Character).Position = glm::vec3(5.0f, 1.0f, 0.0f);
+	GetTransform(Character).Scale = glm::vec3(2.0f);
+	GetTransform(Tag).Position = glm::vec3(5.0f, 4.0f, 0.0f);
+	Session.MarkModified("Move");
+
+	REQUIRE(Session.SetParent(Tag, Character, true));
+	CHECK(glm::distance(GetTransform(Tag).Position, glm::vec3(0.0f, 1.5f, 0.0f)) < 1e-5f);
+	CHECK(glm::distance(GetTransform(Tag).Scale, glm::vec3(0.5f)) < 1e-5f);
+	CHECK(glm::distance(glm::vec3(Session.GetScene().GetWorldMatrix(Tag)[3]), glm::vec3(5.0f, 4.0f, 0.0f)) < 1e-5f);
+	// It is one step, and undoing it puts the entity back where it was.
+	CHECK(Session.GetUndoDescription() == "Reparent");
+	REQUIRE(Session.Undo());
+	const FEntity Back = Session.GetScene().FindEntityByName("Tag");
+	CHECK(Session.GetScene().GetParent(Back).IsNull());
+	CHECK(GetTransform(Back).Position == glm::vec3(5.0f, 4.0f, 0.0f));
+
+	REQUIRE(Session.SetParent(Back, Session.GetScene().FindEntityByName("Character")));
+	CHECK(GetTransform(Back).Position == glm::vec3(5.0f, 4.0f, 0.0f));
+	// Below one scaled to nothing there is no such place: it keeps the local one.
+	const FEntity Flat = Session.CreateEntity("Flat");
+	GetTransform(Flat).Scale = glm::vec3(0.0f);
+	REQUIRE(Session.SetParent(Back, NullEntity));
+	REQUIRE(Session.SetParent(Back, Flat, true));
+	CHECK(GetTransform(Back).Position == glm::vec3(5.0f, 4.0f, 0.0f));
+}
+
 TEST_CASE("Setting a world matrix moves an entity under its parent")
 {
 	const FTypeRegistry Types = MakeTypes();

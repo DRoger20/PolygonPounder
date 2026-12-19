@@ -45,7 +45,8 @@ struct FWidgetPointer
  *
  * The mouse is on the button of the widget it points at (FindWidgetAt): the widget itself, or the closest above it that
  * is a button. So a button's text belongs to the button, and what covers a button keeps the mouse off it. Buttons that
- * are not enabled take the mouse, but nothing happens to them.
+ * are not enabled take the mouse, but nothing happens to them. Those in the world (EWidgetSpace) take it behind walls
+ * too: what meshes hide is only known where they are drawn.
  */
 class FWidgetInput
 {

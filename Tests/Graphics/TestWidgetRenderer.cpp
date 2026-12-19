@@ -434,6 +434,99 @@ TEST_CASE("Outlined widgets get a frame over everything, and clicks land on widg
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("Meshes in front of a widget in the world hide it, where they are, and clicks go where it shows")
+{
+	REQUIRE_WIDGET_FIXTURE(Fixture);
+	FRegistry& Registry = Fixture.Scene.GetRegistry();
+	FRenderView View;
+	View.CameraToWorld[3] = glm::vec4(0.0f, 0.0f, 10.0f, 1.0f);
+	View.Camera.FovYDegrees = 90.0f;
+	View.Camera.ClearColor = glm::vec4(0.0f, 0.0f, 0.0f, 1.0f);
+	const FMeshId BoxMesh = Fixture.Renderer->CreateMesh(FMeshPrimitives::CreateBox(glm::vec3(1.0f)));
+	const auto AddBox = [&](const glm::vec3& Position, const glm::vec3& Scale)
+	{
+		const FEntity Box = Fixture.Scene.CreateEntity("Box");
+		Registry.GetComponent<FTransformComponent>(Box).Position = Position;
+		Registry.GetComponent<FTransformComponent>(Box).Scale = Scale;
+		Registry.AddComponent<FMeshRendererComponent>(Box).MeshId = BoxMesh;
+		return Box;
+	};
+	// Behind everything, so that clicks always land on something.
+	const FEntity Back = AddBox(glm::vec3(0.0f, 0.0f, -5.0f), glm::vec3(60.0f, 60.0f, 1.0f));
+	// 100 x 20 pixels in the middle of the view, whose right half is behind a box at first.
+	const FEntity Tag = Fixture.AddWidget(glm::vec2(0.0f), glm::vec2(100.0f, 20.0f));
+	Registry.GetComponent<FWidgetComponent>(Tag).Space = EWidgetSpace::World;
+	Registry.GetComponent<FWidgetComponent>(Tag).Alignment = glm::vec2(0.5f);
+	Fixture.AddImage(Tag, Red);
+	const FEntity Front = AddBox(glm::vec3(5.0f, 0.0f, 2.0f), glm::vec3(10.0f, 10.0f, 1.0f));
+
+	const auto IsRed = [&Fixture](uint32 X, uint32 Y) { return PixelNear(Fixture.At(X, Y), 255, 0, 0, 1); };
+	const auto Pick = [&](float X, float Y)
+	{ return Fixture.Renderer->Pick(Fixture.Scene, View, glm::uvec2(Size), glm::vec2(X, Y)); };
+	Fixture.Render(&View);
+	CHECK(IsRed(86, 126));
+	CHECK(IsRed(130, 144));
+	CHECK_FALSE(IsRed(84, 135));
+	CHECK_FALSE(IsRed(140, 135));
+	CHECK_FALSE(IsRed(184, 135));
+	CHECK(Pick(100.0f, 135.0f) == Tag);
+	CHECK(Pick(170.0f, 135.0f) == Front);
+	CHECK(Pick(100.0f, 160.0f) == Back);
+
+	// A text and a bar are hidden the same, and so are the widgets in it.
+	Registry.RemoveComponent<FImageComponent>(Tag);
+	Registry.AddComponent<FProgressBarComponent>(Tag).Percent = 1.0f;
+	Registry.GetComponent<FProgressBarComponent>(Tag).FillColor = Red;
+	Fixture.Render(&View);
+	CHECK(IsRed(86, 126));
+	CHECK_FALSE(IsRed(184, 135));
+	Registry.RemoveComponent<FProgressBarComponent>(Tag);
+	const FEntity Inner = Fixture.AddWidget(glm::vec2(0.0f), glm::vec2(100.0f, 20.0f), Tag);
+	Fixture.AddImage(Inner, Red);
+	Fixture.Render(&View);
+	CHECK(IsRed(86, 126));
+	CHECK_FALSE(IsRed(184, 135));
+	CHECK(Pick(100.0f, 135.0f) == Inner);
+	CHECK(Pick(170.0f, 135.0f) == Front);
+
+	// Its frame, for the editor, shows all of it.
+	View.Outlined = {Tag};
+	View.OutlineColor = glm::vec4(0.0f, 1.0f, 0.0f, 1.0f);
+	Fixture.Render(&View);
+	CHECK(PixelNear(Fixture.At(184, 135), 0, 255, 0, 1));
+	View.Outlined.clear();
+
+	// Glass hides nothing: the widget is drawn over it, and takes the click.
+	Registry.GetComponent<FMeshRendererComponent>(Front).AlphaMode = EAlphaMode::Blend;
+	Registry.GetComponent<FMeshRendererComponent>(Front).BaseColor.a = 0.5f;
+	Fixture.Render(&View);
+	CHECK(IsRed(184, 135));
+	CHECK(Pick(170.0f, 135.0f) == Inner);
+	CHECK(Pick(170.0f, 160.0f) == Front);
+
+	// One that shows through everything does, and so does one that is in front.
+	Registry.GetComponent<FMeshRendererComponent>(Front).AlphaMode = EAlphaMode::Opaque;
+	Registry.GetComponent<FWidgetComponent>(Tag).bHideBehindObjects = false;
+	Fixture.Render(&View);
+	CHECK(IsRed(184, 135));
+	CHECK(Pick(170.0f, 135.0f) == Inner);
+	Registry.GetComponent<FWidgetComponent>(Tag).bHideBehindObjects = true;
+	Registry.GetComponent<FTransformComponent>(Tag).Position.z = 5.0f;
+	Fixture.Render(&View);
+	CHECK(IsRed(184, 135));
+	CHECK(Pick(170.0f, 135.0f) == Inner);
+
+	// The scene's own camera sees them too, and hides them alike.
+	Registry.GetComponent<FTransformComponent>(Tag).Position.z = 0.0f;
+	const FEntity Camera = Fixture.Scene.FindEntityByName("Camera");
+	Registry.GetComponent<FTransformComponent>(Camera).Position.z = 10.0f;
+	Registry.GetComponent<FCameraComponent>(Camera).FovYDegrees = 90.0f;
+	Fixture.Render();
+	CHECK(IsRed(86, 126));
+	CHECK_FALSE(IsRed(184, 135));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("The interface can change and grow from frame to frame")
 {
 	REQUIRE_WIDGET_FIXTURE(Fixture);

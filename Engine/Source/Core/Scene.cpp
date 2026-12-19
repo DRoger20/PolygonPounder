@@ -119,6 +119,16 @@ FEntity FScene::FindViewCamera() const
 	return First;
 }
 
+std::optional<FCameraView> FScene::GetCameraView() const
+{
+	const FEntity Camera = FindViewCamera();
+	if (Camera.IsNull())
+	{
+		return std::nullopt;
+	}
+	return FCameraView{GetWorldMatrix(Camera), Registry.GetComponent<FCameraComponent>(Camera)};
+}
+
 FEntity FScene::FindEntityByName(std::string_view Name) const
 {
 	FEntity Result = NullEntity;

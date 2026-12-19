@@ -40,6 +40,13 @@ void MoveProperty(FJson& Component, const char* Name, const TVector& Offset)
 	}
 }
 
+/** Whether a document's Widget component hangs from its entity's place in the world (EWidgetSpace::World). */
+bool IsInWorld(const FJson& Widget)
+{
+	const auto Space = Widget.is_object() ? Widget.find("Space") : Widget.end();
+	return Space != Widget.end() && *Space == "World";
+}
+
 /** Moves an entity that has a Widget component on the screen, unless it stretches with it. */
 void MoveWidget(FJson& Widget, const glm::vec2& Offset)
 {
@@ -79,6 +86,25 @@ FPlaceableActor MakeWidget(std::string Name, std::string Tooltip, const FJson& W
 	Values.update(Widget);
 	Components["Widget"] = std::move(Values);
 	return {std::move(Name), "User Interface", std::move(Tooltip), std::move(Components), 0.0f};
+}
+
+/** A text in the world, its feet at its entity's place, as high as it would be over somebody standing there. */
+FPlaceableActor MakeNameTag()
+{
+	return {
+		"Name Tag",
+		"User Interface",
+		"A text over a place in the world, such as a character's head: drag it onto the character in the Outliner to "
+		"make it follow",
+		FJson{
+			{"Widget",
+			 FJson{{"Space", "World"},
+				   {"Alignment", FJson::array({0.5f, 1.0f})},
+				   {"Size", FJson::array({300.0f, 40.0f})}}},
+			{"TextBlock",
+			 FJson{
+				 {"Text", "Name"}, {"FontSize", 28.0f}, {"Justification", "Center"}, {"VerticalAlignment", "Bottom"}}}},
+		2.0f};
 }
 } // namespace
 
@@ -167,6 +193,7 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 				   FJson{{"HoveredColor", FJson::array({0.2f, 0.48f, 0.9f, 1.0f})},
 						 {"PressedColor", FJson::array({0.06f, 0.24f, 0.55f, 1.0f})},
 						 {"DisabledColor", FJson::array({0.3f, 0.3f, 0.3f, 0.6f})}}}}),
+		MakeNameTag(),
 		MakeWidget("Canvas Panel",
 				   "A widget as large as the screen that shows nothing itself: put others below it in the Outliner to "
 				   "show and hide them together",
@@ -239,7 +266,7 @@ FEntity PlaceDocument(FEditorSession& Session,
 			{
 				continue;
 			}
-			if (const auto Widget = Components.find("Widget"); Widget != Components.end())
+			if (const auto Widget = Components.find("Widget"); Widget != Components.end() && !IsInWorld(*Widget))
 			{
 				MoveWidget(*Widget, Offset.Widget);
 				continue;

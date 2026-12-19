@@ -42,12 +42,8 @@ struct FAmbientOcclusionSettings
 };
 
 /** A camera that is not part of the scene, such as the editor's: where it is and how it projects. */
-struct FRenderView
+struct FRenderView : FCameraView
 {
-	/** Camera to world transform. The camera looks down its local -Z with +Y up, like a camera entity. */
-	glm::mat4 CameraToWorld{1.0f};
-	/** Projection settings and clear colour, as a camera component holds them. */
-	FCameraComponent Camera;
 	/**
 	 * Entities whose meshes get an outline (the editor's selection). The outline follows the whole silhouette, also
 	 * where other meshes hide it. Widgets get a frame. Only the listed entities count, not their children.
@@ -148,7 +144,8 @@ public:
 
 	/**
 	 * The entity whose widget (FindWidgetAt, if View draws them) or else mesh is visible at a pixel, or NullEntity
-	 * where nothing is (or the pixel lies outside the image). ViewSize is the size in pixels of the image View is shown
+	 * where nothing is (or the pixel lies outside the image). A widget in the world is not where Render hides it behind
+	 * meshes. ViewSize is the size in pixels of the image View is shown
 	 * at and Pixel a position in it from the top left. Meshes are culled and depth tested as Render draws them, and
 	 * holes in cutout surfaces and the invisible parts of blended ones let clicks through. Only that pixel is rendered,
 	 * but the call waits for the GPU: it is meant for clicks, not for every frame.
@@ -258,8 +255,12 @@ private:
 					 nvrhi::IFramebuffer* TargetFramebuffer,
 					 nvrhi::IGraphicsPipeline* Pipeline,
 					 bool bSRGBTarget);
-	/** Records the scene's user interface over the target into the open CommandList, if View (may be null) has it. */
-	void DrawWidgets(const FScene& Scene, nvrhi::ITexture& ColorTarget, const FRenderView* View);
+	/**
+	 * Records the scene's user interface over the target into the open CommandList, if View (null for the scene's
+	 * camera) has it. Depth is that of what the target shows, or null if that is nothing.
+	 */
+	void
+	DrawWidgets(const FScene& Scene, nvrhi::ITexture& ColorTarget, nvrhi::ITexture* Depth, const FRenderView* View);
 
 	FRenderDevice& Device;
 	nvrhi::ShaderHandle VertexShader;

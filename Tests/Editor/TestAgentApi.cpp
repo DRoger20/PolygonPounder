@@ -626,6 +626,20 @@ TEST_CASE("Agents put the cursor over a widget, on a screen of any shape")
 	CHECK(Input.GetCursorPosition() == glm::dvec2(980.0, 2110.0));
 	CHECK(Input.GetScreenSize() == glm::dvec2(1080.0, 2160.0));
 
+	// One in the world is where the game's camera sees it, which there has to be.
+	Fixture.Ok(
+		"CreateEntity",
+		FJson{{"Name", "Door"},
+			  {"Components", {{"Widget", {{"Space", "World"}, {"Alignment", {0.5, 0.5}}, {"Size", {20, 20}}}}}}});
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"MouseOver", "Door"}}), "where the game's camera sees it"));
+	Fixture.Ok(
+		"CreateEntity",
+		FJson{{"Name", "Eye"},
+			  {"Components", {{"Camera", FJson::object()}, {"Transform", {{"Position", FJson::array({0, 0, 5})}}}}}});
+	Fixture.Ok("SetInput", FJson{{"MouseOver", "Door"}});
+	CHECK(Input.GetCursorPosition() == glm::dvec2(540.0, 1080.0));
+	Fixture.Ok("DestroyEntity", FJson{{"Entity", "Eye"}});
+
 	CHECK(Contains(Fixture.Error("SetInput", FJson{{"MouseOver", "Rock"}}), "a Widget that is visible"));
 	CHECK(Contains(Fixture.Error("SetInput", FJson{{"MouseOver", "Nobody"}}), "Nobody"));
 	CHECK(Contains(Fixture.Error("SetInput", FJson{{"ScreenSize", {0, 100}}}), "at least [1, 1]"));

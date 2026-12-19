@@ -101,8 +101,11 @@ public:
 	 */
 	FEntity Paste(std::string_view Text, FEntity Parent, std::string& OutError, std::vector<std::string>& OutWarnings);
 
-	/** Moves an entity under another (NullEntity: to the root), keeping its local transform; false for a cycle. */
-	bool SetParent(FEntity Entity, FEntity NewParent);
+	/**
+	 * Moves an entity under another (NullEntity: to the root); false for a cycle. It keeps its local transform, or with
+	 * bKeepWorldTransform its place in the world, but for the shear that no transform can hold.
+	 */
+	bool SetParent(FEntity Entity, FEntity NewParent, bool bKeepWorldTransform = false);
 
 	/**
 	 * Moves an entity so its world transform becomes World, by setting its local transform under its parent (what the

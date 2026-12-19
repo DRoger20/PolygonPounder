@@ -3,6 +3,7 @@
 #include "Core/Components.h"
 #include "Core/Registry.h"
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -47,6 +48,9 @@ public:
 
 	/** The active camera while it exists and has a Camera component, else the first entity with one, else none. */
 	FEntity FindViewCamera() const;
+
+	/** What FindViewCamera sees, or nothing without a camera. */
+	std::optional<FCameraView> GetCameraView() const;
 
 	FRegistry& GetRegistry() { return Registry; }
 

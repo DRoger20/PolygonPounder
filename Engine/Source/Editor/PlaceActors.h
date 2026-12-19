@@ -49,8 +49,8 @@ struct FPlacementOffset
 	/** In the world, in metres. */
 	glm::vec3 World{0.0f};
 	/**
-	 * On the screen, in widget units, for roots that are widgets, which are nowhere in the world. Those that stretch
-	 * with the screen stay as they are.
+	 * On the screen, in widget units, for roots that are widgets on it. Those that stretch with the screen stay as they
+	 * are, and those in the world (EWidgetSpace) are moved there.
 	 */
 	glm::vec2 Widget{0.0f};
 };

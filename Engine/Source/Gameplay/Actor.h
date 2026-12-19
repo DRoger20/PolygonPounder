@@ -111,6 +111,8 @@ public:
 
 	/** The actor of its entity's parent, or null. */
 	AActor* GetAttachParentActor() const;
+	/** The actors of the entities directly below its entity, such as the name over a character. */
+	std::vector<AActor*> GetAttachedActors() const;
 
 	/**
 	 * Moves the entity below another's, or to the top of the scene (null), keeping its place in the world. False if

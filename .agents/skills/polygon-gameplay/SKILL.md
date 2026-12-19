@@ -73,6 +73,11 @@ public:
 - Health and loading bars (Place Actors > User Interface > Progress Bar) have a ProgressBar component:
   `HealthBar->FindComponent<FProgressBarComponent>()->Percent = Health / MaxHealth;`, from 0 to 1. `BarFillType` is the
   way it fills; the empty part is the entity's Image, and a TextBlock on it is drawn over both.
+- A name or a health bar over a character (Place Actors > User Interface > Name Tag) is a widget whose `Space` is
+  `World`: it hangs from its entity's place in the world, so drag it onto the character in the Outliner and it follows.
+  The widgets below it are laid out in it. Walls hide it unless `bHideBehindObjects` is off, and `MaxDrawDistance`
+  hides it from afar. From the character's class: `for (AActor* Child : GetAttachedActors())`, and the one whose
+  `FindComponent<FTextBlockComponent>()` is there is the name.
 - Buttons (Place Actors > User Interface > Button) are widgets with a Button component. Bind their actor's events in
   `BeginPlay`, as a `UButton`'s: `GetWorld()->FindActor("Play")->OnClicked.AddDynamic(this, &AMenu::StartGame);`, and
   `OnPressed`, `OnReleased`, `OnHovered` and `OnUnhovered` alike. `AddWeakLambda(this, [this]() { ... })` takes any

@@ -147,12 +147,18 @@ FEntity FEditorSession::Paste(std::string_view Text,
 	return AddDocument(*Document, Parent, "Paste", OutError, OutWarnings);
 }
 
-bool FEditorSession::SetParent(FEntity Entity, FEntity NewParent)
+bool FEditorSession::SetParent(FEntity Entity, FEntity NewParent, bool bKeepWorldTransform)
 {
 	BeginEdit();
+	const glm::mat4 World = Scene->GetWorldMatrix(Entity);
 	if (!Scene->SetParent(Entity, NewParent))
 	{
 		return false;
+	}
+	// Left as it is where it has not moved, rather than taken apart and put together again.
+	if (bKeepWorldTransform && Scene->GetWorldMatrix(Entity) != World)
+	{
+		SetWorldMatrix(Entity, World);
 	}
 	Record("Reparent");
 	return true;

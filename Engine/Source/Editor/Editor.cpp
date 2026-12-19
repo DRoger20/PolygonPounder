@@ -161,7 +161,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 		bStepRequested = false;
 	}
 	if (bPossessPending && IsPlaying() &&
-		(!Session->GetScene().FindViewCamera().IsNull() || HasWidgets(Session->GetScene())))
+		(!Session->GetScene().FindViewCamera().IsNull() || HasScreenWidgets(Session->GetScene())))
 	{
 		// The game has a camera to look through now (a game mode's pawn makes one in the first frame), or is a menu
 		// that needs none.
