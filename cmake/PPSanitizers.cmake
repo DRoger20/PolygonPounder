@@ -1,10 +1,11 @@
 # What PP_ENABLE_SANITIZERS means for the engine and for games built against it.
 #
 # GCC and Clang only instrument the engine's and the games' own targets, which PP_ApplyCompileOptions and
-# PP_AddGameModule compile with PP_SANITIZER_COMPILE_OPTIONS. On macOS ASan's instrumented global variables keep a
-# dlopen'ed library from being unloaded (since the macOS 15 SDK, Apple's FB16513866): a game module loaded again would
-# keep its old statics, the type ids of the program's last session among them. Every file a module is made of, the
-# engine's static libraries included, is therefore compiled without them there. Linux still checks globals.
+# PP_AddGameModule compile with PP_SANITIZER_COMPILE_OPTIONS. On macOS ASan does not forget the instrumented global
+# variables of a library that is unloaded, so a game module loaded again is reported as an ODR violation against its
+# own earlier copy (the typeinfo names of its classes, registered twice at one address). Every file a module is made
+# of, the engine's static libraries included, is therefore compiled without instrumented globals there. Linux still
+# checks them.
 set(PP_SANITIZER_COMPILE_OPTIONS -fsanitize=address,undefined -fno-omit-frame-pointer)
 if (APPLE)
 	list(APPEND PP_SANITIZER_COMPILE_OPTIONS "SHELL:-mllvm -asan-globals=0")

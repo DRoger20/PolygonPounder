@@ -105,16 +105,19 @@ Apple Clang builds with `PP_ENABLE_SANITIZERS=ON` (ASan/UBSan). Vulkan runs on M
 validation layer manifest and GLFW load their dylibs by bare name, so run the tests with
 `DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib"`, exported in the shell (macOS strips
 `DYLD_*` variables when it starts system binaries). Without it the validated test device and the swapchain tests skip,
-and the skip message says why. ASan's instrumented global variables keep libraries loaded with `dlopen` from ever
-unloading on macOS (since the macOS 15 SDK), so a game module loaded again would keep its old statics: sanitizer builds
-compile without them there (`PP_SANITIZER_COMPILE_OPTIONS`, `cmake/PPSanitizers.cmake`). CI
-(`.github/workflows/macos.yml`) runs weekly and on demand only.
+and the skip message says why. ASan on macOS does not forget the instrumented globals of a library that unloads, so a
+game module loaded again is reported as an ODR violation against its earlier copy: sanitizer builds compile without
+instrumented globals there (`PP_SANITIZER_COMPILE_OPTIONS`, `cmake/PPSanitizers.cmake`; tried without, December 2026).
+CI (`.github/workflows/macos.yml`) runs weekly and on demand only.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
 (`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`. Every program that creates a render device or
 starts .NET and runs under the sanitizers (the tests, and programs they start, such as the Player) calls
 `PP_AddSanitizerDefaults`: LeakSanitizer suppressions for the Vulkan driver and the .NET runtime only
-(`Engine/Tools/SanitizerDefaults.cpp`), so engine leaks are still reported. MSVC builds have no LeakSanitizer, so a
+(`Engine/Tools/SanitizerDefaults.cpp`), so engine leaks are still reported. On Linux they also override `dlclose` to
+keep the Vulkan loader's drivers and layers mapped, so leaks can be matched by name; the program's own calls reach the
+override too, so it closes every other library (game modules must unload). Both are exported despite the engine's
+hidden symbols, or GCC's shared sanitizer runtime does not see them. MSVC builds have no LeakSanitizer, so a
 leak only shows on Linux CI: give a new program the defaults before its tests reach CI.
 
 ## Conventions worth knowing
