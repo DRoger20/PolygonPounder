@@ -6,6 +6,7 @@
 #include "Editor/EditorLog.h"
 #include "Editor/EditorScripting.h"
 #include "Editor/EditorSession.h"
+#include "Editor/LightVisuals.h"
 #include "Editor/PlaceActors.h"
 #include "Editor/TransformGizmo.h"
 #include "Graphics/RenderDevice.h"
@@ -14,6 +15,7 @@
 #include <imgui.h>
 #include <nvrhi/nvrhi.h>
 
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -265,6 +267,8 @@ private:
 	void AcceptDrops(FEditorSession& Session, const FAssetManager* Assets, const glm::vec2& Origin);
 	/** Puts the nav mesh into View, or a message at the bottom of the image if there is none. */
 	void ShowNavMesh(const FScene& Scene, INavigationSystem& Navigation, FRenderView& View);
+	/** Puts an icon for each light into View, and lines around what the selected one shines on over the image. */
+	void ShowLights(const FScene& Scene, FEntity Selected, FRenderer& Renderer, FRenderView& View);
 
 	nvrhi::Format TargetFormat;
 	nvrhi::TextureHandle SceneTexture;
@@ -281,6 +285,8 @@ private:
 	/** The nav mesh as it is shown, and which one it is (INavigationSystem::GetBuildCount). */
 	std::vector<glm::vec3> NavMeshOverlay;
 	std::optional<uint64> NavMeshBuild;
+	/** By ELightIcon; made in the first frame. */
+	std::array<FTextureId, NumLightIcons> LightIconTextures{InvalidTextureId, InvalidTextureId, InvalidTextureId};
 	bool bFocused = false;
 	bool bFocusRequested = false;
 	bool bSceneClicked = false;

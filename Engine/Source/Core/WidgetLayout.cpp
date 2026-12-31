@@ -201,6 +201,44 @@ std::vector<FWidgetRect> LayoutWidgets(const FScene& Scene, const glm::vec2& Scr
 	return Rects;
 }
 
+std::vector<FViewIconRect>
+LayoutIcons(std::span<const FViewIcon> Icons, const glm::vec2& ScreenSize, const FCameraView& View)
+{
+	constexpr float WorldSize = 0.5f;
+	constexpr float MaxPixels = 40.0f;
+	constexpr float MinPixels = 8.0f;
+	std::vector<FViewIconRect> Rects;
+	if (Icons.empty() || !(ScreenSize.x > 0.0f && ScreenSize.y > 0.0f))
+	{
+		return Rects;
+	}
+	const float Aspect = ScreenSize.x / ScreenSize.y;
+	const glm::mat4 ViewProjection = View.GetViewProjectionMatrix(Aspect);
+	const float PixelsPerTangent = View.Camera.GetProjectionMatrix(Aspect)[1][1] * 0.5f * ScreenSize.y;
+	for (const FViewIcon& Icon : Icons)
+	{
+		const glm::vec4 Clip = ViewProjection * glm::vec4(Icon.Position, 1.0f);
+		// Written so that NaN fails.
+		if (!(Clip.w > 0.0f && Clip.z >= 0.0f && Clip.z <= Clip.w))
+		{
+			continue;
+		}
+		const float Pixels = std::min(WorldSize / Clip.w * PixelsPerTangent, MaxPixels);
+		if (Pixels < MinPixels)
+		{
+			continue;
+		}
+		const glm::vec3 Ndc = glm::vec3(Clip) / Clip.w;
+		const glm::vec2 Middle = glm::vec2(0.5f + 0.5f * Ndc.x, 0.5f - 0.5f * Ndc.y) * ScreenSize;
+		Rects.push_back(
+			{FWidgetRect{Icon.Entity, glm::round(Middle - Pixels * 0.5f), glm::vec2(Pixels), Ndc.z}, &Icon});
+	}
+	std::stable_sort(Rects.begin(),
+					 Rects.end(),
+					 [](const FViewIconRect& A, const FViewIconRect& B) { return A.Rect.Depth > B.Rect.Depth; });
+	return Rects;
+}
+
 FProgressBarFill GetProgressBarFill(const FProgressBarComponent& Bar, const FWidgetRect& Rect, float Scale)
 {
 	// Written so that NaN is nothing too.

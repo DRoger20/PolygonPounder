@@ -3,6 +3,7 @@
 
 #include "Coverage.glsl"
 #include "Object.glsl"
+#include "Sampling.glsl"
 #include "View.glsl"
 
 // Set 1 is the material: texture slots 0-5 -> bindings 16-21, sampler slot 0 -> binding 32 (see
@@ -21,12 +22,14 @@ layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;
 // (nearest, clamped).
 layout(set = 0, binding = 18) uniform texture2DArray ShadowTexture;
 layout(set = 0, binding = 34) uniform sampler ShadowSampler;
+#include "LocalLights.glsl"
 // Ambient occlusion slot 3 -> binding 19 (visibility, 1 = open), read with the nearest sampler above.
 layout(set = 0, binding = 19) uniform texture2D OcclusionTexture;
 
 layout(location = 0) in vec3 InWorldNormal;
 layout(location = 1) centroid in vec2 InUV; // see Alpha.glsl
-layout(location = 2) in vec3 InWorldPosition;
+// On the surface also where a triangle covers only a part of a pixel, whose middle may be behind the next wall.
+layout(location = 2) centroid in vec3 InWorldPosition;
 layout(location = 3) in vec4 InWorldTangent;
 layout(location = 4) flat in uint InObject;
 layout(location = 0) out vec4 OutColor;
@@ -48,6 +51,36 @@ float GeometrySmith(float NdotV, float NdotL, float Roughness)
 	const float GV = NdotV / (NdotV * (1.0 - K) + K);
 	const float GL = NdotL / (NdotL * (1.0 - K) + K);
 	return GV * GL;
+}
+
+// What light meets at a point of a surface.
+struct FSurface
+{
+	vec3 N;
+	vec3 V; // to the camera
+	float NdotV;
+	vec3 Albedo;
+	vec3 F0;
+	float Metallic;
+	float Roughness;
+};
+
+// How much of the light from L gets to the camera. Towards is where the light that is reflected as by a mirror comes
+// from, which is another place than L on a light source of some size, and Spread, up to 1, how much less bright that is
+// for being spread over more of the surface.
+vec3 ShadeLight(FSurface Surface, vec3 L, vec3 Towards, float Spread)
+{
+	const vec3 H = normalize(Surface.V + Towards);
+	const float NdotL = max(dot(Surface.N, L), 0.0);
+	const float NdotH = max(dot(Surface.N, H), 0.0);
+	const float VdotH = max(dot(Surface.V, H), 0.0);
+	const vec3 F = Surface.F0 + (1.0 - Surface.F0) * pow(1.0 - VdotH, 5.0);
+	const float D = DistributionGGX(NdotH, Surface.Roughness * Surface.Roughness) * Spread;
+	const float G = GeometrySmith(Surface.NdotV, NdotL, Surface.Roughness);
+	const vec3 Specular = D * G * F / max(4.0 * Surface.NdotV * NdotL, 1e-4);
+	// Diffuse keeps the legacy (un-divided by pi) radiometric scale so that light intensity 1 means "full albedo".
+	const vec3 Diffuse = Surface.Albedo * (1.0 - Surface.Metallic) * (1.0 - F);
+	return (Diffuse + Specular * PI) * NdotL;
 }
 
 vec3 EvaluateSH(vec3 N)
@@ -74,11 +107,6 @@ vec2 EnvironmentBRDF(float NdotV, float Roughness)
 	return vec2(-1.04, 1.04) * A004 + R.zw;
 }
 
-float InterleavedGradientNoise(vec2 Position)
-{
-	return fract(52.9829189 * fract(dot(Position, vec2(0.06711056, 0.00583715))));
-}
-
 // How much of the shadow map around UV is no nearer to the light than Depth: 0 or 1 for each of the four closest texels,
 // mixed by how close they are.
 float SampleLit(int Cascade, vec2 UV, float Depth)
@@ -87,9 +115,6 @@ float SampleLit(int Cascade, vec2 UV, float Depth)
 	const vec2 Between = fract(UV / View.ShadowParams2.x - 0.5);
 	return mix(mix(Lit.w, Lit.z, Between.x), mix(Lit.x, Lit.y, Between.x), Between.y);
 }
-
-// A turn by the golden angle: points on a spiral with this between them cover a disk evenly.
-const mat2 GoldenTurn = mat2(-0.7373688, 0.6754903, -0.6754903, -0.7373688);
 
 // Percentage closer soft shadows in one cascade: a blocker search estimates the penumbra width from the distance between
 // the receiver and its occluders, then a PCF kernel of that width filters the shadow map. Lengths are in metres:
@@ -230,6 +255,45 @@ vec3 GetShadingNormal(vec3 SurfaceNormal)
 	return dot(Bent, Bent) > 1e-12 ? normalize(Bent) : SurfaceNormal;
 }
 
+// The light of all point and spot lights around.
+vec3 ShadeLocalLights(FSurface Surface, vec3 SurfaceNormal, vec3 PositionDX, vec3 PositionDY)
+{
+	const uvec2 Lights = GetClusterLights();
+	const float Angle = InterleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
+	const vec2 Turn = vec2(cos(Angle), sin(Angle));
+	const vec3 Reflected = reflect(-Surface.V, Surface.N);
+	const float Alpha = Surface.Roughness * Surface.Roughness;
+	const bool bReceivesShadows = Objects[InObject].Material.z >= 0.5;
+	vec3 Sum = vec3(0.0);
+	for (uint Index = 0u; Index < Lights.y; ++Index)
+	{
+		const uint Light = ClusterLights[Lights.x + Index];
+		const vec3 ToLight = LocalLights[Light].Position - InWorldPosition;
+		const float Distance = max(length(ToLight), 1e-4);
+		const vec3 L = ToLight / Distance;
+		const float Attenuation = dot(Surface.N, L) > 0.0 ? GetAttenuation(Light, Distance, L) : 0.0;
+		if (Attenuation <= 0.0)
+		{
+			continue;
+		}
+		const float Shadow =
+			bReceivesShadows ? ComputeLightShadow(Light, InWorldPosition, PositionDX, PositionDY, SurfaceNormal, Turn) : 1.0;
+		if (Shadow <= 0.0)
+		{
+			continue;
+		}
+		// A mirror shows the whole ball that shines, so its reflection is of the point of it that is closest to the way
+		// the reflected light came (Karis' representative point), and the highlight is as much larger.
+		const float SourceRadius = LocalLights[Light].SourceRadius;
+		const vec3 ToRay = dot(ToLight, Reflected) * Reflected - ToLight;
+		const vec3 Closest = ToLight + ToRay * clamp(SourceRadius / max(length(ToRay), 1e-4), 0.0, 1.0);
+		const vec3 Towards = dot(Closest, Closest) > 1e-8 ? normalize(Closest) : L;
+		const float Wider = Alpha / clamp(Alpha + SourceRadius / (3.0 * Distance), 0.0, 1.0);
+		Sum += ShadeLight(Surface, L, Towards, Wider * Wider) * LocalLights[Light].Color * (Attenuation * Shadow);
+	}
+	return Sum;
+}
+
 // The channel a map's value is in (see FObject::Flags).
 float GetMapValue(vec4 Texel, uint Shift)
 {
@@ -246,35 +310,24 @@ void main()
 	const vec3 N = GetShadingNormal(FrontNormal) * Side;
 	const vec3 V = normalize(View.CameraPosition.xyz - InWorldPosition);
 	const vec3 L = -normalize(View.LightDirection.xyz);
-	const vec3 H = normalize(V + L);
 
 	const float MetallicMap = GetMapValue(texture(sampler2D(MetallicTexture, MaterialSampler), InUV), 0u);
 	const float Metallic = clamp(Objects[InObject].Material.x * MetallicMap, 0.0, 1.0);
 	const float RoughnessMap = GetMapValue(texture(sampler2D(RoughnessTexture, MaterialSampler), InUV), 2u);
 	const float Roughness = clamp(Objects[InObject].Material.y * RoughnessMap, 0.04, 1.0);
-	const float Alpha = Roughness * Roughness;
-
-	const float NdotL = max(dot(N, L), 0.0);
 	const float NdotV = max(dot(N, V), 1e-4);
-	const float NdotH = max(dot(N, H), 0.0);
-	const float VdotH = max(dot(V, H), 0.0);
 
 	const vec4 Albedo = Objects[InObject].BaseColor * texture(sampler2D(BaseColorTexture, MaterialSampler), InUV);
 	const vec3 F0 = mix(vec3(0.04), Albedo.rgb, Metallic);
-	const vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
+	const FSurface Surface = FSurface(N, V, NdotV, Albedo.rgb, F0, Metallic, Roughness);
 
-	const float D = DistributionGGX(NdotH, Alpha);
-	const float G = GeometrySmith(NdotV, NdotL, Roughness);
-	const vec3 Specular = D * G * F / max(4.0 * NdotV * NdotL, 1e-4);
-
-	// Diffuse keeps the legacy (un-divided by pi) radiometric scale so that light intensity 1 means "full albedo".
-	const vec3 Diffuse = Albedo.rgb * (1.0 - Metallic) * (1.0 - F);
 	// The shadow map's biases follow the surface itself, not the bumps a normal map adds.
 	const vec3 PositionDX = dFdx(InWorldPosition);
 	const vec3 PositionDY = dFdy(InWorldPosition);
 	const float Shadow =
-		NdotL > 0.0 ? ComputeShadow(InWorldPosition, PositionDX, PositionDY, SurfaceNormal, L) : 1.0;
-	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL * Shadow;
+		dot(N, L) > 0.0 ? ComputeShadow(InWorldPosition, PositionDX, PositionDY, SurfaceNormal, L) : 1.0;
+	vec3 Direct = ShadeLight(Surface, L, L, 1.0) * View.LightColor.rgb * Shadow;
+	Direct += ShadeLocalLights(Surface, SurfaceNormal, PositionDX, PositionDY);
 	float Occlusion = GetMapValue(texture(sampler2D(MaterialOcclusionTexture, MaterialSampler), InUV), 4u);
 	// Screen space occlusion is that of the solid surfaces, which are behind a blended one.
 	const bool bBlended = (Objects[InObject].Flags & BlendedFlag) != 0u;
@@ -306,6 +359,8 @@ void main()
 		Ambient += DiffuseColor * Irradiance * DiffuseOcclusion + Prefiltered * (F0 * Brdf.x + Brdf.y) * SpecularOcclusion;
 	}
 	const vec3 Emitted = Objects[InObject].Emissive * texture(sampler2D(EmissiveTexture, MaterialSampler), InUV).rgb;
-	OutColor = vec4(Ambient + Direct + Emitted, bBlended ? clamp(Albedo.a, 0.0, 1.0) : 1.0);
+	// The image has no room for more than this, and what is infinitely bright would be black in the end.
+	const vec3 Color = min(Ambient + Direct + Emitted, vec3(65000.0));
+	OutColor = vec4(Color, bBlended ? clamp(Albedo.a, 0.0, 1.0) : 1.0);
 	gl_SampleMask[0] = bBlended ? 0xFF : GetCoverage(Albedo.a, Objects[InObject].AlphaCutoff);
 }

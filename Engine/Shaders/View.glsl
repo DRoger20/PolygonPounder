@@ -16,4 +16,5 @@ layout(set = 0, binding = 0) uniform FView
 	vec4 ShadowParams;     // x: number of cascades, 0 without shadows, y: depth bias in metres, z: normal offset in texels, w: tan(source angle)
 	vec4 ShadowParams2;    // x: 1 / shadow map size, y: how far in front of the camera shadows fade out, z: 1 / over how many metres
 	vec4 ScreenParams;  // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
+	vec4 LocalLightParams; // x: scale and y: offset of the clusters' slices (see FLightClusters), z: 1 if there are point or spot lights, w: 1 / shadow atlas size
 } View;

@@ -3,7 +3,9 @@
 
 #include <doctest/doctest.h>
 
+#include <array>
 #include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -449,4 +451,57 @@ TEST_CASE("Widgets in the world are left out where the camera does not see their
 	Fixture.Scene.DestroyEntity(Fixture.Camera);
 	CHECK(Fixture.Layout().size() == 1);
 	CHECK(LayoutWidgets(Fixture.Scene, Screen, &Behind).size() == 2);
+}
+
+TEST_CASE("Icons stand where they are in the view, facing it, the farthest first")
+{
+	const FWorldWidgetFixture Fixture;
+	const FCameraView View = *Fixture.Scene.GetCameraView();
+	// The camera is at Z = 10 and sees 90 degrees, so a metre is 540 pixels / the distance.
+	std::array<FViewIcon, 3> Icons;
+	Icons[0].Entity = FEntity{7, 1};
+	Icons[1].Entity = FEntity{8, 1};
+	Icons[1].Position = glm::vec3(4.0f, 2.0f, -10.0f);
+	Icons[2].Entity = FEntity{9, 1};
+	Icons[2].Position = glm::vec3(0.0f, 0.0f, 8.0f);
+	const std::vector<FViewIconRect> Rects = LayoutIcons(Icons, Screen, View);
+	REQUIRE(Rects.size() == 3);
+	CHECK(Rects[0].Icon == &Icons[1]);
+	CHECK(Rects[1].Icon == &Icons[0]);
+	CHECK(Rects[2].Icon == &Icons[2]);
+	CHECK(Rects[0].Rect.Entity == Icons[1].Entity);
+	// Half a metre, 20 m away: 13.5 pixels around the point.
+	CHECK(Rects[0].Rect.Size == glm::vec2(13.5f));
+	CHECK(glm::distance(Rects[0].Rect.Min + Rects[0].Rect.Size * 0.5f, glm::vec2(960.0f + 108.0f, 540.0f - 54.0f)) <
+		  1.0f);
+	CHECK(Rects[1].Rect.Size == glm::vec2(27.0f));
+	// Never larger than 40, so that it covers little of what is close.
+	CHECK(Rects[2].Rect.Size == glm::vec2(40.0f));
+	CheckRect(Rects[2].Rect, glm::vec2(940.0f, 520.0f), glm::vec2(40.0f));
+	// As deep as their place, which is what hides them.
+	CHECK(Rects[0].Rect.Depth > Rects[1].Rect.Depth);
+	CHECK(Rects[1].Rect.Depth > Rects[2].Rect.Depth);
+	CHECK(Rects[2].Rect.Depth > 0.0f);
+	CHECK(Rects[0].Rect.Depth < 1.0f);
+}
+
+TEST_CASE("Icons are left out outside of the view, and from so far that they would be specks")
+{
+	const FWorldWidgetFixture Fixture;
+	const FCameraView View = *Fixture.Scene.GetCameraView();
+	const auto IsShown = [&View](const glm::vec3& Position, const glm::vec2& ScreenSize)
+	{
+		FViewIcon Icon;
+		Icon.Position = Position;
+		return !LayoutIcons(std::span(&Icon, 1), ScreenSize, View).empty();
+	};
+	CHECK(IsShown(glm::vec3(0.0f), Screen));
+	// Behind the camera, at it, beyond 8 pixels (33 m), and nowhere.
+	CHECK_FALSE(IsShown(glm::vec3(0.0f, 0.0f, 12.0f), Screen));
+	CHECK_FALSE(IsShown(glm::vec3(0.0f, 0.0f, 10.0f), Screen));
+	CHECK(IsShown(glm::vec3(0.0f, 0.0f, -23.0f), Screen));
+	CHECK_FALSE(IsShown(glm::vec3(0.0f, 0.0f, -25.0f), Screen));
+	CHECK_FALSE(IsShown(glm::vec3(std::numeric_limits<float>::quiet_NaN()), Screen));
+	CHECK_FALSE(IsShown(glm::vec3(0.0f), glm::vec2(0.0f)));
+	CHECK(LayoutIcons({}, Screen, View).empty());
 }

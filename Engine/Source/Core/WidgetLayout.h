@@ -1,13 +1,12 @@
 #pragma once
 
+#include "Core/Components.h"
 #include "Core/Scene.h"
 
-#include <glm/vec2.hpp>
+#include <glm/glm.hpp>
 
 #include <span>
 #include <vector>
-
-struct FProgressBarComponent;
 
 /** Where a widget (FWidgetComponent) is on the screen, in pixels from the top left. */
 struct FWidgetRect
@@ -46,6 +45,36 @@ bool HasScreenWidgets(const FScene& Scene);
  */
 std::vector<FWidgetRect>
 LayoutWidgets(const FScene& Scene, const glm::vec2& ScreenSize, const FCameraView* View = nullptr);
+
+/**
+ * An image that a tool shows at a place in the world, facing the camera, for something that cannot be seen itself: a
+ * light in the editor. It is no part of the scene.
+ */
+struct FViewIcon
+{
+	/** What it stands for, which a click on it means. */
+	FEntity Entity;
+	/** Its middle. */
+	glm::vec3 Position{0.0f};
+	FTextureId TextureId = InvalidTextureId;
+	/** Multiplies the image; authored for display. */
+	glm::vec4 Color{1.0f};
+};
+
+/** An icon on the screen. */
+struct FViewIconRect
+{
+	FWidgetRect Rect;
+	/** One of those that were laid out. */
+	const FViewIcon* Icon = nullptr;
+};
+
+/**
+ * Lays out icons on a screen of ScreenSize pixels, the farthest first. They look half a metre large, but never larger
+ * than 40 pixels, and those that would have less than 8 are left out, as are those outside of the view.
+ */
+std::vector<FViewIconRect>
+LayoutIcons(std::span<const FViewIcon> Icons, const glm::vec2& ScreenSize, const FCameraView& View);
 
 /** The filled part of a progress bar, in pixels, and the part of its texture that shows there: 0 to 1. */
 struct FProgressBarFill

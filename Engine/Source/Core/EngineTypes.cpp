@@ -108,6 +108,30 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FDirectionalLightComponent::ShadowDistance>(
 			"ShadowDistance", "Metres in front of the camera where shadows end; shorter makes them sharper");
 
+	Types.RegisterComponent<FPointLightComponent>("PointLight", "Light that shines all around from where the entity is")
+		.Property<&FPointLightComponent::Color>("Color", "Linear colour", EPropertyFlags::Color)
+		.Property<&FPointLightComponent::Intensity>(
+			"Intensity", "How bright it is at 1 metre, as a directional light's; a fourth of that at 2 metres")
+		.Property<&FPointLightComponent::AttenuationRadius>("AttenuationRadius", "Metres to where no light is left")
+		.Property<&FPointLightComponent::SourceRadius>("SourceRadius",
+													   "Metres; the size of what shines: larger gives softer shadows")
+		.Property<&FPointLightComponent::bCastShadows>("CastShadows")
+		.Property<&FPointLightComponent::ShadowBias>("ShadowBias", "Metres");
+
+	Types.RegisterComponent<FSpotLightComponent>("SpotLight", "Light that shines in a cone along local -Z")
+		.Property<&FSpotLightComponent::Color>("Color", "Linear colour", EPropertyFlags::Color)
+		.Property<&FSpotLightComponent::Intensity>(
+			"Intensity", "How bright it is at 1 metre, as a directional light's; a fourth of that at 2 metres")
+		.Property<&FSpotLightComponent::AttenuationRadius>("AttenuationRadius", "Metres to where no light is left")
+		.Property<&FSpotLightComponent::InnerConeAngle>("InnerConeAngle",
+														"Degrees from the cone's middle that get all of the light")
+		.Property<&FSpotLightComponent::OuterConeAngle>("OuterConeAngle",
+														"Degrees from the cone's middle to its edge, up to 80")
+		.Property<&FSpotLightComponent::SourceRadius>("SourceRadius",
+													  "Metres; the size of what shines: larger gives softer shadows")
+		.Property<&FSpotLightComponent::bCastShadows>("CastShadows")
+		.Property<&FSpotLightComponent::ShadowBias>("ShadowBias", "Metres");
+
 	Types.RegisterComponent<FEnvironmentComponent>("Environment", "Image based lighting and sky from an HDR map")
 		.AssetProperty<&FEnvironmentComponent::EnvironmentId>("Map", EAssetType::Environment, "HDR panorama")
 		.Property<&FEnvironmentComponent::Intensity>("Intensity")

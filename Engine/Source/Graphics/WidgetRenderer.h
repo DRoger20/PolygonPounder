@@ -14,7 +14,7 @@
 #include <unordered_map>
 #include <vector>
 
-/** Widgets to draw a frame around, whatever they show: the editor's selection. */
+/** Widgets to draw a frame around, whatever they show, and icons to draw in its colour: the editor's selection. */
 struct FWidgetFrames
 {
 	std::span<const FEntity> Entities;
@@ -32,6 +32,10 @@ struct FWidgetTarget
 	nvrhi::ITexture* Depth = nullptr;
 	/** What Color shows; null is what the scene's camera sees. */
 	const FCameraView* View = nullptr;
+	/** Drawn below the widgets; they need a View. */
+	std::span<const FViewIcon> Icons{};
+	/** The scene's own widgets are drawn too. */
+	bool bDrawWidgets = true;
 };
 
 /**

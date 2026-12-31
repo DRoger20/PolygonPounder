@@ -1341,6 +1341,37 @@ void FViewportPanel::ShowNavMesh(const FScene& Scene, INavigationSystem& Navigat
 		Message);
 }
 
+void FViewportPanel::ShowLights(const FScene& Scene, FEntity Selected, FRenderer& Renderer, FRenderView& View)
+{
+	for (size_t Index = 0; Index < NumLightIcons; ++Index)
+	{
+		if (LightIconTextures[Index] == InvalidTextureId)
+		{
+			LightIconTextures[Index] = Renderer.CreateTexture(MakeLightIcon(static_cast<ELightIcon>(Index)));
+		}
+	}
+	View.Icons = GetLightIcons(Scene, LightIconTextures);
+
+	const std::vector<FWorldLine> Lines = GetLightShape(Scene, Selected);
+	const glm::mat4 ViewProjection = View.GetViewProjectionMatrix(ImageSize.x / ImageSize.y);
+	ImDrawList& DrawList = *ImGui::GetWindowDrawList();
+	DrawList.PushClipRect(
+		ImVec2(ImageOrigin.x, ImageOrigin.y), ImVec2(ImageOrigin.x + ImageSize.x, ImageOrigin.y + ImageSize.y), true);
+	for (const FWorldLine& Line : Lines)
+	{
+		if (const std::optional<std::array<glm::vec2, 2>> Pixels = ProjectLine(Line, ViewProjection, ImageSize))
+		{
+			const glm::vec2 From = ImageOrigin + (*Pixels)[0];
+			const glm::vec2 To = ImageOrigin + (*Pixels)[1];
+			DrawList.AddLine(ImVec2(From.x, From.y),
+							 ImVec2(To.x, To.y),
+							 Line.bFaint ? IM_COL32(190, 225, 255, 90) : IM_COL32(190, 225, 255, 210),
+							 1.5f);
+		}
+	}
+	DrawList.PopClipRect();
+}
+
 void FViewportPanel::Draw(FEditorSession& Session,
 						  FRenderer& Renderer,
 						  FRenderDevice& Device,
@@ -1504,6 +1535,13 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	// The keys may have deleted it.
 	Selected = Session.GetSelection();
 
+	// Before the toolbar, which is over the lines.
+	FRenderView View = Camera.GetView();
+	if (!bSceneCamera)
+	{
+		ShowLights(Session.GetScene(), Selected, Renderer, View);
+	}
+
 	ImGui::SetCursorScreenPos(ImVec2(Origin.x + 8.0f, Origin.y + 8.0f));
 	if (ToolbarButton("Move", "Move along axes and planes (W)", Gizmo.Operation == EGizmoOperation::Translate))
 	{
@@ -1551,7 +1589,6 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	}
 
 	// Through the scene's camera the editor's tools (gizmo, picking, camera controls) have no view to work in.
-	FRenderView View = Camera.GetView();
 	View.bDrawWidgets = bShowWidgets;
 	// The frame of a widget is enough: those of the widgets in it would only clutter it.
 	View.Outlined = CollectSubtree(Session.GetScene(), Selected);

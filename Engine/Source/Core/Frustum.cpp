@@ -1,5 +1,7 @@
 #include "Core/Frustum.h"
 
+#include <algorithm>
+
 FFrustum::FFrustum(const glm::mat4& ViewProjection)
 {
 	const glm::mat4 Rows = glm::transpose(ViewProjection);
@@ -25,4 +27,17 @@ bool FFrustum::Intersects(const FBounds& Bounds, const glm::mat4& World) const
 		}
 	}
 	return true;
+}
+
+bool FFrustum::Intersects(std::span<const glm::vec3> Points) const
+{
+	return std::none_of(Planes.begin(),
+						Planes.end(),
+						[Points](const glm::vec4& Plane)
+						{
+							return std::all_of(Points.begin(),
+											   Points.end(),
+											   [&Plane](const glm::vec3& Point)
+											   { return glm::dot(Plane, glm::vec4(Point, 1.0f)) < 0.0f; });
+						});
 }

@@ -89,6 +89,51 @@ struct FDirectionalLightComponent
 	float ShadowDistance = 200.0f;
 };
 
+/**
+ * A light that shines all around from where the entity is, such as a bulb or a torch, after Unreal's. The entity's
+ * scale does not change it. It gives no light behind what its shadows are cast by, but it is not seen itself: give the
+ * entity a mesh that glows (FMeshRendererComponent::EmissiveColor) and casts no shadow for that.
+ */
+struct FPointLightComponent
+{
+	glm::vec3 Color{1.0f};
+	/**
+	 * How much light it gives. At 1 metre, a surface gets as much as from a directional light of this intensity, and
+	 * that falls with the square of the distance: a fourth at 2 metres, a hundredth at 10.
+	 */
+	float Intensity = 10.0f;
+	/**
+	 * Metres from the light to where nothing of it is left. It fades out towards there, sooner than real light. Larger
+	 * ones take longer to draw, so it should be no more than what looks right.
+	 */
+	float AttenuationRadius = 10.0f;
+	/** The size of what shines, in metres: the larger, the softer its shadows and the wider its reflections. */
+	float SourceRadius = 0.05f;
+	/** What is in its way casts shadows. Lights without cost a lot less. */
+	bool bCastShadows = true;
+	/** Depth bias in metres, against surfaces that shadow themselves. */
+	float ShadowBias = 0.02f;
+};
+
+/** A light that shines in a cone along the entity's local -Z axis, such as a torch or a stage light, after Unreal's. */
+struct FSpotLightComponent
+{
+	glm::vec3 Color{1.0f};
+	/** As a point light's, along the middle of the cone. */
+	float Intensity = 10.0f;
+	/** As a point light's: the length of the cone. */
+	float AttenuationRadius = 10.0f;
+	/** Degrees from the middle of the cone up to where it shines with all of its intensity. */
+	float InnerConeAngle = 25.0f;
+	/** Degrees from the middle of the cone to its edge, up to 80: from the inner angle on it gets darker. */
+	float OuterConeAngle = 35.0f;
+	/** As a point light's. */
+	float SourceRadius = 0.05f;
+	bool bCastShadows = true;
+	/** Depth bias in metres, against surfaces that shadow themselves. */
+	float ShadowBias = 0.02f;
+};
+
 /** Identifies an image based lighting environment registered with the renderer. */
 using FEnvironmentId = uint32;
 inline constexpr FEnvironmentId InvalidEnvironmentId = 0xFFFFFFFFu;

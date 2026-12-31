@@ -71,11 +71,31 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 {
 	const FClassRegistry Classes;
 	const std::vector<FPlaceableActor> Actors = GetPlaceableActors(Classes);
-	for (const char* Name :
-		 {"Empty Actor", "Camera",		 "Player Start", "Directional Light", "Environment",		   "Cube",
-		  "Sphere",		 "Plane",		 "Box Trigger",	 "Sphere Trigger",	  "Ambient Sound",		   "Text",
-		  "Image",		 "Progress Bar", "Button",		 "Name Tag",		  "Canvas Panel",		   "PlayerStart",
-		  "Pawn",		 "DefaultPawn",	 "Character",	 "World Settings",	  "Nav Mesh Bounds Volume"})
+	for (const char* Name : {"Empty Actor",
+							 "Camera",
+							 "Player Start",
+							 "Directional Light",
+							 "Environment",
+							 "Cube",
+							 "Sphere",
+							 "Plane",
+							 "Box Trigger",
+							 "Sphere Trigger",
+							 "Ambient Sound",
+							 "Text",
+							 "Image",
+							 "Progress Bar",
+							 "Button",
+							 "Name Tag",
+							 "Canvas Panel",
+							 "PlayerStart",
+							 "Pawn",
+							 "DefaultPawn",
+							 "Character",
+							 "World Settings",
+							 "Nav Mesh Bounds Volume",
+							 "Point Light",
+							 "Spot Light"})
 	{
 		CHECK_MESSAGE(FindActor(Actors, Name) != nullptr, Name);
 	}
@@ -166,6 +186,17 @@ TEST_CASE(
 	// It shines down.
 	const glm::quat Rotation = Registry.GetComponent<FTransformComponent>(Light).Rotation;
 	CHECK((Rotation * glm::vec3(0.0f, 0.0f, -1.0f)).y < -0.5f);
+	const FEntity PointLight = Scene.FindEntityByName("Point Light");
+	CHECK(Registry.HasComponent<FPointLightComponent>(PointLight));
+	// Above the ground, straight down onto it.
+	const FEntity SpotLight = Scene.FindEntityByName("Spot Light");
+	CHECK(Registry.HasComponent<FSpotLightComponent>(SpotLight));
+	CHECK(Near(Registry.GetComponent<FTransformComponent>(SpotLight).Rotation * glm::vec3(0.0f, 0.0f, -1.0f),
+			   glm::vec3(0.0f, -1.0f, 0.0f)));
+	for (const FEntity Lamp : {PointLight, SpotLight})
+	{
+		CHECK(Fixture.GetPosition(Lamp).y > 1.5f);
+	}
 	// Its middle is on the ground it is put on, so that it goes some way up and down from there.
 	const FEntity NavMeshBounds = Scene.FindEntityByName("Nav Mesh Bounds Volume");
 	REQUIRE(Registry.HasComponent<FNavMeshBoundsComponent>(NavMeshBounds));

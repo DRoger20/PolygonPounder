@@ -127,6 +127,20 @@ public sealed class ApiCoverage : Script
 		Check(joint.Type == JointType.Hinge && joint.Connected == Entity.GetChild(0), "a joint's connected entity");
 		Entity.RemoveComponent<Joint>();
 
+		PointLight lamp = Entity.AddComponent<PointLight>();
+		Check(lamp.Intensity == 10 && lamp.AttenuationRadius == 10 && lamp.CastShadows, "a new point light");
+		lamp.Intensity = 3;
+		lamp.Color = new Vector3(1, 0.5f, 0);
+		Check(lamp.Intensity == 3 && lamp.Color == new Vector3(1, 0.5f, 0), "a point light's settings");
+		Entity.RemoveComponent<PointLight>();
+
+		SpotLight torch = Entity.AddComponent<SpotLight>();
+		torch.InnerConeAngle = 10;
+		torch.OuterConeAngle = 15;
+		torch.CastShadows = false;
+		Check(torch.InnerConeAngle == 10 && torch.OuterConeAngle == 15 && !torch.CastShadows, "a spot light's settings");
+		Entity.RemoveComponent<SpotLight>();
+
 		Character character = Entity.AddComponent<Character>();
 		Check(character.Move == Vector3.Zero && !character.OnGround && character.Ground.IsNull,
 			"a new character stands still and on nothing");

@@ -314,9 +314,23 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 {
 	const nvrhi::TextureDesc& TargetDesc = Target.Color.getDesc();
 	const glm::vec2 TargetSize(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height));
-	const std::vector<FWidgetRect> Layout = LayoutWidgets(Scene, TargetSize, Target.View);
+	const std::vector<FWidgetRect> Layout =
+		Target.bDrawWidgets ? LayoutWidgets(Scene, TargetSize, Target.View) : std::vector<FWidgetRect>();
 	Quads.clear();
 	Batches.clear();
+	const auto IsFramed = [&Frames](FEntity Entity)
+	{ return std::find(Frames.Entities.begin(), Frames.Entities.end(), Entity) != Frames.Entities.end(); };
+	if (Target.View != nullptr)
+	{
+		for (const FViewIconRect& Icon : LayoutIcons(Target.Icons, TargetSize, *Target.View))
+		{
+			FQuad Quad;
+			Quad.Rect = glm::vec4(Icon.Rect.Min, Icon.Rect.Size);
+			Quad.Color = IsFramed(Icon.Rect.Entity) ? Frames.Color : Icon.Icon->Color;
+			Quad.Depth = Icon.Rect.Depth;
+			AddQuad(GetTextureBindingSet(Icon.Icon->TextureId, Textures), false, Quad);
+		}
+	}
 	const FRegistry& Registry = Scene.GetRegistry();
 	const float Scale = GetWidgetScale(TargetSize);
 	for (const FWidgetRect& Rect : Layout)
@@ -348,7 +362,7 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 	// Over everything, so that the frame of a covered widget shows too, and of one behind a wall.
 	for (const FWidgetRect& Rect : Layout)
 	{
-		if (std::find(Frames.Entities.begin(), Frames.Entities.end(), Rect.Entity) != Frames.Entities.end())
+		if (IsFramed(Rect.Entity))
 		{
 			AddFrame(Rect, Frames, GetTextureBindingSet(InvalidTextureId, Textures));
 		}

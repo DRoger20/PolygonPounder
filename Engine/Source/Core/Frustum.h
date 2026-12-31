@@ -5,6 +5,7 @@
 #include <glm/glm.hpp>
 
 #include <array>
+#include <span>
 
 /** The part of the world that a camera or a light sees, between its six planes: for leaving out what is not in there.
  */
@@ -19,6 +20,9 @@ public:
 	 * be outside and still give true, and so do boxes whose matrix has no usable numbers.
 	 */
 	bool Intersects(const FBounds& Bounds, const glm::mat4& World) const;
+
+	/** The same for the smallest shape without dents that holds all points: false only if it is not in for certain. */
+	bool Intersects(std::span<const glm::vec3> Points) const;
 
 private:
 	/** Points inside have a dot product of at least 0 with each. Not normalised. */

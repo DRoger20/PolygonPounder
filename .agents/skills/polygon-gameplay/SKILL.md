@@ -60,6 +60,9 @@ public:
   `GetActorForwardVector` (-Z) and the like; units are metres, +Y is up. The scene's data components (Transform,
   MeshRenderer, RigidBody, Character, AudioSource...) are reached with `FindComponent<FRigidBodyComponent>()`, which
   returns a `TComponentRef` that stays valid; `AddComponent<T>()` and `RemoveComponent<T>()` change them.
+- Lights are such components too (Place Actors > Lights): a torch that flickers sets `Intensity` of
+  `FindComponent<FPointLightComponent>()` in `Tick`, a switch sets it to 0, and a flash is a prefab with a PointLight that
+  is spawned with a short `SetLifeSpan`.
 - The world: `GetWorld()->SpawnActor<ABullet>(Location)`, `SpawnPrefab("Prefabs/Enemy.prefab.json", Location)`,
   `FindActor("Player")`, `GetAllActorsOfClass<AEnemy>()`, `LineTraceSingle`, `SphereOverlapActors`,
   `PlaySoundAtLocation(LoadAsset<FSoundAsset>("Sounds/Hit.wav"), Location)`, `GetInput()` (keys as C#'s `Key` names in

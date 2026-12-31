@@ -5,6 +5,7 @@
 #include "Core/WidgetLayout.h"
 #include "Graphics/BindingConventions.h"
 #include "Graphics/BufferCapacity.h"
+#include "Graphics/LocalLighting.h"
 #include "Graphics/MeshSkinner.h"
 #include "Graphics/OverlayRenderer.h"
 #include "Graphics/WidgetRenderer.h"
@@ -29,6 +30,7 @@
 #include <nvrhi/utils.h>
 
 #include <algorithm>
+#include <bit>
 #include <cmath>
 #include <compare>
 #include <cstddef>
@@ -90,6 +92,16 @@ struct FMeshBatch
 
 namespace
 {
+/** What is drawn into one image of a point or spot light's shadows. */
+struct FFaceBatches
+{
+	const FShadowFace* Face = nullptr;
+	std::vector<FMeshBatch> Batches;
+};
+
+/** 256 MB. */
+constexpr uint32 MaxLightShadowAtlasSize = 8192;
+
 // Must match the FView uniform block in View.glsl (std140).
 struct FViewConstants
 {
@@ -107,12 +119,13 @@ struct FViewConstants
 	glm::vec4 ShadowParams;	 // x: number of cascades, y: depth bias, z: normal offset in texels, w: tan(source angle)
 	glm::vec4 ShadowParams2; // x: 1 / map size, y: where shadows fade out, z: 1 / over how many metres
 	glm::vec4 ScreenParams;	 // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
+	glm::vec4 LocalLightParams; // FLocalLighting::GetViewParams
 };
 
 /** FObjectData::Flags: the surface is blended. The bits below are the map channels (see PackMapChannels). */
 constexpr uint32 BlendedFlag = 1u << 6;
 
-static_assert(sizeof(FViewConstants) == 544, "FViewConstants must match the std140 layout in the shaders");
+static_assert(sizeof(FViewConstants) == 560, "FViewConstants must match the std140 layout in the shaders");
 static_assert(sizeof(FObjectData) == 128, "FObjectData must match the std430 layout in the shaders");
 
 /** Every Vulkan device can read a buffer of 128 MB. */
@@ -301,6 +314,7 @@ bool FRenderer::Initialize()
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(2));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(3));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(4));
+	FLocalLighting::AddToLayout(LayoutDesc);
 	// Each layout is its own register space and descriptor set, so their slots can repeat.
 	LayoutDesc.setRegisterSpaceAndDescriptorSet(0);
 	ViewBindingLayout = NvDevice->createBindingLayout(LayoutDesc);
@@ -387,6 +401,11 @@ bool FRenderer::Initialize()
 		return false;
 	}
 
+	LocalLighting = FLocalLighting::Create(Device);
+	if (LocalLighting == nullptr)
+	{
+		return false;
+	}
 	// With no environment, shaders still need something bound at the environment slot.
 	DummyEnvironment = UploadEnvironmentTexture({FHdrImage::CreateSolid(1, 1, glm::vec3(0.0f))}, "Dummy Environment");
 	BoundEnvironment = DummyEnvironment;
@@ -646,6 +665,7 @@ void FRenderer::RebuildBindingSets(nvrhi::ITexture* Environment)
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(2, ShadowSampler));
 	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(3, OcclusionTexture));
 	SetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(4, ObjectBuffer));
+	LocalLighting->AddToSet(SetDesc);
 	ViewBindingSet = Device.GetDevice()->createBindingSet(SetDesc, ViewBindingLayout);
 }
 
@@ -1409,6 +1429,19 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			}
 		});
 
+	// The atlas for the shadows of the other lights has a size that can be halved again and again.
+	const uint32 LightShadowAtlasSize = std::bit_floor(std::min(2 * ShadowMapSize, MaxLightShadowAtlasSize));
+	bool bNewLightResources = false;
+	if (!LocalLighting->Prepare(Scene, *CameraView, Aspect, LightShadowAtlasSize, bNewLightResources))
+	{
+		return false;
+	}
+	if (bNewLightResources)
+	{
+		RebuildBindingSets(BoundEnvironment);
+	}
+	ViewData.LocalLightParams = LocalLighting->GetViewParams();
+
 	// ---- What there is to draw ----
 	if (!GatherDraws(Scene))
 	{
@@ -1455,9 +1488,10 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 
 	// ---- Shadow maps ----
 	FShadowCascades Shadows;
-	if (bFoundLight && LightSettings.bCastShadows && ShadowMapSize > 0)
+	const bool bUseCascades = bFoundLight && LightSettings.bCastShadows && ShadowMapSize > 0;
+	std::vector<FShadowMesh> ShadowMeshes;
+	if (bUseCascades || !LocalLighting->GetShadowFaces().empty())
 	{
-		std::vector<FShadowMesh> ShadowMeshes;
 		ShadowMeshes.reserve(DrawOrder.size());
 		for (const uint32 Index : DrawOrder)
 		{
@@ -1467,6 +1501,10 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 									Draw.Material->bCastShadows,
 									Draw.bVisible && Draw.Material->bReceiveShadows});
 		}
+		LocalLighting->FindCasters(ShadowMeshes);
+	}
+	if (bUseCascades)
+	{
 		Shadows = FitShadowCascades(
 			*CameraView, Aspect, LightTravel, LightSettings.ShadowDistance, ShadowMapSize, ShadowMeshes);
 	}
@@ -1516,17 +1554,37 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 
 	// ---- Batches, buffers and pipelines, made before recording so that a failure leaves nothing open ----
 	std::array<std::vector<FMeshBatch>, MaxShadowCascades> ShadowBatches;
+	std::vector<FFaceBatches> LightShadowBatches;
 	std::vector<FMeshBatch> PrepassBatches;
 	std::vector<FMeshBatch> ColorBatches;
 	std::vector<FMeshBatch> OutlineBatches;
+	const auto AddShadowBatches =
+		[this](std::span<const uint32> Casters, nvrhi::IFramebuffer* Map, std::vector<FMeshBatch>& OutBatches)
+	{
+		std::vector<uint32> Indices;
+		Indices.reserve(Casters.size());
+		std::transform(Casters.begin(),
+					   Casters.end(),
+					   std::back_inserter(Indices),
+					   [this](uint32 Caster) { return DrawOrder[Caster]; });
+		return AddBatches(EMeshPass::Shadow, Indices, Map, OutBatches);
+	};
 	for (size_t Index = 0; Index < Shadows.Cascades.size(); ++Index)
 	{
-		std::vector<uint32>& Casters = Shadows.Cascades[Index].Casters;
-		for (uint32& Caster : Casters)
+		if (!AddShadowBatches(Shadows.Cascades[Index].Casters, ShadowFramebuffers[Index], ShadowBatches[Index]))
 		{
-			Caster = DrawOrder[Caster];
+			return false;
 		}
-		if (!AddBatches(EMeshPass::Shadow, Casters, ShadowFramebuffers[Index], ShadowBatches[Index]))
+	}
+	for (const FShadowFace& Face : LocalLighting->GetShadowFaces())
+	{
+		if (Face.Size == 0 || Face.Casters.empty())
+		{
+			continue;
+		}
+		FFaceBatches& Batches = LightShadowBatches.emplace_back();
+		Batches.Face = &Face;
+		if (!AddShadowBatches(Face.Casters, LocalLighting->GetShadowFramebuffer(), Batches.Batches))
 		{
 			return false;
 		}
@@ -1562,6 +1620,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	Stats.NumMeshes = static_cast<uint32>(Draws.size());
 	Stats.NumVisibleMeshes = static_cast<uint32>(Solid.size() + Blended.size());
 	Stats.NumShadowCascades = static_cast<uint32>(Shadows.Cascades.size());
+	Stats.NumLocalLights = LocalLighting->GetNumLights();
+	Stats.NumLightShadowFaces = static_cast<uint32>(LightShadowBatches.size());
 	const auto CountBatches = [this](const std::vector<FMeshBatch>& Batches)
 	{
 		Stats.NumDrawCalls += static_cast<uint32>(Batches.size());
@@ -1571,6 +1631,10 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		}
 	};
 	std::for_each(ShadowBatches.begin(), ShadowBatches.end(), CountBatches);
+	for (const FFaceBatches& Face : LightShadowBatches)
+	{
+		CountBatches(Face.Batches);
+	}
 	CountBatches(PrepassBatches);
 	CountBatches(ColorBatches);
 	CountBatches(OutlineBatches);
@@ -1579,6 +1643,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	CommandList->open();
 	CommandList->writeBuffer(ViewConstants, &ViewData, sizeof(ViewData));
 	UploadObjects();
+	LocalLighting->Upload(*CommandList);
 	Skinner->Dispatch(*CommandList);
 	CommandList->clearTextureFloat(
 		HdrTexture,
@@ -1596,6 +1661,15 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			nvrhi::Viewport(static_cast<float>(ShadowMapSize), static_cast<float>(ShadowMapSize)));
 		const glm::mat4 ViewProjection = Shadows.GetViewProjection(Shadows.Cascades[Index]);
 		DrawBatches(ShadowState, ShadowBatches[Index], &ViewProjection);
+	}
+	for (const FFaceBatches& Face : LightShadowBatches)
+	{
+		const glm::vec2 From(Face.Face->Corner);
+		const glm::vec2 To(Face.Face->Corner + Face.Face->Size);
+		nvrhi::GraphicsState ShadowState;
+		ShadowState.framebuffer = LocalLighting->GetShadowFramebuffer();
+		ShadowState.viewport.addViewportAndScissorRect(nvrhi::Viewport(From.x, To.x, From.y, To.y, 0.0f, 1.0f));
+		DrawBatches(ShadowState, Face.Batches, &Face.Face->ViewProjection);
 	}
 
 	if (bUseAmbientOcclusion)
@@ -1731,17 +1805,16 @@ void FRenderer::DrawWidgets(const FScene& Scene,
 							const FRenderView* View)
 {
 	FWidgetFrames Frames;
+	FWidgetTarget Target{ColorTarget, Depth, View};
 	if (View != nullptr)
 	{
-		if (!View->bDrawWidgets)
-		{
-			return;
-		}
+		Target.Icons = View->Icons;
+		Target.bDrawWidgets = View->bDrawWidgets;
 		Frames.Entities = View->Outlined;
 		Frames.Color = View->OutlineColor;
 		Frames.Width = View->OutlineWidth;
 	}
-	WidgetRenderer->Draw(*CommandList, Scene, {ColorTarget, Depth, View}, Textures, Frames);
+	WidgetRenderer->Draw(*CommandList, Scene, Target, Textures, Frames);
 }
 
 glm::mat4 MakePickMatrix(const glm::uvec2& ViewSize, const glm::uvec2& Pixel)
@@ -1826,6 +1899,10 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 			return Widget;
 		}
 	}
+	// The nearest icon there, which is the last.
+	const std::vector<FViewIconRect> Icons = LayoutIcons(View.Icons, glm::vec2(ViewSize), View);
+	const auto Icon = std::find_if(
+		Icons.rbegin(), Icons.rend(), [Pixel](const FViewIconRect& Other) { return Other.Rect.Contains(Pixel); });
 	if (!EnsurePickResources())
 	{
 		return NullEntity;
@@ -1893,6 +1970,10 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 	if (!Widget.IsNull() && FindMesh(WidgetDepth, false).IsNull())
 	{
 		return Widget;
+	}
+	if (Icon != Icons.rend() && FindMesh(Icon->Rect.Depth, false).IsNull())
+	{
+		return Icon->Rect.Entity;
 	}
 	return FindMesh(1.0f, true);
 }

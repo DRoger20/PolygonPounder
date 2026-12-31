@@ -1957,3 +1957,63 @@ TEST_CASE("A widget in the world is selected with a click and has the gizmo, not
 	CHECK(Registry.GetComponent<FWidgetComponent>(Tag).Position == glm::vec2(0.0f));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+TEST_CASE("Lights have icons in the viewport, which select them, and the selected one shows what it shines on")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	const FEntity Lamp = Session.CreateEntity("Lamp");
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	Registry.AddComponent<FPointLightComponent>(Lamp).AttenuationRadius = 1.0f;
+	const glm::vec3 Place(1.0f, 2.0f, 3.0f);
+	Registry.GetComponent<FTransformComponent>(Lamp).Position = Place;
+	Session.Select(Lamp);
+	Fixture.Frames(2);
+
+	// F puts it into the middle of the view.
+	const ImRect Rect = Fixture.GetViewportRect();
+	const glm::vec2 Middle = glm::floor(glm::vec2(Rect.Min.x, Rect.Min.y) + Viewport.GetImageSize() * 0.5f);
+	Fixture.MoveMouse(Middle);
+	Fixture.PressKey(ImGuiKey_F);
+	const auto CountLines = [&]
+	{
+		// The frame's own pixels: the lines are over the scene's image, in ImGui's drawing.
+		std::vector<uint8> Pixels;
+		REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Pixels));
+		size_t Count = 0;
+		for (uint32 Y = static_cast<uint32>(Rect.Min.y); Y < static_cast<uint32>(Rect.Max.y); ++Y)
+		{
+			for (uint32 X = static_cast<uint32>(Rect.Min.x); X < static_cast<uint32>(Rect.Max.x); ++X)
+			{
+				const FPixel Pixel = GetPixel(Pixels, Width, X, Y);
+				Count += Pixel.B > 150 && Pixel.B > Pixel.R + 30 && Pixel.G > Pixel.R + 10 ? 1 : 0;
+			}
+		}
+		return Count;
+	};
+	Fixture.MoveMouse(glm::vec2(2.0f));
+	Fixture.Frames(2);
+	const size_t NumSelected = CountLines();
+	Session.Select(NullEntity);
+	Fixture.Frames(2);
+	CHECK(NumSelected > CountLines() + 300);
+
+	// A click on the icon selects the lamp, beside it nothing.
+	Fixture.Click(Middle);
+	CHECK(Session.GetSelection() == Lamp);
+	Fixture.Click(Middle + glm::vec2(100.0f, 60.0f));
+	CHECK(Session.GetSelection().IsNull());
+
+	// Not through the scene's camera, whose view is the game's.
+	Registry.AddComponent<FCameraComponent>(Session.CreateEntity("Camera"));
+	Viewport.SetUseSceneCamera(true);
+	Session.Select(NullEntity);
+	Fixture.Frames(2);
+	// The toolbar is blue too.
+	const size_t NumOther = CountLines();
+	Session.Select(Lamp);
+	Fixture.Frames(2);
+	CHECK(CountLines() == NumOther);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

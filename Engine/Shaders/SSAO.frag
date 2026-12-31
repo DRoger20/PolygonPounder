@@ -1,4 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
+
+#include "Sampling.glsl"
 
 // Ground truth style horizon based ambient occlusion (Jimenez et al. 2016) from the depth buffer alone. Normals are
 // reconstructed from depth. Output is visibility: 1 = unoccluded.
@@ -20,11 +23,6 @@ layout(location = 0) out vec4 OutColor;
 const float PI = 3.14159265359;
 const int SliceCount = 3;
 const int StepCount = 8;
-
-float InterleavedGradientNoise(vec2 Position)
-{
-	return fract(52.9829189 * fract(dot(Position, vec2(0.06711056, 0.00583715))));
-}
 
 float SampleDepth(vec2 UV)
 {

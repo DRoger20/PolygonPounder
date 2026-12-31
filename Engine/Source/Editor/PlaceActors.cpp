@@ -7,6 +7,7 @@
 #include "Gameplay/Actor.h"
 #include "Gameplay/ClassRegistry.h"
 
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
@@ -114,6 +115,10 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 	const glm::quat SunRotation =
 		glm::quatLookAt(glm::normalize(glm::vec3(-0.4f, -1.0f, -0.6f)), glm::vec3(0.0f, 1.0f, 0.0f));
 
+	// The sine, and cosine, of half the angle: what a quaternion that turns by a quarter has. Around -X, -Z points
+	// down.
+	const float HalfOfQuarterTurn = glm::one_over_root_two<float>();
+
 	std::vector<FPlaceableActor> Actors = {
 		{"Empty Actor",
 		 "Basic",
@@ -137,6 +142,20 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 		 FJson{{"Transform",
 				FJson{{"Rotation", FJson::array({SunRotation.x, SunRotation.y, SunRotation.z, SunRotation.w})}}},
 			   {"DirectionalLight", FJson::object()}},
+		 3.0f},
+		{"Point Light",
+		 "Lights",
+		 "Light all around from where it stands, such as a lamp's or a torch's, with shadows. Its AttenuationRadius is "
+		 "how far it reaches",
+		 FJson{{"PointLight", FJson::object()}},
+		 2.0f},
+		{"Spot Light",
+		 "Lights",
+		 "Light in a cone along the entity's -Z axis, such as a headlight's or a stage light's, with shadows. It "
+		 "points "
+		 "down at first",
+		 FJson{{"Transform", FJson{{"Rotation", FJson::array({-HalfOfQuarterTurn, 0.0f, 0.0f, HalfOfQuarterTurn})}}},
+			   {"SpotLight", FJson::object()}},
 		 3.0f},
 		{"Environment",
 		 "Lights",

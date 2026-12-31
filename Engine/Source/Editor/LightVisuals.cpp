@@ -1,0 +1,235 @@
+#include "Editor/LightVisuals.h"
+
+#include "Graphics/LocalLights.h"
+
+#include <glm/gtc/constants.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace
+{
+// Icons are drawn with distances to their shapes: x and y from 0 to 1, y downwards, negative inside.
+
+float GetCircleDistance(const glm::vec2& Point, const glm::vec2& Center, float Radius)
+{
+	return glm::distance(Point, Center) - Radius;
+}
+
+float GetStrokeDistance(const glm::vec2& Point, const glm::vec2& From, const glm::vec2& To, float Width)
+{
+	const glm::vec2 Along = To - From;
+	const float Part = glm::clamp(glm::dot(Point - From, Along) / glm::dot(Along, Along), 0.0f, 1.0f);
+	return glm::distance(Point, From + Along * Part) - Width * 0.5f;
+}
+
+float GetBulbDistance(const glm::vec2& Point)
+{
+	float Distance = GetCircleDistance(Point, glm::vec2(0.5f, 0.38f), 0.25f);
+	Distance = std::min(Distance, GetStrokeDistance(Point, glm::vec2(0.5f, 0.5f), glm::vec2(0.5f, 0.63f), 0.22f));
+	Distance = std::min(Distance, GetStrokeDistance(Point, glm::vec2(0.42f, 0.79f), glm::vec2(0.58f, 0.79f), 0.05f));
+	return std::min(Distance, GetStrokeDistance(Point, glm::vec2(0.45f, 0.87f), glm::vec2(0.55f, 0.87f), 0.05f));
+}
+
+float GetSpotDistance(const glm::vec2& Point)
+{
+	// The lamp is a cone cut off at the top, the same on both sides of the middle, with three rays below it.
+	const glm::vec2 Side(std::abs(Point.x - 0.5f), Point.y);
+	const glm::vec2 Outwards = glm::normalize(glm::vec2(0.36f, -0.18f));
+	const float Lamp = std::max({glm::dot(Side - glm::vec2(0.08f, 0.12f), Outwards), 0.12f - Side.y, Side.y - 0.48f});
+	const float Middle = GetStrokeDistance(Side, glm::vec2(0.0f, 0.6f), glm::vec2(0.0f, 0.86f), 0.06f);
+	const float Slanted = GetStrokeDistance(Side, glm::vec2(0.18f, 0.59f), glm::vec2(0.29f, 0.81f), 0.06f);
+	return std::min({Lamp, Middle, Slanted});
+}
+
+float GetSunDistance(const glm::vec2& Point)
+{
+	const glm::vec2 Center(0.5f);
+	float Distance = GetCircleDistance(Point, Center, 0.18f);
+	for (int32 Ray = 0; Ray < 8; ++Ray)
+	{
+		const float Angle = static_cast<float>(Ray) * glm::quarter_pi<float>();
+		const glm::vec2 Way(std::cos(Angle), std::sin(Angle));
+		Distance = std::min(Distance, GetStrokeDistance(Point, Center + Way * 0.27f, Center + Way * 0.39f, 0.06f));
+	}
+	return Distance;
+}
+
+/** As bright as can be, half way to white, so that dim and dark blue lights have visible icons too. */
+glm::vec4 GetIconColor(const glm::vec3& LightColor)
+{
+	const float Brightest = std::max({LightColor.r, LightColor.g, LightColor.b});
+	// Written so that NaN is white too.
+	const glm::vec3 Color = Brightest > 0.0f ? glm::max(LightColor / Brightest, glm::vec3(0.0f)) : glm::vec3(1.0f);
+	return glm::vec4(glm::pow(glm::mix(Color, glm::vec3(1.0f), 0.25f), glm::vec3(1.0f / 2.2f)), 1.0f);
+}
+
+void AddCircle(const glm::vec3& Center,
+			   const glm::vec3& AxisX,
+			   const glm::vec3& AxisY,
+			   bool bFaint,
+			   std::vector<FWorldLine>& OutLines)
+{
+	constexpr int32 NumParts = 96;
+	const auto GetPoint = [&](int32 Index)
+	{
+		const float Angle = glm::two_pi<float>() * static_cast<float>(Index) / static_cast<float>(NumParts);
+		return Center + AxisX * std::cos(Angle) + AxisY * std::sin(Angle);
+	};
+	for (int32 Index = 0; Index < NumParts; ++Index)
+	{
+		OutLines.push_back({GetPoint(Index), GetPoint(Index + 1), bFaint});
+	}
+}
+
+void AddCone(const FLocalLight& Light, float Angle, bool bFaint, std::vector<FWorldLine>& OutLines)
+{
+	const glm::vec3 End = Light.Position - Light.Axes[2] * (Light.Radius * std::cos(Angle));
+	const glm::vec3 AxisX = Light.Axes[0] * (Light.Radius * std::sin(Angle));
+	const glm::vec3 AxisY = Light.Axes[1] * (Light.Radius * std::sin(Angle));
+	AddCircle(End, AxisX, AxisY, bFaint, OutLines);
+	for (const glm::vec3& Edge : {AxisX, AxisY, -AxisX, -AxisY})
+	{
+		OutLines.push_back({Light.Position, End + Edge, bFaint});
+	}
+}
+
+void AddArrow(const glm::mat4& World, std::vector<FWorldLine>& OutLines)
+{
+	const glm::vec3 From(World[3]);
+	const glm::vec3 Way = -glm::normalize(glm::vec3(World[2]));
+	const glm::vec3 Right = glm::normalize(glm::vec3(World[0])) * 0.15f;
+	const glm::vec3 Up = glm::normalize(glm::vec3(World[1])) * 0.15f;
+	const glm::vec3 Tip = From + Way * 1.5f;
+	OutLines.push_back({From, Tip});
+	for (const glm::vec3& Side : {Right, Up, -Right, -Up})
+	{
+		OutLines.push_back({Tip, Tip - Way * 0.35f + Side});
+	}
+}
+} // namespace
+
+FImageData MakeLightIcon(ELightIcon Icon)
+{
+	constexpr uint32 Size = 64;
+	// Pixels are softened over their own width.
+	constexpr float PixelSize = 1.0f / static_cast<float>(Size);
+	constexpr float EdgeWidth = 0.05f;
+	const auto GetDistance = [Icon](const glm::vec2& Point)
+	{
+		switch (Icon)
+		{
+			case ELightIcon::Point:
+				return GetBulbDistance(Point);
+			case ELightIcon::Spot:
+				return GetSpotDistance(Point);
+			case ELightIcon::Directional:
+				return GetSunDistance(Point);
+		}
+		return 1.0f;
+	};
+	const auto GetCoverage = [](float Distance) { return glm::clamp(0.5f - Distance / PixelSize, 0.0f, 1.0f); };
+	const auto ToByte = [](float Value) { return static_cast<uint8>(Value * 255.0f + 0.5f); };
+	FImageData Image = FImageData::CreateSolid(Size, Size, FColor8{0, 0, 0, 0});
+	for (uint32 Y = 0; Y < Size; ++Y)
+	{
+		for (uint32 X = 0; X < Size; ++X)
+		{
+			const float Distance = GetDistance((glm::vec2(X, Y) + 0.5f) * PixelSize);
+			const uint8 White = ToByte(glm::mix(0.08f, 1.0f, GetCoverage(Distance)));
+			const float Alpha = glm::mix(0.75f * GetCoverage(Distance - EdgeWidth), 1.0f, GetCoverage(Distance));
+			Image.SetPixel(X, Y, FColor8{White, White, White, ToByte(Alpha)});
+		}
+	}
+	return Image;
+}
+
+std::vector<FViewIcon> GetLightIcons(const FScene& Scene, const std::array<FTextureId, NumLightIcons>& Textures)
+{
+	std::vector<FViewIcon> Icons;
+	const FRegistry& Registry = Scene.GetRegistry();
+	const auto AddIcon = [&](FEntity Entity, const glm::vec3& Color, ELightIcon Icon)
+	{
+		Icons.push_back(FViewIcon{Entity,
+								  glm::vec3(Scene.GetWorldMatrix(Entity)[3]),
+								  Textures[static_cast<size_t>(Icon)],
+								  GetIconColor(Color)});
+	};
+	// One is enough for an entity with several lights.
+	Registry.ForEach<FPointLightComponent>([&](FEntity Entity, const FPointLightComponent& Light)
+										   { AddIcon(Entity, Light.Color, ELightIcon::Point); });
+	Registry.ForEach<FSpotLightComponent>(
+		[&](FEntity Entity, const FSpotLightComponent& Light)
+		{
+			if (!Registry.HasComponent<FPointLightComponent>(Entity))
+			{
+				AddIcon(Entity, Light.Color, ELightIcon::Spot);
+			}
+		});
+	Registry.ForEach<FDirectionalLightComponent>(
+		[&](FEntity Entity, const FDirectionalLightComponent& Light)
+		{
+			if (!Registry.HasComponent<FPointLightComponent>(Entity) &&
+				!Registry.HasComponent<FSpotLightComponent>(Entity))
+			{
+				AddIcon(Entity, Light.Color, ELightIcon::Directional);
+			}
+		});
+	return Icons;
+}
+
+std::vector<FWorldLine> GetLightShape(const FScene& Scene, FEntity Entity)
+{
+	std::vector<FWorldLine> Lines;
+	if (!Scene.GetRegistry().IsValid(Entity))
+	{
+		return Lines;
+	}
+	for (const FLocalLight& Light : GetLocalLights(Scene, Entity))
+	{
+		if (Light.bSpot)
+		{
+			AddCone(Light, Light.OuterAngle, false, Lines);
+			AddCone(Light, Light.InnerAngle, true, Lines);
+			continue;
+		}
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			AddCircle(Light.Position,
+					  Light.Axes[Axis] * Light.Radius,
+					  Light.Axes[(Axis + 1) % 3] * Light.Radius,
+					  false,
+					  Lines);
+		}
+	}
+	if (Scene.GetRegistry().HasComponent<FDirectionalLightComponent>(Entity))
+	{
+		AddArrow(Scene.GetWorldMatrix(Entity), Lines);
+	}
+	return Lines;
+}
+
+std::optional<std::array<glm::vec2, 2>>
+ProjectLine(const FWorldLine& Line, const glm::mat4& ViewProjection, const glm::vec2& ScreenSize)
+{
+	const std::array<glm::vec4, 2> Ends = {ViewProjection * glm::vec4(Line.From, 1.0f),
+										   ViewProjection * glm::vec4(Line.To, 1.0f)};
+	// Clip space z is 0 at the near plane and grows from there. Written so that NaN fails.
+	if (!(Ends[0].z > 0.0f || Ends[1].z > 0.0f))
+	{
+		return std::nullopt;
+	}
+	std::array<glm::vec2, 2> Pixels;
+	for (size_t Index = 0; Index < Ends.size(); ++Index)
+	{
+		// An end behind the camera is moved along the line, to the near plane.
+		const glm::vec4 End =
+			Ends[Index].z > 0.0f ? Ends[Index] : glm::mix(Ends[0], Ends[1], Ends[0].z / (Ends[0].z - Ends[1].z));
+		Pixels[Index] = glm::vec2(0.5f + 0.5f * End.x / End.w, 0.5f - 0.5f * End.y / End.w) * ScreenSize;
+		if (!std::isfinite(Pixels[Index].x) || !std::isfinite(Pixels[Index].y))
+		{
+			return std::nullopt;
+		}
+	}
+	return Pixels;
+}

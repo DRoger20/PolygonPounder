@@ -37,7 +37,8 @@ struct FProjectRendering
 	int32 AntiAliasing = 4;
 	/**
 	 * The width in pixels of each of the directional light's shadow maps, from 0 (no shadows) to MaxShadowMapSize.
-	 * Twice the size is twice as sharp and takes four times the memory: 64 MB with 2048.
+	 * Twice the size is twice as sharp and takes four times the memory: 64 MB with 2048. All point and spot lights
+	 * share one map, twice as wide as these and as large in memory as the four of them together, up to 8192.
 	 */
 	int32 ShadowMapSize = 2048;
 

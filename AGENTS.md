@@ -20,7 +20,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | --- | --- |
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`) |
-| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`) and the renderers of games' user interfaces (`FWidgetRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
+| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Navigation` | Static library `PolygonPounderNavigation` (behind `PP_WITH_NAVIGATION`): nav meshes made from a scene's colliders with Recast, and ways over them with Detour (`FNavigationSystem`; see Navigation) |
@@ -174,8 +174,9 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 - Binding slots: the mesh colour pass has two binding sets, each in its own descriptor set
   (`setRegisterSpaceAndDescriptorSet`), because NVRHI rejects slots repeated across a pipeline's layouts. Set 0 is the
   view: constants 0, environment 1, shadow map 2, ambient occlusion 3 (GLSL bindings 17/18/19 for textures, 33/34 for
-  samplers), the objects 4 (binding 20). Set 1 is the material: base colour, normal, metallic, roughness, occlusion and
-  emissive textures 0-5 (bindings 16-21) with one sampler 0 (binding 32), cached per combination of texture ids.
+  samplers), the objects 4 (binding 20), and what `FLocalLighting` has: the point and spot lights 5, the clusters 6, the
+  clusters' lights 7 and the shadow atlas 8 (bindings 21 to 24). Set 1 is the material: base colour, normal, metallic,
+  roughness, occlusion and emissive textures 0-5 (bindings 16-21) with one sampler 0 (binding 32), cached per combination of texture ids.
   The other mesh passes that read alpha bind the same set 1; shadows, picking and the outline mask (`Silhouette.vert`)
   have the objects in set 0, in the same place, and the matrix they are seen with in push constants.
 - Materials (`FMeshRendererComponent`): each map multiplies its value (`Metallic`, `Roughness`, `EmissiveColor` times
@@ -198,13 +199,28 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   cascade that has room for its kernels around the point and blends into the next one, and filters with PCSS and a
   receiver plane depth bias. Its blocker search counts only what is within the light source's cone and has most of its
   taps near the middle; with evenly spread ones, contact shadows get holes as soon as a map is deep.
+- Point and spot lights (`FPointLightComponent`, `FSpotLightComponent`): `Intensity` is the brightness at 1 m, where a
+  directional light of that intensity is as bright, and falls with the square of the distance, down to nothing at
+  `AttenuationRadius`. The entity's scale means nothing. `GatherLocalLights` finds those that shine on something in the
+  image, and `MakeLightClusters` lists for each cell of a grid through the view which ones reach it (`LocalLights.h`,
+  maths only); `Mesh.frag` looks at the lights of its pixel's cell only (`LocalLights.glsl`), so a light costs as much as
+  it covers of the image. That works for blended surfaces too, and there is no most number of lights to an object.
+- Their shadows share one atlas (`FitLightShadows`, `LightShadows.h`, maths only), twice `ShadowMapSize` wide and 8192
+  at most: a square for a spot light and one for each side of a point light that the image needs, the larger the more of
+  the image the light shines on. When they do not fit, the largest are halved, and lights get none only when all are as
+  small as can be. A light without `bCastShadows` has no square and costs a fraction. The squares have a margin of 2 texels
+  and are filtered with taps that each find their own side, or the edges between a point light's sides would show. Bias
+  and penumbra are in metres, and a blocker is only what is nearer to the light than the point itself: with a large
+  `SourceRadius` the wall behind it would shadow it otherwise. An entity's own mesh is in the way of its light too, but
+  for what is within `SourceRadius`: a lamp's bulb needs `bCastShadows` off.
 - Anti-aliasing is MSAA (`FRenderer::SetAntiAliasing`, 4 samples by default): only `HdrTexture` and `DepthTexture`, which
   the pre-pass, the sky and the colour pass draw to, have several samples per pixel. `TonemapResolve.frag` tone maps each
   sample before it takes their mean, or edges next to bright things would stay jagged. What reads the scene's depth (SSAO,
   widgets in the world) reads `SceneDepth`, which `ResolveDepth` fills with one depth per pixel, once a frame, when all
   that writes depth is drawn. Shadow maps, picking, the outline mask and the UI have one sample. A pixel's middle can be
-  beside the triangle that covers a part of it, so texture coordinates are `centroid`, or they would wrap around to the
-  other side of the texture there. Tests that look at a pixel at an edge see a mixture; look one farther.
+  beside the triangle that covers a part of it, so texture coordinates and the place in the world are `centroid`, or they
+  would wrap around to the other side of the texture there, and be in the shadow behind the next wall. Tests that look at
+  a pixel at an edge see a mixture; look one farther.
 - `Project.json`'s `Rendering` (`FProjectRendering`: `AntiAliasing`, `ShadowMapSize`) is for games on slow computers;
   `ApplyRenderingSettings` gives it to the renderer of the game and, again at each play, of the editor.
 - Skinned meshes (`FMeshSkinner`): `Skinning.comp` writes the vertices of every posed mesh into one buffer at the
@@ -213,8 +229,8 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   it, is drawn from its own buffer as it is in its file. Mesh and skeleton find each other by the names of bones.
   Bounds are the boxes of what each bone moves, so they can be larger than the mesh, never smaller. Vertex buffers of
   skinned meshes allow raw views: `FVertex`'s layout is written down in the shader too.
-- Frame order in `FRenderer::Render`: skinning, shadow maps, depth pre-pass (same vertex shader as the colour pass so depths are
-  bit identical; the colour pass uses LessOrEqual), depth resolve, SSAO + two blur passes, HDR colour (sky, solid,
+- Frame order in `FRenderer::Render`: skinning, shadow maps (the directional light's, then the others' atlas),
+  depth pre-pass (same vertex shader as the colour pass so depths are bit identical; the colour pass uses LessOrEqual), depth resolve, SSAO + two blur passes, HDR colour (sky, solid,
   blended), tonemap and resolve, the overlay, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
   light.
 - Editor and debug UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
@@ -235,6 +251,9 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 - The overlay (`FRenderView::Overlay`, `FOverlayRenderer`) is triangles in world space that tools show over the scene
   in one transparent colour, such as the nav mesh. It is no part of the scene: it casts no shadow, is not lit, picked or
   outlined, and is tested against `SceneDepth` rather than drawn into it. Surfaces that lie on another need a lift.
+- Icons (`FRenderView::Icons`, `LayoutIcons` in `Core/WidgetLayout.h`) are images at places in the world for what cannot
+  be seen itself, such as the editor's lights. `FWidgetRenderer` draws them, below the widgets, hidden by what is in front
+  of them; `Pick` finds them, and outlined ones have the outline's colour.
 - Frames rendered offscreen (tests, screenshots) end with `FRenderDevice::EndOffscreenFrame`, as swapchain frames
   end with `Present`: it limits frames in flight and runs NVRHI's garbage collection. Without it, more than 16
   frames in a row exhaust the versions of volatile constant buffers (the renderer's view constants).
@@ -757,6 +776,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - The nav mesh in the viewport: P and the Nav Mesh button show it, as in Unreal, and so does selecting an entity with a
   NavMeshBounds. The editor has a navigation system of its own (`FEditorDesc::Navigation`, `GetNavigation`), which follows
   the scene while it is shown or asked (`UpdateNow`); a game that plays has another one.
+- Lights in the viewport (`Editor/LightVisuals.h`): each has an icon in its colour, which a click selects, and the selected
+  one shows what it reaches: circles around a point light, a spot light's two cones, an arrow the way the sun shines. Not
+  through the scene's own camera, which shows what the game does.
 - Widgets in the viewport: it draws the user interface over the scene as a game window of its shape would (the UI button
   hides it, to reach what it covers), a click selects the widget at a point before any mesh, and dragging moves it
   (`FWidgetComponent::Position`, one undo step). Only widgets in the world have a gizmo, which moves their entity, and

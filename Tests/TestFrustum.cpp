@@ -7,6 +7,7 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <limits>
+#include <vector>
 
 namespace
 {
@@ -88,4 +89,14 @@ TEST_CASE("A box all around the camera is in its frustum, and boxes without usab
 	const float NaN = std::numeric_limits<float>::quiet_NaN();
 	CHECK(Frustum.Intersects(Box, At(NaN, 0.0f, 10.0f)));
 	CHECK(Frustum.Intersects(Box, glm::mat4(NaN)));
+}
+
+TEST_CASE("Shapes given by their corners are outside when all of these are beyond the same side")
+{
+	const FFrustum Frustum = MakeFrustum();
+	const auto Intersects = [&Frustum](const std::vector<glm::vec3>& Points) { return Frustum.Intersects(Points); };
+	CHECK(Intersects({glm::vec3(0.0f, 0.0f, -10.0f)}));
+	CHECK_FALSE(Intersects({glm::vec3(0.0f, 0.0f, 10.0f), glm::vec3(3.0f, 0.0f, 5.0f)}));
+	// All corners are outside, but the middle is not.
+	CHECK(Intersects({glm::vec3(-500.0f, 0.0f, -10.0f), glm::vec3(500.0f, 0.0f, -10.0f)}));
 }

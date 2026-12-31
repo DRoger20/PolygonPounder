@@ -65,6 +65,14 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   where they belong closed and at rest. A door: `"Joint": { "Type": "Hinge", "Anchor": [-0.5, 0, 0], "Limits": true,
   "LimitMax": 90 }`. Put further joints of a body on child entities. `GetEntity` shows a joint's `Position` while
   playing, and `GetLog` why one holds nothing.
+- Lamps, torches and headlights: `"PointLight": { "Color": [1, 0.75, 0.45], "Intensity": 8, "AttenuationRadius": 9 }`
+  shines all around, `"SpotLight": { "Intensity": 40, "AttenuationRadius": 14, "InnerConeAngle": 15, "OuterConeAngle":
+  25 }` along the entity's -Z axis (angles from the middle of the cone). `Intensity` is the brightness at 1 m, compared
+  to a DirectionalLight's, and at 3 m a ninth of it is left, so a lamp under a ceiling needs 10 to 40. Keep
+  `AttenuationRadius` as small as looks right, and turn `CastShadows` off for the many small ones: that is what lights
+  cost. A mesh around the light, such as a bulb, shadows it unless its MeshRenderer has `"CastShadows": false`; give it
+  an `EmissiveColor` so that it glows. A larger `SourceRadius` makes softer shadows. Indoors, a DirectionalLight only
+  comes in where walls and roof let it. Metals need an Environment to reflect, or they are nearly black.
 - Players and creatures that walk have a `Character` next to a `Collider`, and no `RigidBody`: `"Collider": { "Shape":
   "Capsule", "HalfExtents": [0.3, 0.6, 0.3] }, "Character": {}` is a person of 1.8 m, whose position is 0.9 m above the
   feet. A script sets `Character.Move` to the velocity to walk with, adds to `Character.Velocity` to jump when
@@ -145,6 +153,7 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   are not for others: export with that of a Release build. Project.json's `"Window": { "Title", "Width", "Height",
   "Fullscreen", "Resizable" }` sets up the game's window (edit the file with file tools), and `"Rendering": {
   "AntiAliasing": 4, "ShadowMapSize": 2048 }` how much is done for its looks: 1 and 1024 are for slow computers.
+  (Point and spot lights share a map of twice that size.)
 - Meshes beyond the built-in ones are model files in the project: write an .obj with file tools (metres, +Y up,
   counter-clockwise faces) and set `"MeshRenderer": { "Mesh": "Models/Rock.obj" }`. If it cannot load, `GetLog`
   says why.

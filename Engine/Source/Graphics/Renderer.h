@@ -6,6 +6,7 @@
 #include "Core/ImageData.h"
 #include "Core/MeshData.h"
 #include "Core/Scene.h"
+#include "Core/WidgetLayout.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/ShadowCascades.h"
 
@@ -64,6 +65,11 @@ struct FRenderView : FCameraView
 	glm::vec4 OverlayColor{0.1f, 0.8f, 0.3f, 0.4f};
 	/** Draws the scene's user interface (its widgets) over the image, with a frame around the outlined widgets. */
 	bool bDrawWidgets = true;
+	/**
+	 * Images for what cannot be seen itself, over the scene and below its widgets. What is in front of them hides them,
+	 * and those of outlined entities have the outline's colour.
+	 */
+	std::vector<FViewIcon> Icons;
 };
 
 /**
@@ -92,20 +98,26 @@ struct FRenderStats
 	uint64 NumTriangles = 0;
 	/** The parts of the directional light's shadow map that were drawn (FitShadowCascades), 0 without shadows. */
 	uint32 NumShadowCascades = 0;
+	/** The point and spot lights that may shine on something in the image. */
+	uint32 NumLocalLights = 0;
+	/** The images drawn for their shadows: one for a spot light, up to six for a point light. */
+	uint32 NumLightShadowFaces = 0;
 };
 
 // Defined in Renderer.cpp.
 struct FMeshBatch;
 struct FMeshDraw;
 struct FObjectData;
+class FLocalLighting;
 class FMeshSkinner;
 class FOverlayRenderer;
 class FWidgetRenderer;
 
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
- * one directional light with PCSS soft shadows in cascades, screen space ambient occlusion, a constant ambient term and
- * optional image based lighting (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F), with several
+ * one directional light with PCSS soft shadows in cascades, any number of point and spot lights with such shadows
+ * (FLocalLighting), screen space ambient occlusion, a constant ambient term and optional image based lighting
+ * (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F), with several
  * samples per pixel for smooth edges (SetAntiAliasing), and then tone mapped into the caller's target; every mode
  * except ETonemapper::Linear also applies the sRGB transfer function unless the target format is an sRGB format (which
  * the hardware encodes). The scene's user interface (FWidgetComponent) is drawn over that (FWidgetRenderer).
@@ -198,8 +210,9 @@ public:
 	void SetAmbientColor(const glm::vec3& NewAmbient) { AmbientColor = NewAmbient; }
 
 	/**
-	 * Resolution of the directional light's shadow maps (square depth textures, MaxShadowCascades of them). 0 disables
-	 * shadows entirely. The default is 2048. Existing contents are discarded.
+	 * Resolution of the directional light's shadow maps (square depth textures, MaxShadowCascades of them). The point
+	 * and spot lights share one of twice that, or a little less if it is no power of two. 0 disables shadows entirely.
+	 * The default is 2048. Existing contents are discarded.
 	 */
 	bool SetShadowMapSize(uint32 Size);
 	uint32 GetShadowMapSize() const { return ShadowMapSize; }
@@ -451,6 +464,7 @@ private:
 	std::vector<uint32> Instances;
 	bool bLoggedTooManyObjects = false;
 	FRenderStats Stats;
+	std::unique_ptr<FLocalLighting> LocalLighting;
 	std::unique_ptr<FMeshSkinner> Skinner;
 	std::unique_ptr<FWidgetRenderer> WidgetRenderer;
 	/** Null until a view has an overlay. */
