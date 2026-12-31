@@ -621,9 +621,14 @@ void FRenderer::SetAntiAliasing(uint32 MaxSamples)
 	}
 	Device.GetDevice()->waitForIdle();
 	NumSamples = Supported;
-	// Made again for the next image: what has samples, and the pipelines that draw to it and read it.
+	// Made again for the next image: what has samples, what reads that (which would keep the memory of it), and the
+	// pipelines for both.
 	DepthTexture = nullptr;
+	SceneDepth = nullptr;
+	SceneDepthFramebuffer = nullptr;
+	DepthResolveBindingSet = nullptr;
 	HdrTexture = nullptr;
+	TonemapBindingSet = nullptr;
 	MeshPipelines.clear();
 	SkyPipelines.clear();
 	TonemapPipelines.clear();
