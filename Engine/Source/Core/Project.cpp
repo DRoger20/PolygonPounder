@@ -159,6 +159,47 @@ void ReadWindow(const FJson& Value, FProjectWindow& Out, std::vector<std::string
 		}
 	}
 }
+
+/** Reads the "Rendering" setting into Out, keeping the default of each value that is missing or wrong. */
+void ReadRendering(const FJson& Value, FProjectRendering& Out, std::vector<std::string>& Warnings)
+{
+	if (!Value.is_object())
+	{
+		Warnings.push_back("Rendering must be an object");
+		return;
+	}
+	for (const auto& [Key, Setting] : Value.items())
+	{
+		const int64 Number = Setting.is_number_integer() ? Setting.get<int64>() : -1;
+		if (Key == "AntiAliasing")
+		{
+			if (Number == 1 || Number == 2 || Number == 4 || Number == 8)
+			{
+				Out.AntiAliasing = static_cast<int32>(Number);
+			}
+			else
+			{
+				Warnings.push_back("Rendering.AntiAliasing must be 1, 2, 4 or 8");
+			}
+		}
+		else if (Key == "ShadowMapSize")
+		{
+			if (Number >= 0 && Number <= FProjectRendering::MaxShadowMapSize)
+			{
+				Out.ShadowMapSize = static_cast<int32>(Number);
+			}
+			else
+			{
+				Warnings.push_back("Rendering.ShadowMapSize must be a whole number from 0 to " +
+								   std::to_string(FProjectRendering::MaxShadowMapSize));
+			}
+		}
+		else
+		{
+			Warnings.push_back("Unknown setting 'Rendering." + Key + "'");
+		}
+	}
+}
 } // namespace
 
 FProjectLoadResult LoadProject(const FJson& Document)
@@ -269,6 +310,10 @@ FProjectLoadResult LoadProject(const FJson& Document)
 		{
 			ReadWindow(Value, Project.Window, Result.Warnings);
 		}
+		else if (Key == "Rendering")
+		{
+			ReadRendering(Value, Project.Rendering, Result.Warnings);
+		}
 		else
 		{
 			Result.Warnings.push_back("Unknown setting '" + Key + "'");
@@ -349,6 +394,11 @@ FJson SaveProject(const FProject& Project)
 		WindowDocument["Fullscreen"] = Window.bFullscreen;
 		WindowDocument["Resizable"] = Window.bResizable;
 		Document["Window"] = std::move(WindowDocument);
+	}
+	if (Project.Rendering != FProjectRendering{})
+	{
+		Document["Rendering"] = {{"AntiAliasing", Project.Rendering.AntiAliasing},
+								 {"ShadowMapSize", Project.Rendering.ShadowMapSize}};
 	}
 	return Document;
 }

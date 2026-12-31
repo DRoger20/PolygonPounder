@@ -11,6 +11,7 @@
 
 class FInputState;
 class FRenderDevice;
+class FRenderer;
 
 struct FGameDesc
 {
@@ -64,6 +65,8 @@ public:
 
 	/** Draws the scene through its camera into Target (the swapchain's backbuffer, or an offscreen target). */
 	bool Render(nvrhi::ITexture* Target);
+
+	const FRenderer& GetRenderer() const;
 
 	const FProject& GetProject() const;
 

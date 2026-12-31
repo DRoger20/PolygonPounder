@@ -112,8 +112,8 @@ if (PP_WITH_GRAPHICS)
 	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
 	PP_CompileShaders(PolygonPounderGraphics
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
-		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Skinning.comp Shaders/Widget.vert Shaders/Widget.frag
-		INCLUDES Shaders/Alpha.glsl Shaders/Object.glsl Shaders/View.glsl)
+		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/TonemapResolve.frag Shaders/DepthResolve.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Skinning.comp Shaders/Widget.vert Shaders/Widget.frag
+		INCLUDES Shaders/Alpha.glsl Shaders/Coverage.glsl Shaders/Object.glsl Shaders/Tonemap.glsl Shaders/View.glsl)
 endif()
 
 if (PP_WITH_GRAPHICS)

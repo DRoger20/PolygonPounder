@@ -6,6 +6,7 @@
 #include "Core/GameExport.h"
 #include "Core/ImageIO.h"
 #include "Core/Json.h"
+#include "Graphics/Renderer.h"
 #include "Platform/Input.h"
 #include "Platform/Process.h"
 #include "Runtime/Game.h"
@@ -164,6 +165,41 @@ TEST_CASE("A game without a usable project or start scene is not created, and sa
 	Game->Update(FrameSeconds);
 	// Without a game mode there is no player controller to capture the mouse.
 	CHECK_FALSE(Game->WantsMouseCapture());
+}
+
+TEST_CASE("A game is drawn as its project's rendering settings say")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	Project.Write("Main.scene.json",
+				  R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+					   { "Id": 0, "Name": "Cube", "Components": { "MeshRenderer": { "Mesh": "builtin:Cube" } } },
+					   { "Id": 1, "Name": "Sun", "Components": { "DirectionalLight": {} } },
+					   { "Id": 2, "Name": "Camera", "Components": { "Transform": { "Position": [0, 0, 3] },
+																	 "Camera": {} } } ] })");
+	nvrhi::TextureHandle Target = Device->CreateRenderTarget(64, 64, nvrhi::Format::RGBA8_UNORM, "Game");
+	const auto Draw = [&](const std::string& Rendering)
+	{
+		Project.Write("Project.json",
+					  R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Main.scene.json")" +
+						  Rendering + " }");
+		FGameDesc Desc;
+		Desc.ProjectRoot = Project.Root;
+		std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+		REQUIRE(Game != nullptr);
+		Game->Update(FrameSeconds);
+		REQUIRE(Game->Render(Target));
+		Device->EndOffscreenFrame();
+		return Game;
+	};
+	std::unique_ptr<FGame> Game = Draw("");
+	CHECK(Game->GetRenderer().GetAntiAliasing() == 4);
+	CHECK(Game->GetRenderer().GetShadowMapSize() == 2048);
+	CHECK(Game->GetRenderer().GetStats().NumShadowCascades == 1);
+	Game = Draw(R"(, "Rendering": { "AntiAliasing": 1, "ShadowMapSize": 0 })");
+	CHECK(Game->GetRenderer().GetAntiAliasing() == 1);
+	CHECK(Game->GetRenderer().GetStats().NumShadowCascades == 0);
+	CHECK(Device->GetErrorCount() == 0);
 }
 
 TEST_CASE("A game whose player controller does not show the cursor wants the mouse captured")

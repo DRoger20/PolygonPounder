@@ -43,6 +43,13 @@ public:
 
 	const std::string& GetAdapterName() const { return Context->GetAdapterName(); }
 
+	/**
+	 * How many samples a pixel of a render target and its depth buffer can have to be drawn to and then read by
+	 * shaders: the most of 1, 2, 4 and 8 that the device supports and that are not more than MaxSamples. Every device
+	 * can do 4.
+	 */
+	uint32 GetSupportedSampleCount(uint32 MaxSamples) const;
+
 	/** Errors reported by NVRHI itself or by Vulkan validation since creation. */
 	uint32 GetErrorCount() const;
 

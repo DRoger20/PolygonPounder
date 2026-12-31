@@ -96,10 +96,10 @@ class FWidgetRenderer;
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
  * one directional light with PCSS soft shadows in cascades, screen space ambient occlusion, a constant ambient term and
- * optional image based lighting (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F) and then tone
- * mapped into the caller's target; every mode except ETonemapper::Linear also applies the sRGB transfer function unless
- * the target format is an sRGB format (which the hardware encodes). The scene's user interface (FWidgetComponent) is
- * drawn over that (FWidgetRenderer).
+ * optional image based lighting (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F), with several
+ * samples per pixel for smooth edges (SetAntiAliasing), and then tone mapped into the caller's target; every mode
+ * except ETonemapper::Linear also applies the sRGB transfer function unless the target format is an sRGB format (which
+ * the hardware encodes). The scene's user interface (FWidgetComponent) is drawn over that (FWidgetRenderer).
  *
  * Skinned meshes are drawn in the pose of the closest FAnimationPlayerComponent above them, or on their own entity
  * (FMeshSkinner), and as they are in their file without one.
@@ -195,6 +195,16 @@ public:
 	bool SetShadowMapSize(uint32 Size);
 	uint32 GetShadowMapSize() const { return ShadowMapSize; }
 
+	/**
+	 * How many samples each pixel has where the scene is drawn (MSAA): what makes edges smooth, for the memory of as
+	 * many images and the time to fill them; surfaces are shaded once per pixel nevertheless. 1 is no anti-aliasing,
+	 * and the default is 4. Takes the most of 1, 2, 4 and 8 that the device supports and that are not more than
+	 * MaxSamples.
+	 */
+	void SetAntiAliasing(uint32 MaxSamples);
+	/** The samples each pixel has. */
+	uint32 GetAntiAliasing() const { return NumSamples; }
+
 	void SetTonemapSettings(const FTonemapSettings& NewSettings) { Tonemap = NewSettings; }
 	const FTonemapSettings& GetTonemapSettings() const { return Tonemap; }
 
@@ -254,7 +264,8 @@ private:
 											  nvrhi::IShader* InPixelShader,
 											  nvrhi::IBindingLayout* Layout,
 											  nvrhi::IFramebuffer* Framebuffer,
-											  const char* DebugName);
+											  const char* DebugName,
+											  bool bWritesDepth = false);
 	nvrhi::TextureHandle UploadEnvironmentTexture(const std::vector<FHdrImage>& Chain, const char* DebugName);
 	/** Rebuilds the mesh passes' binding set 0 (view constants, environment, shadow map, ambient occlusion). */
 	void RebuildBindingSets(nvrhi::ITexture* Environment);
@@ -310,6 +321,8 @@ private:
 					 const std::vector<FMeshBatch>& Batches,
 					 const glm::mat4* ViewProjection = nullptr);
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
+	/** Records the pass that fills SceneDepth from DepthTexture, unless they are one, into the open CommandList. */
+	void ResolveDepth();
 	bool EnsureHdrTexture(uint32 Width, uint32 Height);
 	nvrhi::IGraphicsPipeline* GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer);
 	/** Creates the picking pass on first use, so renderers that never pick do not pay for it. */
@@ -361,10 +374,21 @@ private:
 	/** For each copy of a mesh that a batch draws, its index in ObjectBuffer. */
 	nvrhi::BufferHandle InstanceBuffer;
 	nvrhi::CommandListHandle CommandList;
+	uint32 NumSamples = 4;
+	/** What the scene is drawn to, with NumSamples samples for each pixel. */
 	nvrhi::TextureHandle DepthTexture;
 	nvrhi::TextureHandle HdrTexture;
+	/** The scene's depth with one sample per pixel, for reading it: DepthTexture itself without anti-aliasing. */
+	nvrhi::TextureHandle SceneDepth;
+	nvrhi::FramebufferHandle SceneDepthFramebuffer;
+	nvrhi::ShaderHandle DepthResolvePixelShader;
+	nvrhi::BindingLayoutHandle DepthResolveBindingLayout;
+	nvrhi::BindingSetHandle DepthResolveBindingSet;
+	nvrhi::GraphicsPipelineHandle DepthResolvePipeline;
 	nvrhi::ShaderHandle FullscreenVertexShader;
 	nvrhi::ShaderHandle TonemapPixelShader;
+	/** For a HdrTexture with several samples. */
+	nvrhi::ShaderHandle TonemapResolvePixelShader;
 	nvrhi::BindingLayoutHandle TonemapBindingLayout;
 	nvrhi::BindingSetHandle TonemapBindingSet;
 	nvrhi::SamplerHandle ClampSampler;

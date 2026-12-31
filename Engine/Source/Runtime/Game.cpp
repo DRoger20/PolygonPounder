@@ -126,6 +126,7 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 	{
 		return nullptr;
 	}
+	ApplyRenderingSettings(*State.Renderer, State.Project.Rendering);
 	State.Assets = std::make_unique<FAssetManager>(Desc.ProjectRoot);
 	RegisterRendererAssets(*State.Assets, *State.Renderer);
 	RegisterAnimationAssets(*State.Assets, State.Animations);
@@ -201,6 +202,11 @@ void FGame::Update(double DeltaSeconds)
 bool FGame::Render(nvrhi::ITexture* Target)
 {
 	return Impl->Renderer->Render(Impl->Scene, Target);
+}
+
+const FRenderer& FGame::GetRenderer() const
+{
+	return *Impl->Renderer;
 }
 
 const FProject& FGame::GetProject() const

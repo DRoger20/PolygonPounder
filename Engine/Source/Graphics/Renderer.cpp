@@ -9,6 +9,7 @@
 #include "Graphics/WidgetRenderer.h"
 
 #include "AlphaTest_frag.spv.h"
+#include "DepthResolve_frag.spv.h"
 #include "Mesh_frag.spv.h"
 #include "Mesh_vert.spv.h"
 #include "OutlineMask_frag.spv.h"
@@ -19,6 +20,7 @@
 #include "Silhouette_vert.spv.h"
 #include "Sky_frag.spv.h"
 #include "Fullscreen_vert.spv.h"
+#include "TonemapResolve_frag.spv.h"
 #include "Tonemap_frag.spv.h"
 
 #include <glm/gtc/matrix_transform.hpp>
@@ -138,13 +140,13 @@ struct FBlurConstants
 	glm::vec4 Params; // xy: texel step along the blur axis, z: near plane, w: far plane
 };
 
-// Must match the FTonemap push constant block in Tonemap.frag.
+// Must match the FTonemap push constant block in Tonemap.glsl.
 struct FTonemapConstants
 {
 	float Exposure;
 	uint32 Mode;
 	uint32 bEncodeSRGB;
-	uint32 Padding;
+	uint32 NumSamples;
 };
 
 constexpr nvrhi::Format PickFormat = nvrhi::Format::R32_UINT;
@@ -162,6 +164,12 @@ static_assert(sizeof(FOutlineConstants) == 32, "FOutlineConstants must match the
 constexpr nvrhi::Format OutlineMaskFormat = nvrhi::Format::R8_UNORM;
 
 static_assert(MaxShadowCascades == 4, "FViewConstants has room for the values of 4 cascades");
+
+void SetSampleCount(nvrhi::TextureDesc& Desc, uint32 NumSamples)
+{
+	Desc.sampleCount = NumSamples;
+	Desc.dimension = NumSamples > 1 ? nvrhi::TextureDimension::Texture2DMS : nvrhi::TextureDimension::Texture2D;
+}
 
 /** Grows Min/Max to hold Local moved by Model. */
 void AddTransformedBounds(const FBounds& Local, const glm::mat4& Model, glm::vec3& Min, glm::vec3& Max)
@@ -324,12 +332,20 @@ bool FRenderer::Initialize()
 	FullscreenVertexShader =
 		Device.CreateShader(nvrhi::ShaderType::Vertex, Fullscreen_vert_spv, sizeof(Fullscreen_vert_spv));
 	TonemapPixelShader = Device.CreateShader(nvrhi::ShaderType::Pixel, Tonemap_frag_spv, sizeof(Tonemap_frag_spv));
+	TonemapResolvePixelShader =
+		Device.CreateShader(nvrhi::ShaderType::Pixel, TonemapResolve_frag_spv, sizeof(TonemapResolve_frag_spv));
+	DepthResolvePixelShader =
+		Device.CreateShader(nvrhi::ShaderType::Pixel, DepthResolve_frag_spv, sizeof(DepthResolve_frag_spv));
+	nvrhi::BindingLayoutDesc DepthResolveLayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Pixel);
+	DepthResolveLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
+	DepthResolveBindingLayout = NvDevice->createBindingLayout(DepthResolveLayoutDesc);
 	nvrhi::BindingLayoutDesc TonemapLayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Pixel);
 	TonemapLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(FTonemapConstants)));
 	TonemapLayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(0));
 	TonemapLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
 	TonemapBindingLayout = NvDevice->createBindingLayout(TonemapLayoutDesc);
-	if (!FullscreenVertexShader || !TonemapPixelShader || !TonemapBindingLayout || !ClampSampler)
+	if (!FullscreenVertexShader || !TonemapPixelShader || !TonemapResolvePixelShader || !DepthResolvePixelShader ||
+		!DepthResolveBindingLayout || !TonemapBindingLayout || !ClampSampler)
 	{
 		PP_LOG(Renderer, Error, "Failed to create the tonemap resources");
 		return false;
@@ -359,6 +375,7 @@ bool FRenderer::Initialize()
 	BlurLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
 	SSAOBlurBindingLayout = NvDevice->createBindingLayout(BlurLayoutDesc);
 
+	NumSamples = Device.GetSupportedSampleCount(NumSamples);
 	CommandList = NvDevice->createCommandList();
 	if (!SSAOPixelShader || !SSAOBlurPixelShader || !SSAOBindingLayout || !SSAOBlurBindingLayout ||
 		!CreateAmbientOcclusionTextures(1, 1) || !ShadowSampler || !SilhouetteInputLayout || !SilhouetteBindingLayout ||
@@ -493,11 +510,11 @@ bool FRenderer::CreateAmbientOcclusionTextures(uint32 Width, uint32 Height)
 void FRenderer::RebuildAmbientOcclusionBindings()
 {
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
-	OcclusionDepthSource = DepthTexture;
+	OcclusionDepthSource = SceneDepth;
 
 	nvrhi::BindingSetDesc SSAOSet;
 	SSAOSet.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(FSSAOConstants)));
-	SSAOSet.addItem(nvrhi::BindingSetItem::Texture_SRV(0, DepthTexture));
+	SSAOSet.addItem(nvrhi::BindingSetItem::Texture_SRV(0, SceneDepth));
 	SSAOSet.addItem(nvrhi::BindingSetItem::Sampler(0, ShadowSampler));
 	SSAOBindingSet = NvDevice->createBindingSet(SSAOSet, SSAOBindingLayout);
 
@@ -506,7 +523,7 @@ void FRenderer::RebuildAmbientOcclusionBindings()
 		nvrhi::BindingSetDesc Set;
 		Set.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(FBlurConstants)));
 		Set.addItem(nvrhi::BindingSetItem::Texture_SRV(0, Source));
-		Set.addItem(nvrhi::BindingSetItem::Texture_SRV(1, DepthTexture));
+		Set.addItem(nvrhi::BindingSetItem::Texture_SRV(1, SceneDepth));
 		Set.addItem(nvrhi::BindingSetItem::Sampler(0, ShadowSampler));
 		return NvDevice->createBindingSet(Set, SSAOBlurBindingLayout);
 	};
@@ -518,7 +535,8 @@ nvrhi::IGraphicsPipeline* FRenderer::GetPostPipeline(nvrhi::GraphicsPipelineHand
 													 nvrhi::IShader* InPixelShader,
 													 nvrhi::IBindingLayout* Layout,
 													 nvrhi::IFramebuffer* Framebuffer,
-													 const char* DebugName)
+													 const char* DebugName,
+													 bool bWritesDepth)
 {
 	if (Cache)
 	{
@@ -530,8 +548,10 @@ nvrhi::IGraphicsPipeline* FRenderer::GetPostPipeline(nvrhi::GraphicsPipelineHand
 	Desc.primType = nvrhi::PrimitiveType::TriangleList;
 	Desc.bindingLayouts = {Layout};
 	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
-	Desc.renderState.depthStencilState.depthTestEnable = false;
-	Desc.renderState.depthStencilState.depthWriteEnable = false;
+	// Depth is written only where it is tested too.
+	Desc.renderState.depthStencilState.depthTestEnable = bWritesDepth;
+	Desc.renderState.depthStencilState.depthWriteEnable = bWritesDepth;
+	Desc.renderState.depthStencilState.depthFunc = nvrhi::ComparisonFunc::Always;
 	Cache = Device.GetDevice()->createGraphicsPipeline(Desc, Framebuffer->getFramebufferInfo());
 	if (!Cache)
 	{
@@ -590,6 +610,23 @@ bool FRenderer::SetShadowMapSize(uint32 Size)
 	ShadowMapSize = Size;
 	RebuildBindingSets(BoundEnvironment);
 	return true;
+}
+
+void FRenderer::SetAntiAliasing(uint32 MaxSamples)
+{
+	const uint32 Supported = Device.GetSupportedSampleCount(MaxSamples);
+	if (Supported == NumSamples)
+	{
+		return;
+	}
+	Device.GetDevice()->waitForIdle();
+	NumSamples = Supported;
+	// Made again for the next image: what has samples, and the pipelines that draw to it and read it.
+	DepthTexture = nullptr;
+	HdrTexture = nullptr;
+	MeshPipelines.clear();
+	SkyPipelines.clear();
+	TonemapPipelines.clear();
 }
 
 void FRenderer::RebuildBindingSets(nvrhi::ITexture* Environment)
@@ -804,8 +841,56 @@ bool FRenderer::EnsureDepthTexture(uint32 Width, uint32 Height)
 	Desc.keepInitialState = true;
 	Desc.setClearValue(nvrhi::Color(1.0f));
 	Desc.useClearValue = true;
-	DepthTexture = Device.GetDevice()->createTexture(Desc);
-	return DepthTexture != nullptr;
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	if (NumSamples == 1)
+	{
+		DepthTexture = NvDevice->createTexture(Desc);
+		SceneDepth = DepthTexture;
+		return DepthTexture != nullptr;
+	}
+	SceneDepth = NvDevice->createTexture(Desc);
+	SetSampleCount(Desc, NumSamples);
+	Desc.debugName = "Scene Depth Samples";
+	DepthTexture = NvDevice->createTexture(Desc);
+	if (DepthTexture && SceneDepth)
+	{
+		SceneDepthFramebuffer = NvDevice->createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(SceneDepth));
+		DepthResolveBindingSet = NvDevice->createBindingSet(
+			nvrhi::BindingSetDesc().addItem(nvrhi::BindingSetItem::Texture_SRV(0, DepthTexture)),
+			DepthResolveBindingLayout);
+		if (SceneDepthFramebuffer && DepthResolveBindingSet &&
+			GetPostPipeline(DepthResolvePipeline,
+							DepthResolvePixelShader,
+							DepthResolveBindingLayout,
+							SceneDepthFramebuffer,
+							"depth resolve",
+							true) != nullptr)
+		{
+			return true;
+		}
+	}
+	// So that the next image tries again.
+	DepthTexture = nullptr;
+	return false;
+}
+
+void FRenderer::ResolveDepth()
+{
+	if (SceneDepth == DepthTexture)
+	{
+		return;
+	}
+	const nvrhi::TextureDesc& Desc = SceneDepth->getDesc();
+	nvrhi::GraphicsState State;
+	State.pipeline = DepthResolvePipeline;
+	State.framebuffer = SceneDepthFramebuffer;
+	State.bindings = {DepthResolveBindingSet};
+	State.viewport.addViewportAndScissorRect(
+		nvrhi::Viewport(static_cast<float>(Desc.width), static_cast<float>(Desc.height)));
+	CommandList->setGraphicsState(State);
+	nvrhi::DrawArguments FullscreenDraw;
+	FullscreenDraw.vertexCount = 3;
+	CommandList->draw(FullscreenDraw);
 }
 
 bool FRenderer::EnsureHdrTexture(uint32 Width, uint32 Height)
@@ -824,6 +909,7 @@ bool FRenderer::EnsureHdrTexture(uint32 Width, uint32 Height)
 	Desc.keepInitialState = true;
 	Desc.setClearValue(nvrhi::Color(0.0f));
 	Desc.useClearValue = true;
+	SetSampleCount(Desc, NumSamples);
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
 	HdrTexture = NvDevice->createTexture(Desc);
 	if (!HdrTexture)
@@ -850,7 +936,7 @@ nvrhi::IGraphicsPipeline* FRenderer::GetTonemapPipeline(nvrhi::IFramebuffer* Fra
 
 	nvrhi::GraphicsPipelineDesc Desc;
 	Desc.VS = FullscreenVertexShader;
-	Desc.PS = TonemapPixelShader;
+	Desc.PS = NumSamples > 1 ? TonemapResolvePixelShader : TonemapPixelShader;
 	Desc.primType = nvrhi::PrimitiveType::TriangleList;
 	Desc.bindingLayouts = {TonemapBindingLayout};
 	Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
@@ -1239,7 +1325,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			}
 			RebuildBindingSets(BoundEnvironment);
 		}
-		if (OcclusionDepthSource != DepthTexture.Get())
+		if (OcclusionDepthSource != SceneDepth.Get())
 		{
 			RebuildAmbientOcclusionBindings();
 		}
@@ -1504,6 +1590,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		PrepassState.viewport.addViewportAndScissorRect(
 			nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
 		DrawBatches(PrepassState, PrepassBatches);
+		ResolveDepth();
 
 		const glm::mat4 Projection = Camera.GetProjectionMatrix(Aspect);
 		const float Radius = std::max(AmbientOcclusion.Radius, 0.01f);
@@ -1572,6 +1659,10 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	}
 
 	DrawBatches(State, ColorBatches);
+	if (!bUseAmbientOcclusion)
+	{
+		ResolveDepth();
+	}
 
 	// ---- Tone map the HDR scene colour into the caller's target ----
 	nvrhi::GraphicsState TonemapState;
@@ -1587,6 +1678,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	TonemapData.Mode = static_cast<uint32>(Tonemap.Mode);
 	const bool bSRGBTarget = nvrhi::getFormatInfo(TargetDesc.format).isSRGB;
 	TonemapData.bEncodeSRGB = Tonemap.Mode != ETonemapper::Linear && !bSRGBTarget ? 1u : 0u;
+	TonemapData.NumSamples = NumSamples;
 	CommandList->setPushConstants(&TonemapData, sizeof(TonemapData));
 	nvrhi::DrawArguments FullscreenArgs;
 	FullscreenArgs.vertexCount = 3;
@@ -1601,7 +1693,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 					OutlineGraphicsPipeline,
 					bSRGBTarget);
 	}
-	DrawWidgets(Scene, *ColorTarget, DepthTexture, ViewOverride);
+	DrawWidgets(Scene, *ColorTarget, SceneDepth, ViewOverride);
 
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);

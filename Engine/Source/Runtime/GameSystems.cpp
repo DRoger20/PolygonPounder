@@ -42,6 +42,17 @@ private:
 #endif
 } // namespace
 
+void ApplyRenderingSettings(FRenderer& Renderer, const FProjectRendering& Settings)
+{
+	Renderer.SetAntiAliasing(static_cast<uint32>(Settings.AntiAliasing));
+	const uint32 ShadowMapSize = static_cast<uint32>(Settings.ShadowMapSize);
+	if (ShadowMapSize != Renderer.GetShadowMapSize())
+	{
+		// A failure is logged, and leaves the shadow maps it has.
+		Renderer.SetShadowMapSize(ShadowMapSize);
+	}
+}
+
 void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionDesc& Desc)
 {
 	IPhysicsWorld* Physics = nullptr;

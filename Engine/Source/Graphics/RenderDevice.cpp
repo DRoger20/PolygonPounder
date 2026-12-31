@@ -119,6 +119,24 @@ std::unique_ptr<FRenderDevice> FRenderDevice::Create(const FRenderDeviceDesc& De
 	return Result;
 }
 
+uint32 FRenderDevice::GetSupportedSampleCount(uint32 MaxSamples) const
+{
+	VkPhysicalDeviceProperties Properties;
+	vkGetPhysicalDeviceProperties(Context->GetPhysicalDevice(), &Properties);
+	const VkPhysicalDeviceLimits& Limits = Properties.limits;
+	// Bit N stands for a count of N.
+	const VkSampleCountFlags Supported = Limits.framebufferColorSampleCounts & Limits.framebufferDepthSampleCounts &
+										 Limits.sampledImageColorSampleCounts & Limits.sampledImageDepthSampleCounts;
+	for (const uint32 NumSamples : {8u, 4u, 2u})
+	{
+		if (NumSamples <= MaxSamples && (Supported & NumSamples) != 0)
+		{
+			return NumSamples;
+		}
+	}
+	return 1;
+}
+
 uint32 FRenderDevice::GetErrorCount() const
 {
 	return MessageCallback->ErrorCount.load() + Context->GetValidationErrorCount();

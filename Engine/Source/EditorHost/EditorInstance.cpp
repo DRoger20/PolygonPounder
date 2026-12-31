@@ -166,8 +166,9 @@ void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 	Desc.Audio = AudioEngine;
 	Desc.Gameplay = &Editor->GetGameplay().GetHost();
 	Desc.SaveGames = SaveGames ? &*SaveGames : nullptr;
-	// Read at each start, so that changes to the game mode and the input mappings count without starting again.
+	// Read at each start, so that changes to the settings count without starting the editor again.
 	const FProject Project = LoadProjectSettings(ProjectRoot);
+	ApplyRenderingSettings(Editor->GetRenderer(), Project.Rendering);
 	Desc.GameInstance = Project.GameInstance;
 	Desc.GameMode = Project.GameMode;
 	Desc.PlayerInput = Project.Input;
@@ -231,6 +232,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	// Created after the editor, so what goes wrong shows in its log panel.
 	const FProject Project = LoadProjectSettings(EditorDesc.ProjectRoot);
 	State.StartScene = Project.StartScene;
+	ApplyRenderingSettings(Editor.GetRenderer(), Project.Rendering);
 	State.ProjectRoot = EditorDesc.ProjectRoot;
 	State.SaveGames.emplace(MakeSaveGamesPath(EditorDesc.ProjectRoot));
 	Editor.SetGameModule(Project.GameModule);

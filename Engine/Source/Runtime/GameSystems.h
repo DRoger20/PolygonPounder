@@ -15,6 +15,10 @@ class FSaveGameStore;
 class FScriptHost;
 class FTypeRegistry;
 
+/** Has a renderer draw as a project's settings say (Project.json's "Rendering"): in its game and in the editor alike.
+ */
+void ApplyRenderingSettings(FRenderer& Renderer, const FProjectRendering& Settings);
+
 /** What a play session runs with. All of it outlives the session. */
 struct FGameSessionDesc
 {

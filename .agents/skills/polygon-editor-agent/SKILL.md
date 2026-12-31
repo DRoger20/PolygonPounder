@@ -138,7 +138,8 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   is named after the project. It exports the files on disk, so it warns about unsaved changes, and it fails, writing
   nothing, if the code is not compiled or the start scene is missing. The editor of a debug build warns that its games
   are not for others: export with that of a Release build. Project.json's `"Window": { "Title", "Width", "Height",
-  "Fullscreen", "Resizable" }` sets up the game's window (edit the file with file tools).
+  "Fullscreen", "Resizable" }` sets up the game's window (edit the file with file tools), and `"Rendering": {
+  "AntiAliasing": 4, "ShadowMapSize": 2048 }` how much is done for its looks: 1 and 1024 are for slow computers.
 - Meshes beyond the built-in ones are model files in the project: write an .obj with file tools (metres, +Y up,
   counter-clockwise faces) and set `"MeshRenderer": { "Mesh": "Models/Rock.obj" }`. If it cannot load, `GetLog`
   says why.

@@ -158,7 +158,7 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   instance (`InObject`), so that meshes that differ only in those are still copies. Blended ones keep their order. Bounds
   decide what is left out: a mesh drawn outside its bounds vanishes at the edges of the image. `GetStats` counts meshes,
   calls and triangles, which is how tests see what was left out or drawn together (`Tests/Graphics/TestLargeScenes.cpp`).
-- Shaders share blocks through includes in `Engine/Shaders` (`View.glsl`, `Object.glsl`, `Alpha.glsl`), listed under
+- Shaders share code through includes in `Engine/Shaders` (`View.glsl`, `Object.glsl`, `Alpha.glsl` and so on), listed under
   `INCLUDES` of `PP_CompileShaders` so that a change compiles every shader again.
 - Every draw that uses a binding layout containing push constants must call `setPushConstants` after
   `setGraphicsState`, even if the shader ignores them (NVRHI validation reports it otherwise).
@@ -166,7 +166,9 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   `AlphaCutoff` in every pass; passes that write only depth use `AlphaTest.frag` for them and no pixel shader for solid
   ones. Blended ones are drawn last, sorted by how far in front of the camera their bounds' middle is, without writing
   depth; they are not in the pre-pass, so SSAO neither sees nor darkens them, and cast shadows where alpha reaches the
-  cutoff. `Mesh.frag` discards last: its texture reads need derivatives. Clicks and outlines skip invisible parts
+  cutoff. Where alpha passes the cutoff within a pixel, a cutout surface covers a part of its samples (`Coverage.glsl`,
+  through `gl_SampleMask`), so the edges of holes are smooth too; the pre-pass and the colour pass must agree about them,
+  or what is between shows through. Clicks and outlines skip invisible parts
   (`GetVisibleCutoff` in `Alpha.glsl`). `bDoubleSided` turns culling off and flips the normal, bumps included, on back faces.
 - Binding slots: the mesh colour pass has two binding sets, each in its own descriptor set
   (`setRegisterSpaceAndDescriptorSet`), because NVRHI rejects slots repeated across a pipeline's layouts. Set 0 is the
@@ -195,6 +197,15 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   cascade that has room for its kernels around the point and blends into the next one, and filters with PCSS and a
   receiver plane depth bias. Its blocker search counts only what is within the light source's cone and has most of its
   taps near the middle; with evenly spread ones, contact shadows get holes as soon as a map is deep.
+- Anti-aliasing is MSAA (`FRenderer::SetAntiAliasing`, 4 samples by default): only `HdrTexture` and `DepthTexture`, which
+  the pre-pass, the sky and the colour pass draw to, have several samples per pixel. `TonemapResolve.frag` tone maps each
+  sample before it takes their mean, or edges next to bright things would stay jagged. What reads the scene's depth (SSAO,
+  widgets in the world) reads `SceneDepth`, which `ResolveDepth` fills with one depth per pixel, once a frame, when all
+  that writes depth is drawn. Shadow maps, picking, the outline mask and the UI have one sample. A pixel's middle can be
+  beside the triangle that covers a part of it, so texture coordinates are `centroid`, or they would wrap around to the
+  other side of the texture there. Tests that look at a pixel at an edge see a mixture; look one farther.
+- `Project.json`'s `Rendering` (`FProjectRendering`: `AntiAliasing`, `ShadowMapSize`) is for games on slow computers;
+  `ApplyRenderingSettings` gives it to the renderer of the game and, again at each play, of the editor.
 - Skinned meshes (`FMeshSkinner`): `Skinning.comp` writes the vertices of every posed mesh into one buffer at the
   start of a frame (and of `Pick` and `GetWorldBounds`, which needs no GPU), and `DrawBatches` draws from that, so no
   pass and no shader but that one knows of bones. A mesh without a pose, such as one without an AnimationPlayer above
@@ -202,8 +213,8 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   Bounds are the boxes of what each bone moves, so they can be larger than the mesh, never smaller. Vertex buffers of
   skinned meshes allow raw views: `FVertex`'s layout is written down in the shader too.
 - Frame order in `FRenderer::Render`: skinning, shadow maps, depth pre-pass (same vertex shader as the colour pass so depths are
-  bit identical; the colour pass uses LessOrEqual), SSAO + two blur passes, HDR colour (sky, solid, blended),
-  tonemap, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
+  bit identical; the colour pass uses LessOrEqual), depth resolve, SSAO + two blur passes, HDR colour (sky, solid,
+  blended), tonemap and resolve, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
   light.
 - Editor and debug UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
   is created on the first frame) and shows engine textures through `GetTextureId`. ImGui colours are authored for

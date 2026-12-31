@@ -142,6 +142,42 @@ TEST_CASE("A project file sets up the game's window, and wrong window settings k
 	CHECK(HasWarningContaining(NotAnObject, "Window must be an object"));
 }
 
+TEST_CASE("A project file says how much is done for the image, and wrong settings keep their defaults")
+{
+	const auto Load = [](const std::string& Rendering)
+	{
+		return LoadProject(
+			Parse((R"({ "Format": "PolygonPounderProject", "Version": 1, "Rendering": )" + Rendering + " }").c_str()));
+	};
+	const FProjectLoadResult Result = Load(R"({ "AntiAliasing": 8, "ShadowMapSize": 4096 })");
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings.empty());
+	CHECK(Result.Project.Rendering.AntiAliasing == 8);
+	CHECK(Result.Project.Rendering.ShadowMapSize == 4096);
+
+	// Each is optional, and nothing at all is a choice too.
+	const FProjectLoadResult Least = Load(R"({ "AntiAliasing": 1 })");
+	CHECK(Least.Warnings.empty());
+	CHECK(Least.Project.Rendering.AntiAliasing == 1);
+	CHECK(Least.Project.Rendering.ShadowMapSize == 2048);
+	CHECK(Load(R"({ "ShadowMapSize": 0 })").Project.Rendering.ShadowMapSize == 0);
+
+	for (const char* const Wrong : {R"({ "AntiAliasing": 3, "ShadowMapSize": -1, "Bloom": true })",
+									R"({ "AntiAliasing": 16, "ShadowMapSize": 8193, "Bloom": 1 })",
+									R"({ "AntiAliasing": "4", "ShadowMapSize": 10.5, "Bloom": null })"})
+	{
+		CAPTURE(Wrong);
+		const FProjectLoadResult WrongResult = Load(Wrong);
+		REQUIRE(WrongResult.bSuccess);
+		CHECK(WrongResult.Project.Rendering == FProjectRendering{});
+		CHECK(WrongResult.Warnings.size() == 3);
+		CHECK(HasWarningContaining(WrongResult, "Rendering.AntiAliasing must be 1, 2, 4 or 8"));
+		CHECK(HasWarningContaining(WrongResult, "Rendering.ShadowMapSize must be a whole number from 0 to 8192"));
+		CHECK(HasWarningContaining(WrongResult, "Unknown setting 'Rendering.Bloom'"));
+	}
+	CHECK(HasWarningContaining(Load("4"), "Rendering must be an object"));
+}
+
 TEST_CASE("A project file names the game mode and the input mappings, and wrong ones are left out")
 {
 	const FProjectLoadResult Result = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
@@ -216,6 +252,9 @@ TEST_CASE("Projects save and load back, and project files are read from disk")
 	Project.Window.Title = "Saved Game";
 	Project.Window.Width = 640;
 	Project.Window.bFullscreen = true;
+	CHECK_FALSE(SaveProject(Project).contains("Rendering"));
+	Project.Rendering.AntiAliasing = 2;
+	Project.Rendering.ShadowMapSize = 1024;
 	CHECK_FALSE(SaveProject(Project).contains("GameMode"));
 	CHECK_FALSE(SaveProject(Project).contains("GameInstance"));
 	CHECK_FALSE(SaveProject(Project).contains("Input"));

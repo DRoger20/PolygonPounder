@@ -4,8 +4,9 @@
 layout(set = 1, binding = 16) uniform texture2D BaseColorTexture;
 layout(set = 1, binding = 32) uniform sampler MaterialSampler;
 
-// Mesh.vert and Silhouette.vert both write these.
-layout(location = 1) in vec2 InUV;
+// Mesh.vert and Silhouette.vert both write these. Where a triangle covers only a part of a pixel, the pixel's middle can be
+// beside it, and beyond the edge of a texture, where its other side begins: centroid stays on the triangle.
+layout(location = 1) centroid in vec2 InUV;
 layout(location = 4) flat in uint InObject;
 
 float GetAlpha()

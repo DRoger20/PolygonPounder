@@ -1,6 +1,7 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
+#include "Coverage.glsl"
 #include "Object.glsl"
 #include "View.glsl"
 
@@ -24,7 +25,7 @@ layout(set = 0, binding = 34) uniform sampler ShadowSampler;
 layout(set = 0, binding = 19) uniform texture2D OcclusionTexture;
 
 layout(location = 0) in vec3 InWorldNormal;
-layout(location = 1) in vec2 InUV;
+layout(location = 1) centroid in vec2 InUV; // see Alpha.glsl
 layout(location = 2) in vec3 InWorldPosition;
 layout(location = 3) in vec4 InWorldTangent;
 layout(location = 4) flat in uint InObject;
@@ -306,9 +307,5 @@ void main()
 	}
 	const vec3 Emitted = Objects[InObject].Emissive * texture(sampler2D(EmissiveTexture, MaterialSampler), InUV).rgb;
 	OutColor = vec4(Ambient + Direct + Emitted, bBlended ? clamp(Albedo.a, 0.0, 1.0) : 1.0);
-	// Last, because the texture reads above need their neighbouring pixels' coordinates.
-	if (!bBlended && Albedo.a < Objects[InObject].AlphaCutoff)
-	{
-		discard;
-	}
+	gl_SampleMask[0] = bBlended ? 0xFF : GetCoverage(Albedo.a, Objects[InObject].AlphaCutoff);
 }

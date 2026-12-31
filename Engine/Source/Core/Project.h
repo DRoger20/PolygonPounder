@@ -25,6 +25,25 @@ struct FProjectWindow
 	bool operator==(const FProjectWindow&) const = default;
 };
 
+/**
+ * How much is done for the looks of the image (Project.json's "Rendering"), in the game and in the editor. Less of it
+ * is for computers with slow graphics or little graphics memory.
+ */
+struct FProjectRendering
+{
+	static constexpr int32 MaxShadowMapSize = 8192;
+
+	/** The samples of each pixel that smooth the edges of meshes: 1 (no anti-aliasing), 2, 4 or 8. */
+	int32 AntiAliasing = 4;
+	/**
+	 * The width in pixels of each of the directional light's shadow maps, from 0 (no shadows) to MaxShadowMapSize.
+	 * Twice the size is twice as sharp and takes four times the memory: 64 MB with 2048.
+	 */
+	int32 ShadowMapSize = 2048;
+
+	bool operator==(const FProjectRendering&) const = default;
+};
+
 /** A key that sets off an action of the game while pressed, such as Jump on Space. */
 struct FInputActionKey
 {
@@ -70,11 +89,12 @@ struct FProjectInput
  *       "Input": { "Actions": [ { "Name": "Serve", "Key": "Space" } ],
  *                  "Axes": [ { "Name": "MoveUp", "Key": "W", "Scale": 1 }, { "Name": "MoveUp", "Key": "S", "Scale": -1
  * } ] }, "ScriptProject": "Scripts/Pong.Scripts.csproj", "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"],
- *       "Window": { "Title": "Pong!", "Width": 1280, "Height": 720, "Fullscreen": false, "Resizable": true } }
+ *       "Window": { "Title": "Pong!", "Width": 1280, "Height": 720, "Fullscreen": false, "Resizable": true },
+ *       "Rendering": { "AntiAliasing": 4, "ShadowMapSize": 2048 } }
  *
  * Paths are relative to the project folder, with forward slashes, and may not lead out of it (see
- * FAssetManager::NormalizeReference); they are stored normalised. Every setting is optional, and so is each of the
- * window's.
+ * FAssetManager::NormalizeReference); they are stored normalised. Every setting is optional, and so is each of those in
+ * "Window" and "Rendering".
  */
 struct FProject
 {
@@ -108,6 +128,7 @@ struct FProject
 	/** The game's C# script assemblies, loaded in this order. */
 	std::vector<std::string> ScriptAssemblies;
 	FProjectWindow Window;
+	FProjectRendering Rendering;
 
 	bool operator==(const FProject&) const = default;
 };
