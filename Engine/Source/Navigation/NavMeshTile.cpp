@@ -142,7 +142,9 @@ void ClipToVolumes(const std::vector<FNavVolume>& Volumes, rcCompactHeightfield&
 		for (int32 X = 0; X < Field.width; ++X)
 		{
 			const rcCompactCell& Cell = Field.cells[X + Z * Field.width];
-			for (uint32 Index = Cell.index; Index < Cell.index + Cell.count; ++Index)
+			const uint32 First = Cell.index;
+			const uint32 End = First + Cell.count;
+			for (uint32 Index = First; Index < End; ++Index)
 			{
 				const glm::vec3 Point(Field.bmin[0] + (static_cast<float>(X) + 0.5f) * Field.cs,
 									  Field.bmin[1] + static_cast<float>(Field.spans[Index].y) * Field.ch,
