@@ -159,6 +159,9 @@ public:
 	/** Metres per second: its character's or rigid body's (FCharacterComponent, FRigidBodyComponent), or none. */
 	FVector GetVelocity() const;
 
+	/** How far its collider reaches to the sides, in metres: 0 without one, or with one made from a mesh. */
+	float GetSimpleCollisionRadius() const;
+
 	// ---- The components the scene keeps (structs, such as FRigidBodyComponent) ----
 
 	/** Finds one; false if the entity has none. */

@@ -46,7 +46,15 @@ protected:
 	virtual void OnUnPossess(APawn* OldPawn) { (void)OldPawn; }
 
 private:
+	friend class APawn;
+	friend class UWorld;
+
+	/** Its pawn is gone, or another controller's: lets go of it, and goes too if it was made for it. */
+	void LosePawn();
+
 	UPROPERTY()
 	APawn* Pawn = nullptr;
 	FRotator ControlRotation;
+	/** APawn::SpawnDefaultController made it. */
+	bool bMadeForPawn = false;
 };

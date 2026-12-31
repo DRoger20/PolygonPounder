@@ -180,6 +180,26 @@ public:
 - Timers: `GetWorld()->GetTimerManager().SetTimer(Handle, this, &AHero::Reload, 2.0f)` calls a function in game time
   (looping too), `SetLifeSpan(3.0f)` destroys an actor after a while, and `FMath` has Unreal's helpers (`Clamp`,
   `FInterpTo`, `RandRange`, `UnwindDegrees`...).
+- Enemies and others that walk by themselves: put a Nav Mesh Bounds Volume (Place Actors > Volumes) around the ground
+  they may walk on (P shows the nav mesh in the viewport), `CreateClass { "Name": "GuardController", "Parent":
+  "AIController" }`, and name it as the `AIControllerClass` of the character, in its Actor component or in its
+  constructor (`AIControllerClass = AGuardController::StaticClass();`). In the controller, `OnPossess(APawn*)` is where to
+  begin and `OnMoveCompleted(EPathFollowingResult)` where to go on:
+
+  ```cpp
+  void AGuardController::OnPossess(APawn* InPawn)
+  {
+      Super::OnPossess(InPawn);
+      MoveToLocation(FVector(10.0f, 0.0f, -4.0f));
+  }
+  ```
+
+  `MoveToActor(GetWorld()->GetPlayerPawn())` follows someone until they touch, `StopMovement()` gives up, and
+  `SetFocus(Actor)` looks at someone while walking. `Blocked` is the result when the way ends before the goal or something
+  is in the way: wait a moment (a timer) before the next try. Seeing is a `LineTraceSingle` from eye to eye. A place to
+  wander to is `GetWorld()->GetNavigationSystem()->GetRandomReachablePointInRadius(Origin, 10.0f, Point)`; it is null in
+  a build without navigation. Characters walk around each other. The nav mesh follows doors and walls that code moves;
+  a static collider they may walk through or over regardless has `AffectsNavigation` off.
 - `GetWorld()->GetAuthGameMode()`, `GetFirstPlayerController()` and `GetPlayerPawn()` find them from anywhere.
 
 ## Compiling and trying it

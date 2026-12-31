@@ -5,6 +5,7 @@
 #include "Core/SaveGameStore.h"
 #include "Core/SceneSerializer.h"
 #include "Core/WidgetInput.h"
+#include "Gameplay/AIController.h"
 #include "Gameplay/ClassRegistry.h"
 #include "Gameplay/GameModeBase.h"
 #include "Gameplay/Pawn.h"
@@ -510,6 +511,17 @@ void UWorld::RunFrame(double InDeltaSeconds, bool bGamePaused)
 		const APlayerController* Player = GetFirstPlayerController();
 		Desc.CaptureMouse(Player != nullptr && !Player->bPendingKill && !Player->bShowMouseCursor);
 	}
+	if (!bGamePaused)
+	{
+		const std::vector<AAIController*> Computers = AIControllers;
+		for (AAIController* Computer : Computers)
+		{
+			if (!Computer->bPendingKill)
+			{
+				Computer->TickMovement(DeltaSeconds);
+			}
+		}
+	}
 	// What is spawned from here on ticks from the next frame on.
 	const size_t NumActors = Actors.size();
 	for (size_t Index = 0; Index < NumActors; ++Index)
@@ -694,6 +706,10 @@ AActor& UWorld::CreateActor(FEntity Entity)
 	{
 		PlayerControllers.push_back(Player);
 	}
+	else if (AAIController* Computer = Cast<AAIController>(Actor))
+	{
+		AIControllers.push_back(Computer);
+	}
 	UpdateComponents(*Actor);
 	return *Actor;
 }
@@ -800,6 +816,10 @@ void UWorld::BeginActor(AActor& Actor)
 	{
 		BeginComponent(*Actor.Components[Index]);
 	}
+	if (APawn* Pawn = Cast<APawn>(&Actor))
+	{
+		Pawn->SpawnDefaultController();
+	}
 	if (!Actor.bPendingKill)
 	{
 		Actor.BeginPlay();
@@ -877,6 +897,10 @@ void UWorld::EndActor(AActor& Actor, EEndPlayReason Reason)
 				NotifyContact(*Other->second, Actor, Contact.bTrigger, false);
 			}
 		}
+		if (const APawn* Pawn = Cast<APawn>(&Actor); Pawn != nullptr && Pawn->GetController() != nullptr)
+		{
+			Pawn->GetController()->LosePawn();
+		}
 	}
 	if (Actor.bHasBegunPlay)
 	{
@@ -888,6 +912,7 @@ void UWorld::EndActor(AActor& Actor, EEndPlayReason Reason)
 	}
 	ActorsByEntity.erase(Actor.Entity);
 	std::erase_if(PlayerControllers, [&Actor](const APlayerController* Player) { return Player == &Actor; });
+	std::erase_if(AIControllers, [&Actor](const AAIController* Computer) { return Computer == &Actor; });
 	if (GameMode == &Actor)
 	{
 		GameMode = nullptr;

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/AssetManager.h"
+#include "Core/NavigationTypes.h"
 #include "Editor/EditorCamera.h"
 #include "Editor/EditorLog.h"
 #include "Editor/EditorScripting.h"
@@ -158,6 +159,9 @@ private:
 	std::vector<FEntry> Entries;
 };
 
+/** The nav mesh as triangles to be shown over the scene (FRenderView::Overlay): a little above the ground it is on. */
+std::vector<glm::vec3> MakeNavMeshOverlay(const INavigationSystem& Navigation);
+
 /**
  * The scene as the editor camera sees it, rendered into a texture the size of the panel. Click to select what is under
  * the mouse (nothing clears the selection), and drag the selection's gizmo handles to move, rotate or scale it (W, E
@@ -176,9 +180,15 @@ public:
 	/** TargetFormat is the format of the frame the UI is drawn into, so the scene's colours come out right on it. */
 	explicit FViewportPanel(nvrhi::Format InTargetFormat) : TargetFormat(InTargetFormat) {}
 
-	/** Assets, when given, is the project's: dropped files are relative to its root. */
-	void
-	Draw(FEditorSession& Session, FRenderer& Renderer, FRenderDevice& Device, const FAssetManager* Assets = nullptr);
+	/**
+	 * Assets, when given, is the project's: dropped files are relative to its root. Navigation, when given, is kept up
+	 * to date with the scene while the nav mesh shows.
+	 */
+	void Draw(FEditorSession& Session,
+			  FRenderer& Renderer,
+			  FRenderDevice& Device,
+			  const FAssetManager* Assets = nullptr,
+			  INavigationSystem* Navigation = nullptr);
 
 	FEditorCamera& GetCamera() { return Camera; }
 	FTransformGizmo& GetGizmo() { return Gizmo; }
@@ -220,6 +230,14 @@ public:
 	void SetShowWidgets(bool bShow) { bShowWidgets = bShow; }
 	bool IsShowingWidgets() const { return bShowWidgets; }
 
+	/**
+	 * Shows the nav mesh over the scene, or says why there is none, through the editor camera: where characters can
+	 * walk. The P key and a toolbar button too. It also shows while a box that asks for one (NavMeshBounds) is
+	 * selected.
+	 */
+	void SetShowNavMesh(bool bShow) { bShowNavMesh = bShow; }
+	bool IsShowingNavMesh() const { return bShowNavMesh; }
+
 	/** True while the mouse drags the selected widget: a gesture, whose changes are one undo step. */
 	bool IsDraggingWidget() const { return DragMode == EDragMode::Widget; }
 
@@ -245,6 +263,8 @@ private:
 	};
 
 	void AcceptDrops(FEditorSession& Session, const FAssetManager* Assets, const glm::vec2& Origin);
+	/** Puts the nav mesh into View, or a message at the bottom of the image if there is none. */
+	void ShowNavMesh(const FScene& Scene, INavigationSystem& Navigation, FRenderView& View);
 
 	nvrhi::Format TargetFormat;
 	nvrhi::TextureHandle SceneTexture;
@@ -257,6 +277,10 @@ private:
 	glm::vec2 DragStart{0.0f};
 	bool bSceneCamera = false;
 	bool bShowWidgets = true;
+	bool bShowNavMesh = false;
+	/** The nav mesh as it is shown, and which one it is (INavigationSystem::GetBuildCount). */
+	std::vector<glm::vec3> NavMeshOverlay;
+	std::optional<uint64> NavMeshBuild;
 	bool bFocused = false;
 	bool bFocusRequested = false;
 	bool bSceneClicked = false;

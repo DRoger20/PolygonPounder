@@ -70,6 +70,11 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   feet. A script sets `Character.Move` to the velocity to walk with, adds to `Character.Velocity` to jump when
   `OnGround`, and turns the entity itself. To look one over without a script, set `"Move"` in the scene, play, and read
   `Velocity`, `OnGround` and `Ground` with `GetEntity`. What it walks on needs a Collider too.
+- Characters that find their own way (`AAIController` in C++, `Navigation` in C#) need a nav mesh: an entity with
+  `"NavMeshBounds": { "Size": [40, 10, 40] }` around the ground they may walk on, for a character of `AgentRadius` and
+  `AgentHeight`. Everything solid that stays where it is counts, by its Collider. Check it with `Screenshot { "Path":
+  "Shots/Nav.png", "ShowNavMesh": true }`, which draws it green, and `FindPath { "From": "Guard", "To": [4, 0, -6] }`
+  (entities or points): `Partial` means that no way leads there. Doors have to be wider than twice the radius.
 - What collides with what: a Collider's `"Layers"` and `"CollidesWith"` are sums of bits (layer 0 is 1, layer 1 is 2,
   layer 2 is 4, ...; all of them is 4294967295, the default of `CollidesWith`). Two colliders meet only if each is in a
   layer the other collides with: `"Layers": 2, "CollidesWith": 4294967293` is a thing in layer 1 that passes through its

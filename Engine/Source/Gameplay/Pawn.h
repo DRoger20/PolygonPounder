@@ -23,6 +23,13 @@ public:
 	UPROPERTY(EditAnywhere)
 	bool bAutoPossessPlayer = false;
 
+	/**
+	 * What controls it unless the player does: a class of controllers, usually one deriving from AAIController. Each
+	 * pawn gets one of its own when it begins to play, which goes with it. None for a pawn that does nothing by itself.
+	 */
+	UPROPERTY(EditAnywhere)
+	TSubclassOf<AController> AIControllerClass;
+
 	/** It turns with its controller: the control rotation's yaw. */
 	UPROPERTY(EditAnywhere)
 	bool bUseControllerRotationYaw = true;
@@ -46,6 +53,9 @@ public:
 	virtual void PossessedBy(AController* NewController) { (void)NewController; }
 	/** Its controller let go of it. */
 	virtual void UnPossessed() {}
+
+	/** Gives it a controller of its AIControllerClass, such as after the player left it. Nothing if it has one. */
+	void SpawnDefaultController();
 
 	AController* GetController() const { return Controller; }
 	template <typename T>

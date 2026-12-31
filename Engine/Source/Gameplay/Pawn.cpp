@@ -2,10 +2,24 @@
 
 #include "Gameplay/Controller.h"
 #include "Gameplay/PlayerController.h"
+#include "Gameplay/World.h"
 
 bool APawn::IsPlayerControlled() const
 {
 	return Controller != nullptr && Controller->IsLocalPlayerController();
+}
+
+void APawn::SpawnDefaultController()
+{
+	if (AIControllerClass.Get() == nullptr || Controller != nullptr || GetWorld() == nullptr || IsPendingKill())
+	{
+		return;
+	}
+	if (AController* NewController = GetWorld()->SpawnActor(AIControllerClass, GetActorLocation(), GetActorQuat()))
+	{
+		NewController->bMadeForPawn = true;
+		NewController->Possess(this);
+	}
 }
 
 void APawn::DisableInput(const APlayerController* PlayerController)

@@ -17,7 +17,8 @@ namespace TestScripts;
 /// engine's key count; the asset manager knows "builtin:Cube"; key A is held and was pressed this frame, the left
 /// mouse button is held, the cursor is at (100, 50), moved by (3, 4), and the wheel scrolled (0, 1). With a physics
 /// world, a static "Ground" box covers x and z from -5 to 5 with its top at y = 0, gravity is the default, and the
-/// world has stepped once so the bodies exist; without one there is no "Ground" entity. With an audio engine (mixed
+/// world has stepped once so the bodies exist; without one there is no "Ground" entity. With navigation, an entity
+/// "NavMesh" has a box around the ground; without it there is none. With an audio engine (mixed
 /// manually, master volume 1), a root entity "Speaker" has a looping AudioSource playing nothing yet, and the asset
 /// manager loads sounds, among them "Audio/Sine440Stereo.flac"; without one there is no "Speaker" entity. The asset
 /// manager loads animations, and a root entity "Dancer" has a child "Legs" with one of its own, "Feet", that has an
@@ -35,6 +36,7 @@ public sealed class ApiCoverage : Script
 		Run("hierarchy", CheckHierarchy);
 		Run("components", CheckComponents);
 		Run("physics", CheckPhysics);
+		Run("navigation", CheckNavigation);
 		Run("audio", CheckAudio);
 		Run("animation", CheckAnimation);
 		Run("property types", CheckPropertyTypes);
@@ -172,6 +174,40 @@ public sealed class ApiCoverage : Script
 		Entity.RemoveComponent<TextBlock>();
 		Entity.RemoveComponent<Widget>();
 		Check(Entity.HasComponent<ScriptComponent>(), "the Script component");
+	}
+
+	private void CheckNavigation()
+	{
+		if (Scene.FindEntity("NavMesh").IsNull)
+		{
+			Throws<InvalidOperationException>(() => _ = Navigation.HasNavMesh, "HasNavMesh without navigation");
+			Throws<InvalidOperationException>(() => Navigation.FindPath(Vector3.Zero, Vector3.UnitX), "FindPath too");
+			Throws<InvalidOperationException>(() => Navigation.TryGetRandomPoint(out _), "TryGetRandomPoint too");
+			return;
+		}
+		Check(Navigation.HasNavMesh, "HasNavMesh");
+		NavigationPath? path = Navigation.FindPath(new Vector3(-4, 0, 0), new Vector3(4, 0, 0));
+		Check(path != null && !path.IsPartial && path.Points.Count >= 2, "FindPath over the ground");
+		Check(path != null && Vector3.Distance(path.Points[0], new Vector3(-4, 0, 0)) < 0.1f, "paths start at the start");
+		Check(path != null && Math.Abs(path.Length - 8) < 0.1f, "the length of a path");
+		Check(Navigation.FindPath(Vector3.Zero, new Vector3(100, 0, 0)) == null, "no path to nowhere");
+		Throws<ArgumentException>(() => Navigation.FindPath(Vector3.Zero, new Vector3(float.NaN)), "a NaN goal");
+
+		Check(Navigation.ProjectPoint(new Vector3(1, 1, 2), out Vector3 place) &&
+			Vector3.Distance(place, new Vector3(1, 0, 2)) < 0.1f, "ProjectPoint finds the ground below");
+		Check(!Navigation.ProjectPoint(new Vector3(1, 1, 2), new Vector3(0.5f), out _), "but not farther than asked");
+		Throws<ArgumentException>(() => Navigation.ProjectPoint(new Vector3(float.NaN), out _), "a NaN point");
+		Check(!Navigation.Raycast(Vector3.Zero, new Vector3(2, 0, 0), out Vector3 end) &&
+			Vector3.Distance(end, new Vector3(2, 0, 0)) < 0.1f, "nothing in the way on the ground");
+		Check(Navigation.Raycast(Vector3.Zero, new Vector3(20, 0, 0), out end) && Math.Abs(end.X - 4.65f) < 0.2f,
+			"the edge of the ground is in the way");
+		Throws<ArgumentException>(() => Navigation.Raycast(Vector3.Zero, new Vector3(float.NaN), out _), "a NaN end");
+
+		Check(Navigation.TryGetRandomPoint(out place) && Math.Abs(place.X) < 5 && Math.Abs(place.Z) < 5, "a random point");
+		Check(Navigation.TryGetRandomReachablePoint(new Vector3(1, 0, 1), 2, out place) &&
+			Vector3.Distance(place, new Vector3(1, 0, 1)) < 2.1f, "a random point near another");
+		Check(!Navigation.TryGetRandomReachablePoint(new Vector3(100, 0, 1), 2, out _), "but not near nowhere");
+		Throws<ArgumentException>(() => Navigation.TryGetRandomReachablePoint(Vector3.Zero, -1, out _), "a radius below 0");
 	}
 
 	private void CheckPhysics()

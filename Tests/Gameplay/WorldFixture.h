@@ -87,6 +87,7 @@ struct FWorldFixture
 		Classes.Add(ATestGameMode::StaticClass());
 		Classes.Add(ATestCharacter::StaticClass());
 		Classes.Add(ATestProjectile::StaticClass());
+		Classes.Add(ATestAIController::StaticClass());
 		Classes.Add(UTestGameInstance::StaticClass());
 		Classes.Add(UTestSaveGame::StaticClass());
 		Classes.Add(UDerivedSaveGame::StaticClass());

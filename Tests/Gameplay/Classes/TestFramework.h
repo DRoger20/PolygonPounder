@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Gameplay/AIController.h"
 #include "Gameplay/Character.h"
 #include "Gameplay/GameModeBase.h"
 #include "Gameplay/InputComponent.h"
@@ -49,6 +50,20 @@ class ATestProjectile : public AActor
 
 public:
 	ATestProjectile() { InitialLifeSpan = 2.0f; }
+};
+
+/** Writes down how its moves end, and goes to the places of its list one after the other. */
+UCLASS()
+class ATestAIController : public AAIController
+{
+	GENERATED_BODY()
+
+public:
+	void OnMoveCompleted(EPathFollowingResult Result) override;
+
+	std::vector<EPathFollowingResult> Results;
+	/** Where to go next, the last one first. */
+	std::vector<FVector> Places;
 };
 
 /** A character that walks with MoveForward and jumps with the Jump action. */

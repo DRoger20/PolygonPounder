@@ -140,6 +140,19 @@ if (PP_WITH_PHYSICS)
 	FetchContent_MakeAvailable(JoltPhysics)
 endif()
 
+# Recast Navigation: nav meshes (Recast) and paths over them (Detour), as in Unreal. Pinned to a release tag. Only the
+# sources are fetched; the engine compiles the two libraries it uses itself (Engine/CMakeLists.txt).
+option(PP_WITH_NAVIGATION "Build the Recast navigation module" ON)
+if (PP_WITH_NAVIGATION)
+	FetchContent_Declare(recastnavigation
+		GIT_REPOSITORY https://github.com/recastnavigation/recastnavigation.git
+		GIT_TAG v1.6.0
+		GIT_SHALLOW TRUE
+		SOURCE_SUBDIR DoNotAddSubdirectory
+		SYSTEM)
+	FetchContent_MakeAvailable(recastnavigation)
+endif()
+
 # miniaudio: audio device I/O, decoding (WAV, FLAC, MP3, Ogg Vorbis via its bundled stb_vorbis) and mixing.
 # Pinned to a release tag. Only the sources are fetched; the engine compiles its single implementation file itself
 # (Engine/ThirdParty/Miniaudio) so no miniaudio CMake options or extra targets leak into the build.

@@ -156,6 +156,13 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 		 "An invisible sphere that reports what enters and leaves it, without stopping it",
 		 FJson{{"Collider", FJson{{"Shape", "Sphere"}, {"IsTrigger", true}}}},
 		 0.5f},
+		{"Nav Mesh Bounds Volume",
+		 "Volumes",
+		 "The box in which AI controllers find ways for their characters: put it around the ground they walk on, and "
+		 "set "
+		 "its Size. P shows where they can go",
+		 FJson{{"NavMeshBounds", FJson::object()}},
+		 0.0f},
 		{"Ambient Sound",
 		 "Audio",
 		 "A sound that plays where it stands, from the start and over and over: set its Sound",

@@ -4,6 +4,7 @@
 #include "Core/Scene.h"
 #include "Gameplay/World.h"
 
+#include <algorithm>
 #include <utility>
 
 namespace
@@ -282,6 +283,30 @@ FVector AActor::GetVelocity() const
 		return Body->LinearVelocity;
 	}
 	return FVector(0.0f);
+}
+
+float AActor::GetSimpleCollisionRadius() const
+{
+	const FColliderComponent* const Collider = FindComponent<FColliderComponent>().Get();
+	if (Collider == nullptr)
+	{
+		return 0.0f;
+	}
+	const FVector Scale = glm::abs(GetActorScale3D());
+	const float SideScale = std::max(Scale.x, Scale.z);
+	switch (Collider->Shape)
+	{
+		case EColliderShape::Box:
+			return std::max(Collider->HalfExtents.x * Scale.x, Collider->HalfExtents.z * Scale.z);
+		case EColliderShape::Sphere:
+			return Collider->HalfExtents.x * std::max(SideScale, Scale.y);
+		case EColliderShape::Capsule:
+			return Collider->HalfExtents.x * SideScale;
+		case EColliderShape::ConvexHull:
+		case EColliderShape::Mesh:
+			break;
+	}
+	return 0.0f;
 }
 
 UActorComponent* AActor::AddNewComponent(const UClass* ComponentClass, std::string_view Name)

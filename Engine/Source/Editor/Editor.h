@@ -3,6 +3,7 @@
 #include "Core/Animation.h"
 #include "Core/AssetManager.h"
 #include "Core/GameExport.h"
+#include "Core/NavigationTypes.h"
 #include "Core/Reflection.h"
 #include "Core/System.h"
 #include "Editor/CodeBuild.h"
@@ -71,6 +72,11 @@ struct FEditorDesc
 	nvrhi::Format TargetFormat = nvrhi::Format::RGBA8_UNORM;
 	/** The systems play mode runs. Without any, playing only shows the scene as the game starts it. */
 	FPlaySystemsFactory PlaySystems;
+	/**
+	 * Makes what finds ways over the scene's nav mesh, with the shapes of the renderer's meshes; it is asked for one
+	 * once. Without it, or if it makes none, the editor shows no nav mesh and finds no paths.
+	 */
+	std::function<std::unique_ptr<INavigationSystem>(const FRenderer&)> Navigation;
 	/** The Player app a game export copies (Core/GameExport.h); without one, games cannot be exported. */
 	std::filesystem::path PlayerExecutable;
 	/** How to compile the game's C++ code; by default it cannot be compiled, only loaded. */
@@ -280,6 +286,11 @@ public:
 	FEditorLog& GetLog() { return Log; }
 	FRenderer& GetRenderer() { return *Renderer; }
 	FAnimationLibrary& GetAnimations() { return Animations; }
+	/**
+	 * What finds ways through the scene the panels show, or null if the editor has nothing that does. It follows the
+	 * scene only when asked to: call UpdateNow before asking it anything.
+	 */
+	INavigationSystem* GetNavigation() { return Navigation.get(); }
 	FRenderDevice& GetDevice() { return Device; }
 	FAssetManager& GetAssets() { return Assets; }
 	const FTypeRegistry& GetTypes() const { return Types; }
@@ -345,6 +356,8 @@ private:
 	FAssetManager Assets;
 	std::unique_ptr<FRenderer> Renderer;
 	FAnimationLibrary Animations;
+	/** Of its own: a game that plays has another one. */
+	std::unique_ptr<INavigationSystem> Navigation;
 	std::unique_ptr<FUiContext> Ui;
 	FEditorGameplay Gameplay;
 	FGameBuildSettings GameBuild;

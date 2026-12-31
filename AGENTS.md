@@ -18,20 +18,21 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`) |
-| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`) and the renderer of games' user interfaces (`FWidgetRenderer`) |
+| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`) and the renderers of games' user interfaces (`FWidgetRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
+| `Engine/Source/Navigation` | Static library `PolygonPounderNavigation` (behind `PP_WITH_NAVIGATION`): nav meshes made from a scene's colliders with Recast, and ways over them with Detour (`FNavigationSystem`; see Navigation) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
-| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, `UCharacterAnimationComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), what lasts between levels and is saved (`UGameInstance`, `USaveGame`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
+| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `AAIController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, `UCharacterAnimationComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), what lasts between levels and is saved (`UGameInstance`, `USaveGame`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
-| `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application, SaveGame); component classes are generated |
+| `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Navigation, Application, SaveGame); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
-| `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it, the input (`FGameInputSystem`) among them |
+| `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, navigation, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it, the input (`FGameInputSystem`) among them |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`), and captures the mouse while the game asks for it (`FGame::WantsMouseCapture`, `FWindow::SetCursorCaptured`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
-| `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules its play mode uses (physics, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
+| `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules it and its play mode use (physics, navigation, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
 | `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME [--csharp]]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` compiles the code and exports the game without a window. It reads the project's `Project.json` (start scene, C++ module, script assemblies), compiles C++ code that is not compiled for it when it opens a window, and gives play mode the physics, audio and scripting modules the build has; `GameBuild.json` and `PolygonPounder.cmake` next to it say how games compile against this build |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
 | `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
@@ -214,7 +215,7 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   skinned meshes allow raw views: `FVertex`'s layout is written down in the shader too.
 - Frame order in `FRenderer::Render`: skinning, shadow maps, depth pre-pass (same vertex shader as the colour pass so depths are
   bit identical; the colour pass uses LessOrEqual), depth resolve, SSAO + two blur passes, HDR colour (sky, solid,
-  blended), tonemap and resolve, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
+  blended), tonemap and resolve, the overlay, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
   light.
 - Editor and debug UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
   is created on the first frame) and shows engine textures through `GetTextureId`. ImGui colours are authored for
@@ -231,6 +232,9 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   (culled, not depth tested, so hidden parts are outlined too), and a fullscreen pass blends the outline colour over
   pixels outside the mask that have a masked pixel within `OutlineWidth`. The colour is authored for display and
   linearised for sRGB targets, like UI colours.
+- The overlay (`FRenderView::Overlay`, `FOverlayRenderer`) is triangles in world space that tools show over the scene
+  in one transparent colour, such as the nav mesh. It is no part of the scene: it casts no shadow, is not lit, picked or
+  outlined, and is tested against `SceneDepth` rather than drawn into it. Surfaces that lie on another need a lift.
 - Frames rendered offscreen (tests, screenshots) end with `FRenderDevice::EndOffscreenFrame`, as swapchain frames
   end with `Present`: it limits frames in flight and runs NVRHI's garbage collection. Without it, more than 16
   frames in a row exhaust the versions of volatile constant buffers (the renderer's view constants).
@@ -252,6 +256,7 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 
 Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11, nlohmann/json 3.12.0, NVRHI (pinned to commit `bf0bbd9`, no release tags exist; it fetches
 Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WITH_PHYSICS`), miniaudio 0.11.26 (audio only, behind `PP_WITH_AUDIO`),
+Recast Navigation v1.6.0 (Recast and Detour only, behind `PP_WITH_NAVIGATION`),
 Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`), ImGuizmo (editor only, pinned to commit
 `5b473bc`; no recent release tags exist), nativefiledialog-extended v1.4.1 (editor only; xdg-desktop-portal on Linux,
 with X11 parent windows).
@@ -603,6 +608,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   depend on graphics. A shape is made once per mesh, kind and mirrored axes, and scaled by a `ScaledShape` around it.
   A collider whose shape cannot be made leaves its entity without a body, logs why once, and is tried again when the
   collider or the body type changes (`Shapeless`).
+- What else needs colliders' surfaces (navigation) asks `MakeColliderSurfaceSource` (`Physics/ColliderSurfaces.h`),
+  which makes the shapes as `FPhysicsWorld` does (`ColliderShapes.h`, private). Jolt gives triangles of leaf shapes only:
+  collect those of scaled, moved or compound ones first (`CollectTransformedShapes`), as is done there.
 - Triangles are solid from the front only, for bodies, rays and overlaps. Dynamic bodies use Jolt's linear cast, which
   sweeps the ones that move by most of their size in a step, or they would end up behind a surface. It needs shapes
   with some thickness, so flat hulls get `MinHalfSize`, as thin boxes do.
@@ -642,6 +650,34 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `FCollisionEvent`), which `FPhysicsWorld` implements, so nothing but the game depends on the optional physics module.
 - Tests in `Tests/Physics` (`PhysicsFixture.h`; `TestMeshColliders.cpp` for shapes made from meshes) run on the calling
   thread (`NumWorkerThreads = 0`) for determinism, except one thread-pool test.
+
+## Navigation
+
+- An entity with a NavMeshBounds component (`FNavMeshBoundsComponent`) asks for a nav mesh in its box, as Unreal's volume
+  does, for characters of one radius, height, slope and step. All boxes of a scene make one nav mesh; the first says
+  whom it is for. It is made from what characters bump into: every static collider (`IsStaticCollider`) that is no
+  trigger and has `bAffectsNavigation`, never from meshes that are only drawn. What moves is not in it.
+- Recast and Detour are hidden in `Engine/Source/Navigation`: no header of theirs in a public one or elsewhere. The
+  module knows neither physics nor graphics; it gets colliders' surfaces from an `FColliderSurfaceSource`, which
+  `MakeNavigationSystem` (`Runtime/GameSystems.h`) connects. Others use it through `INavigationSystem`
+  (`Core/NavigationTypes.h`): the world, C# scripts, the editor.
+- A nav mesh is tiles (`BuildNavMeshTile`) of 96 cells, a cell being a third of the character's radius. Colliders without
+  dents are full columns of cells, or there would be ground inside of them; mesh colliders are their triangles. A tile
+  only depends on what is in it and in its border, and counts heights from a zero that all tiles share: neighbours must
+  agree about the ground where they meet, or no way leads across.
+- `Update` compares each entity's collider and place with what the nav mesh was made of, five times a second, and makes
+  the tiles anew that changed, a few per frame; `GetBuildCount` grows, and whoever follows a path looks for it again. A
+  scene's first nav mesh, and one whose boxes changed, is made at once, on several threads. `UpdateNow` leaves nothing for
+  later. A nav mesh is never saved.
+- Points may be beside the nav mesh, up to `DefaultNavigationExtent`. A goal that cannot be reached gives a partial path
+  to where it gets closest. Searches share memory: one thread only.
+- `AAIController` follows paths with the movement input a player would give, so what a character can do does not depend
+  on who controls it. The rules are in its header. It steps around other characters by itself (`AvoidCharacters`), as
+  they are not in the nav mesh. `APawn::AIControllerClass` names the class of a pawn's own controller, which the world
+  makes when the pawn begins to play and which goes with it; controllers that the game made itself stay.
+- Tests: `Tests/Navigation` (`NavigationFixture.h`; `TestAIController.cpp` plays characters with physics),
+  `Physics/TestColliderSurfaces.cpp`, `Graphics/TestOverlay.cpp`, and whole games in `Scripting/Runtime/TestGame.cpp`
+  (C#) and `TestCppGame.cpp` (C++). Whatever walks has to arrive at 10 frames per second as well as at 60.
 
 ## Audio
 
@@ -718,6 +754,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
   (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped). The selection and its
   descendants are outlined, and F frames their meshes (`FRenderer::GetWorldBounds`).
+- The nav mesh in the viewport: P and the Nav Mesh button show it, as in Unreal, and so does selecting an entity with a
+  NavMeshBounds. The editor has a navigation system of its own (`FEditorDesc::Navigation`, `GetNavigation`), which follows
+  the scene while it is shown or asked (`UpdateNow`); a game that plays has another one.
 - Widgets in the viewport: it draws the user interface over the scene as a game window of its shape would (the UI button
   hides it, to reach what it covers), a click selects the widget at a point before any mesh, and dragging moves it
   (`FWidgetComponent::Position`, one undo step). Only widgets in the world have a gizmo, which moves their entity, and
@@ -802,7 +841,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), list what is in a model file (`DescribeModel`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  (`SetInput`), list what is in a model file (`DescribeModel`), find ways over the nav mesh (`FindPath`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
   `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The

@@ -15,6 +15,10 @@
 #if defined(PP_TEST_WITH_PHYSICS)
 #include "Physics/PhysicsWorld.h"
 #endif
+#if defined(PP_TEST_WITH_NAVIGATION)
+#include "Navigation/NavigationSystem.h"
+#include "Physics/ColliderSurfaces.h"
+#endif
 #if defined(PP_TEST_WITH_AUDIO)
 #include "Audio/AudioAssets.h"
 #include "Audio/AudioEngine.h"
@@ -346,6 +350,15 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	World->Step(Scene, 1.0 / 60.0);
 	Host->SetPhysics(World.get());
 #endif
+#if defined(PP_TEST_WITH_NAVIGATION)
+	const FEntity NavMesh = Scene.CreateEntity("NavMesh");
+	Registry.AddComponent<FNavMeshBoundsComponent>(NavMesh).Size = glm::vec3(20.0f, 4.0f, 20.0f);
+	FNavigationDesc NavigationDesc;
+	NavigationDesc.Surfaces = MakeColliderSurfaceSource({});
+	FNavigationSystem Navigation(NavigationDesc);
+	Navigation.Update(Scene, 1.0 / 60.0);
+	Host->SetNavigation(&Navigation);
+#endif
 #if defined(PP_TEST_WITH_AUDIO)
 	std::unique_ptr<FAudioEngine> Audio = MakeManualAudio();
 	RegisterAudioAssets(Assets, *Audio);
@@ -387,6 +400,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 #if defined(PP_TEST_WITH_PHYSICS)
 	// The world goes away before the fixture's host does.
 	Host->SetPhysics(nullptr);
+#endif
+#if defined(PP_TEST_WITH_NAVIGATION)
+	Host->SetNavigation(nullptr);
 #endif
 #if defined(PP_TEST_WITH_AUDIO)
 	Host->SetAudio(nullptr);

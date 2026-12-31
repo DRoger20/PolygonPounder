@@ -8,6 +8,7 @@
 
 #include "../TestChildProcess.h"
 #include "FakeEditorScripting.h"
+#include "FakeNavigation.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -35,6 +36,9 @@ struct FEditorFixture
 	std::filesystem::path Project = std::filesystem::temp_directory_path() / "pp_editor_project";
 	/** Set before Init to give the editor play systems. */
 	FPlaySystemsFactory PlaySystems;
+	/** Set before Init to give the editor a stand-in for navigation, which Navigation then is. */
+	bool bFakeNavigation = false;
+	FFakeNavigation* Navigation = nullptr;
 	/** Set before Init to give the editor a stand-in Player app (a small file: exports copy it, nothing runs it). */
 	bool bFakePlayer = false;
 	std::filesystem::path PlayerFolder = std::filesystem::temp_directory_path() / "pp_editor_player";
@@ -56,6 +60,15 @@ struct FEditorFixture
 		Desc.ProjectRoot = Project;
 		Desc.TargetFormat = nvrhi::Format::RGBA8_UNORM;
 		Desc.PlaySystems = PlaySystems;
+		if (bFakeNavigation)
+		{
+			Desc.Navigation = [this](const FRenderer&)
+			{
+				auto Made = std::make_unique<FFakeNavigation>();
+				Navigation = Made.get();
+				return Made;
+			};
+		}
 		if (bFakePlayer)
 		{
 			std::filesystem::create_directories(PlayerFolder);
@@ -1782,6 +1795,92 @@ TEST_CASE("Widgets are placed, selected and dragged on the viewport's screen, an
 	Fixture.Click(Middle);
 	CHECK(Session.GetSelection() == Image);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("The nav mesh shows over the scene with P, or while its box is selected, and follows the scene")
+{
+	FEditorFixture Fixture;
+	Fixture.bFakeNavigation = true;
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	const FEntity Bounds = Session.CreateEntity("Bounds");
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	Registry.AddComponent<FNavMeshBoundsComponent>(Bounds).Size = glm::vec3(4.0f);
+	Session.Select(NullEntity);
+	Viewport.GetCamera().Frame(glm::vec3(0.0f), 3.0f);
+
+	// Without a light and a sky there is only the clear colour, and what the nav mesh makes of it.
+	const auto IsGreenAt = [&](const glm::vec3& Point)
+	{
+		const glm::vec2 Pixel = Fixture.ToScreen(Point) - Viewport.GetImageOrigin();
+		std::vector<uint8> Pixels;
+		REQUIRE(Fixture.Device->ReadbackTexture(Viewport.GetSceneTexture(), Pixels));
+		const FPixel Color = GetPixel(Pixels,
+									  static_cast<uint32>(Viewport.GetImageSize().x),
+									  static_cast<uint32>(Pixel.x),
+									  static_cast<uint32>(Pixel.y));
+		return Color.G > Color.R + 40 && Color.G > Color.B + 20;
+	};
+	const glm::vec3 Inside(1.0f, 0.1f, 0.5f);
+	const glm::vec3 Outside(2.5f, 0.1f, 0.5f);
+	Fixture.Frames(3);
+	CHECK_FALSE(IsGreenAt(Inside));
+	// Nothing is made that nobody looks at.
+	CHECK(Fixture.Navigation->NumUpdates == 0);
+
+	// P, with the mouse over the viewport.
+	Fixture.MoveMouse(Fixture.GetViewportCenter());
+	Fixture.PressKey(ImGuiKey_P);
+	CHECK(Viewport.IsShowingNavMesh());
+	Fixture.Frames(1);
+	CHECK(IsGreenAt(Inside));
+	CHECK_FALSE(IsGreenAt(Outside));
+
+	// It moves with its box.
+	Registry.GetComponent<FTransformComponent>(Bounds).Position.x = 2.0f;
+	Fixture.Frames(1);
+	CHECK(IsGreenAt(Outside));
+	CHECK_FALSE(IsGreenAt(glm::vec3(-1.0f, 0.1f, 0.5f)));
+
+	// Not through the scene's camera, which shows the game.
+	Viewport.SetUseSceneCamera(true);
+	const int32 NumUpdates = Fixture.Navigation->NumUpdates;
+	Fixture.Frames(2);
+	CHECK(Fixture.Navigation->NumUpdates == NumUpdates);
+	Viewport.SetUseSceneCamera(false);
+
+	Fixture.PressKey(ImGuiKey_P);
+	CHECK_FALSE(Viewport.IsShowingNavMesh());
+	Fixture.Frames(1);
+	CHECK_FALSE(IsGreenAt(Outside));
+
+	// Selecting the box shows what it does, also with the button off.
+	Session.Select(Bounds);
+	Fixture.Frames(2);
+	CHECK(IsGreenAt(Outside));
+
+	// Without a box there is nothing to show, but a message.
+	Session.DestroyEntity(Bounds);
+	Viewport.SetShowNavMesh(true);
+	Fixture.Frames(2);
+	CHECK_FALSE(IsGreenAt(Outside));
+	CHECK_FALSE(Fixture.Navigation->HasNavMesh());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("P does nothing in an editor without navigation")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	Fixture.Frames(3);
+	Fixture.MoveMouse(Fixture.GetViewportCenter());
+	Fixture.PressKey(ImGuiKey_P);
+	CHECK_FALSE(Fixture.Editor->GetViewport().IsShowingNavMesh());
+	CHECK(Fixture.Editor->GetNavigation() == nullptr);
 }
 
 TEST_CASE("What is dragged onto another entity in the Outliner keeps its place in the world")

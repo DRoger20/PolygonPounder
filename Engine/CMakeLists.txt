@@ -112,7 +112,7 @@ if (PP_WITH_GRAPHICS)
 	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
 	PP_CompileShaders(PolygonPounderGraphics
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
-		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/TonemapResolve.frag Shaders/DepthResolve.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Skinning.comp Shaders/Widget.vert Shaders/Widget.frag
+		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/TonemapResolve.frag Shaders/DepthResolve.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Overlay.vert Shaders/Overlay.frag Shaders/Skinning.comp Shaders/Widget.vert Shaders/Widget.frag
 		INCLUDES Shaders/Alpha.glsl Shaders/Coverage.glsl Shaders/Object.glsl Shaders/Tonemap.glsl Shaders/View.glsl)
 endif()
 
@@ -128,6 +128,11 @@ if (PP_WITH_GRAPHICS)
 	if (PP_WITH_PHYSICS)
 		target_link_libraries(PolygonPounderRuntime PRIVATE PolygonPounder::Physics)
 		target_compile_definitions(PolygonPounderRuntime PRIVATE PP_RUNTIME_WITH_PHYSICS=1)
+	endif()
+	if (PP_WITH_NAVIGATION AND PP_WITH_PHYSICS)
+		# The nav mesh is made from the shapes that colliders have in physics.
+		target_link_libraries(PolygonPounderRuntime PRIVATE PolygonPounder::Navigation)
+		target_compile_definitions(PolygonPounderRuntime PRIVATE PP_RUNTIME_WITH_NAVIGATION=1)
 	endif()
 	if (PP_WITH_AUDIO)
 		target_link_libraries(PolygonPounderRuntime PRIVATE PolygonPounder::Audio)
@@ -249,6 +254,27 @@ if (PP_WITH_PHYSICS)
 	target_link_libraries(PolygonPounderPhysics PUBLIC PolygonPounder::Core)
 	target_link_libraries(PolygonPounderPhysics PRIVATE Jolt)
 	PP_ApplyCompileOptions(PolygonPounderPhysics)
+endif()
+
+if (PP_WITH_NAVIGATION)
+	# Recast and Detour, compiled as third party code. 64 bits for a polygon's id leave no limits to think of for the
+	# number of tiles; everything that includes Detour has to know of them.
+	file(GLOB PP_RECAST_SOURCES CONFIGURE_DEPENDS
+		${recastnavigation_SOURCE_DIR}/Recast/Source/*.cpp ${recastnavigation_SOURCE_DIR}/Detour/Source/*.cpp)
+	add_library(PolygonPounderRecast STATIC ${PP_RECAST_SOURCES})
+	target_include_directories(PolygonPounderRecast SYSTEM PUBLIC
+		${recastnavigation_SOURCE_DIR}/Recast/Include ${recastnavigation_SOURCE_DIR}/Detour/Include)
+	target_compile_definitions(PolygonPounderRecast PUBLIC DT_POLYREF64)
+
+	file(GLOB_RECURSE PP_NAVIGATION_SOURCES CONFIGURE_DEPENDS Source/Navigation/*.cpp)
+	file(GLOB_RECURSE PP_NAVIGATION_HEADERS CONFIGURE_DEPENDS Source/Navigation/*.h)
+	add_library(PolygonPounderNavigation STATIC ${PP_NAVIGATION_SOURCES} ${PP_NAVIGATION_HEADERS})
+	add_library(PolygonPounder::Navigation ALIAS PolygonPounderNavigation)
+	# Recast is an implementation detail: none of its headers appears in the public interface of this module.
+	find_package(Threads REQUIRED)
+	target_link_libraries(PolygonPounderNavigation PUBLIC PolygonPounder::Core)
+	target_link_libraries(PolygonPounderNavigation PRIVATE PolygonPounderRecast Threads::Threads)
+	PP_ApplyCompileOptions(PolygonPounderNavigation)
 endif()
 
 if (PP_WITH_AUDIO)

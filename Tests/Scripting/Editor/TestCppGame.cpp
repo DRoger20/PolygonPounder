@@ -62,6 +62,53 @@ std::string CompileMistake(FAgentGame& Game)
 	return Errors;
 }
 
+#if defined(PP_TEST_WITH_NAVIGATION)
+/** Plays with a character that the game's Guard walks around a wall and back, then takes both out of the scene. */
+void CheckGuard(FAgentGame& Game)
+{
+	Game.Ok("CreateEntity", FJson{{"Name", "Bounds"}, {"Components", {{"NavMeshBounds", {{"Size", {20, 6, 20}}}}}}});
+	Game.Ok("CreateEntity",
+			FJson{{"Name", "Wall"},
+				  {"Components",
+				   {{"Transform", {{"Position", {0, 1, -6}}, {"Scale", {1, 2, 5}}}}, {"Collider", FJson::object()}}}});
+	const FJson Guarded{{"Class", "Character"},
+						{"Fields", {{"AIControllerClass", {{"Type", "String"}, {"Value", "Guard"}}}}}};
+	Game.Ok("CreateEntity",
+			FJson{{"Name", "Sentry"},
+				  {"Components",
+				   {{"Transform", {{"Position", {3, 1, -6}}}}, {"Actor", {{"Classes", FJson::array({Guarded})}}}}}});
+	Game.Ok("Play");
+	Game.Ok("Step", FJson{{"Frames", 2}});
+	const auto GetNumArrivals = [&Game]
+	{
+		const FJson Running = Game.Ok("GetEntity", FJson{{"Entity", "Guard"}})["RunningClasses"];
+		return Running[0]["Fields"]["NumArrivals"]["Value"].get<int32>();
+	};
+	const auto GetPlace = [&Game]
+	{
+		const FJson Position = Game.Ok("GetEntity", FJson{{"Entity", "Sentry"}})["Components"]["Transform"]["Position"];
+		return glm::vec2(Position[0].get<float>(), Position[2].get<float>());
+	};
+	const auto WaitForArrival = [&](int32 Arrival)
+	{
+		for (int32 Try = 0; Try < 60 && GetNumArrivals() < Arrival; ++Try)
+		{
+			Game.Ok("Step", FJson{{"Frames", 10}});
+		}
+		return GetNumArrivals() >= Arrival;
+	};
+	CHECK(WaitForArrival(1));
+	CHECK(glm::distance(GetPlace(), glm::vec2(-3.0f, -6.0f)) < 1.5f);
+	CHECK(WaitForArrival(2));
+	CHECK(glm::distance(GetPlace(), glm::vec2(3.0f, -6.0f)) < 1.5f);
+	Game.Ok("Stop");
+	for (const char* Name : {"Sentry", "Wall", "Bounds"})
+	{
+		Game.Ok("DestroyEntity", FJson{{"Entity", Name}});
+	}
+}
+#endif
+
 const FJson* FindClass(const FJson& Classes, const char* Name)
 {
 	const auto Found =
@@ -153,6 +200,22 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	ReplaceInFile(Game.Root / "Source/Health.h",
 				  "void TickComponent(float DeltaSeconds) override;",
 				  "void TickComponent(float DeltaSeconds) override;\n\n\tUPROPERTY(EditAnywhere)\n\tint32 Points = 3;");
+	// And one that walks its characters to a place and back.
+	Game.Ok("CreateClass", FJson{{"Name", "Guard"}, {"Parent", "AIController"}});
+	ReplaceInFile(Game.Root / "Source/Guard.h",
+				  "	void BeginPlay() override;",
+				  "	void BeginPlay() override;\n\n	void OnPossess(APawn* InPawn) override;\n"
+				  "	void OnMoveCompleted(EPathFollowingResult Result) override;\n\n"
+				  "	UPROPERTY(VisibleAnywhere)\n	int32 NumArrivals = 0;");
+	ReplaceInFile(Game.Root / "Source/Guard.cpp",
+				  "	Super::BeginPlay();\n}",
+				  "	Super::BeginPlay();\n}\n\n"
+				  "void AGuard::OnPossess(APawn* InPawn)\n{\n"
+				  "	Super::OnPossess(InPawn);\n"
+				  "	MoveToLocation(FVector(-3.0f, 0.0f, -6.0f), 0.2f);\n}\n\n"
+				  "void AGuard::OnMoveCompleted(EPathFollowingResult Result)\n{\n"
+				  "	NumArrivals += Result == EPathFollowingResult::Success ? 1 : 0;\n"
+				  "	MoveToLocation(FVector(NumArrivals % 2 == 0 ? -3.0f : 3.0f, 0.0f, -6.0f), 0.2f);\n}");
 	Game.Ok("Compile");
 	const FJson Classes = Game.Ok("ListClasses")["Classes"];
 	REQUIRE(FindClass(Classes, "Door") != nullptr);
@@ -170,6 +233,9 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	CHECK(GetYaw(Game, "Cube") == doctest::Approx(90.0f).epsilon(0.01));
 	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Cube"}})["RunningClasses"][1]["Fields"]["Points"]["Value"] == 3);
 	Game.Ok("Stop");
+#if defined(PP_TEST_WITH_NAVIGATION)
+	CheckGuard(Game);
+#endif
 	Game.Ok("SaveScene");
 
 	// 5. A menu: its class frees the mouse, keeps the pawn still and starts the game once its button is clicked.

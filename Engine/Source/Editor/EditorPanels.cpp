@@ -1303,10 +1303,49 @@ FPlacementOffset FViewportPanel::GetPlacement(const glm::vec2& Pixel) const
 	return {Camera.GetGroundPoint(Ndc, Size.x / Size.y), (Pixel - Size * 0.5f) / GetWidgetScale(Size)};
 }
 
+std::vector<glm::vec3> MakeNavMeshOverlay(const INavigationSystem& Navigation)
+{
+	// It is made of small steps, so the ground may be a little above it in places.
+	constexpr float Lift = 0.1f;
+	std::vector<glm::vec3> Triangles = Navigation.GetSurface();
+	for (glm::vec3& Corner : Triangles)
+	{
+		Corner.y += Lift;
+	}
+	return Triangles;
+}
+
+void FViewportPanel::ShowNavMesh(const FScene& Scene, INavigationSystem& Navigation, FRenderView& View)
+{
+	Navigation.Update(Scene, static_cast<double>(ImGui::GetIO().DeltaTime));
+	if (NavMeshBuild != Navigation.GetBuildCount())
+	{
+		NavMeshBuild = Navigation.GetBuildCount();
+		NavMeshOverlay = MakeNavMeshOverlay(Navigation);
+	}
+	View.Overlay = NavMeshOverlay;
+	if (Navigation.HasNavMesh())
+	{
+		return;
+	}
+	bool bHasBounds = false;
+	Scene.GetRegistry().ForEach<FNavMeshBoundsComponent>([&bHasBounds](FEntity, const FNavMeshBoundsComponent&)
+														 { bHasBounds = true; });
+	const char* Message = bHasBounds
+							  ? "No nav mesh: no solid ground to walk on in the Nav Mesh Bounds Volume"
+							  : "No nav mesh: put a Nav Mesh Bounds Volume (Place Actors, Volumes) around the ground";
+	const ImVec2 TextSize = ImGui::CalcTextSize(Message);
+	ImGui::GetWindowDrawList()->AddText(
+		ImVec2(ImageOrigin.x + (ImageSize.x - TextSize.x) * 0.5f, ImageOrigin.y + ImageSize.y - TextSize.y * 2.0f),
+		ImGui::GetColorU32(ImGuiCol_Text),
+		Message);
+}
+
 void FViewportPanel::Draw(FEditorSession& Session,
 						  FRenderer& Renderer,
 						  FRenderDevice& Device,
-						  const FAssetManager* Assets)
+						  const FAssetManager* Assets,
+						  INavigationSystem* Navigation)
 {
 	Gizmo.BeginFrame();
 	bSceneClicked = false;
@@ -1440,6 +1479,10 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		{
 			Gizmo.Operation = EGizmoOperation::Scale;
 		}
+		else if (ImGui::IsKeyPressed(ImGuiKey_P, false) && Navigation != nullptr)
+		{
+			bShowNavMesh = !bShowNavMesh;
+		}
 		else if (ImGui::IsKeyPressed(ImGuiKey_F, false) && HasPlaceInWorld(Selected))
 		{
 			// Around the meshes of the selection and its children, or a metre around an entity without any.
@@ -1495,6 +1538,16 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	if (ToolbarButton("UI", "Show the user interface over the scene, to select and drag its widgets", bShowWidgets))
 	{
 		bShowWidgets = !bShowWidgets;
+	}
+	if (Navigation != nullptr)
+	{
+		ImGui::SameLine();
+		if (ToolbarButton("Nav Mesh",
+						  "Show the nav mesh through the editor's camera: where characters can walk (P)",
+						  bShowNavMesh))
+		{
+			bShowNavMesh = !bShowNavMesh;
+		}
 	}
 
 	// Through the scene's camera the editor's tools (gizmo, picking, camera controls) have no view to work in.
@@ -1555,6 +1608,13 @@ void FViewportPanel::Draw(FEditorSession& Session,
 
 	if (!bSceneCamera)
 	{
+		// The selection may have changed since.
+		if (Navigation != nullptr &&
+			(bShowNavMesh ||
+			 Session.GetScene().GetRegistry().HasComponent<FNavMeshBoundsComponent>(Session.GetSelection())))
+		{
+			ShowNavMesh(Session.GetScene(), *Navigation, View);
+		}
 		Renderer.Render(Session.GetScene(), SceneTexture, &View);
 	}
 	else if (!Renderer.Render(Session.GetScene(), SceneTexture) && !HasScreenWidgets(Session.GetScene()))

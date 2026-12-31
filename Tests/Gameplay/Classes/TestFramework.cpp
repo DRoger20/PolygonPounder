@@ -60,3 +60,14 @@ void ATestCharacter::MoveForward(float Value)
 {
 	AddMovementInput(GetActorForwardVector(), Value);
 }
+
+void ATestAIController::OnMoveCompleted(EPathFollowingResult Result)
+{
+	Results.push_back(Result);
+	if (!Places.empty())
+	{
+		const FVector Next = Places.back();
+		Places.pop_back();
+		MoveToLocation(Next);
+	}
+}

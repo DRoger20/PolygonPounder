@@ -116,6 +116,10 @@ std::unique_ptr<FEditor> FEditor::Create(FRenderDevice& Device, FWindow* Window,
 	}
 	RegisterRendererAssets(Editor->Assets, *Editor->Renderer);
 	RegisterAnimationAssets(Editor->Assets, Editor->Animations);
+	if (Desc.Navigation)
+	{
+		Editor->Navigation = Desc.Navigation(*Editor->Renderer);
+	}
 
 	FUiContextDesc UiDesc;
 	UiDesc.bDocking = true;
@@ -220,7 +224,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	// After the panels, so that what they changed shows at once.
 	UpdatePoses();
-	Viewport.Draw(*Session, *Renderer, Device, &Assets);
+	Viewport.Draw(*Session, *Renderer, Device, &Assets, Navigation.get());
 	if (IsPlaying() && Viewport.IsUsingSceneCamera() && Viewport.WasSceneClicked())
 	{
 		bMouseCaptured = true;

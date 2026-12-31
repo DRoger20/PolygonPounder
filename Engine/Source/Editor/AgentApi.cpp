@@ -100,6 +100,15 @@ FJson Property(const char* Type, const char* Description)
 	return FJson{{"type", Type}, {"description", Description}};
 }
 
+FJson PlaceProperty(const char* Description)
+{
+	return FJson{
+		{"type", {"array", "string"}},
+		{"items", {{"type", "number"}}},
+		{"description",
+		 std::string(Description) + ": a place in the world, [x, y, z] in metres, or an entity that is there"}};
+}
+
 FJson EntityProperty(const char* Description)
 {
 	return Property("string",
@@ -478,6 +487,31 @@ bool FAgentApi::ReadEntity(FAgentCall& Call, const char* Name, FEntity& OutEntit
 		return Call.Fail(std::string("\"") + Name + "\": " + Error);
 	}
 	OutEntity = *Entity;
+	return true;
+}
+
+bool FAgentApi::ReadPlace(FAgentCall& Call, const char* Name, glm::vec3& OutPlace)
+{
+	const FJson* Value = FindArgument(Call.Args, Name);
+	if (Value == nullptr || !Value->is_array())
+	{
+		FEntity Entity;
+		if (!ReadEntity(Call, Name, Entity))
+		{
+			return false;
+		}
+		OutPlace = glm::vec3(Editor.GetSession().GetScene().GetWorldMatrix(Entity)[3]);
+		return true;
+	}
+	if (Value->size() != 3 ||
+		!std::all_of(Value->begin(), Value->end(), [](const FJson& Number) { return Number.is_number(); }))
+	{
+		return Call.Fail(std::string("\"") + Name + "\" must be a place [x, y, z] or an entity");
+	}
+	for (glm::length_t Axis = 0; Axis < 3; ++Axis)
+	{
+		OutPlace[Axis] = (*Value)[static_cast<size_t>(Axis)].get<float>();
+	}
 	return true;
 }
 
@@ -1328,15 +1362,71 @@ void FAgentApi::AddFileAndPlayCommands()
 			return true;
 		});
 
+	Add("FindPath",
+		"Finds the way a character walks from one place to another over the scene's nav mesh, which the boxes of "
+		"NavMeshBounds components ask for: Points, one after the other in straight lines over the ground, their Length "
+		"in metres, and Partial, which is true if there is no way to the goal and this one ends where it gets closest "
+		"to it",
+		Arguments({{"From", PlaceProperty("Where the way starts")}, {"To", PlaceProperty("Where it is to go")}},
+				  {"From", "To"}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			glm::vec3 From(0.0f);
+			glm::vec3 To(0.0f);
+			if (!ReadPlace(Call, "From", From) || !ReadPlace(Call, "To", To))
+			{
+				return false;
+			}
+			INavigationSystem* const Navigation = Editor.GetNavigation();
+			if (Navigation == nullptr)
+			{
+				return Call.Fail("This editor was built without navigation");
+			}
+			Navigation->UpdateNow(Editor.GetSession().GetScene());
+			if (!Navigation->HasNavMesh())
+			{
+				return Call.Fail(
+					"The scene has no nav mesh: it needs an entity with NavMeshBounds, whose box is around "
+					"ground with solid colliders");
+			}
+			for (const auto& [Name, Place] : {std::pair("From", From), std::pair("To", To)})
+			{
+				glm::vec3 OnNavMesh;
+				if (!Navigation->ProjectPointToNavigation(Place, OnNavMesh))
+				{
+					return Call.Fail(std::string("\"") + Name +
+									 "\" is not near the nav mesh: no character can stand there");
+				}
+			}
+			FNavigationPath Path;
+			if (!Navigation->FindPath(From, To, Path))
+			{
+				return Call.Fail("No path was found");
+			}
+			FJson Points = FJson::array();
+			for (const glm::vec3& Point : Path.Points)
+			{
+				Points.push_back(FJson::array({Point.x, Point.y, Point.z}));
+			}
+			Call.Result["Points"] = std::move(Points);
+			Call.Result["Length"] = Path.GetLength();
+			Call.Result["Partial"] = Path.bPartial;
+			return true;
+		});
+
 	Add("Screenshot",
 		"Renders the scene to a PNG file, as the editor camera sees it (optionally framing an entity) or as the game "
 		"sees it through the scene's camera",
-		Arguments({{"Path", Property("string", "The PNG file to write, relative to the project folder or absolute")},
-				   {"Width", Property("integer", "Width in pixels (default 800)")},
-				   {"Height", Property("integer", "Height in pixels (default 450)")},
-				   {"Camera", Property("string", "\"Editor\" (the default) or \"Scene\" (the scene's first camera)")},
-				   {"Focus", EntityProperty("Editor camera only: an entity to frame, with its descendants")}},
-				  {"Path"}),
+		Arguments(
+			{{"Path", Property("string", "The PNG file to write, relative to the project folder or absolute")},
+			 {"Width", Property("integer", "Width in pixels (default 800)")},
+			 {"Height", Property("integer", "Height in pixels (default 450)")},
+			 {"Camera", Property("string", "\"Editor\" (the default) or \"Scene\" (the scene's first camera)")},
+			 {"Focus", EntityProperty("Editor camera only: an entity to frame, with its descendants")},
+			 {"ShowNavMesh",
+			  Property("boolean", "Editor camera only: shows where characters can walk in green (default false)")}},
+			{"Path"}),
 		false,
 		[this](FAgentCall& Call)
 		{
@@ -1345,15 +1435,21 @@ void FAgentApi::AddFileAndPlayCommands()
 			int64 Height = 450;
 			std::string CameraName = "Editor";
 			FEntity Focus;
+			bool bShowNavMesh = false;
 			if (!ReadString(Call, "Path", Path, true) || !ReadInteger(Call, "Width", 1, 4096, Width) ||
 				!ReadInteger(Call, "Height", 1, 4096, Height) || !ReadString(Call, "Camera", CameraName, false) ||
-				!ReadEntity(Call, "Focus", Focus, true))
+				!ReadEntity(Call, "Focus", Focus, true) || !ReadBool(Call, "ShowNavMesh", bShowNavMesh))
 			{
 				return false;
 			}
 			if (CameraName != "Editor" && CameraName != "Scene")
 			{
 				return Call.Fail("\"Camera\" must be \"Editor\" or \"Scene\"");
+			}
+			INavigationSystem* const Navigation = Editor.GetNavigation();
+			if (bShowNavMesh && Navigation == nullptr)
+			{
+				return Call.Fail("This editor was built without navigation");
 			}
 			const FScene& Scene = Editor.GetSession().GetScene();
 			FEditorCamera Camera = Editor.GetViewport().GetCamera();
@@ -1379,7 +1475,18 @@ void FAgentApi::AddFileAndPlayCommands()
 			{
 				return Call.Fail("Cannot create a render target of that size");
 			}
-			const FRenderView View = Camera.GetView();
+			FRenderView View = Camera.GetView();
+			std::vector<glm::vec3> NavMesh;
+			if (bShowNavMesh && Navigation != nullptr)
+			{
+				Navigation->UpdateNow(Scene);
+				NavMesh = MakeNavMeshOverlay(*Navigation);
+				View.Overlay = NavMesh;
+				if (!Navigation->HasNavMesh())
+				{
+					Call.Warnings.push_back("The scene has no nav mesh to show");
+				}
+			}
 			const bool bRendered = Editor.GetRenderer().Render(Scene, Target, CameraName == "Scene" ? nullptr : &View);
 			FImageData Image;
 			Image.Width = TargetWidth;

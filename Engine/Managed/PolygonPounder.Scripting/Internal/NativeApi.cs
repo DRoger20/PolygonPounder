@@ -11,7 +11,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct NativeApi
 {
-	public const uint CurrentVersion = 9;
+	public const uint CurrentVersion = 10;
 
 	public uint StructSize;
 	public uint Version;
@@ -80,6 +80,12 @@ internal unsafe struct NativeApi
 	public delegate* unmanaged[Cdecl]<byte*, int, int> HasSavedGame;
 	public delegate* unmanaged[Cdecl]<byte*, int, int> DeleteSavedGame;
 	public delegate* unmanaged[Cdecl]<byte**, int*, void> GetSaveSlots;
+
+	public delegate* unmanaged[Cdecl]<int> HasNavMesh;
+	public delegate* unmanaged[Cdecl]<float*, float*, float**, int*, int> FindPath;
+	public delegate* unmanaged[Cdecl]<float*, float*, float*, int> ProjectPointToNavigation;
+	public delegate* unmanaged[Cdecl]<float*, float*, float*, int> NavigationRaycast;
+	public delegate* unmanaged[Cdecl]<float*, float, float*, int> GetRandomNavigationPoint;
 }
 
 /// <summary>Status codes returned by the native functions.</summary>

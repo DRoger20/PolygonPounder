@@ -202,6 +202,7 @@ struct FScriptContext
 	FAssetManager* Assets = nullptr;
 	const FInputState* Input = nullptr;
 	IPhysicsWorld* Physics = nullptr;
+	INavigationSystem* Navigation = nullptr;
 	IAudioEngine* Audio = nullptr;
 	/** The loop of the session, which Application ends and pauses; null when nothing would. */
 	FEngineLoop* Loop = nullptr;
@@ -211,6 +212,8 @@ struct FScriptContext
 	std::string Scratch;
 	/** Keeps entity lists returned to C# alive until the next call that returns one. */
 	std::vector<uint64> ScratchHandles;
+	/** Keeps the path returned to C# alive until the next one is. */
+	FNavigationPath ScratchPath;
 	/** Instantiates prefabs, when there is an asset manager. */
 	std::unique_ptr<FPrefabSpawner> Prefabs;
 };
@@ -924,6 +927,92 @@ int32 NativeSetGravity(const float* Gravity)
 	return ToStatus(EScriptStatus::Ok);
 }
 
+// ---- Navigation ----
+
+INavigationSystem* GetNavigation()
+{
+	return GContext != nullptr ? GContext->Navigation : nullptr;
+}
+
+/** What a function returns that finds a place, which it writes to OutLocation. */
+int32 ReturnLocation(bool bFound, const glm::vec3& Location, float* OutLocation)
+{
+	std::copy(&Location.x, &Location.x + 3, OutLocation);
+	return bFound ? 1 : 0;
+}
+
+int32 NativeHasNavMesh()
+{
+	const INavigationSystem* Navigation = GetNavigation();
+	if (Navigation == nullptr)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	return Navigation->HasNavMesh() ? 1 : 0;
+}
+
+int32 NativeFindPath(const float* Start, const float* End, const float** OutPoints, int32* bOutPartial)
+{
+	const INavigationSystem* Navigation = GetNavigation();
+	glm::vec3 From;
+	glm::vec3 To;
+	if (Navigation == nullptr || !ReadVector(Start, From) || !ReadVector(End, To))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	FNavigationPath& Path = GContext->ScratchPath;
+	if (!Navigation->FindPath(From, To, Path) || Path.Points.empty())
+	{
+		return 0;
+	}
+	*OutPoints = &Path.Points.front().x;
+	*bOutPartial = Path.bPartial ? 1 : 0;
+	return static_cast<int32>(Path.Points.size());
+}
+
+int32 NativeProjectPointToNavigation(const float* Point, const float* Extent, float* OutLocation)
+{
+	const INavigationSystem* Navigation = GetNavigation();
+	glm::vec3 Center;
+	glm::vec3 HalfSize;
+	if (Navigation == nullptr || !ReadVector(Point, Center) || !ReadVector(Extent, HalfSize))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	glm::vec3 Location(0.0f);
+	const bool bFound = Navigation->ProjectPointToNavigation(Center, Location, HalfSize);
+	return ReturnLocation(bFound, Location, OutLocation);
+}
+
+int32 NativeNavigationRaycast(const float* Start, const float* End, float* OutLocation)
+{
+	const INavigationSystem* Navigation = GetNavigation();
+	glm::vec3 From;
+	glm::vec3 To;
+	if (Navigation == nullptr || !ReadVector(Start, From) || !ReadVector(End, To))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	glm::vec3 Location(0.0f);
+	const bool bHit = Navigation->NavigationRaycast(From, To, Location);
+	return ReturnLocation(bHit, Location, OutLocation);
+}
+
+int32 NativeGetRandomNavigationPoint(const float* Origin, float Radius, float* OutLocation)
+{
+	INavigationSystem* Navigation = GetNavigation();
+	glm::vec3 Center(0.0f);
+	if (Navigation == nullptr || (Origin != nullptr && !ReadVector(Origin, Center)) || !std::isfinite(Radius) ||
+		Radius < 0.0f)
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	glm::vec3 Location(0.0f);
+	const bool bFound = Origin != nullptr ? Navigation->GetRandomReachablePointInRadius(Center, Radius, Location)
+										  : Navigation->GetRandomPoint(Location);
+	return ReturnLocation(bFound, Location, OutLocation);
+}
+
 // ---- Audio ----
 
 IAudioEngine* GetAudio()
@@ -1213,6 +1302,11 @@ FScriptNativeApi MakeNativeApi()
 	Api.HasSavedGame = &NativeHasSavedGame;
 	Api.DeleteSavedGame = &NativeDeleteSavedGame;
 	Api.GetSaveSlots = &NativeGetSaveSlots;
+	Api.HasNavMesh = &NativeHasNavMesh;
+	Api.FindPath = &NativeFindPath;
+	Api.ProjectPointToNavigation = &NativeProjectPointToNavigation;
+	Api.NavigationRaycast = &NativeNavigationRaycast;
+	Api.GetRandomNavigationPoint = &NativeGetRandomNavigationPoint;
 	return Api;
 }
 
@@ -1896,6 +1990,7 @@ std::unique_ptr<FScriptHost> FScriptHost::Create(const FScriptHostDesc& Desc)
 	}
 	Impl.Context.Input = Desc.Input;
 	Impl.UsePhysics(Desc.Physics);
+	Impl.Context.Navigation = Desc.Navigation;
 	Impl.Context.Audio = Desc.Audio;
 	GContext = &Impl.Context;
 	if (Initialize(&Impl.NativeApi, &Impl.ManagedApi) != 0)
@@ -1987,6 +2082,11 @@ void FScriptHost::SetInput(const FInputState* Input)
 void FScriptHost::SetPhysics(IPhysicsWorld* Physics)
 {
 	Impl->UsePhysics(Physics);
+}
+
+void FScriptHost::SetNavigation(INavigationSystem* Navigation)
+{
+	Impl->Context.Navigation = Navigation;
 }
 
 void FScriptHost::SetWidgetInput(const FWidgetInput* WidgetInput)
@@ -2090,6 +2190,7 @@ FScriptSessionSystem::FScriptSessionSystem(FScriptHost& InHost, FScene& InScene,
 	: FScriptSystem(InHost), SessionHost(InHost), Scene(InScene)
 {
 	SessionHost.SetPhysics(Desc.Physics);
+	SessionHost.SetNavigation(Desc.Navigation);
 	SessionHost.SetAudio(Desc.Audio);
 	SessionHost.SetInput(Desc.Input);
 	SessionHost.SetWidgetInput(Desc.WidgetInput);
@@ -2102,6 +2203,7 @@ FScriptSessionSystem::~FScriptSessionSystem()
 	// OnDestroy may still use what the session has, so it is disconnected only afterwards.
 	SessionHost.DestroyAllScripts(Scene);
 	SessionHost.SetPhysics(nullptr);
+	SessionHost.SetNavigation(nullptr);
 	SessionHost.SetAudio(nullptr);
 	SessionHost.SetInput(nullptr);
 	SessionHost.SetWidgetInput(nullptr);

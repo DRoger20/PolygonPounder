@@ -3,12 +3,12 @@
 #include "Core/Assert.h"
 #include "Core/Log.h"
 #include "Physics/Character.h"
+#include "Physics/ColliderShapes.h"
 #include "Physics/Joints.h"
 #include "Physics/JoltConversions.h"
 
 #include <Jolt/Jolt.h>
 
-#include <Jolt/Core/Factory.h>
 #include <Jolt/Core/JobSystemSingleThreaded.h>
 #include <Jolt/Core/JobSystemThreadPool.h>
 #include <Jolt/Core/TempAllocator.h>
@@ -22,83 +22,24 @@
 #include <Jolt/Physics/Collision/ContactListener.h>
 #include <Jolt/Physics/Collision/GroupFilter.h>
 #include <Jolt/Physics/Collision/RayCast.h>
-#include <Jolt/Physics/Collision/Shape/BoxShape.h>
-#include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
-#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
-#include <Jolt/Physics/Collision/Shape/MeshShape.h>
-#include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
-#include <Jolt/Physics/Collision/Shape/ScaledShape.h>
 #include <Jolt/Physics/Collision/Shape/SphereShape.h>
 #include <Jolt/Physics/PhysicsSettings.h>
 #include <Jolt/Physics/PhysicsSystem.h>
-#include <Jolt/RegisterTypes.h>
 
 #include <glm/gtc/quaternion.hpp>
 
 #include <algorithm>
 #include <cmath>
-#include <cstdarg>
-#include <cstdio>
 #include <functional>
-#include <map>
 #include <mutex>
 #include <set>
 #include <string>
-#include <tuple>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 
 namespace
 {
-// ---- Jolt global setup (shared by every world in the process) ----
-
-std::mutex GJoltMutex;
-int32 GJoltRefCount = 0;
-
-void JoltTrace(const char* Format, ...)
-{
-	char Buffer[1024];
-	va_list Args;
-	va_start(Args, Format);
-	std::vsnprintf(Buffer, sizeof(Buffer), Format, Args);
-	va_end(Args);
-	PP_LOG(Physics, Log, "Jolt: %s", Buffer);
-}
-
-#ifdef JPH_ENABLE_ASSERTS
-bool JoltAssertFailed(const char* Expression, const char* Message, const char* File, JPH::uint Line)
-{
-	ReportAssertFailure(Expression, File, static_cast<int32>(Line), Message);
-}
-#endif
-
-void AcquireJolt()
-{
-	std::lock_guard<std::mutex> Lock(GJoltMutex);
-	if (GJoltRefCount++ == 0)
-	{
-		JPH::RegisterDefaultAllocator();
-		JPH::Trace = JoltTrace;
-#ifdef JPH_ENABLE_ASSERTS
-		JPH::AssertFailed = JoltAssertFailed;
-#endif
-		JPH::Factory::sInstance = new JPH::Factory();
-		JPH::RegisterTypes();
-	}
-}
-
-void ReleaseJolt()
-{
-	std::lock_guard<std::mutex> Lock(GJoltMutex);
-	if (--GJoltRefCount == 0)
-	{
-		JPH::UnregisterTypes();
-		delete JPH::Factory::sInstance;
-		JPH::Factory::sInstance = nullptr;
-	}
-}
-
 // ---- Jolt's object layers: static geometry only collides with things that move. Games' layers: FLayerFilter ----
 
 namespace ObjectLayers
@@ -151,36 +92,6 @@ public:
 };
 
 // ---- Conversions ----
-
-/**
- * Takes an entity's matrix apart. A matrix does not say which axes were mirrored, so the signs of the scale are those
- * of EntityScale, the entity's own: the rotation is then the one it was given, not one that stands in for a mirroring.
- * Where a mirrored parent leaves a mirroring unaccounted for, it goes to X.
- */
-void DecomposeMatrix(const glm::mat4& M,
-					 const glm::vec3& EntityScale,
-					 glm::vec3& OutPosition,
-					 glm::quat& OutRotation,
-					 glm::vec3& OutScale)
-{
-	OutPosition = glm::vec3(M[3]);
-	glm::mat3 Axes(M);
-	for (int32 Axis = 0; Axis < 3; ++Axis)
-	{
-		const float Length = glm::length(Axes[Axis]);
-		OutScale[Axis] = EntityScale[Axis] < 0.0f ? -Length : Length;
-	}
-	if ((glm::determinant(Axes) < 0.0f) != (OutScale.x * OutScale.y * OutScale.z < 0.0f))
-	{
-		OutScale.x = -OutScale.x;
-	}
-	for (int32 Axis = 0; Axis < 3; ++Axis)
-	{
-		const float Length = std::max(std::abs(OutScale[Axis]), 1e-6f);
-		Axes[Axis] /= OutScale[Axis] < 0.0f ? -Length : Length;
-	}
-	OutRotation = glm::normalize(glm::quat_cast(Axes));
-}
 
 bool NearlyEqual(const glm::vec3& A, const glm::vec3& B, float Tolerance)
 {
@@ -502,20 +413,6 @@ bool SameShape(const FColliderComponent& A, const FColliderComponent& B)
 		   A.bIsTrigger == B.bIsTrigger;
 }
 
-/** An entity above this one has a physics body that moves it along, or could. */
-bool HasBodyAbove(const FScene& Scene, FEntity Entity)
-{
-	const FRegistry& Registry = Scene.GetRegistry();
-	for (FEntity Above = Scene.GetParent(Entity); !Above.IsNull(); Above = Scene.GetParent(Above))
-	{
-		if (Registry.HasComponent<FRigidBodyComponent>(Above) || Registry.HasComponent<FCharacterComponent>(Above))
-		{
-			return true;
-		}
-	}
-	return false;
-}
-
 FBodyState ReadBodyState(const FScene& Scene, FEntity Entity)
 {
 	const FRegistry& Registry = Scene.GetRegistry();
@@ -533,16 +430,7 @@ FBodyState ReadBodyState(const FScene& Scene, FEntity Entity)
 	{
 		State.Body.Type = EBodyType::Static;
 	}
-	State.Collider = Registry.GetComponent<FColliderComponent>(Entity);
-	if (State.Collider.Shape != EColliderShape::ConvexHull && State.Collider.Shape != EColliderShape::Mesh)
-	{
-		State.Collider.MeshId = InvalidMeshId;
-	}
-	else if (State.Collider.MeshId == InvalidMeshId)
-	{
-		const FMeshRendererComponent* MeshRenderer = Registry.FindComponent<FMeshRendererComponent>(Entity);
-		State.Collider.MeshId = MeshRenderer != nullptr ? MeshRenderer->MeshId : InvalidMeshId;
-	}
+	State.Collider = ReadCollider(Registry, Entity);
 	DecomposeMatrix(Scene.GetWorldMatrix(Entity),
 					Registry.GetComponent<FTransformComponent>(Entity).Scale,
 					State.Position,
@@ -551,97 +439,14 @@ FBodyState ReadBodyState(const FScene& Scene, FEntity Entity)
 	return State;
 }
 
-/** Why a mesh is no good for collision, or nullptr if it is. Model files may hold anything. */
-const char* FindGeometryProblem(const FMeshGeometry& Geometry)
-{
-	if (Geometry.Indices.empty() || Geometry.Indices.size() % 3 != 0 ||
-		std::any_of(Geometry.Indices.begin(),
-					Geometry.Indices.end(),
-					[&](uint32 Index) { return Index >= Geometry.Positions.size(); }))
-	{
-		return "its mesh has no valid triangles";
-	}
-	if (std::any_of(Geometry.Positions.begin(),
-					Geometry.Positions.end(),
-					[](const glm::vec3& Position)
-					{ return glm::any(glm::isnan(Position)) || glm::any(glm::isinf(Position)); }))
-	{
-		return "its mesh has corners at positions that are not finite";
-	}
-	return nullptr;
-}
-
-/** The least half size of a shape along any axis, in metres: thinner bodies do not collide reliably. */
-constexpr float MinHalfSize = 0.005f;
-
-JPH::ShapeSettings::ShapeResult MakeConvexHull(const FMeshGeometry& Geometry)
-{
-	JPH::Array<JPH::Vec3> Points;
-	Points.reserve(Geometry.Positions.size());
-	glm::vec3 Min(Geometry.Positions.front());
-	glm::vec3 Max(Min);
-	for (const glm::vec3& Position : Geometry.Positions)
-	{
-		Points.push_back(ToJolt(Position));
-		Min = glm::min(Min, Position);
-		Max = glm::max(Max, Position);
-	}
-	const glm::vec3 Size = Max - Min;
-	const float LargestSize = std::max({Size.x, Size.y, Size.z});
-	const auto Wrap = [LargestSize](const JPH::Array<JPH::Vec3>& Corners)
-	{
-		JPH::ConvexHullShapeSettings Settings(Corners);
-		// How far corners may stick out of the hull: a millimetre, less for small things such as dice.
-		Settings.mHullTolerance = std::min(Settings.mHullTolerance, 1e-3f * LargestSize);
-		return Settings.Create();
-	};
-	const JPH::ShapeSettings::ShapeResult Result = Wrap(Points);
-	if (Result.HasError())
-	{
-		return Result;
-	}
-
-	// The hull of a flat mesh, such as a plane, has no inside, which a solid body needs. It gets a little thickness.
-	const JPH::ConvexHullShape* Hull = static_cast<const JPH::ConvexHullShape*>(Result.Get().GetPtr());
-	if (Hull->GetInnerRadius() > 1e-4f * LargestSize)
-	{
-		return Result;
-	}
-	// The big faces of something thin are the ones nearest its middle.
-	const JPH::Array<JPH::Plane>& Planes = Hull->GetPlanes();
-	const JPH::Plane& Face =
-		*std::max_element(Planes.begin(),
-						  Planes.end(),
-						  [](const JPH::Plane& A, const JPH::Plane& B) { return A.GetConstant() < B.GetConstant(); });
-	const JPH::Vec3 Thickness = Face.GetNormal() * std::min(MinHalfSize, 0.01f * LargestSize);
-	JPH::Array<JPH::Vec3> BothSides;
-	BothSides.reserve(Points.size() * 2);
-	for (const JPH::Vec3& Point : Points)
-	{
-		BothSides.push_back(Point - Thickness);
-		BothSides.push_back(Point + Thickness);
-	}
-	return Wrap(BothSides);
-}
-
-JPH::ShapeSettings::ShapeResult MakeTriangleMesh(const FMeshGeometry& Geometry)
-{
-	// Given loose triangles, Jolt joins their corners. The mesh repeats corners where normals or texture coordinates
-	// differ, and bodies that slide over it would catch on edges whose triangles do not know of each other.
-	JPH::TriangleList Triangles;
-	Triangles.reserve(Geometry.Indices.size() / 3);
-	for (size_t Index = 0; Index < Geometry.Indices.size(); Index += 3)
-	{
-		Triangles.push_back(JPH::Triangle(ToJolt(Geometry.Positions[Geometry.Indices[Index]]),
-										  ToJolt(Geometry.Positions[Geometry.Indices[Index + 1]]),
-										  ToJolt(Geometry.Positions[Geometry.Indices[Index + 2]])));
-	}
-	return JPH::MeshShapeSettings(Triangles).Create();
-}
 } // namespace
 
 struct FPhysicsWorld::FImpl
 {
+	explicit FImpl(const FPhysicsWorldDesc& InDesc) : Desc(InDesc), Shapes(InDesc.Meshes) {}
+
+	/** First, because all that is Jolt's has to go before its globals do. */
+	const FJoltLease Jolt;
 	FPhysicsWorldDesc Desc;
 	FBroadPhaseLayerInterface BroadPhaseLayerInterface;
 	FObjectVsBroadPhaseLayerFilter ObjectVsBroadPhaseFilter;
@@ -660,11 +465,8 @@ struct FPhysicsWorld::FImpl
 	std::unordered_map<uint32, FEntity> Retired;
 	/** Entities whose shape could not be made, as they were: tried again, and reported again, once that changes. */
 	std::unordered_map<FEntity, FBodyState> Shapeless;
-	/**
-	 * Shapes made from meshes, at their own scale, shared by every body that uses them: by kind, mesh id and the axes
-	 * they are mirrored on (a bit for each).
-	 */
-	std::map<std::tuple<EColliderShape, uint32, uint32>, JPH::ShapeRefC> MeshShapes;
+	/** The shapes of colliders, made with Desc.Meshes. */
+	FColliderShapes Shapes;
 
 	/** Static bodies that are new where they are. Sleeping bodies there have to notice them. */
 	std::vector<JPH::BodyID> Arrived;
@@ -682,9 +484,6 @@ struct FPhysicsWorld::FImpl
 	 */
 	void WakeAround(JPH::BodyID Id);
 
-	/** The shape of a mesh, mirrored where Scale is negative but not scaled, or nullptr with the reason in OutError. */
-	JPH::ShapeRefC GetMeshShape(EColliderShape Kind, uint32 MeshId, const glm::vec3& Scale, std::string& OutError);
-	JPH::ShapeRefC CreateShape(const FColliderComponent& Collider, const glm::vec3& Scale, std::string& OutError);
 	/**
 	 * The shape of an entity's body, or nullptr, which is logged and noted in Shapeless. Name is the entity's, for
 	 * messages.
@@ -718,115 +517,6 @@ void FPhysicsWorld::FImpl::WakeAround(JPH::BodyID Id)
 	GetBodyInterface().ActivateBodiesInAABox(Bounds, {}, {});
 }
 
-JPH::ShapeRefC
-FPhysicsWorld::FImpl::GetMeshShape(EColliderShape Kind, uint32 MeshId, const glm::vec3& Scale, std::string& OutError)
-{
-	if (MeshId == InvalidMeshId)
-	{
-		OutError = "its collider needs a mesh, and neither the Collider nor a MeshRenderer names one";
-		return nullptr;
-	}
-	const glm::bvec3 Mirrored = glm::lessThan(Scale, glm::vec3(0.0f));
-	const uint32 MirroredAxes = (Mirrored.x ? 1u : 0u) | (Mirrored.y ? 2u : 0u) | (Mirrored.z ? 4u : 0u);
-	const std::tuple<EColliderShape, uint32, uint32> Key(Kind, MeshId, MirroredAxes);
-	if (const auto Found = MeshShapes.find(Key); Found != MeshShapes.end())
-	{
-		return Found->second;
-	}
-	const FMeshGeometry* Geometry = Desc.Meshes ? Desc.Meshes(MeshId) : nullptr;
-	if (Geometry == nullptr)
-	{
-		OutError = "its collider's mesh is not available";
-		return nullptr;
-	}
-	if (const char* Problem = FindGeometryProblem(*Geometry))
-	{
-		OutError = Problem;
-		return nullptr;
-	}
-	// Jolt could mirror the shape with a negative scale, but then reports a negative inner radius for it, which is
-	// wrong for bodies that are swept.
-	FMeshGeometry MirroredGeometry;
-	if (MirroredAxes != 0)
-	{
-		MirroredGeometry = *Geometry;
-		for (glm::vec3& Position : MirroredGeometry.Positions)
-		{
-			Position *= glm::mix(glm::vec3(1.0f), glm::vec3(-1.0f), Mirrored);
-		}
-		if (Mirrored.x != (Mirrored.y != Mirrored.z))
-		{
-			// An odd number of mirrored axes turns triangles inside out.
-			for (size_t Index = 0; Index < MirroredGeometry.Indices.size(); Index += 3)
-			{
-				std::swap(MirroredGeometry.Indices[Index + 1], MirroredGeometry.Indices[Index + 2]);
-			}
-		}
-		Geometry = &MirroredGeometry;
-	}
-	const JPH::ShapeSettings::ShapeResult Result =
-		Kind == EColliderShape::ConvexHull ? MakeConvexHull(*Geometry) : MakeTriangleMesh(*Geometry);
-	if (Result.HasError())
-	{
-		OutError = Result.GetError().c_str();
-		return nullptr;
-	}
-	return MeshShapes.emplace(Key, Result.Get()).first->second;
-}
-
-JPH::ShapeRefC
-FPhysicsWorld::FImpl::CreateShape(const FColliderComponent& Collider, const glm::vec3& Scale, std::string& OutError)
-{
-	const glm::vec3 AbsScale = glm::abs(Scale);
-	JPH::ShapeRefC Shape;
-
-	switch (Collider.Shape)
-	{
-		case EColliderShape::Box:
-		{
-			const glm::vec3 Half = glm::max(glm::abs(Collider.HalfExtents) * AbsScale, glm::vec3(MinHalfSize));
-			const float MinHalf = std::min({Half.x, Half.y, Half.z});
-			const float Convex = std::min(JPH::cDefaultConvexRadius, MinHalf * 0.5f);
-			Shape = JPH::BoxShapeSettings(ToJolt(Half), Convex).Create().Get();
-			break;
-		}
-		case EColliderShape::Sphere:
-		{
-			const float Radius = std::max(
-				std::abs(Collider.HalfExtents.x) * std::max({AbsScale.x, AbsScale.y, AbsScale.z}), MinHalfSize);
-			Shape = JPH::SphereShapeSettings(Radius).Create().Get();
-			break;
-		}
-		case EColliderShape::Capsule:
-		{
-			const float Radius =
-				std::max(std::abs(Collider.HalfExtents.x) * std::max(AbsScale.x, AbsScale.z), MinHalfSize);
-			const float HalfHeight = std::max(std::abs(Collider.HalfExtents.y) * AbsScale.y, MinHalfSize);
-			Shape = JPH::CapsuleShapeSettings(HalfHeight, Radius).Create().Get();
-			break;
-		}
-		case EColliderShape::ConvexHull:
-		case EColliderShape::Mesh:
-		{
-			Shape = GetMeshShape(Collider.Shape, Collider.MeshId, Scale, OutError);
-			if (Shape != nullptr && AbsScale != glm::vec3(1.0f))
-			{
-				// The scale goes around the shape, so copies of all sizes share it. It cannot be 0.
-				Shape = JPH::ScaledShapeSettings(Shape, ToJolt(glm::max(AbsScale, glm::vec3(1e-3f)))).Create().Get();
-			}
-			break;
-		}
-	}
-
-	if (Shape != nullptr && Collider.Offset != glm::vec3(0.0f))
-	{
-		Shape = JPH::RotatedTranslatedShapeSettings(ToJolt(Collider.Offset * Scale), JPH::Quat::sIdentity(), Shape)
-					.Create()
-					.Get();
-	}
-	return Shape;
-}
-
 JPH::ShapeRefC FPhysicsWorld::FImpl::CreateBodyShape(FEntity Entity, const std::string& Name, const FBodyState& State)
 {
 	FColliderComponent Shaped = State.Collider;
@@ -840,7 +530,7 @@ JPH::ShapeRefC FPhysicsWorld::FImpl::CreateBodyShape(FEntity Entity, const std::
 		Shaped.Shape = EColliderShape::ConvexHull;
 	}
 	std::string Error;
-	JPH::ShapeRefC Shape = CreateShape(Shaped, State.Scale, Error);
+	JPH::ShapeRefC Shape = Shapes.Create(Shaped, State.Scale, Error);
 	if (Shape == nullptr)
 	{
 		PP_LOG(Physics, Warning, "'%s' has no physics body: %s", Name.c_str(), Error.c_str());
@@ -1161,23 +851,13 @@ FEntity FPhysicsWorld::FImpl::ResolveBody(uint32 BodyKey) const
 
 FPhysicsWorld::FPhysicsWorld() = default;
 
-FPhysicsWorld::~FPhysicsWorld()
-{
-	if (Impl)
-	{
-		// Bodies must go before the system that owns them, and Jolt's globals must outlive them.
-		Impl.reset();
-		ReleaseJolt();
-	}
-}
+FPhysicsWorld::~FPhysicsWorld() = default;
 
 std::unique_ptr<FPhysicsWorld> FPhysicsWorld::Create(const FPhysicsWorldDesc& Desc)
 {
-	AcquireJolt();
 	std::unique_ptr<FPhysicsWorld> World(new FPhysicsWorld());
-	World->Impl = std::make_unique<FImpl>();
+	World->Impl = std::make_unique<FImpl>(Desc);
 	FImpl& Impl = *World->Impl;
-	Impl.Desc = Desc;
 
 	Impl.TempAllocator = std::make_unique<JPH::TempAllocatorImpl>(16u * 1024u * 1024u);
 	if (Desc.NumWorkerThreads == 0)

@@ -261,12 +261,12 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	{
 		Names.push_back(Info->Name);
 	}
-	CHECK(Names == std::vector<std::string>{"Transform",	 "Camera",			"DirectionalLight", "Environment",
-											"MeshRenderer",	 "Collider",		"RigidBody",		"Character",
-											"Joint",		 "AnimationPlayer", "BoneAttachment",	"AudioSource",
-											"AudioListener", "Widget",			"TextBlock",		"Image",
-											"ProgressBar",	 "Button",			"Script",			"Actor",
-											"WorldSettings"});
+	CHECK(Names == std::vector<std::string>{"Transform",	"Camera",		 "DirectionalLight", "Environment",
+											"MeshRenderer", "Collider",		 "NavMeshBounds",	 "RigidBody",
+											"Character",	"Joint",		 "AnimationPlayer",	 "BoneAttachment",
+											"AudioSource",	"AudioListener", "Widget",			 "TextBlock",
+											"Image",		"ProgressBar",	 "Button",			 "Script",
+											"Actor",		"WorldSettings"});
 	CHECK(Types.GetEnums().size() == 11);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);

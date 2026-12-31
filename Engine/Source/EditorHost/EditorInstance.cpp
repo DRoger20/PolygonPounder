@@ -197,6 +197,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	FImpl& State = *Impl;
 	FEditorDesc& EditorDesc = Desc.Editor;
 	EditorDesc.PlaySystems = [&State](FScene& Scene, FEngineLoop& Loop) { State.AddPlaySystems(Scene, Loop); };
+	EditorDesc.Navigation = [](const FRenderer& Renderer) { return MakeNavigationSystem(&Renderer); };
 	EditorDesc.GameBuild.bKeepBuildServers = Desc.bKeepBuildServers;
 	FWindow* const Window = Desc.Window;
 	State.Editor = FEditor::Create(Device, Window, EditorDesc);

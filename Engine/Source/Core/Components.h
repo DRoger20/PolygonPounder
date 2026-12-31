@@ -237,6 +237,32 @@ struct FColliderComponent
 	 * the other collides with.
 	 */
 	uint32 CollidesWith = AllCollisionLayers;
+	/**
+	 * Characters that find their way (FNavMeshBoundsComponent) walk on it and around it, if it stays where it is. Turn
+	 * it off for what does not stop them, such as an invisible wall that only holds the camera.
+	 */
+	bool bAffectsNavigation = true;
+};
+
+/**
+ * A box in which characters can find their way, after Unreal's Nav Mesh Bounds Volume. The solid colliders in it that
+ * stay where they are (IsStaticCollider) are looked at for ground to walk on, and what is found, the nav mesh, is what
+ * AI controllers and INavigationSystem search for paths. It follows the colliders as they come, go and change.
+ *
+ * Several boxes make one nav mesh together, for characters of one size: those of the scene's first box.
+ */
+struct FNavMeshBoundsComponent
+{
+	/** The box's size along each axis, around the entity's origin and turned with it. */
+	glm::vec3 Size{20.0f, 10.0f, 20.0f};
+	/** How far the middle of a character stays away from walls and edges: the radius of its collider. */
+	float AgentRadius = 0.35f;
+	/** The least room it needs above the ground: the height of its collider. */
+	float AgentHeight = 1.8f;
+	/** The steepest slope it walks on, in degrees from 0 to 85 (FCharacterComponent::MaxSlope). */
+	float MaxSlope = 50.0f;
+	/** The highest step it takes, in metres (FCharacterComponent::StepHeight). */
+	float StepHeight = 0.3f;
 };
 
 enum class EJointType : uint8

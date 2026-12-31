@@ -6,7 +6,10 @@
 
 #include <glm/glm.hpp>
 
+#include <functional>
 #include <vector>
+
+class FScene;
 
 struct FRaycastHit
 {
@@ -85,3 +88,21 @@ public:
 	 */
 	virtual uint64 GetStepCount() const = 0;
 };
+
+/** The surface of a collider, in world space. */
+struct FColliderSurface
+{
+	/** Three for each triangle, counter-clockwise seen from outside. Round shapes are approximated. */
+	std::vector<glm::vec3> Corners;
+	/** The shape has no dents or holes and is solid: all shapes but EColliderShape::Mesh. */
+	bool bConvex = true;
+};
+
+/** Finds the surface of an entity's collider; false for one that physics cannot make a shape for. */
+using FColliderSurfaceSource = std::function<bool(const FScene& Scene, FEntity Entity, FColliderSurface& OutSurface)>;
+
+/** An entity above this one has a physics body that moves it along, or could. */
+bool HasBodyAbove(const FScene& Scene, FEntity Entity);
+
+/** The entity has a collider that is solid and stays where it is, as ground and walls do. */
+bool IsStaticCollider(const FScene& Scene, FEntity Entity);

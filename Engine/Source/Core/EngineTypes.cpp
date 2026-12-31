@@ -160,7 +160,20 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 			"The layers it is in: 1 is layer 0, 2 is layer 1, 4 is layer 2, their sum several",
 			EPropertyFlags::Bits)
 		.Property<&FColliderComponent::CollidesWith>(
-			"CollidesWith", "The layers it collides with; both colliders have to agree", EPropertyFlags::Bits);
+			"CollidesWith", "The layers it collides with; both colliders have to agree", EPropertyFlags::Bits)
+		.Property<&FColliderComponent::bAffectsNavigation>(
+			"AffectsNavigation", "Characters that find their way walk on it and around it, if it does not move");
+
+	Types
+		.RegisterComponent<FNavMeshBoundsComponent>(
+			"NavMeshBounds",
+			"The box in which characters find their way, over and around the colliders that do not move")
+		.Property<&FNavMeshBoundsComponent::Size>("Size", "Metres along each axis, around the entity")
+		.Property<&FNavMeshBoundsComponent::AgentRadius>(
+			"AgentRadius", "How far characters stay away from walls and edges: their collider's radius")
+		.Property<&FNavMeshBoundsComponent::AgentHeight>("AgentHeight", "The room they need above the ground, metres")
+		.Property<&FNavMeshBoundsComponent::MaxSlope>("MaxSlope", "The steepest slope they walk on, degrees up to 85")
+		.Property<&FNavMeshBoundsComponent::StepHeight>("StepHeight", "The highest step they take, metres");
 
 	Types.RegisterComponent<FRigidBodyComponent>("RigidBody", "Physics body; needs a Collider")
 		.Property<&FRigidBodyComponent::Type>("Type")

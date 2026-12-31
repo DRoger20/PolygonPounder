@@ -57,6 +57,14 @@ delegates) must be cleared in `UnloadScriptAssemblies`. The reload tests (`FRelo
 `Tests/ReloadScripts/V1` into a temp folder, load it, copy `V2` over it and reload; they check
 `GetNumUnloadingScriptContexts() == 0`. Add a class to both versions to test a new reload behaviour.
 
+## Finding ways
+
+`Navigation.FindPath(from, to)` gives the points to walk to one after the other, over the scene's nav mesh (an entity with
+a NavMeshBounds component), or null. A script walks its Character along them by setting `Move`; the example is in
+`Navigation.cs`. `IsPartial` says that the goal cannot be reached. `ProjectPoint`, `Raycast` (true if a wall or an edge
+is in the way) and `TryGetRandomReachablePoint` ask about the nav mesh. Following a goal that moves, and walking around
+others, is up to the script: in C++, `AAIController` does both.
+
 ## Scenes and saved games
 
 - `Scene.Load("Scenes/Level2.scene.json")` plays another scene from the next frame on, `Scene.Restart()` this one anew,

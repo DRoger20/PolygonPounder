@@ -54,6 +54,14 @@ struct FRenderView : FCameraView
 	glm::vec4 OutlineColor{1.0f, 0.6f, 0.1f, 1.0f};
 	/** Outline thickness in pixels. */
 	int32 OutlineWidth = 2;
+	/**
+	 * Triangles in the world, three corners each, that are drawn over the image where nothing in the scene hides them,
+	 * from both sides: what an editor shows of a scene that has no mesh of its own, such as the nav mesh. They have to
+	 * be there until Render returns.
+	 */
+	std::span<const glm::vec3> Overlay;
+	/** Their colour, authored for display; alpha blends it over the image. */
+	glm::vec4 OverlayColor{0.1f, 0.8f, 0.3f, 0.4f};
 	/** Draws the scene's user interface (its widgets) over the image, with a frame around the outlined widgets. */
 	bool bDrawWidgets = true;
 };
@@ -91,6 +99,7 @@ struct FMeshBatch;
 struct FMeshDraw;
 struct FObjectData;
 class FMeshSkinner;
+class FOverlayRenderer;
 class FWidgetRenderer;
 
 /**
@@ -444,4 +453,6 @@ private:
 	FRenderStats Stats;
 	std::unique_ptr<FMeshSkinner> Skinner;
 	std::unique_ptr<FWidgetRenderer> WidgetRenderer;
+	/** Null until a view has an overlay. */
+	std::unique_ptr<FOverlayRenderer> OverlayRenderer;
 };

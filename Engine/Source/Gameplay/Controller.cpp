@@ -13,7 +13,7 @@ void AController::Possess(APawn* InPawn)
 	UnPossess();
 	if (AController* OldController = InPawn->Controller)
 	{
-		OldController->UnPossess();
+		OldController->LosePawn();
 	}
 	Pawn = InPawn;
 	InPawn->Controller = this;
@@ -35,6 +35,15 @@ void AController::Possess(APawn* InPawn)
 	}
 	InPawn->PossessedBy(this);
 	OnPossess(InPawn);
+}
+
+void AController::LosePawn()
+{
+	UnPossess();
+	if (bMadeForPawn)
+	{
+		Destroy();
+	}
 }
 
 void AController::UnPossess()

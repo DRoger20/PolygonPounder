@@ -72,10 +72,10 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 	const FClassRegistry Classes;
 	const std::vector<FPlaceableActor> Actors = GetPlaceableActors(Classes);
 	for (const char* Name :
-		 {"Empty Actor", "Camera",		 "Player Start", "Directional Light", "Environment",   "Cube",
-		  "Sphere",		 "Plane",		 "Box Trigger",	 "Sphere Trigger",	  "Ambient Sound", "Text",
-		  "Image",		 "Progress Bar", "Button",		 "Name Tag",		  "Canvas Panel",  "PlayerStart",
-		  "Pawn",		 "DefaultPawn",	 "Character",	 "World Settings"})
+		 {"Empty Actor", "Camera",		 "Player Start", "Directional Light", "Environment",		   "Cube",
+		  "Sphere",		 "Plane",		 "Box Trigger",	 "Sphere Trigger",	  "Ambient Sound",		   "Text",
+		  "Image",		 "Progress Bar", "Button",		 "Name Tag",		  "Canvas Panel",		   "PlayerStart",
+		  "Pawn",		 "DefaultPawn",	 "Character",	 "World Settings",	  "Nav Mesh Bounds Volume"})
 	{
 		CHECK_MESSAGE(FindActor(Actors, Name) != nullptr, Name);
 	}
@@ -84,6 +84,7 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 							 "GameModeBase",
 							 "Controller",
 							 "PlayerController",
+							 "AIController",
 							 "InputComponent",
 							 "CharacterMovementComponent",
 							 "GameInstance",
@@ -165,6 +166,10 @@ TEST_CASE(
 	// It shines down.
 	const glm::quat Rotation = Registry.GetComponent<FTransformComponent>(Light).Rotation;
 	CHECK((Rotation * glm::vec3(0.0f, 0.0f, -1.0f)).y < -0.5f);
+	// Its middle is on the ground it is put on, so that it goes some way up and down from there.
+	const FEntity NavMeshBounds = Scene.FindEntityByName("Nav Mesh Bounds Volume");
+	REQUIRE(Registry.HasComponent<FNavMeshBoundsComponent>(NavMeshBounds));
+	CHECK(Registry.GetComponent<FNavMeshBoundsComponent>(NavMeshBounds).Size.y > 2.0f);
 	const FEntity Sound = Scene.FindEntityByName("Ambient Sound");
 	CHECK(Registry.GetComponent<FAudioSourceComponent>(Sound).bLoop);
 

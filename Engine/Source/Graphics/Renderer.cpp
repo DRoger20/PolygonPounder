@@ -6,6 +6,7 @@
 #include "Graphics/BindingConventions.h"
 #include "Graphics/BufferCapacity.h"
 #include "Graphics/MeshSkinner.h"
+#include "Graphics/OverlayRenderer.h"
 #include "Graphics/WidgetRenderer.h"
 
 #include "AlphaTest_frag.spv.h"
@@ -1503,6 +1504,16 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		}
 	}
 
+	const bool bDrawOverlay = ViewOverride != nullptr && !ViewOverride->Overlay.empty();
+	if (bDrawOverlay && OverlayRenderer == nullptr)
+	{
+		OverlayRenderer = FOverlayRenderer::Create(Device);
+		if (OverlayRenderer == nullptr)
+		{
+			return false;
+		}
+	}
+
 	// ---- Batches, buffers and pipelines, made before recording so that a failure leaves nothing open ----
 	std::array<std::vector<FMeshBatch>, MaxShadowCascades> ShadowBatches;
 	std::vector<FMeshBatch> PrepassBatches;
@@ -1689,6 +1700,15 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	FullscreenArgs.vertexCount = 3;
 	CommandList->draw(FullscreenArgs);
 
+	if (bDrawOverlay)
+	{
+		OverlayRenderer->Draw(*CommandList,
+							  *ColorTarget,
+							  *SceneDepth,
+							  ViewData.ViewProjection,
+							  ViewOverride->Overlay,
+							  ViewOverride->OverlayColor);
+	}
 	if (bDrawOutline)
 	{
 		DrawOutline(*ViewOverride,

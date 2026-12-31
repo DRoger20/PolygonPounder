@@ -106,6 +106,10 @@ private:
 	/** Reads an entity argument: true with OutEntity set, or false with Call's error set. */
 	bool ReadEntity(FAgentCall& Call, const char* Name, FEntity& OutEntity, bool bAllowNone = false);
 
+	/** Reads a required place, [x, y, z] or the entity that is there: true with OutPlace set, or false with the error.
+	 */
+	bool ReadPlace(FAgentCall& Call, const char* Name, glm::vec3& OutPlace);
+
 	/** An entity, its name, path and components, as GetEntity returns it. */
 	FJson DescribeEntity(FEntity Entity);
 	/**

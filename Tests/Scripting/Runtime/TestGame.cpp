@@ -14,6 +14,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -477,6 +478,55 @@ TEST_CASE("A game plays the animations of its models, and what is in their hands
 	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
 	CHECK(Device->GetErrorCount() == 0);
 }
+
+#if defined(PP_TEST_WITH_NAVIGATION)
+TEST_CASE("A game's scripts find their way over the nav mesh of its scene")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	std::filesystem::copy_file(PP_TEST_SCRIPTS_ASSEMBLY, Project.Root / "TestScripts.dll");
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Main.json",
+		"ScriptAssemblies": ["TestScripts.dll"] })");
+	// The wall has a way around it at its near end only: the other one is at the edge of the ground.
+	Project.Write("Main.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Ground", "Components": {
+			"Transform": { "Position": [0, -0.5, 0], "Scale": [20, 1, 20] }, "Collider": {} } },
+		{ "Id": 2, "Name": "Wall", "Components": {
+			"Transform": { "Position": [0, 1, -3], "Scale": [1, 2, 14] }, "Collider": {} } },
+		{ "Id": 3, "Name": "Bounds", "Components": { "NavMeshBounds": { "Size": [20, 6, 20] } } },
+		{ "Id": 4, "Name": "Flag", "Components": { "Transform": { "Position": [4, 0, 0] } } },
+		{ "Id": 5, "Name": "Walker", "Components": {
+			"Transform": { "Position": [-4, 0.9, 0] },
+			"Collider": { "Shape": "Capsule", "HalfExtents": [0.35, 0.55, 0.35] },
+			"Character": {},
+			"Script": { "Scripts": [ { "Class": "TestScripts.PathWalker",
+				"Fields": { "Goal": { "Type": "Entity", "Value": 4 } } } ] } } }
+	] })");
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
+	FScopedLogCapture Capture(ELogVerbosity::Log);
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	const auto GetPlace = [&Game]
+	{
+		FScene& Scene = Game->GetScene();
+		return Scene.GetRegistry().GetComponent<FTransformComponent>(Scene.FindEntityByName("Walker")).Position;
+	};
+	float NearestToCamera = 0.0f;
+	for (int32 Frame = 0; Frame < 400 && Capture.Count("Walker is there") == 0; ++Frame)
+	{
+		Game->Update(FrameSeconds);
+		NearestToCamera = std::max(NearestToCamera, GetPlace().z);
+	}
+	CHECK_MESSAGE(Capture.Count("partial: False") == 1, Capture.GetErrors());
+	CHECK_MESSAGE(Capture.Count("Walker is there") == 1, Capture.GetErrors());
+	CHECK(NearestToCamera > 4.0f);
+	CHECK(GetPlace().x == doctest::Approx(4.0f).epsilon(0.1));
+	CHECK(std::abs(GetPlace().z) < 0.3f);
+	CHECK(Capture.GetErrors() == "no error was logged");
+}
+#endif
 
 TEST_CASE("A game's colliders take their shapes from the meshes the renderer loaded")
 {

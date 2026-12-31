@@ -4,6 +4,7 @@
 #include "Core/AudioTypes.h"
 #include "Core/Components.h"
 #include "Core/Entity.h"
+#include "Core/NavigationTypes.h"
 #include "Core/PhysicsTypes.h"
 #include "Core/Reflection.h"
 #include "Core/Scene.h"
@@ -31,6 +32,8 @@ struct FScriptHostDesc
 	const FInputState* Input = nullptr;
 	/** The physics world the Physics class uses and whose collision events scripts receive. Optional. */
 	IPhysicsWorld* Physics = nullptr;
+	/** Finds the ways of the Navigation class. Optional. */
+	INavigationSystem* Navigation = nullptr;
 	/** The audio engine the Audio class plays through. Optional. */
 	IAudioEngine* Audio = nullptr;
 };
@@ -122,6 +125,9 @@ public:
 	 */
 	void SetPhysics(IPhysicsWorld* Physics);
 
+	/** Swaps what finds ways for scripts; nullptr makes the Navigation class throw. */
+	void SetNavigation(INavigationSystem* Navigation);
+
 	/** Swaps where scripts hear of the user interface's buttons from; nullptr for nowhere. */
 	void SetWidgetInput(const FWidgetInput* WidgetInput);
 
@@ -198,6 +204,7 @@ private:
 struct FScriptSessionDesc
 {
 	IPhysicsWorld* Physics = nullptr;
+	INavigationSystem* Navigation = nullptr;
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
 	const FWidgetInput* WidgetInput = nullptr;

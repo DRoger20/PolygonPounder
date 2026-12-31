@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 9;
+	static constexpr uint32 CurrentVersion = 10;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -162,6 +162,25 @@ struct FScriptNativeApi
 	int32 (*DeleteSavedGame)(const uint8* Slot, int32 SlotLength);
 	/** The names of the slots that have a game, one per line. Valid until the next call. */
 	void (*GetSaveSlots)(const uint8** OutData, int32* OutLength);
+
+	/*
+	 * Navigation. Points are three floats. Every function returns InvalidArgument when the host has no navigation
+	 * system or an input is not finite (or a radius is negative).
+	 */
+
+	/** 1 if the scene has a nav mesh, or 0. */
+	int32 (*HasNavMesh)();
+	/**
+	 * The way from one point to another: the number of its points, three floats each, valid until the next call; 0 if
+	 * there is none. *bOutPartial is 1 if it does not lead all the way.
+	 */
+	int32 (*FindPath)(const float* Start, const float* End, const float** OutPoints, int32* bOutPartial);
+	/** Returns 1 and the nearest place on the nav mesh within Extent of a point, or 0. */
+	int32 (*ProjectPointToNavigation)(const float* Point, const float* Extent, float* OutLocation);
+	/** Returns 1 and where the wall or edge is, or 0 and the end if none is between the points. */
+	int32 (*NavigationRaycast)(const float* Start, const float* End, float* OutLocation);
+	/** Returns 1 and any place on the nav mesh, reachable from Origin within Radius unless Origin is null; or 0. */
+	int32 (*GetRandomNavigationPoint)(const float* Origin, float Radius, float* OutLocation);
 };
 
 /** Script lifecycle events passed to FScriptManagedApi::CallScript. */
@@ -201,7 +220,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 9;
+	static constexpr uint32 CurrentVersion = 10;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;

@@ -83,6 +83,7 @@ FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& In
 	FWorldDesc WorldDesc;
 	WorldDesc.Classes = &Host.Classes;
 	WorldDesc.Physics = Desc.Physics;
+	WorldDesc.Navigation = Desc.Navigation;
 	WorldDesc.Audio = Desc.Audio;
 	WorldDesc.Input = Desc.Input;
 	WorldDesc.WidgetInput = Desc.WidgetInput;

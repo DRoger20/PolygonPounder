@@ -19,6 +19,7 @@
 #include <unordered_set>
 #include <vector>
 
+class AAIController;
 class AGameModeBase;
 class APawn;
 class APlayerController;
@@ -28,6 +29,7 @@ class FSaveGameStore;
 class FWidgetInput;
 class IAssetResolver;
 class IAudioEngine;
+class INavigationSystem;
 
 /** What a world works with. Everything must outlive it. */
 struct FWorldDesc
@@ -36,6 +38,8 @@ struct FWorldDesc
 	const FClassRegistry* Classes = nullptr;
 	/** Optional: without it, traces hit nothing and nothing touches. */
 	IPhysicsWorld* Physics = nullptr;
+	/** Finds the ways of AI controllers' pawns. Optional: without it, they only go straight. */
+	INavigationSystem* Navigation = nullptr;
 	/** Optional: without it, the game is silent. */
 	IAudioEngine* Audio = nullptr;
 	/** The keyboard and mouse. Optional: without it, nothing is pressed. */
@@ -269,6 +273,9 @@ public:
 	/** The physics world, or null without one. */
 	IPhysicsWorld* GetPhysics() const { return Desc.Physics; }
 
+	/** Finds ways over the scene's nav mesh, and places on it (FNavMeshBoundsComponent), or null without one. */
+	INavigationSystem* GetNavigationSystem() const { return Desc.Navigation; }
+
 	// ---- Sounds and other assets ----
 
 	/** Plays a sound once, the same wherever the listener is, also while the game is paused; false if it cannot. */
@@ -301,8 +308,8 @@ public:
 	void FixedUpdate(double FixedDeltaSeconds);
 	/**
 	 * Each frame: starts what is new in the scene (the game mode, the player's controller and pawn too, the first
-	 * time), tells of the buttons the mouse used, passes the player's input on, ticks, and then calls the timers that
-	 * are due.
+	 * time), tells of the buttons the mouse used, passes the player's input on, moves the pawns of AI controllers,
+	 * ticks, and then calls the timers that are due.
 	 */
 	void Update(double InDeltaSeconds) { RunFrame(InDeltaSeconds, false); }
 	/** Each frame while the game is paused: the same for what goes on then. */
@@ -392,6 +399,7 @@ private:
 	AGameModeBase* GameMode = nullptr;
 	/** In the order they were made; ended ones leave at once. */
 	std::vector<APlayerController*> PlayerControllers;
+	std::vector<AAIController*> AIControllers;
 	/** While saved values are set, actors that are made wait for the others. */
 	bool bSettingValues = false;
 	/** While the game starts, nothing begins to play: the game mode, controller and pawn begin with the scene's. */

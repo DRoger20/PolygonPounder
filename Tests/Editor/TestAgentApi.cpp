@@ -383,6 +383,64 @@ TEST_CASE("Agents take screenshots through the editor camera or the scene's came
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("Agents find paths over the nav mesh and see it in screenshots")
+{
+	FAgentFixture Fixture;
+	Fixture.bFakeNavigation = true;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	const FJson Points{{"From", {-1, 0, 0}}, {"To", {1, 0, 0}}};
+	CHECK(Contains(Fixture.Error("FindPath", Points), "The scene has no nav mesh"));
+	const FJson Empty = Fixture.Run("Screenshot", FJson{{"Path", "Empty.png"}, {"ShowNavMesh", true}});
+	CHECK(Empty["Ok"] == true);
+	CHECK(Empty["Warnings"][0] == "The scene has no nav mesh to show");
+
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Bounds"}, {"Components", {{"NavMeshBounds", {{"Size", {8, 4, 8}}}}}}});
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Guard"}, {"Components", {{"Transform", {{"Position", {3, 1, 4}}}}}}});
+	FJson Path = Fixture.Ok("FindPath", Points);
+	CHECK(Path["Points"] == FJson::array({{-1.0f, 0.0f, 0.0f}, {1.0f, 0.0f, 0.0f}}));
+	CHECK(Path["Length"] == 2.0f);
+	CHECK(Path["Partial"] == false);
+	// From where an entity is, and as far as the nav mesh goes.
+	Path = Fixture.Ok("FindPath", FJson{{"From", "Guard"}, {"To", {30, 0, 4}}});
+	CHECK(Path["Points"][0] == FJson::array({3.0f, 1.0f, 4.0f}));
+	CHECK(Path["Points"][1] == FJson::array({4.0f, 0.0f, 4.0f}));
+	CHECK(Path["Partial"] == true);
+
+	CHECK(Contains(Fixture.Error("FindPath", FJson{{"From", {0, 50, 0}}, {"To", {1, 0, 0}}}),
+				   "\"From\" is not near the nav mesh"));
+	CHECK(Contains(Fixture.Error("FindPath", FJson{{"From", {0, 0, 0}}, {"To", {1, 50, 0}}}),
+				   "\"To\" is not near the nav mesh"));
+	CHECK(Contains(Fixture.Error("FindPath", FJson{{"From", {0, 0, 0}}}), "\"To\" is required"));
+	CHECK(Contains(Fixture.Error("FindPath", FJson{{"From", {0, 0}}, {"To", {1, 0, 0}}}), "must be a place [x, y, z]"));
+	CHECK(Contains(Fixture.Error("FindPath", FJson{{"From", {0, "1", 0}}, {"To", {1, 0, 0}}}), "must be a place"));
+	CHECK(Contains(Fixture.Error("FindPath", FJson{{"From", "Nobody"}, {"To", {1, 0, 0}}}), "\"From\": "));
+
+	const auto GetMiddle = [&Fixture](const char* Name, bool bShowNavMesh)
+	{
+		Fixture.Ok(
+			"Screenshot",
+			FJson{{"Path", Name}, {"Width", 32}, {"Height", 32}, {"Focus", "Bounds"}, {"ShowNavMesh", bShowNavMesh}});
+		const std::optional<FImageData> Image = LoadImageFromFile((Fixture.Project / Name).string());
+		REQUIRE(Image.has_value());
+		return Image->GetPixel(16, 16);
+	};
+	const FColor8 Without = GetMiddle("Without.png", false);
+	const FColor8 With = GetMiddle("With.png", true);
+	CHECK(With.G > Without.G + 40);
+	CHECK(With.R < Without.R + 20);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Agents hear that an editor has no navigation")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	CHECK(Fixture.Error("FindPath", FJson{{"From", {0, 0, 0}}, {"To", {1, 0, 0}}}) ==
+		  "This editor was built without navigation");
+	CHECK(Fixture.Error("Screenshot", FJson{{"Path", "X.png"}, {"ShowNavMesh", true}}) ==
+		  "This editor was built without navigation");
+}
+
 TEST_CASE("Agents list and describe classes, reload and compile the code")
 {
 	FAgentFixture Fixture;

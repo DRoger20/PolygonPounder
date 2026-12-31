@@ -61,6 +61,13 @@ if (PP_WITH_PHYSICS)
 	target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Physics)
 endif()
 
+if (PP_WITH_NAVIGATION AND PP_WITH_PHYSICS)
+	# The nav mesh is made from colliders as physics has them.
+	file(GLOB PP_NAVIGATION_TEST_SOURCES CONFIGURE_DEPENDS Navigation/*.cpp)
+	target_sources(PolygonPounderTests PRIVATE ${PP_NAVIGATION_TEST_SOURCES})
+	target_link_libraries(PolygonPounderTests PRIVATE PolygonPounder::Navigation)
+endif()
+
 if (PP_WITH_AUDIO)
 	file(GLOB PP_AUDIO_TEST_SOURCES CONFIGURE_DEPENDS Audio/*.cpp)
 	target_sources(PolygonPounderTests PRIVATE ${PP_AUDIO_TEST_SOURCES})
@@ -136,6 +143,10 @@ if (PP_WITH_SCRIPTING)
 		# Physics from scripts is tested against the real physics world.
 		target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::Physics)
 		target_compile_definitions(PolygonPounderScriptingTests PRIVATE PP_TEST_WITH_PHYSICS=1)
+	endif()
+	if (PP_WITH_NAVIGATION AND PP_WITH_PHYSICS)
+		target_link_libraries(PolygonPounderScriptingTests PRIVATE PolygonPounder::Navigation)
+		target_compile_definitions(PolygonPounderScriptingTests PRIVATE PP_TEST_WITH_NAVIGATION=1)
 	endif()
 	if (PP_WITH_AUDIO)
 		# Audio from scripts is tested against the real audio engine, mixed manually.

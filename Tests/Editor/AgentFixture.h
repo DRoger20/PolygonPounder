@@ -6,6 +6,8 @@
 #include "Editor/AgentApi.h"
 #include "Editor/Editor.h"
 
+#include "FakeNavigation.h"
+
 #include <doctest/doctest.h>
 
 #include <filesystem>
@@ -21,6 +23,9 @@ struct FAgentFixture
 	std::filesystem::path Project = std::filesystem::temp_directory_path() / "pp_agent_project";
 	/** Set before Init to give the editor play systems. */
 	FPlaySystemsFactory PlaySystems;
+	/** Set before Init to give the editor a stand-in for navigation, which Navigation then is. */
+	bool bFakeNavigation = false;
+	FFakeNavigation* Navigation = nullptr;
 	/** Set before Init to give the editor a stand-in Player app (a small file: exports copy it, nothing runs it). */
 	bool bFakePlayer = false;
 	std::filesystem::path PlayerFolder = std::filesystem::temp_directory_path() / "pp_agent_player";
@@ -41,6 +46,15 @@ struct FAgentFixture
 		FEditorDesc Desc;
 		Desc.ProjectRoot = Project;
 		Desc.PlaySystems = PlaySystems;
+		if (bFakeNavigation)
+		{
+			Desc.Navigation = [this](const FRenderer&)
+			{
+				auto Made = std::make_unique<FFakeNavigation>();
+				Navigation = Made.get();
+				return Made;
+			};
+		}
 		if (bFakePlayer)
 		{
 			std::filesystem::create_directories(PlayerFolder);

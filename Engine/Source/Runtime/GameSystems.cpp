@@ -2,6 +2,7 @@
 
 #include "Core/Animation.h"
 #include "Core/AudioTypes.h"
+#include "Core/NavigationTypes.h"
 #include "Core/PhysicsTypes.h"
 #include "Gameplay/GameplayHost.h"
 #include "Graphics/Renderer.h"
@@ -10,6 +11,10 @@
 #if PP_RUNTIME_WITH_PHYSICS
 #include "Physics/PhysicsWorld.h"
 #endif
+#if PP_RUNTIME_WITH_NAVIGATION
+#include "Navigation/NavigationSystem.h"
+#include "Physics/ColliderSurfaces.h"
+#endif
 #if PP_RUNTIME_WITH_AUDIO
 #include "Audio/AudioEngine.h"
 #endif
@@ -17,11 +22,23 @@
 #include "Scripting/ScriptHost.h"
 #endif
 
+#include <algorithm>
 #include <memory>
+#include <thread>
 #include <utility>
 
 namespace
 {
+/** Where physics and the nav mesh find the meshes of colliders. */
+FMeshGeometrySource MakeGeometrySource(const FRenderer* Renderer)
+{
+	if (Renderer == nullptr)
+	{
+		return {};
+	}
+	return [Renderer](uint32 MeshId) { return Renderer->GetMeshGeometry(MeshId); };
+}
+
 #if PP_RUNTIME_WITH_AUDIO
 /** Updates an audio engine that outlives the session, resetting it when the session starts and when it ends. */
 class FSessionAudioSystem final : public FSystem
@@ -53,21 +70,38 @@ void ApplyRenderingSettings(FRenderer& Renderer, const FProjectRendering& Settin
 	}
 }
 
+std::unique_ptr<INavigationSystem> MakeNavigationSystem(const FRenderer* Renderer)
+{
+#if PP_RUNTIME_WITH_NAVIGATION
+	FNavigationDesc Desc;
+	Desc.Surfaces = MakeColliderSurfaceSource(MakeGeometrySource(Renderer));
+	Desc.NumWorkerThreads = std::max(std::thread::hardware_concurrency(), 2u) - 1;
+	return std::make_unique<FNavigationSystem>(std::move(Desc));
+#else
+	(void)Renderer;
+	return nullptr;
+#endif
+}
+
 void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionDesc& Desc)
 {
 	IPhysicsWorld* Physics = nullptr;
 	IAudioEngine* AudioEngine = nullptr;
 #if PP_RUNTIME_WITH_PHYSICS
 	FPhysicsWorldDesc PhysicsDesc;
-	if (Desc.Renderer != nullptr)
-	{
-		PhysicsDesc.Meshes = [Renderer = Desc.Renderer](uint32 MeshId) { return Renderer->GetMeshGeometry(MeshId); };
-	}
+	PhysicsDesc.Meshes = MakeGeometrySource(Desc.Renderer);
 	if (std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create(PhysicsDesc))
 	{
 		Physics = World.get();
 		Loop.AddSystem(std::make_unique<FPhysicsSystem>(std::move(World)));
 	}
+#endif
+#if PP_RUNTIME_WITH_NAVIGATION
+	auto NavigationSystem = std::make_unique<FNavigationUpdateSystem>(MakeNavigationSystem(Desc.Renderer));
+	INavigationSystem* const Navigation = &NavigationSystem->GetNavigation();
+	Loop.AddSystem(std::move(NavigationSystem));
+#else
+	INavigationSystem* const Navigation = nullptr;
 #endif
 #if PP_RUNTIME_WITH_AUDIO
 	if (Desc.Audio != nullptr)
@@ -91,6 +125,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		GameplayDesc.Types = Desc.Types;
 		GameplayDesc.Assets = Desc.Assets;
 		GameplayDesc.Physics = Physics;
+		GameplayDesc.Navigation = Navigation;
 		GameplayDesc.Audio = AudioEngine;
 		GameplayDesc.Input = Input;
 		GameplayDesc.WidgetInput = WidgetInput;
@@ -106,6 +141,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 	{
 		FScriptSessionDesc ScriptDesc;
 		ScriptDesc.Physics = Physics;
+		ScriptDesc.Navigation = Navigation;
 		ScriptDesc.Audio = AudioEngine;
 		ScriptDesc.Input = Input;
 		ScriptDesc.WidgetInput = WidgetInput;

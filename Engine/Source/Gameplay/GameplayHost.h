@@ -15,6 +15,7 @@ class FSaveGameStore;
 class FTypeRegistry;
 class FWidgetInput;
 class IAudioEngine;
+class INavigationSystem;
 class IPhysicsWorld;
 
 /**
@@ -63,6 +64,8 @@ struct FGameplaySessionDesc
 	const FTypeRegistry* Types = nullptr;
 	FAssetManager* Assets = nullptr;
 	IPhysicsWorld* Physics = nullptr;
+	/** Finds the ways of AI controllers' pawns; null for a game without. */
+	INavigationSystem* Navigation = nullptr;
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
 	const FWidgetInput* WidgetInput = nullptr;
