@@ -13,6 +13,7 @@
 #include "Editor/EditorSession.h"
 #include "Editor/GameBuild.h"
 #include "Editor/PlaceActors.h"
+#include "Editor/ProjectSettingsPanel.h"
 #include "Gameplay/ClassTemplate.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
@@ -83,6 +84,11 @@ struct FEditorDesc
 	std::filesystem::path DotNetRoot;
 	/** How to compile the game's C++ code; by default it cannot be compiled, only loaded. */
 	FGameBuildSettings GameBuild;
+	/**
+	 * Called with the project's settings when they changed in the Project Settings window, for what uses them outside
+	 * of the game. Play mode's systems are made with the settings of the moment anyway.
+	 */
+	std::function<void(const FProject& Project)> ProjectChanged;
 };
 
 /**
@@ -218,6 +224,9 @@ public:
 
 	/** Tools > New C++ Class...: asks for the name and the parent, creates the class, and compiles. */
 	void RequestNewClass() { bOpenNewClass = true; }
+
+	/** The window that changes the project's settings (Edit > Project Settings...). */
+	FProjectSettingsPanel& GetProjectSettings() { return ProjectSettings; }
 
 	/** Connects C# scripting (null disconnects it); it must outlive the editor or be disconnected first. */
 	void SetScripting(IEditorScripting* InScripting) { Scripting = InScripting; }
@@ -396,6 +405,8 @@ private:
 	FViewportPanel Viewport;
 	FContentBrowser ContentBrowser;
 	FPlaceActorsPanel PlaceActors;
+	FProjectSettingsPanel ProjectSettings;
+	std::function<void(const FProject&)> ProjectChanged;
 	FPlaySystemsFactory PlaySystems;
 	/** The play systems, while playing. Declared after the session so it goes first. */
 	std::unique_ptr<FEngineLoop> PlayLoop;

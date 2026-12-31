@@ -228,6 +228,118 @@ void ReadExportIgnore(const FJson& Value, std::vector<std::string>& Out, std::ve
 		Out.push_back(std::move(Pattern));
 	}
 }
+
+FJson SaveInput(const FProjectInput& Input)
+{
+	FJson Actions = FJson::array();
+	for (const FInputActionKey& Action : Input.Actions)
+	{
+		Actions.push_back({{"Name", Action.Name}, {"Key", Action.Key}});
+	}
+	FJson Axes = FJson::array();
+	for (const FInputAxisKey& Axis : Input.Axes)
+	{
+		Axes.push_back({{"Name", Axis.Name}, {"Key", Axis.Key}, {"Scale", Axis.Scale}});
+	}
+	return {{"Actions", std::move(Actions)}, {"Axes", std::move(Axes)}};
+}
+
+FJson SaveWindow(const FProjectWindow& Window)
+{
+	FJson Document = FJson::object();
+	if (!Window.Title.empty())
+	{
+		Document["Title"] = Window.Title;
+	}
+	Document["Width"] = Window.Width;
+	Document["Height"] = Window.Height;
+	Document["Fullscreen"] = Window.bFullscreen;
+	Document["Resizable"] = Window.bResizable;
+	return Document;
+}
+
+/** The project as a document; with bWithDefaults, also the groups and lists that are as they are without any. */
+FJson MakeDocument(const FProject& Project, bool bWithDefaults)
+{
+	FJson Document = FJson::object();
+	Document["Format"] = FProject::FormatName;
+	Document["Version"] = FProject::FormatVersion;
+	Document["Name"] = Project.Name;
+	if (!Project.StartScene.empty())
+	{
+		Document["StartScene"] = Project.StartScene;
+	}
+	if (!Project.GameModule.empty())
+	{
+		Document["GameModule"] = Project.GameModule;
+	}
+	if (!Project.GameMode.empty())
+	{
+		Document["GameMode"] = Project.GameMode;
+	}
+	if (!Project.GameInstance.empty())
+	{
+		Document["GameInstance"] = Project.GameInstance;
+	}
+	if (bWithDefaults || Project.Input != FProjectInput{})
+	{
+		Document["Input"] = SaveInput(Project.Input);
+	}
+	if (!Project.ScriptProject.empty())
+	{
+		Document["ScriptProject"] = Project.ScriptProject;
+	}
+	Document["ScriptAssemblies"] = Project.ScriptAssemblies;
+	if (bWithDefaults || Project.Window != FProjectWindow{})
+	{
+		Document["Window"] = SaveWindow(Project.Window);
+	}
+	if (bWithDefaults || Project.Rendering != FProjectRendering{})
+	{
+		Document["Rendering"] = {{"AntiAliasing", Project.Rendering.AntiAliasing},
+								 {"ShadowMapSize", Project.Rendering.ShadowMapSize}};
+	}
+	if (!Project.Icon.empty())
+	{
+		Document["Icon"] = Project.Icon;
+	}
+	if (bWithDefaults || !Project.ExportIgnore.empty())
+	{
+		Document["ExportIgnore"] = Project.ExportIgnore;
+	}
+	return Document;
+}
+
+/** Makes the changes in Document that lead from Before to After, all three of them objects. */
+void ApplyChanges(FJson& Document, const FJson& Before, const FJson& After)
+{
+	for (const auto& [Key, Value] : Before.items())
+	{
+		if (!After.contains(Key))
+		{
+			Document.erase(Key);
+		}
+	}
+	for (const auto& [Key, Value] : After.items())
+	{
+		const auto Old = Before.find(Key);
+		if (Old != Before.end() && *Old == Value)
+		{
+			continue;
+		}
+		FJson& Target = Document[Key];
+		if (Old == Before.end() || !Old->is_object() || !Value.is_object())
+		{
+			Target = Value;
+			continue;
+		}
+		if (!Target.is_object())
+		{
+			Target = FJson::object();
+		}
+		ApplyChanges(Target, *Old, Value);
+	}
+}
 } // namespace
 
 FProjectLoadResult LoadProject(const FJson& Document)
@@ -376,76 +488,10 @@ FProjectLoadResult LoadProjectFile(const std::filesystem::path& File)
 
 FJson SaveProject(const FProject& Project)
 {
-	FJson Document = FJson::object();
-	Document["Format"] = FProject::FormatName;
-	Document["Version"] = FProject::FormatVersion;
-	Document["Name"] = Project.Name;
-	if (!Project.StartScene.empty())
-	{
-		Document["StartScene"] = Project.StartScene;
-	}
-	if (!Project.GameModule.empty())
-	{
-		Document["GameModule"] = Project.GameModule;
-	}
-	if (!Project.GameMode.empty())
-	{
-		Document["GameMode"] = Project.GameMode;
-	}
-	if (!Project.GameInstance.empty())
-	{
-		Document["GameInstance"] = Project.GameInstance;
-	}
-	if (!Project.Input.Actions.empty() || !Project.Input.Axes.empty())
-	{
-		FJson Actions = FJson::array();
-		for (const FInputActionKey& Action : Project.Input.Actions)
-		{
-			Actions.push_back({{"Name", Action.Name}, {"Key", Action.Key}});
-		}
-		FJson Axes = FJson::array();
-		for (const FInputAxisKey& Axis : Project.Input.Axes)
-		{
-			Axes.push_back({{"Name", Axis.Name}, {"Key", Axis.Key}, {"Scale", Axis.Scale}});
-		}
-		Document["Input"] = {{"Actions", std::move(Actions)}, {"Axes", std::move(Axes)}};
-	}
-	if (!Project.ScriptProject.empty())
-	{
-		Document["ScriptProject"] = Project.ScriptProject;
-	}
-	FJson Assemblies = FJson::array();
-	for (const std::string& Assembly : Project.ScriptAssemblies)
-	{
-		Assemblies.push_back(Assembly);
-	}
-	Document["ScriptAssemblies"] = std::move(Assemblies);
-	if (Project.Window != FProjectWindow{})
-	{
-		const FProjectWindow& Window = Project.Window;
-		FJson WindowDocument = FJson::object();
-		if (!Window.Title.empty())
-		{
-			WindowDocument["Title"] = Window.Title;
-		}
-		WindowDocument["Width"] = Window.Width;
-		WindowDocument["Height"] = Window.Height;
-		WindowDocument["Fullscreen"] = Window.bFullscreen;
-		WindowDocument["Resizable"] = Window.bResizable;
-		Document["Window"] = std::move(WindowDocument);
-	}
-	if (Project.Rendering != FProjectRendering{})
-	{
-		Document["Rendering"] = {{"AntiAliasing", Project.Rendering.AntiAliasing},
-								 {"ShadowMapSize", Project.Rendering.ShadowMapSize}};
-	}
-	if (!Project.Icon.empty())
-	{
-		Document["Icon"] = Project.Icon;
-	}
-	if (!Project.ExportIgnore.empty())
-	{
-		Document["ExportIgnore"] = Project.ExportIgnore;
-	}
-	return Document;
+	return MakeDocument(Project, false);
+}
+
+void ApplyProjectChanges(FJson& Document, const FProject& Before, const FProject& After)
+{
+	ApplyChanges(Document, MakeDocument(Before, true), MakeDocument(After, true));
 }

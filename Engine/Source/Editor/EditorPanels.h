@@ -40,6 +40,12 @@ inline constexpr const char* ContentBrowserPanelName = "Content Browser";
 inline constexpr const char* OutputLogPanelName = "Output Log";
 inline constexpr const char* PlaceActorsPanelName = "Place Actors";
 
+/**
+ * Starts a row of a table with two columns: the name of a setting in the first, with its description as a tooltip, and
+ * room for the widget that follows in the second, all of its width.
+ */
+void BeginPropertyRow(const char* Name, const std::string& Description);
+
 /** ImGui::InputText over a std::string, which grows as needed. Hint is shown greyed while it is empty. */
 bool EditorInputText(const char* Label,
 					 std::string& Text,

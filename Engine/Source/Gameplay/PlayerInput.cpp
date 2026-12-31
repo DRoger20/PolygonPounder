@@ -80,6 +80,20 @@ std::string FKey::GetName() const
 	return "None";
 }
 
+std::vector<FKey> FKey::GetAll()
+{
+	std::vector<FKey> Keys;
+	for (size_t Index = static_cast<size_t>(EKey::Unknown) + 1; Index < static_cast<size_t>(EKey::Count); ++Index)
+	{
+		Keys.push_back(static_cast<EKey>(Index));
+	}
+	for (const FNamedKey& Named : NamedKeys)
+	{
+		Keys.push_back(Named.Key);
+	}
+	return Keys;
+}
+
 bool FKey::IsDown(const FInputState& Input) const
 {
 	switch (Kind)
@@ -150,7 +164,7 @@ void FPlayerInput::AddMappings(const FProjectInput& Mappings, std::vector<std::s
 	const auto Read = [&OutWarnings](const std::string& Name, const std::string& Mapping) -> FKey
 	{
 		const FKey Key = FKey::FromName(Name);
-		if (!Key.IsValid())
+		if (!Key.IsValid() && Name != Key.GetName())
 		{
 			OutWarnings.push_back("The input " + Mapping + " has a key called '" + Name + "', and there is none");
 		}

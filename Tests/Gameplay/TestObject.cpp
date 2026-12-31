@@ -9,6 +9,7 @@
 #include "Gameplay/PlayerStart.h"
 #include "TestActors.h"
 #include "TestFramework.h"
+#include "TestSaves.h"
 
 #include <doctest/doctest.h>
 
@@ -158,6 +159,11 @@ TEST_CASE("The registry has the engine's classes, and finds others by name once 
 																	 "TestCharacter",
 																	 "TestPawn",
 																	 "TestProjectile"});
+
+	// Those that something can be made of, whether it is an entity's or not.
+	CHECK(Registry.GetNamesOf(UGameInstance::StaticClass()) ==
+		  std::vector<std::string>{"GameInstance", "TestGameInstance"});
+	CHECK(Registry.GetNamesOf(ATestActor::StaticClass()) == std::vector<std::string>{"DerivedActor", "TestActor"});
 
 	// A second class of a name is refused, and the first stays.
 	const UClass Impostor("TestActor", "", "Test.h", AActor::StaticClass(), nullptr, EClassPlacement::Inherit, {});

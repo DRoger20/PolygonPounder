@@ -265,6 +265,56 @@ TEST_CASE("A project file names the game mode and the input mappings, and wrong 
 	}
 }
 
+TEST_CASE("Changes of a project leave the rest of its document as it was written")
+{
+	FJson Document = Parse(R"({ "Format": "PolygonPounderProject", "Comment": "By hand", "Version": 1,
+		"Window": { "Width": "wide", "Height": 600, "Title": "Old", "Corner": 3 },
+		"Input": { "Actions": [ { "Name": "Jump", "Key": "Space" }, "Fire" ], "Gestures": [] },
+		"Rendering": 7, "Name": "Pong", "GameMode": "PongGameMode" })");
+	const FJson Original = Document;
+	const FProject Before = LoadProject(Document).Project;
+
+	// Nothing for no change.
+	ApplyProjectChanges(Document, Before, Before);
+	CHECK(WriteJson(Document) == WriteJson(Original));
+
+	FProject After = Before;
+	After.Name = "Tennis";
+	After.GameMode.clear();
+	After.StartScene = "Main.scene.json";
+	After.Window.Title.clear();
+	After.Window.bResizable = false;
+	After.Rendering.AntiAliasing = 8;
+	After.Input.Axes = {{"Move", "W", 0.5f}};
+	ApplyProjectChanges(Document, Before, After);
+	// In the order it had, with what is new at the end.
+	CHECK(WriteJson(Document) == WriteJson(Parse(R"({ "Format": "PolygonPounderProject", "Comment": "By hand",
+		"Version": 1, "Window": { "Width": "wide", "Height": 600, "Corner": 3, "Resizable": false },
+		"Input": { "Actions": [ { "Name": "Jump", "Key": "Space" }, "Fire" ], "Gestures": [],
+			"Axes": [ { "Name": "Move", "Key": "W", "Scale": 0.5 } ] },
+		"Rendering": { "AntiAliasing": 8 }, "Name": "Tennis", "StartScene": "Main.scene.json" })")));
+	CHECK(LoadProject(Document).Project == After);
+
+	// A list is written anew, without what was wrong in it.
+	FProject Last = After;
+	Last.Input.Actions.push_back({"Serve", "Enter"});
+	ApplyProjectChanges(Document, After, Last);
+	CHECK(Document["Input"]["Actions"] ==
+		  Parse(R"([ { "Name": "Jump", "Key": "Space" }, { "Name": "Serve", "Key": "Enter" } ])"));
+
+	// What the document has got since Before stays.
+	Document["Icon"] = "Ball.png";
+	ApplyProjectChanges(Document, Last, Before);
+	FProject Expected = Before;
+	Expected.Icon = "Ball.png";
+	CHECK(LoadProject(Document).Project == Expected);
+
+	// From an empty document, everything that is not a default.
+	FJson Empty = SaveProject(FProject{});
+	ApplyProjectChanges(Empty, FProject{}, After);
+	CHECK(LoadProject(Empty).Project == After);
+}
+
 TEST_CASE("Projects save and load back, and project files are read from disk")
 {
 	FProject Project;

@@ -252,21 +252,6 @@ bool InputString(const char* Label,
 									&Text);
 }
 
-/** Starts a property row: the name in the first column, the widget (full width) in the second. */
-void BeginPropertyRow(const char* Name, const std::string& Description)
-{
-	ImGui::TableNextRow();
-	ImGui::TableSetColumnIndex(0);
-	ImGui::AlignTextToFramePadding();
-	ImGui::TextUnformatted(Name);
-	if (!Description.empty() && ImGui::IsItemHovered())
-	{
-		ImGui::SetTooltip("%s", Description.c_str());
-	}
-	ImGui::TableSetColumnIndex(1);
-	ImGui::SetNextItemWidth(-FLT_MIN);
-}
-
 bool EditVector(float* Values, int Count, bool bColor)
 {
 	if (bColor)
@@ -699,6 +684,20 @@ bool EditProperty(const FEditorSession& Session,
 	return false;
 }
 } // namespace
+
+void BeginPropertyRow(const char* Name, const std::string& Description)
+{
+	ImGui::TableNextRow();
+	ImGui::TableSetColumnIndex(0);
+	ImGui::AlignTextToFramePadding();
+	ImGui::TextUnformatted(Name);
+	if (!Description.empty() && ImGui::IsItemHovered())
+	{
+		ImGui::SetTooltip("%s", Description.c_str());
+	}
+	ImGui::TableSetColumnIndex(1);
+	ImGui::SetNextItemWidth(-FLT_MIN);
+}
 
 bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags, const char* Hint)
 {

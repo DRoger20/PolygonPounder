@@ -5,6 +5,8 @@
 #include <doctest/doctest.h>
 
 #include <string>
+#include <set>
+#include <string>
 #include <vector>
 
 TEST_CASE("Keys are named as input mappings name them")
@@ -61,6 +63,25 @@ TEST_CASE("What is on a gamepad has Unreal's names")
 		CHECK(FKey::FromName(Key.GetName()) == Key);
 	}
 	CHECK(FKey(EGamepadButton::Count).GetName() == "None");
+}
+
+TEST_CASE("All keys are listed once, and each by the name it is found by")
+{
+	const std::vector<FKey> Keys = FKey::GetAll();
+	std::set<std::string> Names;
+	for (const FKey& Key : Keys)
+	{
+		CAPTURE(Key.GetName());
+		CHECK(Key.IsValid());
+		CHECK(FKey::FromName(Key.GetName()) == Key);
+		CHECK(Names.insert(Key.GetName()).second);
+	}
+	for (const char* Name : {"A", "RightAlt", "MiddleMouseButton", "MouseWheelAxis", "Gamepad_DPad_Up"})
+	{
+		CHECK_MESSAGE(Names.contains(Name), Name);
+	}
+	CHECK(Keys.size() == static_cast<size_t>(EKey::Count) - 1 + 6 + static_cast<size_t>(EGamepadButton::Count) +
+							 static_cast<size_t>(EGamepadAxis::Count));
 }
 
 TEST_CASE("A gamepad's buttons and sticks set off actions and move axes, beside the keyboard's")
@@ -169,6 +190,20 @@ TEST_CASE("Action and axis mappings add up their keys")
 	Mappings.AddAxisMapping("Strafe", FKey(), 1.0f);
 	CHECK(Mappings.HasAction("Crouch"));
 	CHECK_FALSE(Mappings.HasAxis("Strafe"));
+}
+
+TEST_CASE("Mappings whose key is still to be chosen do nothing, and are no mistake")
+{
+	FProjectInput Project;
+	Project.Actions = {{"Jump", "None"}, {"Fire", "F"}};
+	Project.Axes = {{"Turn", "None", 1.0f}};
+	FPlayerInput Mappings;
+	std::vector<std::string> Warnings;
+	Mappings.AddMappings(Project, Warnings);
+	CHECK(Warnings.empty());
+	CHECK_FALSE(Mappings.HasAction("Jump"));
+	CHECK(Mappings.HasAction("Fire"));
+	CHECK_FALSE(Mappings.HasAxis("Turn"));
 }
 
 TEST_CASE("Input components call what is bound: actions and keys first, then every axis")

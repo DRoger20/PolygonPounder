@@ -76,15 +76,7 @@ const std::vector<std::string>& FEditorGameplay::GetScriptClasses()
 
 std::vector<std::string> FEditorGameplay::GetGameModes()
 {
-	std::vector<std::string> Names;
-	for (const UClass* Class : Host.GetClasses().GetClasses())
-	{
-		if (!Class->IsAbstract() && Class->IsChildOf(AGameModeBase::StaticClass()))
-		{
-			Names.push_back(Class->GetName());
-		}
-	}
-	return Names;
+	return Host.GetClasses().GetNamesOf(AGameModeBase::StaticClass());
 }
 
 bool FEditorGameplay::ReloadScripts(FScene* PlayScene)

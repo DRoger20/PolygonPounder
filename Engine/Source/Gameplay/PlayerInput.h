@@ -53,7 +53,11 @@ struct FKey
 	 * An invalid key for anything else.
 	 */
 	static FKey FromName(std::string_view Name);
+	/** The name that FromName knows it by, or "None" for an invalid key. */
 	std::string GetName() const;
+
+	/** Every key there is: the keyboard's, then the mouse's and the gamepad's. */
+	static std::vector<FKey> GetAll();
 
 	bool IsValid() const { return Kind != EKind::None; }
 	/** A movement of the mouse, a stick or a trigger, which has a value rather than being down or up. */
@@ -94,7 +98,10 @@ private:
 class FPlayerInput
 {
 public:
-	/** Adds a project's mappings. Keys without a known name are left out, and named in OutWarnings. */
+	/**
+	 * Adds a project's mappings. Keys without a known name are left out, and named in OutWarnings, unless they are
+	 * "None": a mapping whose key is still to be chosen.
+	 */
 	void AddMappings(const FProjectInput& Mappings, std::vector<std::string>& OutWarnings);
 	/** Lets a key set off an action. Nothing happens if it does already. */
 	void AddActionMapping(std::string_view Action, FKey Key);

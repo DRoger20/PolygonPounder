@@ -29,7 +29,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Navigation, Application, SaveGame); component classes are generated |
-| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
+| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the project's settings and their window (`FProjectSettings`, `FProjectSettingsPanel`), the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
 | `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, navigation, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it, the input (`FGameInputSystem`) among them |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`), and captures the mouse while the game asks for it (`FGame::WantsMouseCapture`, `FWindow::SetCursorCaptured`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules it and its play mode use (physics, navigation, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
@@ -893,6 +893,15 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   private to the library, so nothing that includes its header can see a different class layout. An assembly that does
   not exist yet is loaded by the first reload after it appears (`FScriptHost::IsAssemblyLoaded` tells the two apart), so
   a new project's scripts run after their first build.
+- Project Settings (Edit > Project Settings..., `Editor/ProjectSettingsPanel.h`) is Unreal's window for `Project.json`.
+  Whoever adds a setting adds its row there. Each change is saved as soon as it is made, a text once the user is done
+  typing, through `FProjectSettings` (`Editor/ProjectSettings.h`), the file's document with an undo history of its own:
+  Ctrl+Z is the settings' while the window has the keyboard, and never the scene's. People and agents write the file
+  too, so it is read again when it changes on disk, and only what was changed here is written into it
+  (`ApplyProjectChanges`): never save an `FProject` over a file that exists. What `LoadProject` would warn of is refused.
+  Whoever uses a setting outside of play mode, which reads the file at each start, hears of changes through
+  `FEditorDesc::ProjectChanged`. Tests press the window's items by their ids (`ImGui::ActivateItemByID`,
+  `Tests/Editor/TestProjectSettings.cpp`), which needs no scanning with the mouse.
 - New projects: `CreateProjectFromTemplate` (`Core/ProjectTemplate.h`) writes Project.json, a start scene (a Player
   Start for C++ or a camera for C#, sun, solid ground, a cube that turns), the game's code (C++: CMakeLists.txt, the game
   mode and `Source/Spinner.h/.cpp`; C#: a script project with `Spin.cs`) and a .gitignore into a new or empty folder; the name (`CheckProjectName`, PascalCase) names

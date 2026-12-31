@@ -49,7 +49,7 @@ struct FProjectRendering
 struct FInputActionKey
 {
 	std::string Name;
-	/** As gameplay code's FKey names them: "Space", "W", "LeftMouseButton", "Gamepad_FaceButton_Bottom". */
+	/** As gameplay code's FKey names them: "Space", "W", "LeftMouseButton", "Gamepad_FaceButton_Bottom"; or "None". */
 	std::string Key;
 
 	bool operator==(const FInputActionKey&) const = default;
@@ -166,3 +166,10 @@ FProjectLoadResult LoadProjectFile(const std::filesystem::path& File);
 
 /** The project as a document LoadProject reads back unchanged. */
 FJson SaveProject(const FProject& Project);
+
+/**
+ * Changes a project's document as Before was changed into After, and leaves the rest of it alone: the order, settings
+ * that LoadProject does not know, and wrong values, which people may have written by hand and still want. A list that
+ * changed is written anew as a whole. Before may be older than the document: what else changed in it since then stays.
+ */
+void ApplyProjectChanges(FJson& Document, const FProject& Before, const FProject& After);

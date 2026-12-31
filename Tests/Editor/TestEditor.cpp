@@ -16,6 +16,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <functional>
 #include <optional>
 #include <string>
 #include <thread>
@@ -39,6 +40,8 @@ struct FEditorFixture
 	/** Set before Init to give the editor a stand-in for navigation, which Navigation then is. */
 	bool bFakeNavigation = false;
 	FFakeNavigation* Navigation = nullptr;
+	/** Set before Init to hear when the project's settings changed. */
+	std::function<void(const FProject&)> ProjectChanged;
 	/** Set before Init to give the editor a stand-in Player app (a small file: exports copy it, nothing runs it). */
 	bool bFakePlayer = false;
 	std::filesystem::path PlayerFolder = std::filesystem::temp_directory_path() / "pp_editor_player";
@@ -60,6 +63,7 @@ struct FEditorFixture
 		Desc.ProjectRoot = Project;
 		Desc.TargetFormat = nvrhi::Format::RGBA8_UNORM;
 		Desc.PlaySystems = PlaySystems;
+		Desc.ProjectChanged = ProjectChanged;
 		if (bFakeNavigation)
 		{
 			Desc.Navigation = [this](const FRenderer&)
@@ -317,6 +321,67 @@ TEST_CASE("The editor draws Unreal's layout with the scene in the viewport, with
 	// Outside the viewport the panels are drawn, not the scene.
 	CHECK_FALSE(PixelNear(GetPixel(Frame, Width, 4, Height - 4), SceneCorner.R, SceneCorner.G, SceneCorner.B));
 
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Edit > Project Settings... opens the project's settings, and who uses them hears of changes")
+{
+	FEditorFixture Fixture;
+	std::vector<FProject> Changes;
+	Fixture.ProjectChanged = [&Changes](const FProject& Project) { Changes.push_back(Project); };
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	Fixture.Frames(2);
+	const FProjectSettingsPanel& Panel = Fixture.Editor->GetProjectSettings();
+	CHECK_FALSE(Panel.IsOpen());
+	const ImGuiWindow* MenuBar = ImGui::FindWindowByName("##MainMenuBar");
+	REQUIRE(MenuBar != nullptr);
+	const ImGuiContext& Context = *ImGui::GetCurrentContext();
+	ImGui::ActivateItemByID(ImHashStr("Edit", 0, ImHashStr("##MenuBar", 0, MenuBar->ID)));
+	Fixture.Frames(3);
+	REQUIRE(Context.OpenPopupStack.Size == 1);
+	ImGui::ActivateItemByID(ImHashStr("Project Settings...", 0, Context.OpenPopupStack[0].Window->ID));
+	Fixture.Frames(3);
+	CHECK(Panel.IsOpen());
+	const ImGuiWindow* Window = ImGui::FindWindowByName(ProjectSettingsPanelName);
+	REQUIRE(Window != nullptr);
+	CHECK(Window->Active);
+	CHECK(Context.NavWindow != nullptr);
+	CHECK(Context.NavWindow->RootWindow == Window);
+	CHECK(Changes.empty());
+
+	// Changed in the window, which writes the file that the project did not have. The scene is no part of it.
+	Fixture.Editor->GetProjectSettings().ShowPage(EProjectSettingsPage::Window);
+	Fixture.Frames(2);
+	const ImGuiWindow* Page = nullptr;
+	for (const ImGuiWindow* Candidate : Context.Windows)
+	{
+		if (std::string(Candidate->Name).starts_with(std::string(ProjectSettingsPanelName) + "/##Page_"))
+		{
+			Page = Candidate;
+		}
+	}
+	REQUIRE(Page != nullptr);
+	ImGuiID Fullscreen = Page->ID;
+	for (const char* Name : {"Window", "##Settings", "Fullscreen", "##Value"})
+	{
+		Fullscreen = ImHashStr(Name, 0, Fullscreen);
+	}
+	ImGui::ActivateItemByID(Fullscreen);
+	Fixture.Frames(3);
+	REQUIRE(Changes.size() == 1);
+	CHECK(Changes[0].Window.bFullscreen);
+	CHECK(LoadProjectFile(Fixture.Project / FProject::FileName).Project == Changes[0]);
+	CHECK_FALSE(Fixture.Editor->GetSession().IsModified());
+	CHECK_FALSE(Fixture.Editor->GetSession().CanUndo());
+
+	// Ctrl+Z is the settings' while the window has the keyboard.
+	Fixture.PressCtrlShortcut(ImGuiKey_Z);
+	REQUIRE(Changes.size() == 2);
+	CHECK_FALSE(Changes[1].Window.bFullscreen);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

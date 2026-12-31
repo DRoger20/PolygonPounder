@@ -28,6 +28,9 @@ public:
 	/** Every class, sorted by name. */
 	const std::vector<const UClass*>& GetClasses() const { return Classes; }
 
+	/** The names of the classes that objects can be made of and that are Base or derive from it, sorted. */
+	std::vector<std::string> GetNamesOf(const UClass* Base) const;
+
 	/** The names of the classes the editor offers for entities: placeable actors and components (UClass::IsPlaceable).
 	 */
 	std::vector<std::string> GetPlaceableClasses() const;

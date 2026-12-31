@@ -4,6 +4,7 @@
 
 #include <doctest/doctest.h>
 
+#include <chrono>
 #include <cmath>
 #include <fstream>
 
@@ -35,6 +36,28 @@ TEST_CASE("The editor draws as the project's rendering settings say, and reads t
 	CHECK(Renderer.GetAntiAliasing() == 4);
 	CHECK(Renderer.GetShadowMapSize() == 1024);
 	Game.Ok("Stop");
+
+	// At once from the Project Settings window, whoever changes them.
+	FEditor& Editor = Game.Instance->Get();
+	const nvrhi::TextureHandle Target =
+		Game.Device->CreateRenderTarget(640, 360, nvrhi::Format::RGBA8_UNORM, "RenderingSettings");
+	REQUIRE(Target);
+	Editor.GetProjectSettings().Open();
+	const auto Frame = [&]
+	{
+		Editor.Frame(1.0, Target);
+		Game.Device->EndOffscreenFrame();
+	};
+	Frame();
+	WriteProject(R"({ "AntiAliasing": 2, "ShadowMapSize": 256 })");
+	std::filesystem::last_write_time(Game.Root / "Project.json",
+									 std::filesystem::last_write_time(Game.Root / "Project.json") +
+										 std::chrono::seconds(5));
+	Frame();
+	Frame();
+	CHECK(Renderer.GetAntiAliasing() == 2);
+	CHECK(Renderer.GetShadowMapSize() == 256);
+	Frame();
 	CHECK(Game.Device->GetErrorCount() == 0);
 }
 

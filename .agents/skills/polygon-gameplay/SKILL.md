@@ -101,11 +101,12 @@ public:
 - Events of your own: a member `TMulticastDelegate<int32> OnScoreChanged;`, others `AddDynamic` to it, and
   `OnScoreChanged.Broadcast(Score)` calls them. Bindings end with the object they were added for.
 - Levels: `GetWorld()->OpenLevel("Scenes/Level2.scene.json")` plays another scene from the next frame on and
-  `RestartLevel()` this one from its start; `GetCurrentLevelPath()` says which one plays. Everything in the old level ends
-  (`EndPlay(EEndPlayReason::LevelTransition)`), so what has to last (the score, what the player carries) belongs in a
-  game instance: `CreateClass { "Name": "MyGameInstance", "Parent": "GameInstance" }`, `"GameInstance":
-  "MyGameInstance"` in `Project.json`, and `GetGameInstance<UMyGameInstance>()` from any actor or component. Its `Init`
-  runs when the game starts and `Shutdown` when it ends.
+  `RestartLevel()` this one from its start; `GetCurrentLevelPath()` says which one plays. Everything in the old level
+  ends (`EndPlay(EEndPlayReason::LevelTransition)`), so what has to last (the score, what the player carries) belongs
+  in a game instance: `CreateClass { "Name": "MyGameInstance", "Parent": "GameInstance" }`, `"GameInstance":
+  "MyGameInstance"` in `Project.json` (people choose it in Edit > Project Settings...), and
+  `GetGameInstance<UMyGameInstance>()` from any actor or component. Its `Init` runs when the game starts and
+  `Shutdown` when it ends.
 - Saving: derive a class from `USaveGame` (`CreateClass` with the parent `SaveGame`) with a `UPROPERTY()` for
   everything to save, lists too (`TArray<FString>`), then `TUniquePtr<UProgress> Progress =
   CreateSaveGameObject<UProgress>();`, fill it in, and `GetWorld()->SaveGameToSlot(*Progress, "Slot 1")`.
@@ -154,11 +155,12 @@ public:
 };
 ```
 
-- The names bound are `Project.json`'s `Input` mappings, which the C++ template writes (MoveForward, MoveRight, Turn,
-  LookUp, TurnRate, LookUpRate, Jump): `"Axes": [ { "Name": "Turn", "Key": "MouseX", "Scale": 0.2 } ]`, `"Actions": [ {
-  "Name": "Jump", "Key": "Space" } ]`. Keys are `Platform/Input.h`'s names, `LeftMouseButton` and its sisters, `MouseX`, `MouseY` (up is
-  positive) and `MouseWheelAxis`; a name the engine does not know is a warning when the game starts. `BindKey(EKey::Escape,
-  IE_Pressed, ...)` binds a key directly.
+- The names bound are `Project.json`'s `Input` mappings (for people, the Input page of Edit > Project Settings...),
+  which the C++ template writes (MoveForward, MoveRight, Turn, LookUp, TurnRate, LookUpRate, Jump): `"Axes": [ {
+  "Name": "Turn", "Key": "MouseX", "Scale": 0.2 } ]`, `"Actions": [ { "Name": "Jump", "Key": "Space" } ]`. Keys are
+  `Platform/Input.h`'s names, `LeftMouseButton` and its sisters, `MouseX`, `MouseY` (up is positive) and
+  `MouseWheelAxis`, or `None` for a key still to be chosen; a name the engine does not know is a warning when the game
+  starts. `BindKey(EKey::Escape, IE_Pressed, ...)` binds a key directly.
 - Gamepads have Unreal's names (`FKey::FromName` lists them): `Gamepad_FaceButton_Bottom` (A or cross) and its sisters,
   `Gamepad_LeftShoulder`, `Gamepad_RightTrigger`, `Gamepad_DPad_Up`, `Gamepad_Special_Right` (Menu or Options), and the
   axes `Gamepad_LeftX`, `Gamepad_LeftY` (up is positive), `Gamepad_RightX`, `Gamepad_RightY`, `Gamepad_RightTriggerAxis`.

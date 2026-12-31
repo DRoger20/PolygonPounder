@@ -110,8 +110,8 @@ std::string GiveGameIcon(const std::filesystem::path& ProjectRoot, const std::fi
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
 	: Device(InDevice), Assets(Desc.ProjectRoot), GameBuild(Desc.GameBuild), Viewport(Desc.TargetFormat),
-	  ContentBrowser(Desc.ProjectRoot), PlaySystems(Desc.PlaySystems), PlayerExecutable(Desc.PlayerExecutable),
-	  DotNetRoot(Desc.DotNetRoot)
+	  ContentBrowser(Desc.ProjectRoot), ProjectSettings(Desc.ProjectRoot), ProjectChanged(Desc.ProjectChanged),
+	  PlaySystems(Desc.PlaySystems), PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
 {
 }
 
@@ -256,6 +256,10 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	{
 		// Where the middle of the viewport looks.
 		PlaceDocumentAndLog(*Session, *Clicked, Viewport.GetPlacement(Viewport.GetImageSize() * 0.5f), "the actor");
+	}
+	if (ProjectSettings.Draw(Gameplay.GetClasses(), DeltaSeconds) && ProjectChanged)
+	{
+		ProjectChanged(ProjectSettings.GetSettings().Get());
 	}
 	// After the panels, so that what they changed shows at once.
 	UpdatePoses();
@@ -774,6 +778,11 @@ void FEditor::DrawMenuBar()
 		if (ImGui::MenuItem("Delete", "Del", false, bSelected))
 		{
 			Session->DestroyEntity(Session->GetSelection());
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Project Settings..."))
+		{
+			ProjectSettings.Open();
 		}
 		ImGui::EndMenu();
 	}

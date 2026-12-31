@@ -51,6 +51,19 @@ const UClass* FClassRegistry::Find(std::string_view Name) const
 	return Place != Classes.end() && (*Place)->GetName() == Name ? *Place : nullptr;
 }
 
+std::vector<std::string> FClassRegistry::GetNamesOf(const UClass* Base) const
+{
+	std::vector<std::string> Names;
+	for (const UClass* Class : Classes)
+	{
+		if (!Class->IsAbstract() && Class->IsChildOf(Base))
+		{
+			Names.push_back(Class->GetName());
+		}
+	}
+	return Names;
+}
+
 std::vector<std::string> FClassRegistry::GetPlaceableClasses() const
 {
 	std::vector<std::string> Names;
