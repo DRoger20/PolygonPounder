@@ -205,7 +205,7 @@ nvrhi::IGraphicsPipeline* FWidgetRenderer::GetPipeline(nvrhi::IFramebuffer* Fram
 		Desc.inputLayout = InputLayout;
 		Desc.VS = VertexShader;
 		Desc.PS = PixelShader;
-		Desc.primType = nvrhi::PrimitiveType::TriangleStrip;
+		Desc.primType = nvrhi::PrimitiveType::TriangleList;
 		Desc.bindingLayouts = {BindingLayout};
 		Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
 		Desc.renderState.depthStencilState.depthTestEnable = bHasDepth;
@@ -412,7 +412,8 @@ void FWidgetRenderer::Draw(nvrhi::ICommandList& CommandList,
 		Constants.DistancePerTexel = Batch.bText ? FontDistancePerTexel : 0.0f;
 		CommandList.setPushConstants(&Constants, sizeof(Constants));
 		nvrhi::DrawArguments Arguments;
-		Arguments.vertexCount = 4;
+		// Two triangles, whose corners Quad.glsl knows.
+		Arguments.vertexCount = 6;
 		Arguments.instanceCount = Batch.NumQuads;
 		Arguments.startInstanceLocation = Batch.FirstQuad;
 		CommandList.draw(Arguments);

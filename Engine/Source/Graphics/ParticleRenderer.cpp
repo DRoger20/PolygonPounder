@@ -108,7 +108,7 @@ bool FParticleRenderer::PrepareTarget(const FParticleTarget& Target)
 		Desc.inputLayout = InputLayout;
 		Desc.VS = VertexShader;
 		Desc.PS = NumSamples > 1 ? MultisampledPixelShader : PixelShader;
-		Desc.primType = nvrhi::PrimitiveType::TriangleStrip;
+		Desc.primType = nvrhi::PrimitiveType::TriangleList;
 		Desc.bindingLayouts = {ViewLayout, BindingLayout};
 		Desc.renderState.rasterState.cullMode = nvrhi::RasterCullMode::None;
 		Desc.renderState.depthStencilState.depthTestEnable = false;
@@ -299,7 +299,8 @@ void FParticleRenderer::Draw(nvrhi::ICommandList& CommandList,
 		Constants.Up = glm::vec4(Up, Particles.bAdditive ? 1.0f : 0.0f);
 		CommandList.setPushConstants(&Constants, sizeof(Constants));
 		nvrhi::DrawArguments Arguments;
-		Arguments.vertexCount = 4;
+		// Two triangles, whose corners Quad.glsl knows.
+		Arguments.vertexCount = 6;
 		Arguments.instanceCount = Particles.NumParticles;
 		Arguments.startInstanceLocation = Particles.FirstParticle;
 		CommandList.draw(Arguments);

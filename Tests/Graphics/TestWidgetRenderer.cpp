@@ -141,6 +141,20 @@ TEST_CASE("Images fill their widget to the pixel, later ones over earlier ones")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("Graphics drivers have nothing to say about how the interface is drawn")
+{
+	REQUIRE_WIDGET_FIXTURE(Fixture);
+	const FEntity Entity = Fixture.AddWidget(glm::vec2(20.0f), glm::vec2(200.0f, 60.0f));
+	Fixture.AddImage(Entity, Red);
+	Fixture.AddText(Entity, "Play", 30.0f);
+	// MoltenVK's messages are no validation errors, which are counted: they are only logged.
+	const FScopedLogCapture Capture;
+	Fixture.Render();
+	CHECK(PixelNear(Fixture.At(25, 75), 255, 0, 0));
+	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("A button's image has the colour of its state")
 {
 	REQUIRE_WIDGET_FIXTURE(Fixture);

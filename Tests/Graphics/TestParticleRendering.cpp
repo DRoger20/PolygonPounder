@@ -102,6 +102,18 @@ TEST_CASE("Particles are pictures in the world that face the camera")
 	CHECK(Fixture.Renderer->GetStats().NumParticleSystems == 1);
 }
 
+TEST_CASE("Graphics drivers have nothing to say about how particles are drawn")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FParticleRoom Room(Fixture);
+	Room.AddParticle(glm::vec3(0.0f), 4.0f, Red);
+	// MoltenVK's messages are no validation errors, which are counted: they are only logged.
+	const FScopedLogCapture Capture;
+	Room.Render();
+	CHECK(Fixture.Renderer->GetStats().NumParticles == 1);
+	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
+}
+
 TEST_CASE("Particles hide what is behind them, or add their light to it")
 {
 	REQUIRE_RENDER_FIXTURE(Fixture);

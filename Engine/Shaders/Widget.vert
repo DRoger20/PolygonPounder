@@ -1,6 +1,9 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-// One instance per rectangle of the user interface, drawn as a strip of its four corners.
+#include "Quad.glsl"
+
+// One instance per rectangle of the user interface, drawn as a quad.
 layout(location = 0) in vec4 InRect;  // top left and size, in pixels of the target with y down
 layout(location = 1) in vec4 InUV;    // the texture coordinates of its top left and bottom right
 layout(location = 2) in vec4 InColor; // authored for display
@@ -18,7 +21,7 @@ layout(location = 1) out vec4 OutColor;
 
 void main()
 {
-	const vec2 Corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
+	const vec2 Corner = GetQuadCorner(gl_VertexIndex);
 	const vec2 Position = (InRect.xy + Corner * InRect.zw) / Widget.TargetSize;
 	OutUV = mix(InUV.xy, InUV.zw, Corner);
 	OutColor = InColor;

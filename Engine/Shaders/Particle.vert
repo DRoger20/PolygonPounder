@@ -1,12 +1,13 @@
 #version 450
 #extension GL_GOOGLE_include_directive : require
 
+#include "Quad.glsl"
 #include "Sampling.glsl"
 #include "View.glsl"
 #include "ShadowMap.glsl"
 #include "LocalLights.glsl"
 
-// One instance per particle, drawn as a strip of its four corners.
+// One instance per particle, drawn as a quad.
 layout(location = 0) in vec4 InPlace;   // xyz: its middle in the world, w: how large it is across, in metres
 layout(location = 1) in vec4 InColor;   // linear
 layout(location = 2) in vec4 InStretch; // xyz: from where it came to its middle, for streaks, w: how far it is turned
@@ -83,7 +84,7 @@ vec3 GetLight(vec3 Position, vec3 N, vec4 ClipPosition)
 
 void main()
 {
-	const vec2 Corner = vec2(gl_VertexIndex & 1, gl_VertexIndex >> 1);
+	const vec2 Corner = GetQuadCorner(gl_VertexIndex);
 	const vec2 Side = Corner * 2.0 - 1.0;
 	const float Radius = 0.5 * InPlace.w;
 	const vec3 ToCamera = View.CameraPosition.xyz - InPlace.xyz;

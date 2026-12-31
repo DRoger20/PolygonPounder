@@ -161,6 +161,9 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   calls and triangles, which is how tests see what was left out or drawn together (`Tests/Graphics/TestLargeScenes.cpp`).
 - Shaders share code through includes in `Engine/Shaders` (`View.glsl`, `Object.glsl`, `Alpha.glsl` and so on), listed under
   `INCLUDES` of `PP_CompileShaders` so that a change compiles every shader again.
+- Quads are two triangles (`GetQuadCorner` in `Quad.glsl`), never a strip: Metal cannot turn off primitive restart, so
+  MoltenVK logs an error for each pipeline of strips. Drivers' messages are no validation errors and are not in
+  `GetErrorCount`: tests see them with an `FScopedLogCapture`, and those about Metal only on macOS CI.
 - Every draw that uses a binding layout containing push constants must call `setPushConstants` after
   `setGraphicsState`, even if the shader ignores them (NVRHI validation reports it otherwise).
 - Alpha (`EAlphaMode`): alpha is `BaseColor`'s times the base colour texture's. Cutout surfaces are absent below
