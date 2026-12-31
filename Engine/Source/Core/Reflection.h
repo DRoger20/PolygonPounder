@@ -112,6 +112,8 @@ enum class EPropertyFlags : uint8
 	MultiLine = 1 << 4,
 	/** A String that names a bone of the closest AnimationPlayer above the entity (editors offer the ones it has). */
 	Bone = 1 << 5,
+	/** A String that names a C++ game mode, or None (editors offer the ones the game has). */
+	GameMode = 1 << 6,
 };
 
 constexpr EPropertyFlags operator|(EPropertyFlags A, EPropertyFlags B)
@@ -425,6 +427,8 @@ TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Descri
 			  "Only String properties can have several lines");
 	PP_CHECKF(!Property.HasFlag(EPropertyFlags::Bone) || Property.Type == EPropertyType::String,
 			  "Only String properties can name a bone");
+	PP_CHECKF(!Property.HasFlag(EPropertyFlags::GameMode) || Property.Type == EPropertyType::String,
+			  "Only String properties can name a game mode");
 	return *this;
 }
 

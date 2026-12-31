@@ -4,6 +4,7 @@
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
 #include "Core/ProjectTemplate.h"
+#include "Core/SaveGameStore.h"
 
 #include <algorithm>
 #include <map>
@@ -122,7 +123,8 @@ bool PlanContent(FCopyPlan& Plan,
 			const bool bCppFolder =
 				bHasGameModule && bAtRoot && (Name == GameSourceFolder || Name == "Intermediate" || Name == "Binaries");
 			const bool bExport = Path == Output || IsFile(Path / GameExportManifestName);
-			if (bHidden || bBuildFolder || bCppFolder || bExport || Path == PlayerFolder)
+			const bool bSaved = bAtRoot && Name == SavedFolderName;
+			if (bHidden || bBuildFolder || bCppFolder || bSaved || bExport || Path == PlayerFolder)
 			{
 				It.disable_recursion_pending();
 			}

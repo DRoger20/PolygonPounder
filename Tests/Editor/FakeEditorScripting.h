@@ -21,12 +21,16 @@ public:
 
 	const std::vector<std::string>& GetScriptClasses() override { return Classes; }
 
+	std::vector<std::string> GetGameModes() override { return GameModes; }
+
 	bool ReloadScripts(FScene* PlayScene) override
 	{
 		++NumReloads;
 		LastPlayScene = PlayScene;
 		return true;
 	}
+
+	void OnPlayStarting() override { ++NumPlayStarts; }
 
 	bool HaveScriptsChanged() override
 	{
@@ -55,10 +59,12 @@ public:
 	std::vector<FScriptField> PlayerFields{{"Speed", FDynamicValue(2.0f)},
 										   {"Title", FDynamicValue(std::string("Hero"))}};
 	std::vector<std::string> Classes{"Game.Enemy", "Game.Player"};
+	std::vector<std::string> GameModes;
 	bool bChanged = false;
 	int32 NumDescribes = 0;
 	int32 NumReloads = 0;
 	int32 NumPolls = 0;
+	int32 NumPlayStarts = 0;
 	uint32 LiveFrames = 0;
 	/** The scene the last reload was given (null when nothing played); unset before the first reload. */
 	std::optional<FScene*> LastPlayScene;

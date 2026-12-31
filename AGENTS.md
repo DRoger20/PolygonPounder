@@ -18,16 +18,16 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
-| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics and audio interfaces (`IPhysicsWorld`, `IAudioEngine`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`) and the renderer of games' user interfaces (`FWidgetRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
-| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, `UCharacterAnimationComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
+| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, `UCharacterAnimationComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), what lasts between levels and is saved (`UGameInstance`, `USaveGame`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
-| `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application); component classes are generated |
+| `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Application, SaveGame); component classes are generated |
 | `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
 | `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it, the input (`FGameInputSystem`) among them |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`), and captures the mouse while the game asks for it (`FGame::WantsMouseCapture`, `FWindow::SetCursorCaptured`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
@@ -260,6 +260,28 @@ Fonts are read with stb_truetype (`Core/Font.cpp` only). The engine's font, also
   changes. Built-in meshes: `builtin:Cube` (1 m),
   `builtin:Sphere` (0.5 m radius), `builtin:Plane` (1 m), sized to match the default collider.
 
+## Changing scenes and saving
+
+- The scene changes between two frames, never within one. Game code asks for it (`RequestProjectScene`,
+  `RequestSceneRestart`, which check what can be checked at once), the loop remembers it (`FEngineLoop::RequestScene`),
+  and whoever drives the loop takes the request before the next `Tick` (`TakeRequestedScene`): `FGame::Update` and
+  `FEditor::TickPlay`. The next scene is loaded first (`LoadProjectScene`); one that cannot be leaves the one that
+  plays. Then `EndScene` destroys the systems, newest first as at the end of a game, with `IsChangingScene` true so that
+  EndPlay knows why, and the systems are made again for the new scene.
+- What lasts longer than a scene is not a system: the renderer, the audio engine, loaded assets, the script host and the
+  game module stay. A new scene's registry takes `FRegistry::InvalidateHandlesOf` its predecessor, so that a handle
+  kept from the last scene is not valid by chance in the next. Whatever keeps entities between frames outside the
+  systems has to let go of them. The first two frames of a scene are short (`NumShortFrames`), since loading took time
+  that did not pass in it.
+- Saved games (`FSaveGameStore`) are one JSON file per slot, written beside the old one and then put in its place, so
+  that a crash loses nothing. They are in `<user data>/<project name>/Saved/SaveGames` for games
+  (`GetUserDataFolder`: `%LOCALAPPDATA%`, `~/Library/Application Support`, `$XDG_DATA_HOME`), and in the project's
+  `Saved` folder in the editor, which exports and the template's .gitignore leave out. Tests always give a folder of
+  their own (`FGameDesc::SaveFolder`). Both languages write the same format, C++ with values as scene files have them
+  (`SaveValue`, `LoadValue`); what a file has that does not fit a member any more is skipped with a warning.
+- Tests: `TestProjectScene.cpp`, `TestSaveGameStore.cpp`, `TestUserFolders.cpp`, `Gameplay/TestLevels.cpp`,
+  `Gameplay/TestSaveGame.cpp`, and whole games in `Scripting/Runtime/TestGame.cpp` (C#) and `TestCppGame.cpp` (C++).
+
 ## Animation
 
 - Bones are no entities, as in Unreal: `FSkeleton` has one per node of a model file, by name, and the AnimationPlayer
@@ -298,7 +320,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   with `GENERATED_BODY()` first in the body and `#include "<Header>.generated.h"` as the header's last include.
   `UPROPERTY(EditAnywhere)` members are edited in the inspector and saved in scenes, `UPROPERTY(VisibleAnywhere)` ones
   are read live (`UWorld::GetLiveClasses`, the agent API's `RunningClasses`), and `UPROPERTY()` pointers to actors and
-  components become null when their object goes. Property types are `ObjectMacros.h`'s list; anything else is a compile
+  components, and those in a `TArray`, become null when their object goes. Property types are `ObjectMacros.h`'s list; anything else is a compile
   error on the member's own line (`PP_CHECK_PROPERTY_TYPE` in the generated code). Unreal's names (`FVector`, `FRotator`,
   `FString`, `TSubclassOf`, `TObjectPtr`, `Cast`, `IsValid`) are in `Gameplay/GameTypes.h` and `Object.h`, in metres
   with +Y up. `UCLASS(NotPlaceable)` classes, and those deriving from them unless they say `UCLASS(Placeable)`, are not
@@ -340,6 +362,16 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `ACharacter`'s `UCharacterMovementComponent` turns movement input into its Character component's `Move` and jumps from
   the ground. `FTimerManager` (`GetWorld()->GetTimerManager()`) calls what is due after the ticks, and `SetLifeSpan` uses
   it; `FMath` and `FRandomStream` are Unreal's math helpers.
+- Levels: `UWorld::OpenLevel` and `RestartLevel` play another scene, or this one anew, from the next frame on (see
+  Changing scenes and saving), and EndPlay says `EEndPlayReason::LevelTransition`. Each scene has a `UWorld` of its own;
+  only the `UGameInstance` stays, which `Project.json`'s `GameInstance` names. `FGameplayHost` keeps it and the first
+  `UWorld` calls its `Init`; it goes when the game ends (when play stops, in the editor), always before the module is
+  unloaded. A world clears the instance's `UPROPERTY` pointers to its objects when it ends. A scene's World Settings
+  (`FWorldSettingsComponent`, on any entity) name a game mode in place of the project's, or `None` for a menu, which
+  needs no player.
+- Save games: `UWorld::SaveGameToSlot` saves every `UPROPERTY` of a `USaveGame` that is not `Transient`, lists too
+  (`TArray`, in a `UPROPERTY()` without a specifier that shows it, since the inspector has no lists), and
+  `LoadGameFromSlot<T>` makes one again. Entities and pointers are not saved.
 - Pausing: `UWorld::SetGamePaused` and C#'s `Application.IsPaused` set one flag, `FEngineLoop::SetPaused`, which counts
   from the next frame on. A paused frame has `OnBeginFrame` and `OnPausedUpdate` of every system and nothing else, so a
   system that does not know of pausing (physics) waits by itself. `UWorld` follows the scene, delivers button events and
@@ -491,6 +523,13 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - Programs that ship scripting call `PP_CopyEngineAssembly` (cmake/PPDotNet.cmake): it copies the engine's managed
   assembly into a `Managed` folder next to the executable, found at run time through `GetExecutablePath()`
   (Platform/ExecutablePath.h), never through a build path. Only tests use `PP_MANAGED_DIR`.
+- Scenes from scripts: `Scene.Load`, `Scene.Restart` and `Scene.Path` (see Changing scenes and saving). Scripts get
+  OnDestroy when their scene ends. The host and its assemblies stay, so static members are what a C# game keeps between
+  scenes; the editor loads the assemblies anew for the next play (`IEditorScripting::OnPlayStarting`), so that each
+  game starts with fresh ones.
+- Saving from scripts: the C# `SaveGame` class saves an object of a class of the game's (`Internal/SaveData.cs` says
+  what it may hold and throws for the rest). It must not cache anything about those types, in the engine or in
+  `System.Text.Json`, or the script assemblies could not be unloaded: it uses only the JSON reader and writer.
 - Pausing from scripts: in a paused frame the host runs `UpdatePaused`, the same as `Update` with `OnPausedUpdate` in place
   of `OnUpdate`; `Time.TotalTime` stands still and `Time.UnpausedTime` does not (see Pausing under C++ gameplay).
 - Audio from scripts: the C# `Audio` class (Play/Stop/Pause/Resume an entity's AudioSource, IsPlaying, IsPaused,
@@ -641,18 +680,20 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   the mouse does not drag them; only the selected widget gets a frame. Whatever holds an edit open until a drag ends
   belongs in `FEditor::IsGestureActive`.
 - Play mode runs `FEditorDesc::PlaySystems` (a factory filling an `FEngineLoop`) on the edited scene itself, so the
-  panels show and edit it live; `FEditorSession::BeginPlay`/`EndPlay` stop recording history and restore the
-  pre-play snapshot afterwards. The loop is destroyed (systems newest first, `FEngineLoop`'s guarantee) before the
-  scene is restored, so systems clean up in their destructors. The editor library depends on no optional module:
-  `FEditorInstance` supplies the systems, `AddGameSessionSystems` (`Runtime/GameSystems.h`), the same ones an exported
-  game (`FGame`) runs, so a game plays alike in both; the audio engine lives as long as the editor because sound
-  assets load through it, and each session resets it. Files cannot be saved, opened or created while
+  panels show and edit it live; `FEditorSession::BeginPlay`/`EndPlay` stop recording history and restore the pre-play
+  snapshot afterwards. When the game opens another scene, that one plays in the document's place (`ReplacePlayScene`,
+  and `RestartPlayScene` for the edited one, as it was at Play, saved or not) until Stop brings the edited one back;
+  `FEditor::GetPlayScenePath` says which one it is. The loop is destroyed (systems newest first, `FEngineLoop`'s
+  guarantee) before the scene is restored, so systems clean up in their destructors. The editor library depends on no
+  optional module: `FEditorInstance` supplies the systems, `AddGameSessionSystems` (`Runtime/GameSystems.h`), the same
+  ones an exported game (`FGame`) runs, so a game plays alike in both; the audio engine lives as long as the editor
+  because sound assets load through it, and each session resets it. Files cannot be saved, opened or created while
   playing. The viewport can look through the scene's own camera (`SetUseSceneCamera`); its tools are off then. Play
-  focuses the viewport and, once the game has a camera to look through, or at once when the scene has widgets, switches
-  to it (Stop restores the earlier choice). The game then has the mouse as in Unreal (`FEditor::WantsMouseCapture`, which the app passes to
-  `FWindow::SetCursorCaptured`, and ImGui ignores the mouse): while playing unpaused, through the scene camera, with
-  the game asking for it. Shift+F1, pausing and the window losing focus free it, and a click in the viewport gives it
-  back.
+  focuses the viewport and, once the game has a camera to look through, or at once when the scene has widgets,
+  switches to it (Stop restores the earlier choice). The game then has the mouse as in Unreal
+  (`FEditor::WantsMouseCapture`, which the app passes to `FWindow::SetCursorCaptured`, and ImGui ignores the mouse):
+  while playing unpaused, through the scene camera, with the game asking for it. Shift+F1, pausing and the window
+  losing focus free it, and a click in the viewport gives it back.
 - Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene, the game's C++ module and its
   script assemblies, as project relative paths, and how the game's window opens (`Window`: Title, Width, Height, Fullscreen,
   Resizable; `FProjectWindow`, which the editor ignores); it loads forgivingly, like scene files. Fullscreen covers the
@@ -697,15 +738,16 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   the flows with fake dialogs; the real ones cannot be tested automatically.
 - Game export: `ExportGame` (`Core/GameExport.h`) makes a folder that runs the game without the editor: the `Player`
   app's folder (its libraries and Managed folder; the executable renamed after the project), Project.json without
-  `ScriptProject`, the project's content, its compiled C++ module and its built script assemblies. Content is every file but hidden ones, the
-  editor's `Editor.ini`, the C# project's sources and bin/obj, and the output folder or any other earlier export. It
-  checks everything first (a usable name, the start scene, built assemblies, no clashes with the player's files) and
-  only writes into a new or empty folder or one an earlier export wrote: `PolygonPounderExport.json` lists that export's
-  files, which the next one removes, so nothing else in the folder is ever deleted. The editor gets the Player's path
-  through `FEditorDesc::PlayerExecutable` (the app: `Player/Player` next to it, which the build puts there) and exports
-  from File > Export Game... (a folder dialog, or a typed path), the agent API's `ExportGame` and `Editor --export OUT`
-  (which compiles the code first). It exports the files on disk and warns when the scene has unsaved changes. A game with
-  scripts still needs the .NET runtime installed where it runs (only the engine's assembly is in its Managed folder).
+  `ScriptProject`, the project's content, its compiled C++ module and its built script assemblies. Content is every
+  file but hidden ones, the editor's `Editor.ini` and `Saved` folder, the C# project's sources and bin/obj, and the
+  output folder or any other earlier export. It checks everything first (a usable name, the start scene, built
+  assemblies, no clashes with the player's files) and only writes into a new or empty folder or one an earlier export
+  wrote: `PolygonPounderExport.json` lists that export's files, which the next one removes, so nothing else in the
+  folder is ever deleted. The editor gets the Player's path through `FEditorDesc::PlayerExecutable` (the app:
+  `Player/Player` next to it, which the build puts there) and exports from File > Export Game... (a folder dialog, or
+  a typed path), the agent API's `ExportGame` and `Editor --export OUT` (which compiles the code first). It exports
+  the files on disk and warns when the scene has unsaved changes. A game with scripts still needs the .NET runtime
+  installed where it runs (only the engine's assembly is in its Managed folder).
 - Game input: the game reads an `FInputState` that follows the window (`FEditor::UpdateGameInput`, with the viewport's
   image as the game's screen) only while `FEditor::WantsGameInput()` (playing, viewport focused, the camera not flying, and the game has the mouse unless it shows the cursor); the viewport's own
   keys are off while playing.

@@ -4,6 +4,7 @@
 #include "Gameplay/ActorComponent.h"
 #include "Gameplay/ComponentRef.h"
 #include "Gameplay/Delegate.h"
+#include "Gameplay/GameInstance.h"
 #include "Gameplay/GameTypes.h"
 #include "Gameplay/Object.h"
 #include "Gameplay/TimerManager.h"
@@ -84,6 +85,13 @@ public:
 
 	/** The world it plays in. Null in its constructor. */
 	UWorld* GetWorld() const { return World; }
+
+	/** What lasts while levels come and go (UGameInstance): the game's own class if it is a T, else null. */
+	template <typename T = UGameInstance>
+	T* GetGameInstance() const
+	{
+		return Cast<T>(FindGameInstance());
+	}
 
 	/** Its entity in the scene. */
 	FEntity GetEntity() const { return Entity; }
@@ -255,6 +263,7 @@ private:
 	/** Makes a component object, which has not begun to play yet. */
 	UActorComponent* AddNewComponent(const UClass* ComponentClass, std::string_view Name);
 	void LifeSpanExpired() { Destroy(); }
+	UGameInstance* FindGameInstance() const;
 
 	UWorld* World = nullptr;
 	FScene* Scene = nullptr;

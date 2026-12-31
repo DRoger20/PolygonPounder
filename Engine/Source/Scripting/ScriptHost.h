@@ -16,6 +16,7 @@
 #include <vector>
 
 class FInputState;
+class FSaveGameStore;
 class FWidgetInput;
 
 struct FScriptHostDesc
@@ -127,9 +128,13 @@ public:
 	/** Swaps the audio engine scripts use; nullptr makes the Audio class throw. */
 	void SetAudio(IAudioEngine* Audio);
 
+	/** Swaps where SaveGame keeps games; nullptr for nowhere: saving then fails with an error in the log. */
+	void SetSaveGames(const FSaveGameStore* SaveGames);
+
 	/**
-	 * The loop the scripts run in, which Application.Quit asks to quit and Application.IsPaused pauses. With none
-	 * (the default), they only log a warning. Must outlive the host, or be taken away again.
+	 * The loop the scripts run in, which Application.Quit asks to quit, Application.IsPaused pauses, and Scene.Load
+	 * asks to play another scene. With none (the default), they only log a warning. Must outlive the host, or be taken
+	 * away again.
 	 */
 	void SetLoop(FEngineLoop* Loop);
 
@@ -196,6 +201,8 @@ struct FScriptSessionDesc
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
 	const FWidgetInput* WidgetInput = nullptr;
+	/** Where scripts save the player's progress (FScriptHost::SetSaveGames). */
+	const FSaveGameStore* SaveGames = nullptr;
 	/** The loop the session runs in (FScriptHost::SetLoop). */
 	FEngineLoop* Loop = nullptr;
 };

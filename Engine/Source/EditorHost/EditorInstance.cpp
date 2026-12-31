@@ -4,6 +4,7 @@
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
 #include "Core/ProjectTemplate.h"
+#include "Core/SaveGameStore.h"
 #include "Runtime/GameSystems.h"
 #include "Ui/FileDialog.h"
 
@@ -55,6 +56,16 @@ public:
 		return *Classes;
 	}
 
+	void OnPlayStarting() override
+	{
+		// Static members last as long as the assemblies are loaded. The first time they are as good as new.
+		if (bHavePlayed)
+		{
+			ReloadScripts(nullptr);
+		}
+		bHavePlayed = true;
+	}
+
 	bool ReloadScripts(FScene* PlayScene) override
 	{
 		Descriptions.clear();
@@ -89,6 +100,7 @@ private:
 	FFileWatcher Watcher;
 	std::map<std::string, std::optional<std::vector<FScriptField>>, std::less<>> Descriptions;
 	std::optional<std::vector<std::string>> Classes;
+	bool bHavePlayed = false;
 };
 #endif
 
@@ -128,6 +140,8 @@ struct FEditorInstance::FImpl
 #endif
 	std::string StartScene;
 	std::filesystem::path ProjectRoot;
+	/** In the project, where the exported game's are with the user's other files: the two do not mix. */
+	std::optional<FSaveGameStore> SaveGames;
 	/** Declared last, so it is destroyed before the modules. */
 	std::unique_ptr<FEditor> Editor;
 };
@@ -150,8 +164,10 @@ void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 	Desc.Input = &Editor->GetGameInput();
 	Desc.Audio = AudioEngine;
 	Desc.Gameplay = &Editor->GetGameplay().GetHost();
+	Desc.SaveGames = SaveGames ? &*SaveGames : nullptr;
 	// Read at each start, so that changes to the game mode and the input mappings count without starting again.
 	const FProject Project = LoadProjectSettings(ProjectRoot);
+	Desc.GameInstance = Project.GameInstance;
 	Desc.GameMode = Project.GameMode;
 	Desc.PlayerInput = Project.Input;
 	Desc.Scripts = ScriptHost;
@@ -215,6 +231,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	const FProject Project = LoadProjectSettings(EditorDesc.ProjectRoot);
 	State.StartScene = Project.StartScene;
 	State.ProjectRoot = EditorDesc.ProjectRoot;
+	State.SaveGames.emplace(MakeSaveGamesPath(EditorDesc.ProjectRoot));
 	Editor.SetGameModule(Project.GameModule);
 #if PP_EDITOR_WITH_AUDIO
 	FAudioEngineDesc AudioDesc;

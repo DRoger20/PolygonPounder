@@ -36,8 +36,12 @@
  *   FTextureAsset, FEnvironmentAsset, FSoundAsset, FFontAsset, FSkeletonAsset, FAnimationAsset), a pointer to an actor
  *   class, or TSubclassOf.
  * - UPROPERTY(VisibleAnywhere): tools can read it while the game plays, but not set it.
+ * - UPROPERTY() in a save game (USaveGame): it is saved, unless it is UPROPERTY(Transient).
  * - Pointers to actors and components marked UPROPERTY(), with or without those, become null when what they point to is
  *   destroyed. Others are left dangling.
+ *
+ * A TArray of any of these types can be UPROPERTY() too, but not EditAnywhere or VisibleAnywhere, as the editor and
+ * tools do not show lists: values in it are saved in a save game, and pointers in it become null.
  */
 #define UPROPERTY(...)
 

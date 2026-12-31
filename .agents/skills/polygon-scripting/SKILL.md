@@ -57,6 +57,17 @@ delegates) must be cleared in `UnloadScriptAssemblies`. The reload tests (`FRelo
 `Tests/ReloadScripts/V1` into a temp folder, load it, copy `V2` over it and reload; they check
 `GetNumUnloadingScriptContexts() == 0`. Add a class to both versions to test a new reload behaviour.
 
+## Scenes and saved games
+
+- `Scene.Load("Scenes/Level2.scene.json")` plays another scene from the next frame on, `Scene.Restart()` this one anew,
+  and `Scene.Path` is the one that plays. All scripts get OnDestroy; static members stay until the game ends, so keep
+  the score there. An `Entity` kept in one is not valid any more.
+- `SaveGame.Save("Slot 1", progress)` and `SaveGame.Load<Progress>("Slot 1")` save an object of a class of the game's:
+  its public fields and get/set properties, with lists, arrays, dictionaries with string keys and further classes in
+  them. Something that cannot be saved (an entity, a script, a class in place of its base) throws and names the member.
+- `Internal/SaveData.cs` must not cache types or use `JsonSerializer`, which does: the assemblies would not unload.
+  `TestScripting.cpp` checks this with a reload after a save.
+
 ## C# pitfalls
 
 - Property setters on a struct returned by value do not compile (CS1612). Anything a script assigns through

@@ -50,10 +50,11 @@ inline constexpr const char* GameExportManifestName = "PolygonPounderExport.json
  * behind); the project's content; its compiled C++ code; and its built script assemblies, with their .pdb files.
  *
  * The content is every file of the project folder except hidden files and folders (names starting with '.'), the
- * editor's window layout (Editor.ini), the C# project's sources (.cs, .csproj and .sln files under its folder) and
- * build folders (bin and obj next to the .csproj), the output folder or any other earlier export, and, in a project
- * with C++ code, its CMakeLists.txt and the folders Source, Intermediate and Binaries. It fails, writing nothing, if
- * the project has no usable name (CheckProjectName), names no start scene or one that does not exist, has C++ code or a
- * script assembly that is not built, or has a file where the player has one of the same name.
+ * editor's window layout (Editor.ini), the Saved folder with what the game saved in the editor, the C# project's
+ * sources (.cs, .csproj and .sln files under its folder) and build folders (bin and obj next to the .csproj), the
+ * output folder or any other earlier export, and, in a project with C++ code, its CMakeLists.txt and the folders
+ * Source, Intermediate and Binaries. It fails, writing nothing, if the project has no usable name (CheckProjectName),
+ * names no start scene or one that does not exist, has C++ code or a script assembly that is not built, or has a file
+ * where the player has one of the same name.
  */
 FGameExportResult ExportGame(const FGameExportDesc& Desc);

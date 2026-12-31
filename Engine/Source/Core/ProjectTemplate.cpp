@@ -192,8 +192,10 @@ Scripts/bin/
 Scripts/obj/
 )";
 
-constexpr std::string_view CommonGitIgnoreText = R"(# The editor's window layout, and exported games.
+constexpr std::string_view CommonGitIgnoreText =
+	R"(# The editor's window layout, what games save when they play in it, and exported games.
 Editor.ini
+Saved/
 Export/
 )";
 

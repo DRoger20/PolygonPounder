@@ -62,6 +62,7 @@ struct FExportFixture
 		Write(Project / ".git/config", "repository");
 		Write(Project / ".gitignore", "ignores");
 		Write(Project / "Editor.ini", "window layout");
+		Write(Project / "Saved/SaveGames/Slot.save.json", "what was played in the editor");
 	}
 
 	~FExportFixture()

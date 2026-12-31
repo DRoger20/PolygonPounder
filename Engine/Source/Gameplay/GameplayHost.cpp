@@ -4,10 +4,31 @@
 #include "Core/Components.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
+#include "Core/ProjectScene.h"
 #include "Gameplay/GameModule.h"
 
 #include <string>
 #include <utility>
+
+namespace
+{
+/** Makes the game instance of the class the project names, or a plain one after logging why it cannot. */
+std::unique_ptr<UGameInstance> MakeGameInstance(const FClassRegistry& Classes, const std::string& ClassName)
+{
+	const UClass* Class = ClassName.empty() ? UGameInstance::StaticClass() : Classes.Find(ClassName);
+	if (Class == nullptr || Class->IsAbstract() || !Class->IsChildOf(UGameInstance::StaticClass()))
+	{
+		PP_LOG(Gameplay,
+			   Warning,
+			   "The game instance %s is %s: the game plays with a plain one",
+			   ClassName.c_str(),
+			   Class == nullptr ? "no C++ class of the game"
+								: (Class->IsAbstract() ? "an abstract class" : "no game instance (UGameInstance)"));
+		Class = UGameInstance::StaticClass();
+	}
+	return std::unique_ptr<UGameInstance>(static_cast<UGameInstance*>(Class->CreateObject().release()));
+}
+} // namespace
 
 FGameplayHost::FGameplayHost(bool bInReloads) : bReloads(bInReloads)
 {
@@ -32,6 +53,8 @@ bool FGameplayHost::LoadModule(const std::filesystem::path& File)
 		PP_LOG(Gameplay, Error, "Cannot load the game's code from %s: %s", PathToUtf8(File).c_str(), Error.c_str());
 		return false;
 	}
+	// Left over if a scene ended for another one that never played: it may be the old module's.
+	GameInstance.reset();
 	if (Module)
 	{
 		for (const UClass* Class : Module->GetClasses())
@@ -53,12 +76,19 @@ FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& In
 	: Host(InHost), Scene(InScene)
 {
 	PP_CHECKF(Host.World == nullptr, "The game's code runs in one world at a time");
+	if (!Host.GameInstance)
+	{
+		Host.GameInstance = MakeGameInstance(Host.Classes, Desc.GameInstance);
+	}
 	FWorldDesc WorldDesc;
 	WorldDesc.Classes = &Host.Classes;
 	WorldDesc.Physics = Desc.Physics;
 	WorldDesc.Audio = Desc.Audio;
 	WorldDesc.Input = Desc.Input;
 	WorldDesc.WidgetInput = Desc.WidgetInput;
+	WorldDesc.Assets = Desc.Assets;
+	WorldDesc.SaveGames = Desc.SaveGames;
+	WorldDesc.GameInstance = Host.GameInstance.get();
 	WorldDesc.GameMode = Desc.GameMode;
 	WorldDesc.PlayerInput = Desc.PlayerInput;
 	if (Desc.Assets != nullptr)
@@ -77,6 +107,14 @@ FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& In
 		WorldDesc.SetPaused = [Loop = Desc.Loop](bool bPaused) { Loop->SetPaused(bPaused); };
 		WorldDesc.IsPaused = [Loop = Desc.Loop]() { return Loop->IsPaused(); };
 		WorldDesc.CaptureMouse = [Loop = Desc.Loop](bool bCaptured) { Loop->SetWantsMouseCapture(bCaptured); };
+		WorldDesc.LevelPath = Desc.Loop->GetScenePath();
+		WorldDesc.IsChangingLevel = [Loop = Desc.Loop]() { return Loop->IsChangingScene(); };
+		if (Desc.Assets != nullptr)
+		{
+			WorldDesc.OpenLevel = [Loop = Desc.Loop, Assets = Desc.Assets](std::string_view Path)
+			{ return RequestProjectScene(*Loop, *Assets, Path, "Gameplay"); };
+			WorldDesc.RestartLevel = [Loop = Desc.Loop]() { return RequestSceneRestart(*Loop, "Gameplay"); };
+		}
 	}
 	World = std::make_unique<UWorld>(Scene, std::move(WorldDesc));
 	Host.World = World.get();
@@ -84,8 +122,13 @@ FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& In
 
 FGameplaySessionSystem::~FGameplaySessionSystem()
 {
+	const bool bGameEnds = !World->IsChangingLevel();
 	World.reset();
 	Host.World = nullptr;
+	if (bGameEnds)
+	{
+		Host.GameInstance.reset();
+	}
 	Scene.GetRegistry().RemoveForeignComponents();
 }
 

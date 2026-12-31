@@ -13,6 +13,8 @@ enum class EEndPlayReason : uint8
 	Destroyed,
 	/** A component was taken off its actor, or the actor's class was changed. */
 	RemovedFromWorld,
+	/** Another level plays from now on, or this one anew (UWorld::OpenLevel). */
+	LevelTransition,
 	/** The game ends, or the editor stops playing. */
 	Quit,
 };

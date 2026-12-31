@@ -6,14 +6,16 @@
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
+#include "Core/ProjectScene.h"
 #include "Core/Reflection.h"
-#include "Core/SceneSerializer.h"
+#include "Core/SaveGameStore.h"
 #include "Core/System.h"
 #include "Gameplay/GameModule.h"
 #include "Gameplay/GameplayHost.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
 #include "Graphics/RendererAssets.h"
+#include "Platform/UserFolders.h"
 #include "Runtime/GameSystems.h"
 
 #if PP_RUNTIME_WITH_AUDIO
@@ -24,8 +26,31 @@
 #include "Scripting/ScriptHost.h"
 #endif
 
+#include <optional>
 #include <string>
 #include <utility>
+
+namespace
+{
+std::filesystem::path FindSaveFolder(const FGameDesc& Desc, const std::string& ProjectName)
+{
+	if (!Desc.SaveFolder.empty())
+	{
+		return Desc.SaveFolder;
+	}
+	std::filesystem::path Folder = GetUserDataFolder();
+	if (Folder.empty())
+	{
+		PP_LOG(Game, Warning, "The system has no folder for the user's files: games are saved in the game's own");
+		Folder = Desc.ProjectRoot;
+	}
+	else
+	{
+		Folder /= PathFromUtf8(MakeFolderName(ProjectName));
+	}
+	return MakeSaveGamesPath(Folder);
+}
+} // namespace
 
 /** Members are destroyed in reverse order: the loop (and with it the end of the game's code) first, the types last. */
 struct FGame::FImpl
@@ -38,14 +63,34 @@ struct FGame::FImpl
 	std::unique_ptr<FAudioEngine> Audio;
 #endif
 	std::unique_ptr<FAssetManager> Assets;
+	std::optional<FSaveGameStore> SaveGames;
 	// Loaded from where it is: nothing compiles it while the game runs.
 	FGameplayHost Gameplay{false};
 	FScene Scene;
 #if PP_RUNTIME_WITH_SCRIPTING
 	std::unique_ptr<FScriptHost> Scripts;
 #endif
+	/** What every scene plays with. */
+	FGameSessionDesc Session;
 	FEngineLoop Loop;
 	bool bScripting = false;
+
+	/** Reads the scene at a path in the project and begins to play it, in place of the one that plays; false if it
+	 * cannot be read, and then that one plays on. */
+	bool PlayScene(const std::string& Path)
+	{
+		FScene Next;
+		Next.GetRegistry().InvalidateHandlesOf(Scene.GetRegistry());
+		if (!LoadProjectScene(Next, Path, Types, *Assets, "Game"))
+		{
+			return false;
+		}
+		Loop.EndScene();
+		Scene = std::move(Next);
+		Loop.SetScenePath(Path);
+		AddGameSessionSystems(Scene, Loop, Session);
+		return true;
+	}
 };
 
 FGame::FGame() : Impl(std::make_unique<FImpl>()) {}
@@ -126,20 +171,8 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 #endif
 	}
 
-	const FSceneLoadResult Scene =
-		FSceneSerializer(State.Types, State.Assets.get())
-			.LoadFromFile(State.Scene, Desc.ProjectRoot / PathFromUtf8(State.Project.StartScene));
-	for (const std::string& Warning : Scene.Warnings)
-	{
-		PP_LOG(Game, Warning, "%s: %s", State.Project.StartScene.c_str(), Warning.c_str());
-	}
-	if (!Scene.bSuccess)
-	{
-		PP_LOG(
-			Game, Error, "Cannot load the start scene %s: %s", State.Project.StartScene.c_str(), Scene.Error.c_str());
-		return nullptr;
-	}
-	FGameSessionDesc Session;
+	State.SaveGames.emplace(FindSaveFolder(Desc, State.Project.Name));
+	FGameSessionDesc& Session = State.Session;
 	Session.Types = &State.Types;
 	Session.Assets = State.Assets.get();
 	Session.Renderer = State.Renderer.get();
@@ -147,15 +180,21 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 	Session.Input = Desc.Input;
 	Session.Audio = Audio;
 	Session.Gameplay = &State.Gameplay;
+	Session.SaveGames = &*State.SaveGames;
+	Session.GameInstance = State.Project.GameInstance;
 	Session.GameMode = State.Project.GameMode;
 	Session.PlayerInput = State.Project.Input;
 	Session.Scripts = Scripts;
-	AddGameSessionSystems(State.Scene, State.Loop, Session);
-	return Game;
+	return State.PlayScene(State.Project.StartScene) ? std::move(Game) : nullptr;
 }
 
 void FGame::Update(double DeltaSeconds)
 {
+	// Before the frame rather than after it, so that no frame shows a scene in which nothing has begun yet.
+	if (const std::optional<std::string> Path = Impl->Loop.TakeRequestedScene())
+	{
+		Impl->PlayScene(*Path);
+	}
 	Impl->Loop.Tick(Impl->Scene, DeltaSeconds);
 }
 
@@ -172,6 +211,11 @@ const FProject& FGame::GetProject() const
 FScene& FGame::GetScene()
 {
 	return Impl->Scene;
+}
+
+const std::string& FGame::GetScenePath() const
+{
+	return Impl->Loop.GetScenePath();
 }
 
 bool FGame::IsQuitRequested() const

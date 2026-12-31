@@ -7,6 +7,7 @@
 
 #include <filesystem>
 #include <memory>
+#include <string>
 
 class FInputState;
 class FRenderDevice;
@@ -20,6 +21,11 @@ struct FGameDesc
 	std::filesystem::path EngineAssemblyDirectory;
 	/** The keyboard and mouse the game reads (the window's, for a player); it must outlive the game. Null: no input. */
 	const FInputState* Input = nullptr;
+	/**
+	 * Where the game keeps the player's progress (FSaveGameStore). Empty for the place the system has for it:
+	 * <GetUserDataFolder()>/<the project's name>/Saved/SaveGames.
+	 */
+	std::filesystem::path SaveFolder;
 	/** Plays sound on the audio device; otherwise sounds are mixed silently. */
 	bool bAudible = false;
 };
@@ -49,7 +55,11 @@ public:
 	FGame(const FGame&) = delete;
 	FGame& operator=(const FGame&) = delete;
 
-	/** Runs one frame: fixed steps of physics and scripts' OnFixedUpdate as time has passed, then the updates. */
+	/**
+	 * Runs one frame: fixed steps of physics and scripts' OnFixedUpdate as time has passed, then the updates. If the
+	 * game asked for another scene in the last one (UWorld::OpenLevel, or Scene.Load in a script), that scene is loaded
+	 * first and takes the place of the one that played, unless it cannot be loaded.
+	 */
 	void Update(double DeltaSeconds);
 
 	/** Draws the scene through its camera into Target (the swapchain's backbuffer, or an offscreen target). */
@@ -58,6 +68,8 @@ public:
 	const FProject& GetProject() const;
 
 	FScene& GetScene();
+	/** The scene that plays, as a path inside the project. */
+	const std::string& GetScenePath() const;
 
 	/** True if the game's C++ code runs: Project.json names a GameModule, and it loaded. */
 	bool HasGameModule() const;

@@ -1,5 +1,7 @@
 #include "Core/Registry.h"
 
+#include <algorithm>
+
 FEntity FRegistry::CreateEntity()
 {
 	uint32 Index;
@@ -12,7 +14,7 @@ FEntity FRegistry::CreateEntity()
 	{
 		Index = static_cast<uint32>(Generations.size());
 		PP_CHECKF(Index != FEntity::InvalidIndex, "Entity index space exhausted");
-		Generations.push_back(0);
+		Generations.push_back(FirstGeneration);
 	}
 	++NumAlive;
 	return FEntity{Index, Generations[Index]};
@@ -33,6 +35,16 @@ void FRegistry::DestroyEntity(FEntity Entity)
 	++Generations[Entity.Index];
 	FreeIndices.push_back(Entity.Index);
 	--NumAlive;
+}
+
+void FRegistry::InvalidateHandlesOf(const FRegistry& Previous)
+{
+	PP_CHECKF(Generations.empty(), "InvalidateHandlesOf called on a registry that had entities");
+	FirstGeneration = Previous.FirstGeneration;
+	for (const uint32 Generation : Previous.Generations)
+	{
+		FirstGeneration = std::max(FirstGeneration, Generation + 1);
+	}
 }
 
 void FRegistry::RemoveForeignComponents()

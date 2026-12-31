@@ -26,6 +26,8 @@ enum class EClassPropertyFlags : uint8
 	Edit = 1 << 0,
 	/** EditAnywhere or VisibleAnywhere: tools read it while the game plays. */
 	Visible = 1 << 1,
+	/** Transient: saved games leave it out (USaveGame). */
+	Transient = 1 << 2,
 };
 
 constexpr EClassPropertyFlags operator|(EClassPropertyFlags A, EClassPropertyFlags B)
@@ -55,7 +57,14 @@ struct FClassProperty
 	 * World finds the actors and classes that values name. Null where Get is.
 	 */
 	bool (*Set)(UObject& Object, const FDynamicValue& Value, UWorld& World) = nullptr;
-	/** Pointers to objects only: makes the member null if what it points to is being destroyed. */
+	/**
+	 * Lists only, which have neither Get nor Set, as only saved games keep them (USaveGame): their elements, setting
+	 * all of them as Set does, and an element to tell their type by.
+	 */
+	std::vector<FDynamicValue> (*GetList)(const UObject& Object) = nullptr;
+	bool (*SetList)(UObject& Object, const std::vector<FDynamicValue>& Values, UWorld& World) = nullptr;
+	FDynamicValue ListElement;
+	/** Pointers to objects and lists of them only: makes those null whose object is being destroyed. */
 	void (*ClearIfDestroyed)(UObject& Object) = nullptr;
 
 	bool HasFlag(EClassPropertyFlags Flag) const { return EnumHasAnyFlags(Flags, Flag); }

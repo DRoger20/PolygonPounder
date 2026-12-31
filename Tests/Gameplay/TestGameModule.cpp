@@ -3,6 +3,7 @@
 #include "Core/EngineTypes.h"
 #include "Core/Scene.h"
 #include "Core/System.h"
+#include "Gameplay/GameInstance.h"
 #include "Gameplay/GameModule.h"
 #include "Gameplay/GameplayHost.h"
 #include "Platform/DynamicLibrary.h"
@@ -59,11 +60,12 @@ struct FGameplayFixture
 		return Entity;
 	}
 
-	std::unique_ptr<FGameplaySessionSystem> Play(FGameplayHost& Host)
+	std::unique_ptr<FGameplaySessionSystem> Play(FGameplayHost& Host, const char* GameInstance = "")
 	{
 		FGameplaySessionDesc Desc;
 		Desc.Types = &Types;
 		Desc.Loop = &Loop;
+		Desc.GameInstance = GameInstance;
 		return std::make_unique<FGameplaySessionSystem>(Host, Scene, Desc);
 	}
 };
@@ -148,6 +150,71 @@ TEST_CASE("A module is unloaded once its host lets go of it, and loads afresh")
 		// points, so that no other image holds on to it).
 		CHECK_FALSE(FDynamicLibrary::IsLoaded(File));
 	}
+}
+
+TEST_CASE("What a game keeps between levels is of its module, from the first level to the last")
+{
+	const std::filesystem::path File = GetModuleFile("CounterV1");
+	FScopedLogCapture Log;
+	{
+		FGameplayFixture Fixture;
+		FGameplayHost Host(false);
+		REQUIRE(Host.LoadModule(File));
+		Fixture.AddEntity("Meter", "Counter");
+		FSystem* Session = nullptr;
+		for (int32 Level = 0; Level < 3; ++Level)
+		{
+			Session = Fixture.Loop.AddSystem(Fixture.Play(Host, "CounterInstance"));
+			Fixture.Loop.Tick(Fixture.Scene, 0.1);
+			if (Level < 2)
+			{
+				Fixture.Loop.EndScene();
+				// It is still there, though no world is.
+				CHECK(Host.GetWorld() == nullptr);
+				CHECK(Log.Count("The counter instance goes") == 0);
+			}
+		}
+		CHECK(Log.Count("The counter instance starts") == 1);
+		CHECK(Log.Count("Level 3") == 1);
+		CHECK(Log.Count("The counter instance ends") == 0);
+		CHECK(Fixture.Loop.RemoveSystem(Session));
+		CHECK(Log.Count("The counter instance ends after 3 levels") == 1);
+		CHECK(Log.Count("The counter instance goes") == 1);
+
+		// The next game has one of its own.
+		Fixture.Loop.AddSystem(Fixture.Play(Host, "CounterInstance"));
+		Fixture.Loop.Tick(Fixture.Scene, 0.1);
+		CHECK(Log.Count("The counter instance starts") == 2);
+		CHECK(Log.Count("Level 1") == 2);
+
+		// A module is not replaced under it, not even when no level follows the one that ended.
+		Fixture.Loop.EndScene();
+		CHECK(Log.Count("The counter instance goes") == 1);
+		REQUIRE(Host.LoadModule(GetModuleFile("CounterV2")));
+		CHECK(Log.Count("The counter instance goes") == 2);
+	}
+	CHECK_FALSE(FDynamicLibrary::IsLoaded(File));
+}
+
+TEST_CASE("A game instance that is none is said, and the game plays with a plain one")
+{
+	FGameplayFixture Fixture;
+	FGameplayHost Host(false);
+	REQUIRE(Host.LoadModule(GetModuleFile("CounterV1")));
+	FScopedLogCapture Log;
+	for (const char* Name : {"Missing", "Counter"})
+	{
+		CAPTURE(Name);
+		const std::unique_ptr<FGameplaySessionSystem> Session = Fixture.Play(Host, Name);
+		REQUIRE(Host.GetWorld()->GetGameInstance() != nullptr);
+		CHECK(Host.GetWorld()->GetGameInstance()->GetClass() == UGameInstance::StaticClass());
+	}
+	CHECK(Log.Count("The game instance Missing is no C++ class of the game: the game plays with a plain one") == 1);
+	CHECK(Log.Count("The game instance Counter is no game instance (UGameInstance)") == 1);
+
+	const std::unique_ptr<FGameplaySessionSystem> Session = Fixture.Play(Host);
+	CHECK(Host.GetWorld()->GetGameInstance() != nullptr);
+	CHECK(Log.Messages.size() == 2);
 }
 
 TEST_CASE("A failed check in a module fails in the program")

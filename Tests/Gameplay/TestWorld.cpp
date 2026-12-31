@@ -305,6 +305,8 @@ TEST_CASE("Destroying an actor ends its children, and clears the properties that
 	ATestActor* Watcher = Cast<ATestActor>(Fixture.World->FindActor("Watcher"));
 	ATestActor* ChildActor = Fixture.Get(Child);
 	REQUIRE(Watcher->Target == ChildActor);
+	Watcher->Friends = {ChildActor, Watcher, nullptr, Fixture.Get(Parent)};
+	Watcher->Parts = {ChildActor->Recorder, Watcher->Recorder};
 	TakeGameplayEvents();
 
 	Fixture.Get(Parent)->OnTick = [ChildActor, Watcher](ATestActor& Actor)
@@ -330,6 +332,9 @@ TEST_CASE("Destroying an actor ends its children, and clears the properties that
 										  "Child EndPlay Destroyed",
 										  "Child Recorder.EndPlay Destroyed"});
 	CHECK(Watcher->Target == nullptr);
+	// Lists keep their length.
+	CHECK(Watcher->Friends == TArray<AActor*>{nullptr, Watcher, nullptr, nullptr});
+	CHECK(Watcher->Parts == TArray<TObjectPtr<UActorComponent>>{nullptr, Watcher->Recorder});
 	CHECK_FALSE(Fixture.Scene.GetRegistry().IsValid(Parent));
 	CHECK_FALSE(Fixture.Scene.GetRegistry().IsValid(Child));
 	CHECK(Fixture.World->GetAllActorsOfClass<ATestActor>() == std::vector<ATestActor*>{Watcher});

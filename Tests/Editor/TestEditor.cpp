@@ -1453,6 +1453,113 @@ TEST_CASE("When the game quits, play stops and the scene comes back as it was")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("A game that opens another scene plays on in it, and Stop brings the edited one back")
+{
+	FEditorFixture Fixture;
+	FEngineLoop* PlayLoop = nullptr;
+	std::vector<std::string> Started;
+	std::vector<const FScene*> Scenes;
+	Fixture.PlaySystems = [&](FScene& Scene, FEngineLoop& Loop)
+	{
+		PlayLoop = &Loop;
+		Started.push_back(Loop.GetScenePath());
+		Scenes.push_back(&Scene);
+	};
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FFakeEditorScripting Scripting;
+	FEditor& Editor = *Fixture.Editor;
+	Editor.SetScripting(&Scripting);
+	std::filesystem::create_directories(Fixture.Project / "Scenes");
+	std::ofstream(Fixture.Project / "Scenes" / "Two.scene.json")
+		<< R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [ { "Id": 0, "Name": "Boss",
+			"Components": { "MeshRenderer": { "Mesh": "builtin:Cube" } } } ] })";
+	std::ofstream(Fixture.Project / "Scenes" / "Broken.scene.json") << "{ nonsense";
+	REQUIRE(Editor.OpenScene("Level.scene.json"));
+	FEditorSession& Session = Editor.GetSession();
+	// Not saved: the game sees it all the same, whenever it plays this scene.
+	Session.CreateEntity("Unsaved");
+	Session.Select(Fixture.Find("Box"));
+	CHECK(Editor.GetPlayScenePath().empty());
+
+	REQUIRE(Editor.Play());
+	Fixture.Frames(2);
+	CHECK(Started == std::vector<std::string>{"Level.scene.json"});
+	CHECK(Editor.GetPlayScenePath() == "Level.scene.json");
+	CHECK(Scripting.NumPlayStarts == 1);
+
+	PlayLoop->RequestScene("Scenes/Two.scene.json");
+	CHECK_FALSE(Fixture.Find("Box").IsNull());
+	Fixture.Frames(2);
+	CHECK(Editor.IsPlaying());
+	CHECK(Started.back() == "Scenes/Two.scene.json");
+	CHECK(Scenes.back() == &Session.GetScene());
+	CHECK(Editor.GetPlayScenePath() == "Scenes/Two.scene.json");
+	CHECK(Session.IsPlayingOtherScene());
+	CHECK_FALSE(Fixture.Find("Boss").IsNull());
+	CHECK(Fixture.Find("Box").IsNull());
+	CHECK(Session.GetSelection().IsNull());
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "The game opened Scenes/Two.scene.json") == 1);
+	// The file that is edited is still the same.
+	CHECK(Session.GetScenePath().filename() == "Level.scene.json");
+
+	// One that cannot be loaded leaves the one that plays.
+	PlayLoop->RequestScene("Scenes/Broken.scene.json");
+	Fixture.Frames(1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "Cannot load the scene Scenes/Broken.scene.json") == 1);
+	CHECK(Editor.GetPlayScenePath() == "Scenes/Two.scene.json");
+	CHECK(Started.size() == 2);
+
+	// Back to the edited one, as it was at Play.
+	PlayLoop->RequestScene("Level.scene.json");
+	Fixture.Frames(1);
+	CHECK_FALSE(Session.IsPlayingOtherScene());
+	CHECK_FALSE(Fixture.Find("Unsaved").IsNull());
+	CHECK(Session.GetSelection() == Fixture.Find("Box"));
+
+	PlayLoop->RequestScene("Scenes/Two.scene.json");
+	Fixture.Frames(1);
+	REQUIRE(Editor.Stop());
+	CHECK_FALSE(Fixture.Find("Unsaved").IsNull());
+	CHECK(Session.GetSelection() == Fixture.Find("Box"));
+	CHECK(Session.IsModified());
+	CHECK(Editor.GetPlayScenePath().empty());
+	// Only a new game is one for the scripts, not every scene.
+	CHECK(Scripting.NumPlayStarts == 1);
+	Editor.SetScripting(nullptr);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A scene that was never saved starts anew without a path")
+{
+	FEditorFixture Fixture;
+	FEngineLoop* PlayLoop = nullptr;
+	int32 NumStarted = 0;
+	Fixture.PlaySystems = [&](FScene&, FEngineLoop& Loop)
+	{
+		PlayLoop = &Loop;
+		++NumStarted;
+	};
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditor& Editor = *Fixture.Editor;
+	Editor.GetSession().NewScene();
+	Editor.GetSession().CreateEntity("Hero");
+	REQUIRE(Editor.Play());
+	Editor.GetSession().GetScene().DestroyEntity(Fixture.Find("Hero"));
+	PlayLoop->RequestScene(PlayLoop->GetScenePath());
+	CHECK(Editor.RunPlayFrames(1, FEditor::PlayFixedDeltaSeconds));
+	CHECK(NumStarted == 2);
+	CHECK_FALSE(Fixture.Find("Hero").IsNull());
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "The game opened its scene anew") == 1);
+}
+
 TEST_CASE("New C++ Class prepares the project for C++ code and writes the class, or says what is wrong")
 {
 	REQUIRE_EDITOR_FIXTURE(Fixture);

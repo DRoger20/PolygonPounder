@@ -476,6 +476,40 @@ TEST_CASE("When the game quits during a Step, play stops and the agent is told")
 	CHECK(Contains(Fixture.Error("Step"), "Not playing"));
 }
 
+TEST_CASE("The agent is told when the game plays another scene, and sees its entities")
+{
+	FAgentFixture Fixture;
+	Fixture.PlaySystems = [](FScene&, FEngineLoop& Loop)
+	{
+		struct FOpenCrate final : FSystem
+		{
+			explicit FOpenCrate(FEngineLoop& InLoop) : Loop(InLoop) {}
+			void OnUpdate(FScene&, double) override
+			{
+				if (Loop.GetScenePath().empty())
+				{
+					Loop.RequestScene("Prefabs/Crate.prefab.json");
+				}
+			}
+			FEngineLoop& Loop;
+		};
+		Loop.AddSystem(std::make_unique<FOpenCrate>(Loop));
+	};
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Hero"}});
+	CHECK_FALSE(Fixture.Ok("GetScene").contains("PlayingScene"));
+	Fixture.Ok("Play");
+	CHECK_FALSE(Fixture.Ok("Step").contains("PlayingScene"));
+	CHECK(Fixture.Ok("Step")["PlayingScene"] == "Prefabs/Crate.prefab.json");
+	const FJson Scene = Fixture.Ok("GetScene");
+	CHECK(Scene["PlayingScene"] == "Prefabs/Crate.prefab.json");
+	CHECK(Scene["Entities"][0]["Name"] == "Crate");
+	Fixture.Ok("GetEntity", FJson{{"Entity", Scene["Entities"][0]["Entity"]}});
+	Fixture.Ok("Stop");
+	CHECK_FALSE(Fixture.Ok("GetScene").contains("PlayingScene"));
+	CHECK(Fixture.Ok("GetScene")["Entities"][0]["Name"] == "Hero");
+}
+
 TEST_CASE("The agent API says when the game has paused itself, which the editor's own pause is not")
 {
 	FAgentFixture Fixture;

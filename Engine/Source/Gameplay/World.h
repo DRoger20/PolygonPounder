@@ -4,9 +4,11 @@
 #include "Core/Project.h"
 #include "Core/Scene.h"
 #include "Gameplay/Actor.h"
+#include "Gameplay/GameInstance.h"
 #include "Gameplay/GameTypes.h"
 #include "Gameplay/Object.h"
 #include "Gameplay/PlayerInput.h"
+#include "Gameplay/SaveGame.h"
 #include "Gameplay/TimerManager.h"
 
 #include <functional>
@@ -22,7 +24,9 @@ class APawn;
 class APlayerController;
 class FClassRegistry;
 class FInputState;
+class FSaveGameStore;
 class FWidgetInput;
+class IAssetResolver;
 class IAudioEngine;
 
 /** What a world works with. Everything must outlive it. */
@@ -45,8 +49,21 @@ struct FWorldDesc
 	 * first; none, after logging why, if it cannot. Optional.
 	 */
 	std::function<std::vector<FEntity>(std::string_view Path)> Instantiate;
+	/** Finds the paths of assets, and assets by their paths, for saved games. Optional: without it, they are lost. */
+	IAssetResolver* Assets = nullptr;
+	/** Where the game's progress is saved. Optional: without it, nothing can be saved. */
+	const FSaveGameStore* SaveGames = nullptr;
+	/** What lasts longer than the world. Optional: whoever runs the world makes it, and frees it after the world. */
+	UGameInstance* GameInstance = nullptr;
 	/** What QuitGame does. Optional. */
 	std::function<void()> Quit;
+	/** The scene's path in the project, or empty if it was never saved. */
+	std::string LevelPath;
+	/** What OpenLevel and RestartLevel do; false, after logging why, if they cannot. Optional, both or neither. */
+	std::function<bool(std::string_view Path)> OpenLevel;
+	std::function<bool()> RestartLevel;
+	/** Whether the world ends for another level's to begin, rather than with the game. Optional. */
+	std::function<bool()> IsChangingLevel;
 	/** What SetGamePaused does, and whether the game is paused now. Optional, both or neither. */
 	std::function<void(bool bPaused)> SetPaused;
 	std::function<bool()> IsPaused;
@@ -58,7 +75,8 @@ struct FWorldDesc
 	std::function<void(bool bCaptured)> CaptureMouse;
 	/**
 	 * The class of the game's rules (an AGameModeBase, named without its prefix), which the world makes when the game
-	 * starts, with the player's controller and pawn. Optional: without it, nothing is made for the player.
+	 * starts, with the player's controller and pawn. Optional: without it, nothing is made for the player. The scene
+	 * can name another (FWorldSettingsComponent).
 	 */
 	std::string GameMode;
 	/** The project's input mappings, which the player's input components bind to. */
@@ -89,7 +107,10 @@ class UWorld
 {
 public:
 	UWorld(FScene& InScene, FWorldDesc InDesc);
-	/** Ends play for everything that is left, with EEndPlayReason::Quit. */
+	/**
+	 * Ends play for everything that is left, with EEndPlayReason::LevelTransition if another level follows; else with
+	 * Quit, and then shuts the game instance down.
+	 */
 	~UWorld();
 
 	UWorld(const UWorld&) = delete;
@@ -175,6 +196,52 @@ public:
 
 	/** Ends the game; in the editor, stops playing. */
 	void QuitGame();
+
+	/**
+	 * Plays another level from the next frame on, a scene of the project such as "Scenes/Level2.scene.json", as
+	 * Unreal's OpenLevel: everything in this one ends, with EEndPlayReason::LevelTransition, and only the game instance
+	 * stays. The rest of this frame runs as usual. False, after logging why, if there is no such scene. One that turns
+	 * out to be unusable is reported when it is loaded, and this one plays on.
+	 */
+	bool OpenLevel(std::string_view Path);
+	/** Plays this level from its start, as after the player lost. */
+	bool RestartLevel();
+	/** The level that plays, as OpenLevel takes it, or empty for a scene that was never saved. */
+	const FString& GetCurrentLevelPath() const { return Desc.LevelPath; }
+
+	/** True while the world ends for another level to play, rather than with the game. */
+	bool IsChangingLevel() const { return Desc.IsChangingLevel && Desc.IsChangingLevel(); }
+
+	/** What lasts while levels come and go: the game's own class if it is a T, else null. */
+	template <typename T = UGameInstance>
+	T* GetGameInstance() const
+	{
+		return Cast<T>(Desc.GameInstance);
+	}
+
+	// ---- Saving ----
+
+	/**
+	 * Saves the game's progress under a name, a slot, in place of what it had: every UPROPERTY of SaveGame that is not
+	 * Transient. Slots are files in the folder the system keeps such things in (FSaveGameStore; in the editor, the
+	 * project's Saved folder); their names have letters without accents, digits, spaces, "-" and "_". False, after
+	 * logging why, if it cannot be saved.
+	 */
+	bool SaveGameToSlot(const USaveGame& SaveGame, std::string_view Slot);
+
+	/** What a slot has, or null if it is empty, cannot be read or has another class of save game, which is logged. */
+	template <typename T>
+	TUniquePtr<T> LoadGameFromSlot(std::string_view Slot)
+	{
+		return TUniquePtr<T>(static_cast<T*>(LoadGameFromSlot(Slot, T::StaticClass()).release()));
+	}
+	TUniquePtr<USaveGame> LoadGameFromSlot(std::string_view Slot, const UClass* Class);
+
+	bool DoesSaveGameExist(std::string_view Slot) const;
+	/** Empties a slot; false if it was empty. */
+	bool DeleteGameInSlot(std::string_view Slot);
+	/** The slots that are not empty, sorted by name. */
+	TArray<FString> GetSaveGameSlots() const;
 
 	/**
 	 * Pauses the game from the next frame on, or lets it play on, as Unreal's SetGamePaused: physics, ticks, timers,
@@ -282,9 +349,14 @@ private:
 	void ApplyFields(UObject& Object, const std::vector<FScriptField>& Fields);
 	/** Gives new objects their saved values, then begins to play them, unless the game is starting. */
 	void StartNewObjects();
-	/** Makes the game mode, which makes the player's controller and pawn, after the scene's objects have their values.
+	/**
+	 * Starts the game instance, if this is the first world, and makes the game mode, which makes the player's
+	 * controller and pawn, after the scene's objects have their values.
 	 */
 	void StartGame();
+	void SpawnGameMode(const std::string& ClassName);
+	/** The class of this scene's rules: its own or the project's, or empty for none. */
+	std::string FindGameMode() const;
 	void BeginActor(AActor& Actor);
 	void BeginComponent(UActorComponent& Component);
 

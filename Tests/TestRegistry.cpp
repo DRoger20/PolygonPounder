@@ -50,6 +50,44 @@ TEST_CASE("Registry recycles indices but invalidates stale handles")
 	CHECK_FALSE(Registry.IsValid(Old));
 }
 
+TEST_CASE("A registry can make sure that handles of the one it follows are not valid in it")
+{
+	FRegistry First;
+	std::vector<FEntity> Old;
+	for (int32 Round = 0; Round < 3; ++Round)
+	{
+		const FEntity Again = First.CreateEntity();
+		Old.push_back(Again);
+		First.DestroyEntity(Again);
+	}
+	Old.push_back(First.CreateEntity());
+	Old.push_back(First.CreateEntity());
+
+	FRegistry Second;
+	Second.InvalidateHandlesOf(First);
+	std::vector<FEntity> New;
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		New.push_back(Second.CreateEntity());
+		CHECK(Second.IsValid(New.back()));
+	}
+	for (const FEntity Entity : Old)
+	{
+		CHECK_FALSE(Second.IsValid(Entity));
+	}
+
+	// Also those of the first, when a third follows.
+	FRegistry Third;
+	Third.InvalidateHandlesOf(Second);
+	Third.CreateEntity();
+	Old.insert(Old.end(), New.begin(), New.end());
+	for (const FEntity Entity : Old)
+	{
+		CHECK_FALSE(Third.IsValid(Entity));
+	}
+	CHECK_THROWS(Third.InvalidateHandlesOf(First));
+}
+
 TEST_CASE("Registry component add, get, find, remove")
 {
 	FRegistry Registry;

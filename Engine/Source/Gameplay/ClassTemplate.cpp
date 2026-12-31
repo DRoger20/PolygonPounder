@@ -4,9 +4,12 @@
 #include "Gameplay/Actor.h"
 #include "Gameplay/ActorComponent.h"
 #include "Gameplay/ClassRegistry.h"
+#include "Gameplay/GameInstance.h"
+#include "Gameplay/SaveGame.h"
 
 #include <algorithm>
 #include <fstream>
+#include <optional>
 #include <system_error>
 #include <utility>
 
@@ -46,6 +49,67 @@ void {Class}::{Tick}(float DeltaSeconds)
 {
 	Super::{Tick}(DeltaSeconds);
 }
+)";
+
+constexpr std::string_view GameInstanceHeaderText = R"(#pragma once
+
+#include "{ParentHeader}"
+
+#include "{Name}.generated.h"
+
+/**
+ * Lasts from the game's first level to its last: keep here what the levels share. Project.json's GameInstance has to
+ * name it: "GameInstance": "{Name}".
+ */
+UCLASS()
+class {Class} : public {Parent}
+{
+	GENERATED_BODY()
+
+public:
+	/** When the game starts, before its first level does. */
+	void Init() override;
+
+	/** When the game ends. */
+	void Shutdown() override;
+};
+)";
+
+constexpr std::string_view GameInstanceSourceText = R"(#include "{Name}.h"
+
+#include "Gameplay/World.h"
+
+void {Class}::Init()
+{
+	Super::Init();
+}
+
+void {Class}::Shutdown()
+{
+	Super::Shutdown();
+}
+)";
+
+constexpr std::string_view SaveGameHeaderText = R"(#pragma once
+
+#include "{ParentHeader}"
+
+#include "{Name}.generated.h"
+
+/** What the game saves: GetWorld()->SaveGameToSlot and LoadGameFromSlot<{Class}>. */
+UCLASS()
+class {Class} : public {Parent}
+{
+	GENERATED_BODY()
+
+public:
+	/** Where the player goes on: GetWorld()->GetCurrentLevelPath(). */
+	UPROPERTY()
+	FString Level;
+};
+)";
+
+constexpr std::string_view SaveGameSourceText = R"(#include "{Name}.h"
 )";
 
 bool IsUpper(char Character)
@@ -113,6 +177,31 @@ std::string CheckClassName(std::string_view Name, const FClassRegistry& Classes)
 	return {};
 }
 
+/** The texts a new class starts with. */
+struct FClassTexts
+{
+	std::string_view Header;
+	std::string_view Source;
+};
+
+/** Those for a class that derives from Parent, or nothing if it is of no kind that games derive from. */
+std::optional<FClassTexts> FindTemplate(const UClass& Parent)
+{
+	if (Parent.IsChildOf(AActor::StaticClass()) || Parent.IsChildOf(UActorComponent::StaticClass()))
+	{
+		return FClassTexts{HeaderText, SourceText};
+	}
+	if (Parent.IsChildOf(UGameInstance::StaticClass()))
+	{
+		return FClassTexts{GameInstanceHeaderText, GameInstanceSourceText};
+	}
+	if (Parent.IsChildOf(USaveGame::StaticClass()))
+	{
+		return FClassTexts{SaveGameHeaderText, SaveGameSourceText};
+	}
+	return std::nullopt;
+}
+
 bool WriteFile(const std::filesystem::path& File, const std::string& Text)
 {
 	std::ofstream Stream(File, std::ios::binary | std::ios::trunc);
@@ -136,9 +225,9 @@ std::string CheckNewGameplayClass(const std::filesystem::path& SourceFolder,
 	{
 		return "There is no class called \"" + std::string(Parent) + "\" to derive from";
 	}
-	if (!ParentClass->IsChildOf(AActor::StaticClass()) && !ParentClass->IsChildOf(UActorComponent::StaticClass()))
+	if (!FindTemplate(*ParentClass))
 	{
-		return "Classes derive from Actor, ActorComponent or a class that does";
+		return "Classes derive from Actor, ActorComponent, GameInstance, SaveGame or a class that does";
 	}
 	std::error_code Error;
 	for (const std::filesystem::path& File : {GetHeaderPath(SourceFolder, Name), GetSourcePath(SourceFolder, Name)})
@@ -177,7 +266,8 @@ FClassTemplateResult CreateGameplayClass(const std::filesystem::path& SourceFold
 		{"Tick", bActor ? "Tick" : "TickComponent"},
 	};
 	std::filesystem::create_directories(SourceFolder, Error);
-	for (const auto& [File, Text] : {std::pair(Result.Header, HeaderText), std::pair(Result.Source, SourceText)})
+	const FClassTexts Texts = *FindTemplate(*ParentClass);
+	for (const auto& [File, Text] : {std::pair(Result.Header, Texts.Header), std::pair(Result.Source, Texts.Source)})
 	{
 		if (!WriteFile(File, Expand(Text, Values)))
 		{

@@ -13,6 +13,8 @@
 #include <limits>
 #include <optional>
 #include <tuple>
+#include <utility>
+#include <variant>
 
 namespace
 {
@@ -972,4 +974,45 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Loading one entity's components reports w
 	CHECK(Serializer().LoadComponents(Scene, Entity, FJson::array(), ReadNothing, "Here") ==
 		  std::vector<std::string>{"Here: \"Components\" must be an object"});
 	CHECK(Serializer().LoadComponents(Scene, FEntity{500, 0}, FJson::object(), ReadNothing, "Gone").size() == 1);
+}
+
+TEST_CASE("Single values are saved as scene files write them, and load by the type that is expected")
+{
+	FTestAssets Assets;
+	Assets.Add(EAssetType::Mesh, 4, "Models/Hat.fbx");
+	const std::vector<std::pair<FDynamicValue, FJson>> Values = {
+		{true, true},
+		{int32(-5), -5},
+		{uint32(4000000000u), 4000000000u},
+		{0.5f, 0.5f},
+		{glm::vec2(1.0f, 2.0f), FJson{1.0f, 2.0f}},
+		{glm::vec3(1.0f, 2.0f, 3.0f), FJson{1.0f, 2.0f, 3.0f}},
+		{glm::vec4(1.0f, 2.0f, 3.0f, 4.0f), FJson{1.0f, 2.0f, 3.0f, 4.0f}},
+		{std::string("Text"), "Text"},
+		{FAssetRef{EAssetType::Mesh, 4}, "Models/Hat.fbx"},
+		{FAssetRef{EAssetType::Mesh, InvalidAssetId}, nullptr}};
+	for (const auto& [Value, Json] : Values)
+	{
+		CAPTURE(WriteJson(Json));
+		CHECK(SaveValue(Value, &Assets) == Json);
+		// What it held before only says what to expect.
+		FDynamicValue Loaded = Value;
+		std::visit([](auto& Stored) { Stored = {}; }, Loaded);
+		if (FAssetRef* Asset = std::get_if<FAssetRef>(&Loaded))
+		{
+			Asset->Type = EAssetType::Mesh;
+		}
+		CHECK(LoadValue(Json, Loaded, &Assets).empty());
+		CHECK(Loaded == Value);
+	}
+	CHECK(SaveValue(FEntity{3, 1}, &Assets).is_null());
+	// Without anything that knows their paths, assets are their ids.
+	CHECK(SaveValue(FAssetRef{EAssetType::Mesh, 4}, nullptr) == 4);
+
+	FDynamicValue Number = int32(7);
+	CHECK(LoadValue("seven", Number, &Assets) == "it must be a 32-bit integer");
+	CHECK(Number == FDynamicValue(int32(7)));
+	FDynamicValue Asset = FAssetRef{EAssetType::Mesh, 4};
+	CHECK(LoadValue("Models/Gone.fbx", Asset, &Assets).find("the asset") == 0);
+	CHECK(Asset == FDynamicValue(FAssetRef{EAssetType::Mesh, 4}));
 }

@@ -4,6 +4,8 @@
 #include "Core/Components.h"
 #include "Core/Log.h"
 #include "Core/PrefabSpawner.h"
+#include "Core/ProjectScene.h"
+#include "Core/SaveGameStore.h"
 #include "Core/WidgetInput.h"
 #include "Platform/DynamicLibrary.h"
 #include "Platform/Input.h"
@@ -203,6 +205,8 @@ struct FScriptContext
 	IAudioEngine* Audio = nullptr;
 	/** The loop of the session, which Application ends and pauses; null when nothing would. */
 	FEngineLoop* Loop = nullptr;
+	/** Null when there is nowhere to save a game. */
+	const FSaveGameStore* SaveGames = nullptr;
 	/** Keeps strings returned to C# alive until the next call that returns one. */
 	std::string Scratch;
 	/** Keeps entity lists returned to C# alive until the next call that returns one. */
@@ -1060,6 +1064,99 @@ void NativeSetPaused(int32 bPaused)
 	GContext->Loop->SetPaused(bPaused != 0);
 }
 
+int32 NativeLoadScene(const uint8* Path, int32 Length)
+{
+	if (GContext == nullptr || GContext->Loop == nullptr || GContext->Assets == nullptr)
+	{
+		PP_LOG(Script, Warning, "Scene.Load was called, but nothing runs this session to play another scene");
+		return 0;
+	}
+	return RequestProjectScene(*GContext->Loop, *GContext->Assets, ToView(Path, Length), "Script") ? 1 : 0;
+}
+
+int32 NativeRestartScene()
+{
+	if (GContext == nullptr || GContext->Loop == nullptr)
+	{
+		PP_LOG(Script, Warning, "Scene.Restart was called, but nothing runs this session to start it anew");
+		return 0;
+	}
+	return RequestSceneRestart(*GContext->Loop, "Script") ? 1 : 0;
+}
+
+/** Hands a text to C# that stays valid until the next call that returns one. */
+void ReturnText(std::string Text, const uint8** OutData, int32* OutLength)
+{
+	GContext->Scratch = std::move(Text);
+	*OutData = reinterpret_cast<const uint8*>(GContext->Scratch.data());
+	*OutLength = static_cast<int32>(GContext->Scratch.size());
+}
+
+void NativeGetScenePath(const uint8** OutData, int32* OutLength)
+{
+	*OutData = nullptr;
+	*OutLength = 0;
+	if (GContext != nullptr && GContext->Loop != nullptr)
+	{
+		ReturnText(GContext->Loop->GetScenePath(), OutData, OutLength);
+	}
+}
+
+int32 NativeSaveGame(const uint8* Slot, int32 SlotLength, const uint8* Text, int32 TextLength)
+{
+	if (GContext == nullptr || GContext->SaveGames == nullptr)
+	{
+		PP_LOG(Script, Error, "SaveGame.Save was called, but this session has no place for saved games");
+		return 0;
+	}
+	return GContext->SaveGames->SaveText(ToView(Slot, SlotLength), ToView(Text, TextLength)) ? 1 : 0;
+}
+
+int32 NativeLoadGame(const uint8* Slot, int32 SlotLength, const uint8** OutData, int32* OutLength)
+{
+	std::optional<std::string> Text = GContext != nullptr && GContext->SaveGames != nullptr
+										  ? GContext->SaveGames->LoadText(ToView(Slot, SlotLength))
+										  : std::nullopt;
+	if (!Text)
+	{
+		return 0;
+	}
+	ReturnText(std::move(*Text), OutData, OutLength);
+	return 1;
+}
+
+int32 NativeHasSavedGame(const uint8* Slot, int32 SlotLength)
+{
+	return GContext != nullptr && GContext->SaveGames != nullptr &&
+				   GContext->SaveGames->Exists(ToView(Slot, SlotLength))
+			   ? 1
+			   : 0;
+}
+
+int32 NativeDeleteSavedGame(const uint8* Slot, int32 SlotLength)
+{
+	return GContext != nullptr && GContext->SaveGames != nullptr &&
+				   GContext->SaveGames->Delete(ToView(Slot, SlotLength))
+			   ? 1
+			   : 0;
+}
+
+void NativeGetSaveSlots(const uint8** OutData, int32* OutLength)
+{
+	*OutData = nullptr;
+	*OutLength = 0;
+	if (GContext == nullptr || GContext->SaveGames == nullptr)
+	{
+		return;
+	}
+	std::string Lines;
+	for (const std::string& Slot : GContext->SaveGames->GetSlots())
+	{
+		Lines += (Lines.empty() ? "" : "\n") + Slot;
+	}
+	ReturnText(std::move(Lines), OutData, OutLength);
+}
+
 FScriptNativeApi MakeNativeApi()
 {
 	FScriptNativeApi Api;
@@ -1108,6 +1205,14 @@ FScriptNativeApi MakeNativeApi()
 	Api.RequestQuit = &NativeRequestQuit;
 	Api.GetPaused = &NativeGetPaused;
 	Api.SetPaused = &NativeSetPaused;
+	Api.LoadScene = &NativeLoadScene;
+	Api.RestartScene = &NativeRestartScene;
+	Api.GetScenePath = &NativeGetScenePath;
+	Api.SaveGame = &NativeSaveGame;
+	Api.LoadGame = &NativeLoadGame;
+	Api.HasSavedGame = &NativeHasSavedGame;
+	Api.DeleteSavedGame = &NativeDeleteSavedGame;
+	Api.GetSaveSlots = &NativeGetSaveSlots;
 	return Api;
 }
 
@@ -1894,6 +1999,11 @@ void FScriptHost::SetAudio(IAudioEngine* Audio)
 	Impl->Context.Audio = Audio;
 }
 
+void FScriptHost::SetSaveGames(const FSaveGameStore* SaveGames)
+{
+	Impl->Context.SaveGames = SaveGames;
+}
+
 void FScriptHost::SetLoop(FEngineLoop* Loop)
 {
 	Impl->Context.Loop = Loop;
@@ -1983,6 +2093,7 @@ FScriptSessionSystem::FScriptSessionSystem(FScriptHost& InHost, FScene& InScene,
 	SessionHost.SetAudio(Desc.Audio);
 	SessionHost.SetInput(Desc.Input);
 	SessionHost.SetWidgetInput(Desc.WidgetInput);
+	SessionHost.SetSaveGames(Desc.SaveGames);
 	SessionHost.SetLoop(Desc.Loop);
 }
 
@@ -1994,5 +2105,6 @@ FScriptSessionSystem::~FScriptSessionSystem()
 	SessionHost.SetAudio(nullptr);
 	SessionHost.SetInput(nullptr);
 	SessionHost.SetWidgetInput(nullptr);
+	SessionHost.SetSaveGames(nullptr);
 	SessionHost.SetLoop(nullptr);
 }

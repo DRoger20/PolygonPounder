@@ -2,6 +2,7 @@
 
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
+#include "Gameplay/GameModeBase.h"
 
 #include <system_error>
 #include <utility>
@@ -71,6 +72,19 @@ const std::vector<FScriptField>* FEditorGameplay::DescribeScript(std::string_vie
 const std::vector<std::string>& FEditorGameplay::GetScriptClasses()
 {
 	return ClassNames;
+}
+
+std::vector<std::string> FEditorGameplay::GetGameModes()
+{
+	std::vector<std::string> Names;
+	for (const UClass* Class : Host.GetClasses().GetClasses())
+	{
+		if (!Class->IsAbstract() && Class->IsChildOf(AGameModeBase::StaticClass()))
+		{
+			Names.push_back(Class->GetName());
+		}
+	}
+	return Names;
 }
 
 bool FEditorGameplay::ReloadScripts(FScene* PlayScene)

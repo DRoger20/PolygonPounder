@@ -14,6 +14,8 @@ const char* ToText(EEndPlayReason Reason)
 			return "Destroyed";
 		case EEndPlayReason::RemovedFromWorld:
 			return "RemovedFromWorld";
+		case EEndPlayReason::LevelTransition:
+			return "LevelTransition";
 		case EEndPlayReason::Quit:
 			return "Quit";
 	}
@@ -34,6 +36,11 @@ std::vector<std::string> TakeGameplayEvents()
 void RecordGameplayEvent(const AActor& Actor, const std::string& Event)
 {
 	Record(Actor, Event);
+}
+
+void RecordGameplayText(std::string Text)
+{
+	Events.push_back(std::move(Text));
 }
 
 bool URecorderComponent::bRecordTicks = false;

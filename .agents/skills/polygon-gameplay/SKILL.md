@@ -85,9 +85,23 @@ public:
   bindings. Setting the Button component's `bEnabled` to false greys it out.
 - Events of your own: a member `TMulticastDelegate<int32> OnScoreChanged;`, others `AddDynamic` to it, and
   `OnScoreChanged.Broadcast(Score)` calls them. Bindings end with the object they were added for.
-- Properties: only `ObjectMacros.h`'s types (bool, int32, uint32, float, FVector2D, FVector, FVector4, FQuat, FRotator,
-  FString, FEntity, asset handles, actor and component pointers, TSubclassOf). Another type is a compile error on the
-  member's line. Renaming a property loses the values scenes saved for it (a warning names them).
+- Levels: `GetWorld()->OpenLevel("Scenes/Level2.scene.json")` plays another scene from the next frame on and
+  `RestartLevel()` this one from its start; `GetCurrentLevelPath()` says which one plays. Everything in the old level ends
+  (`EndPlay(EEndPlayReason::LevelTransition)`), so what has to last (the score, what the player carries) belongs in a
+  game instance: `CreateClass { "Name": "MyGameInstance", "Parent": "GameInstance" }`, `"GameInstance":
+  "MyGameInstance"` in `Project.json`, and `GetGameInstance<UMyGameInstance>()` from any actor or component. Its `Init`
+  runs when the game starts and `Shutdown` when it ends.
+- Saving: derive a class from `USaveGame` (`CreateClass` with the parent `SaveGame`) with a `UPROPERTY()` for
+  everything to save, lists too (`TArray<FString>`), then `TUniquePtr<UProgress> Progress =
+  CreateSaveGameObject<UProgress>();`, fill it in, and `GetWorld()->SaveGameToSlot(*Progress, "Slot 1")`.
+  `GetWorld()->LoadGameFromSlot<UProgress>("Slot 1")` gives it back, or null if there is none; `DoesSaveGameExist`
+  (for a Continue button), `DeleteGameInSlot` and `GetSaveGameSlots` do what they say. Save names rather than entities
+  and pointers, which are others the next time. The files are in the user's folder for such things, and in the
+  project's `Saved/SaveGames` while playing in the editor.
+- Properties: only `ObjectMacros.h`'s types (bool, int32, uint32, float, FVector2D, FVector, FVector4, FQuat,
+  FRotator, FString, FEntity, asset handles, actor and component pointers, TSubclassOf, and in a plain `UPROPERTY()` a
+  TArray of these). Another type is a compile error on the member's line. Renaming a property loses the
+  values scenes saved for it (a warning names them).
 
 ## The player: game mode, controller, pawn
 
@@ -136,12 +150,13 @@ public:
   (`TargetArmLength`, `bUsePawnControlRotation`, `SocketOffset`, `bDoCollisionTest`, `bEnableCameraLag`), and the camera's
   entity below that. The arm turns the boom and puts the camera behind it, nearer when something is in between; the
   camera turns with the arm, not with the controller.
-- The game has the mouse while it plays (hidden, held in the window), and buttons need the cursor: to open a menu, show
-  its widget (`bVisible`), set `bShowMouseCursor` on the player's controller and call the pawn's
+- The game has the mouse while it plays (hidden, held in the window), and buttons need the cursor: to open a menu,
+  show its widget (`bVisible`), set `bShowMouseCursor` on the player's controller and call the pawn's
   `DisableInput(Controller)`; to close it, the reverse with `EnableInput`. The controller's own bindings
-  (`SetupInputComponent`) go on meanwhile, so bind the menu's key there. A game that starts with a scene of nothing but
-  widgets needs no camera, and without a game mode it never captures the mouse. In the editor Shift+F1 frees the mouse
-  and a click in the viewport gives it back.
+  (`SetupInputComponent`) go on meanwhile, so bind the menu's key there. A menu that is a scene of its own needs no
+  camera and no player: give it World Settings (Place Actors > Basic) whose `GameMode` is `None`, in place of the
+  project's, and it never captures the mouse. In the editor Shift+F1 frees the mouse and a click in the viewport gives
+  it back.
 - A pause menu: in the controller's `SetupInputComponent`, `GetInputComponent()->BindKey(EKey::Escape, IE_Pressed, this,
   &AHeroController::TogglePause).bExecuteWhenPaused = true;`, and `TogglePause` calls
   `GetWorld()->SetGamePaused(!GetWorld()->IsPaused())`, shows the menu's widget and sets `bShowMouseCursor` (no

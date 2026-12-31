@@ -145,13 +145,14 @@ TEST_CASE("A project file sets up the game's window, and wrong window settings k
 TEST_CASE("A project file names the game mode and the input mappings, and wrong ones are left out")
 {
 	const FProjectLoadResult Result = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
-		"GameMode": "ShooterGameMode",
+		"GameMode": "ShooterGameMode", "GameInstance": "ShooterGameInstance",
 		"Input": {
 			"Actions": [ { "Name": "Jump", "Key": "Space" }, { "Name": "Fire", "Key": "LeftMouseButton" } ],
 			"Axes": [ { "Name": "MoveForward", "Key": "W" }, { "Name": "Turn", "Key": "MouseX", "Scale": 0.25 } ] } })"));
 	REQUIRE(Result.bSuccess);
 	CHECK(Result.Warnings.empty());
 	CHECK(Result.Project.GameMode == "ShooterGameMode");
+	CHECK(Result.Project.GameInstance == "ShooterGameInstance");
 	CHECK(Result.Project.Input.Actions == std::vector<FInputActionKey>{{"Jump", "Space"}, {"Fire", "LeftMouseButton"}});
 	CHECK(Result.Project.Input.Axes ==
 		  std::vector<FInputAxisKey>{{"MoveForward", "W", 1.0f}, {"Turn", "MouseX", 0.25f}});
@@ -165,6 +166,12 @@ TEST_CASE("A project file names the game mode and the input mappings, and wrong 
 		REQUIRE(Bad.bSuccess);
 		CHECK(HasWarningContaining(Bad, "GameMode must be the name of a C++ class"));
 		CHECK(Bad.Project.GameMode.empty());
+		const FProjectLoadResult BadInstance = LoadProject(Parse(
+			(std::string(R"({ "Format": "PolygonPounderProject", "Version": 1, "GameInstance": )") + GameMode + " }")
+				.c_str()));
+		REQUIRE(BadInstance.bSuccess);
+		CHECK(HasWarningContaining(BadInstance, "GameInstance must be the name of a C++ class"));
+		CHECK(BadInstance.Project.GameInstance.empty());
 	}
 
 	const FProjectLoadResult Wrong = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
@@ -210,8 +217,10 @@ TEST_CASE("Projects save and load back, and project files are read from disk")
 	Project.Window.Width = 640;
 	Project.Window.bFullscreen = true;
 	CHECK_FALSE(SaveProject(Project).contains("GameMode"));
+	CHECK_FALSE(SaveProject(Project).contains("GameInstance"));
 	CHECK_FALSE(SaveProject(Project).contains("Input"));
 	Project.GameMode = "SavedGameMode";
+	Project.GameInstance = "SavedGameInstance";
 	Project.Input.Actions = {{"Jump", "Space"}};
 	Project.Input.Axes = {{"LookUp", "MouseY", -0.5f}};
 	const FProjectLoadResult Loaded = LoadProject(SaveProject(Project));

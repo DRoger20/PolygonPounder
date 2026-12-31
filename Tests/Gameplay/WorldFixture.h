@@ -6,6 +6,7 @@
 #include "Platform/Input.h"
 #include "TestActors.h"
 #include "TestFramework.h"
+#include "TestSaves.h"
 
 #include <doctest/doctest.h>
 
@@ -86,6 +87,10 @@ struct FWorldFixture
 		Classes.Add(ATestGameMode::StaticClass());
 		Classes.Add(ATestCharacter::StaticClass());
 		Classes.Add(ATestProjectile::StaticClass());
+		Classes.Add(UTestGameInstance::StaticClass());
+		Classes.Add(UTestSaveGame::StaticClass());
+		Classes.Add(UDerivedSaveGame::StaticClass());
+		Classes.Add(UOtherSaveGame::StaticClass());
 		Desc.Classes = &Classes;
 		Desc.Physics = &Physics;
 		Desc.Input = &Input;

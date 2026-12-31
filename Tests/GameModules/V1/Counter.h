@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Gameplay/Actor.h"
+#include "Gameplay/GameInstance.h"
 
 #include "Counter.generated.h"
 
@@ -26,6 +27,20 @@ public:
 
 	UPROPERTY(VisibleAnywhere)
 	int32 Count = 0;
+};
+
+/** Counts the levels that were played. */
+UCLASS()
+class UCounterInstance : public UGameInstance
+{
+	GENERATED_BODY()
+
+public:
+	~UCounterInstance() override;
+	void Init() override;
+	void Shutdown() override;
+
+	int32 NumLevels = 0;
 };
 
 /** Only in the first version. */

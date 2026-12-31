@@ -7,6 +7,25 @@ void ACounter::BeginPlay()
 	PP_LOG(Gameplay, Warning, "Counter V1 begins at %s", GetName().c_str());
 	// Left in the scene: whoever ends the session has to remove it, as its code is the module's.
 	AddComponent<FModuleDataComponent>()->Value = 41;
+	if (UCounterInstance* Instance = GetGameInstance<UCounterInstance>())
+	{
+		PP_LOG(Gameplay, Warning, "Level %d", ++Instance->NumLevels);
+	}
+}
+
+UCounterInstance::~UCounterInstance()
+{
+	PP_LOG(Gameplay, Warning, "The counter instance goes");
+}
+
+void UCounterInstance::Init()
+{
+	PP_LOG(Gameplay, Warning, "The counter instance starts");
+}
+
+void UCounterInstance::Shutdown()
+{
+	PP_LOG(Gameplay, Warning, "The counter instance ends after %d levels", NumLevels);
 }
 
 void ACounter::Tick(float DeltaSeconds)

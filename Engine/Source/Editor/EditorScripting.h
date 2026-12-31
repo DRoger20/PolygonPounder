@@ -30,12 +30,21 @@ public:
 	/** The script classes there are (FScriptHost::GetScriptClasses), in order; cached like DescribeScript. */
 	virtual const std::vector<std::string>& GetScriptClasses() = 0;
 
+	/** The classes a scene can have for its rules (FWorldSettingsComponent), which only C++ code has. Not cached. */
+	virtual std::vector<std::string> GetGameModes() { return {}; }
+
 	/**
 	 * Loads the script assemblies again (hot reload). PlayScene is the scene being played, whose running scripts are
 	 * replaced by instances of the new classes that keep their field values, or null when nothing plays. False (after
 	 * logging why) if an assembly could not be loaded.
 	 */
 	virtual bool ReloadScripts(FScene* PlayScene) = 0;
+
+	/**
+	 * Play starts, not merely another scene of the game that plays: what the last game left in static members, where
+	 * games keep what their scenes share, must be gone.
+	 */
+	virtual void OnPlayStarting() {}
 
 	/**
 	 * True once when the script assemblies have changed on disk (a build finished writing them) since they were last

@@ -6,7 +6,9 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <memory>
 #include <string>
+#include <vector>
 
 // The names gameplay code uses for the engine's basic types, after Unreal's. World space is the engine's: metres,
 // right-handed, +Y up, and what looks "forward" looks down its local -Z axis.
@@ -15,6 +17,11 @@ using FVector2D = glm::vec2;
 using FVector = glm::vec3;
 using FVector4 = glm::vec4;
 using FQuat = glm::quat;
+/** The standard library's, with its functions: push_back and size, where Unreal's have Add and Num. */
+template <typename T>
+using TArray = std::vector<T>;
+template <typename T>
+using TUniquePtr = std::unique_ptr<T>;
 
 /**
  * A rotation as three angles in degrees, applied roll first, then pitch, then yaw, so yaw always turns around the

@@ -3,6 +3,7 @@
 #include "Core/Scene.h"
 #include "Core/System.h"
 
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -166,6 +167,80 @@ TEST_CASE("Engine loop destroys its systems in reverse order of addition")
 		Loop.AddSystem(std::make_unique<FDestroyLogger>("Audio", Destroyed));
 	}
 	CHECK(Destroyed == std::vector<std::string>{"Audio", "Scripts", "Physics"});
+}
+
+TEST_CASE("Engine loop remembers the last scene the game asked for until its owner takes it")
+{
+	FEngineLoop Loop;
+	CHECK(Loop.GetScenePath().empty());
+	CHECK_FALSE(Loop.TakeRequestedScene().has_value());
+	Loop.SetScenePath("Scenes/Menu.scene.json");
+	Loop.RequestScene("Scenes/One.scene.json");
+	Loop.RequestScene("Scenes/Two.scene.json");
+	CHECK(Loop.TakeRequestedScene() == std::optional<std::string>("Scenes/Two.scene.json"));
+	CHECK_FALSE(Loop.TakeRequestedScene().has_value());
+	// Asking changes nothing by itself.
+	CHECK(Loop.GetScenePath() == "Scenes/Menu.scene.json");
+}
+
+TEST_CASE("Ending a scene tells the systems that the game goes on, and the next one starts afresh")
+{
+	/** Says on its way out what it was told, and asks for things that no longer count. */
+	class FLastWords : public FSystem
+	{
+	public:
+		FLastWords(std::string InName, FEngineLoop& InLoop, std::vector<std::string>& InLog)
+			: Name(std::move(InName)), Loop(InLoop), Log(InLog)
+		{
+		}
+		~FLastWords() override
+		{
+			Log.push_back(Name + (Loop.IsChangingScene() ? " changes" : " ends"));
+			Loop.RequestScene("Scenes/TooLate.scene.json");
+			Loop.SetPaused(true);
+			Loop.SetWantsMouseCapture(true);
+		}
+
+	private:
+		std::string Name;
+		FEngineLoop& Loop;
+		std::vector<std::string>& Log;
+	};
+
+	std::vector<std::string> Log;
+	std::vector<std::string> Updates;
+	FScene Scene;
+	{
+		FEngineLoop Loop(0.01, 8);
+		Loop.AddSystem(std::make_unique<FLastWords>("First", Loop, Log));
+		Loop.AddSystem(std::make_unique<FLastWords>("Second", Loop, Log));
+		// Half a fixed update is left over.
+		Loop.Tick(Scene, 0.015);
+
+		Loop.EndScene();
+		CHECK(Log == std::vector<std::string>{"Second changes", "First changes"});
+		CHECK(Loop.GetNumSystems() == 0);
+		CHECK_FALSE(Loop.IsChangingScene());
+		CHECK_FALSE(Loop.TakeRequestedScene().has_value());
+		CHECK_FALSE(Loop.IsPaused());
+		CHECK_FALSE(Loop.WantsMouseCapture());
+
+		// The time it took to load is in the next two frames, and is not the game's.
+		auto* System = static_cast<FRecordingSystem*>(Loop.AddSystem(std::make_unique<FRecordingSystem>("A", Updates)));
+		for (const double Delta : {3.0, 5.0})
+		{
+			Updates.clear();
+			Loop.Tick(Scene, Delta);
+			CHECK(System->LastDelta == doctest::Approx(0.01));
+			CHECK(Updates == std::vector<std::string>{"A:begin", "A:fixed", "A:update"});
+		}
+		Loop.Tick(Scene, 0.025);
+		CHECK(System->LastDelta == doctest::Approx(0.025));
+
+		Log.clear();
+		Loop.AddSystem(std::make_unique<FLastWords>("Third", Loop, Log));
+	}
+	CHECK(Log == std::vector<std::string>{"Third ends"});
 }
 
 TEST_CASE("Engine loop rejects null systems")

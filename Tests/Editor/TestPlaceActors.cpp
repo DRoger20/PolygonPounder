@@ -75,13 +75,19 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 		 {"Empty Actor", "Camera",		 "Player Start", "Directional Light", "Environment",   "Cube",
 		  "Sphere",		 "Plane",		 "Box Trigger",	 "Sphere Trigger",	  "Ambient Sound", "Text",
 		  "Image",		 "Progress Bar", "Button",		 "Name Tag",		  "Canvas Panel",  "PlayerStart",
-		  "Pawn",		 "DefaultPawn",	 "Character"})
+		  "Pawn",		 "DefaultPawn",	 "Character",	 "World Settings"})
 	{
 		CHECK_MESSAGE(FindActor(Actors, Name) != nullptr, Name);
 	}
 	// Not AActor itself, which is the empty actor; not the classes the game makes itself, nor components.
-	for (const char* Name :
-		 {"Actor", "GameModeBase", "Controller", "PlayerController", "InputComponent", "CharacterMovementComponent"})
+	for (const char* Name : {"Actor",
+							 "GameModeBase",
+							 "Controller",
+							 "PlayerController",
+							 "InputComponent",
+							 "CharacterMovementComponent",
+							 "GameInstance",
+							 "SaveGame"})
 	{
 		CHECK_MESSAGE(FindActor(Actors, Name) == nullptr, Name);
 	}

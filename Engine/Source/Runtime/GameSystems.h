@@ -11,6 +11,7 @@ class FAudioEngine;
 class FGameplayHost;
 class FInputState;
 class FRenderer;
+class FSaveGameStore;
 class FScriptHost;
 class FTypeRegistry;
 
@@ -30,7 +31,10 @@ struct FGameSessionDesc
 	FAudioEngine* Audio = nullptr;
 	/** The game's C++ code. */
 	FGameplayHost* Gameplay = nullptr;
-	/** The project's game mode class and input mappings, for the C++ code (Project.json's GameMode and Input). */
+	/** Where the game's code saves the player's progress; null for nowhere. */
+	const FSaveGameStore* SaveGames = nullptr;
+	/** The project's classes and input mappings for the C++ code (Project.json's GameInstance, GameMode and Input). */
+	std::string GameInstance;
 	std::string GameMode;
 	FProjectInput PlayerInput;
 	/** The game's C# scripts; null for none. */
@@ -46,5 +50,9 @@ struct FGameSessionDesc
  * The audio engine is reset when the session starts, so sources that play on start play again, and when it ends, to
  * silence them. The systems of the game's code are destroyed first (FEngineLoop destroys systems newest first), so
  * every EndPlay and OnDestroy runs while physics and audio still exist.
+ *
+ * A game goes on in another scene when its code asks for one: FEngineLoop::EndScene ends these systems, and this adds
+ * them again for the next scene, with the same description. What the two share is what the description names, the
+ * game's C++ game instance and the static members of its C# classes. Tell the loop the scene's path before.
  */
 void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionDesc& Desc);

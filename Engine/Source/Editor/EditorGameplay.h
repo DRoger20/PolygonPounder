@@ -46,6 +46,7 @@ public:
 	const std::vector<FScriptField>* DescribeScript(std::string_view ClassName) override;
 	/** Those an entity can have: no abstract ones. */
 	const std::vector<std::string>& GetScriptClasses() override;
+	std::vector<std::string> GetGameModes() override;
 	/** Loads the module again, or when play stops if the game plays. True without a module. */
 	bool ReloadScripts(FScene* PlayScene) override;
 	bool HaveScriptsChanged() override;

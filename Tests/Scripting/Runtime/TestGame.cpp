@@ -147,7 +147,7 @@ TEST_CASE("A game without a usable project or start scene is not created, and sa
 
 	Project.Write("Project.json",
 				  R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Scenes/Missing.scene.json" })");
-	CHECK(Contains(CreateFailing(*Device, Project.Root), "Cannot load the start scene Scenes/Missing.scene.json"));
+	CHECK(Contains(CreateFailing(*Device, Project.Root), "Cannot load the scene Scenes/Missing.scene.json"));
 
 	// A project without scripts needs no script host.
 	Project.Write("Scenes/Main.scene.json",
@@ -241,6 +241,87 @@ TEST_CASE("A click on a button of a game's menu goes to its scripts, and is no s
 	CHECK(Frame(Beside, true) == FLines{"Menu: Unhovered Play"});
 	CHECK(Frame(Beside, false) == FLines{"Menu: Released Play"});
 	CHECK(Frame(Beside, true) == FLines{"Bang"});
+	CHECK(Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A game goes from scene to scene, keeps what its scripts share, and saves the player's progress")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	std::filesystem::copy_file(PP_TEST_SCRIPTS_ASSEMBLY, Project.Root / "Game.dll");
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "One.json", "ScriptAssemblies": ["Game.dll"] })");
+	const std::string Runner = R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Runner", "Components": {
+			"Script": { "Scripts": [ { "Class": "TestScripts.LevelRunner" } ] } } })";
+	Project.Write("One.json", Runner + "] }");
+	Project.Write("Two.json", Runner + R"(, { "Id": 2, "Name": "Only in Two", "Components": {} } ] })");
+	Project.Write("Broken.json", "{ nonsense");
+	FInputState Input;
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
+	Desc.Input = &Input;
+	Desc.SaveFolder = Project.Root / "Saves";
+	using FLines = std::vector<std::string>;
+	const auto Run =
+		[&](FGame& Game, FScopedLogCapture& Capture, std::optional<EKey> Key, double Seconds = FrameSeconds)
+	{
+		Input.BeginFrame();
+		if (Key)
+		{
+			Input.SetKey(*Key, true);
+		}
+		Capture.Messages.clear();
+		Game.Update(Seconds);
+		if (Key)
+		{
+			Input.SetKey(*Key, false);
+		}
+		return Capture.Messages;
+	};
+	{
+		FScopedLogCapture Capture(ELogVerbosity::Log);
+		const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+		REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+		CHECK(Game->GetScenePath() == "One.json");
+		CHECK(Run(*Game, Capture, {}) == FLines{"One.json starts as level 1, kept entity gone"});
+		CHECK(Run(*Game, Capture, EKey::L) == FLines{"Nothing saved"});
+
+		// The next scene plays from the next frame on.
+		CHECK(Run(*Game, Capture, EKey::N) == FLines{"Next: True"});
+		CHECK(Game->GetScenePath() == "One.json");
+		CHECK(Run(*Game, Capture, {}, 5.0) ==
+			  FLines{"Cannot open the scene 'Two.json': the scene is being changed already",
+					 "One.json ends, too late to load: False",
+					 "Two.json starts as level 2, kept entity gone"});
+		CHECK(Game->GetScenePath() == "Two.json");
+		CHECK(Game->GetScene().FindEntityByName("Only in Two") != NullEntity);
+		CHECK(Run(*Game, Capture, EKey::S).empty());
+
+		// This one again.
+		Game->GetScene().DestroyEntity(Game->GetScene().FindEntityByName("Only in Two"));
+		CHECK(Run(*Game, Capture, EKey::R).empty());
+		CHECK(Run(*Game, Capture, {}).back() == "Two.json starts as level 3, kept entity gone");
+		CHECK(Game->GetScene().FindEntityByName("Only in Two") != NullEntity);
+
+		// A scene that is missing or broken leaves the one that plays, and says why.
+		CHECK(Run(*Game, Capture, EKey::M) ==
+			  FLines{"Cannot open the scene 'Missing.json': the project has no such file", "Missing: False"});
+		CHECK(Run(*Game, Capture, EKey::B).empty());
+		const FLines Broken = Run(*Game, Capture, {});
+		REQUIRE(Broken.size() == 1);
+		CHECK(Contains(Broken[0], "Cannot load the scene Broken.json: "));
+		CHECK(Game->GetScenePath() == "Two.json");
+		CHECK(Run(*Game, Capture, EKey::L) == FLines{"Saved: 2 in Two.json"});
+	}
+	CHECK(std::filesystem::exists(Desc.SaveFolder / "Slot 1.save.json"));
+	// The next run of the game finds it.
+	FScopedLogCapture Capture(ELogVerbosity::Log);
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	CHECK(Run(*Game, Capture, EKey::L) ==
+		  FLines{"One.json starts as level 1, kept entity gone", "Saved: 2 in Two.json"});
 	CHECK(Device->GetErrorCount() == 0);
 }
 

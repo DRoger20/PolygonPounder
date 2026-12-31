@@ -365,6 +365,8 @@ FEditorSession::FSnapshot FEditorSession::TakeSnapshot() const
 void FEditorSession::RestoreCurrent()
 {
 	auto Restored = std::make_unique<FScene>();
+	// A game that plays on in it must not find other entities by handles it kept.
+	Restored->GetRegistry().InvalidateHandlesOf(Scene->GetRegistry());
 	const FSceneSerializer Serializer(Types);
 	const FSceneLoadResult Result = Serializer.Load(*Restored, Current.Document);
 	// The session wrote the document itself, from a valid scene.
@@ -382,6 +384,7 @@ void FEditorSession::RestoreCurrent()
 void FEditorSession::ResetHistory()
 {
 	bPlaying = false;
+	bPlayingOtherScene = false;
 	Current = TakeSnapshot();
 	Current.Version = NextVersion++;
 	SavedVersion = Current.Version;
@@ -466,15 +469,42 @@ bool FEditorSession::EndPlay()
 	{
 		return false;
 	}
+	KeepPlaySelection();
+	bPlaying = false;
+	bPlayingOtherScene = false;
+	RestoreCurrent();
+	return true;
+}
+
+void FEditorSession::ReplacePlayScene(std::unique_ptr<FScene> Next)
+{
+	PP_CHECKF(bPlaying && Next != nullptr, "Only a scene that plays is replaced, and by another");
+	KeepPlaySelection();
+	bPlayingOtherScene = true;
+	Scene = std::move(Next);
+	Selection = NullEntity;
+}
+
+void FEditorSession::RestartPlayScene()
+{
+	PP_CHECKF(bPlaying, "Only a scene that plays starts anew");
+	KeepPlaySelection();
+	bPlayingOtherScene = false;
+	RestoreCurrent();
+}
+
+void FEditorSession::KeepPlaySelection()
+{
+	if (bPlayingOtherScene)
+	{
+		return;
+	}
 	// Current.Entities still names the entities that existed before playing, by the handles they have kept since.
 	const int64 Live = FindSelectionIndex();
 	if (Live >= 0 || GetSelection().IsNull())
 	{
 		Current.Selection = Live;
 	}
-	bPlaying = false;
-	RestoreCurrent();
-	return true;
 }
 
 // ---- Files ----

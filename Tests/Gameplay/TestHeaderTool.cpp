@@ -319,7 +319,9 @@ TEST_CASE("A class needs its generated header, included last")
 TEST_CASE("The header tool writes the code of a module")
 {
 	const FToolFixture Fixture;
-	Fixture.Write("Door.h", MakeHeader("\n\t/** Says \"hello\\\" */\n\tUPROPERTY(EditAnywhere)\n\tfloat Angle;\n"));
+	Fixture.Write("Door.h",
+				  MakeHeader("\n\t/** Says \"hello\\\" */\n\tUPROPERTY(EditAnywhere)\n\tfloat Angle;\n"
+							 "\tUPROPERTY(Transient)\n\tTArray<int32> Steps;\n"));
 	Fixture.Write("Data/Types.h", "#pragma once\nstruct FData {};\n");
 	CHECK(RunHeaderTool(Fixture.Options).empty());
 
@@ -338,6 +340,11 @@ TEST_CASE("The header tool writes the code of a module")
 	CHECK(Contains(Code,
 				   "MakeClassProperty<&ADoor::Angle>(\"Angle\", \"Says \\\"hello\\\\\\\"\", "
 				   "EClassPropertyFlags::Edit | EClassPropertyFlags::Visible)"));
+	CHECK(Contains(Code, "PP_CHECK_PROPERTY_TYPE(ADoor, Angle, true);"));
+	CHECK(Contains(Code, "PP_CHECK_PROPERTY_TYPE(ADoor, Steps, false);"));
+	CHECK(Contains(Code,
+				   "MakeClassProperty<&ADoor::Steps>(\"Steps\", \"\", "
+				   "EClassPropertyFlags::None | EClassPropertyFlags::Transient)"));
 	// Errors in a class point to its header.
 	CHECK(Contains(Code, "#line 14 \""));
 	CHECK(Contains(Code, "/Source/Door.h\""));

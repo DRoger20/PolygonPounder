@@ -17,6 +17,7 @@ struct FParsedProperty
 	int32 Line = 0;
 	bool bEditable = false;
 	bool bVisible = false;
+	bool bTransient = false;
 };
 
 /** A class marked UCLASS. */

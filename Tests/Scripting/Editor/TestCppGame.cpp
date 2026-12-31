@@ -1,6 +1,7 @@
 #include "AgentGame.h"
 
 #include "Core/PathUtf8.h"
+#include "Core/Project.h"
 #include "Core/ProjectTemplate.h"
 #include "Platform/Process.h"
 
@@ -133,6 +134,7 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	ReplaceInFile(Header, "int32 Ticks = 0;", "std::vector<int32> Ticks;");
 	std::string Errors = CompileMistake(Game);
 	CHECK_MESSAGE(Errors.find("Spinner.h") != std::string::npos, Errors);
+	CHECK_MESSAGE(Errors.find("The editor does not show lists") != std::string::npos, Errors);
 	std::ofstream(Header, std::ios::binary | std::ios::trunc) << GoodHeader;
 	ReplaceInFile(Game.Root / "Source/Spinner.cpp", "++Ticks;", "++Tocks;");
 	Errors = CompileMistake(Game);
@@ -172,14 +174,15 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	// 5. A menu: its class frees the mouse, keeps the pawn still and starts the game once its button is clicked.
 	Game.Ok("CreateClass", FJson{{"Name", "MainMenu"}, {"Parent", "Actor"}});
 	const std::filesystem::path MenuSource = Game.Root / "Source/MainMenu.cpp";
-	ReplaceInFile(
-		Game.Root / "Source/MainMenu.h",
-		"	void BeginPlay() override;",
-		"	void BeginPlay() override;\n\n	void StartGame();\n	void TogglePause();\n\n	UPROPERTY(VisibleAnywhere)\n"
-		"	bool bStarted = false;");
+	ReplaceInFile(Game.Root / "Source/MainMenu.h",
+				  "	void BeginPlay() override;",
+				  "	void BeginPlay() override;\n\n	void StartGame();\n	void TogglePause();\n	void NextLevel();\n\n"
+				  "	UPROPERTY(VisibleAnywhere)\n"
+				  "	bool bStarted = false;");
 	ReplaceInFile(MenuSource,
 				  "#include \"MainMenu.h\"",
-				  "#include \"MainMenu.h\"\n\n#include \"Gameplay/InputComponent.h\"\n#include \"Gameplay/Pawn.h\"\n"
+				  "#include \"MainMenu.h\"\n\n#include \"Progress.h\"\n#include \"Session.h\"\n\n"
+				  "#include \"Gameplay/InputComponent.h\"\n#include \"Gameplay/Pawn.h\"\n"
 				  "#include \"Gameplay/PlayerController.h\"\n#include \"Gameplay/World.h\"");
 	ReplaceInFile(MenuSource,
 				  "	Super::BeginPlay();\n}",
@@ -187,6 +190,8 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 				  "	GetWorld()->FindActor(\"Play\")->OnClicked.AddDynamic(this, &AMainMenu::StartGame);\n"
 				  "	GetWorld()->GetFirstPlayerController()->GetInputComponent()->BindKey(\n"
 				  "		EKey::P, IE_Pressed, this, &AMainMenu::TogglePause).bExecuteWhenPaused = true;\n"
+				  "	GetWorld()->GetFirstPlayerController()->GetInputComponent()->BindKey(\n"
+				  "		EKey::N, IE_Pressed, this, &AMainMenu::NextLevel);\n"
 				  "	GetWorld()->GetFirstPlayerController()->bShowMouseCursor = true;\n"
 				  "	GetWorld()->GetPlayerPawn()->DisableInput(GetWorld()->GetFirstPlayerController());\n}\n\n"
 				  "void AMainMenu::StartGame()\n{\n"
@@ -196,7 +201,41 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 				  "	GetWorld()->GetPlayerPawn()->EnableInput(GetWorld()->GetFirstPlayerController());\n}\n\n"
 				  "void AMainMenu::TogglePause()\n{\n"
 				  "	GetWorld()->SetGamePaused(!GetWorld()->IsPaused());\n"
-				  "	FindComponent<FWidgetComponent>()->bVisible = GetWorld()->IsPaused();\n}");
+				  "	FindComponent<FWidgetComponent>()->bVisible = GetWorld()->IsPaused();\n}\n\n"
+				  "void AMainMenu::NextLevel()\n{\n"
+				  "	++GetGameInstance<USession>()->NumLevels;\n"
+				  "	TUniquePtr<UProgress> Progress = CreateSaveGameObject<UProgress>();\n"
+				  "	Progress->Level = \"Scenes/Level2.scene.json\";\n"
+				  "	Progress->Times = {3, 1, 2};\n"
+				  "	if (GetWorld()->SaveGameToSlot(*Progress, \"Slot 1\"))\n	{\n"
+				  "		GetWorld()->OpenLevel(Progress->Level);\n	}\n}");
+	// What lasts between levels, what is saved, and a class of the second level that shows both.
+	CHECK(Game.Ok("CreateClass", FJson{{"Name", "Session"}, {"Parent", "GameInstance"}})["Class"] == "USession");
+	ReplaceInFile(Game.Root / "Source/Session.h",
+				  "	void Shutdown() override;",
+				  "	void Shutdown() override;\n\n	int32 NumLevels = 1;\n	FString LastLevel;");
+	CHECK(Game.Ok("CreateClass", FJson{{"Name", "Progress"}, {"Parent", "SaveGame"}})["Class"] == "UProgress");
+	ReplaceInFile(Game.Root / "Source/Progress.h",
+				  "	FString Level;",
+				  "	FString Level;\n\n	UPROPERTY()\n	TArray<int32> Times;");
+	Game.Ok("CreateClass", FJson{{"Name", "Report"}});
+	ReplaceInFile(Game.Root / "Source/Report.h",
+				  "	void BeginPlay() override;",
+				  "	void BeginPlay() override;\n\n	UPROPERTY(VisibleAnywhere)\n	int32 NumLevels = 0;\n\n"
+				  "	UPROPERTY(VisibleAnywhere)\n	int32 NumTimes = 0;\n\n"
+				  "	UPROPERTY(VisibleAnywhere)\n	FString Saved;");
+	ReplaceInFile(
+		Game.Root / "Source/Report.cpp",
+		"#include \"Report.h\"",
+		"#include \"Report.h\"\n\n#include \"Progress.h\"\n#include \"Session.h\"\n\n#include \"Gameplay/World.h\"");
+	ReplaceInFile(
+		Game.Root / "Source/Report.cpp",
+		"	Super::BeginPlay();",
+		"	Super::BeginPlay();\n"
+		"	NumLevels = GetGameInstance<USession>()->NumLevels;\n"
+		"	if (const TUniquePtr<UProgress> Progress = GetWorld()->LoadGameFromSlot<UProgress>(\"Slot 1\"))\n	{\n"
+		"		Saved = Progress->Level;\n		NumTimes = static_cast<int32>(Progress->Times.size());\n	}");
+	ReplaceInFile(Game.Root / FProject::FileName, "\"GameMode\":", "\"GameInstance\": \"Session\",\n	\"GameMode\":");
 	Game.Ok("Compile");
 	Game.Ok("CreateEntity",
 			FJson{{"Name", "Menu"},
@@ -250,13 +289,41 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	Game.Ok("Stop");
 	Game.Ok("SaveScene");
 
-	// 6. The exported game has the compiled code but not its source, and runs without any part of .NET.
+	// 6. Another level, without a pawn: what is kept and what was saved arrive there, and Stop brings this one back.
+	std::ofstream(Game.Root / "Scenes/Level2.scene.json")
+		<< R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+			{ "Id": 0, "Name": "Report", "Components": { "Actor": { "Classes": [ { "Class": "Report" } ] } } },
+			{ "Id": 1, "Name": "Settings", "Components": { "WorldSettings": { "GameMode": "None" } } } ] })";
+	for (int32 Run = 0; Run < 2; ++Run)
+	{
+		CAPTURE(Run);
+		Game.Ok("Play");
+		Game.Ok("SetInput", FJson{{"Keys", FJson::array()}});
+		Game.Ok("Step");
+		Game.Ok("SetInput", FJson{{"Keys", {"N"}}});
+		CHECK_FALSE(Game.Ok("Step").contains("PlayingScene"));
+		Game.Ok("SetInput", FJson{{"Keys", FJson::array()}});
+		CHECK(Game.Ok("Step", FJson{{"Frames", 2}})["PlayingScene"] == "Scenes/Level2.scene.json");
+		CHECK(Game.Ok("GetScene")["Entities"].size() == 2);
+		const FJson Report = Game.Ok("GetEntity", FJson{{"Entity", "Report"}})["RunningClasses"][0]["Fields"];
+		// Every game starts with a game instance of its own.
+		CHECK(Report["NumLevels"]["Value"] == 2);
+		CHECK(Report["NumTimes"]["Value"] == 3);
+		CHECK(Report["Saved"]["Value"] == "Scenes/Level2.scene.json");
+		CHECK_FALSE(Editor.WantsMouseCapture());
+		Game.Ok("Stop");
+		Game.Ok("GetEntity", FJson{{"Entity", "Menu/Play"}});
+	}
+	CHECK(std::filesystem::exists(Game.Root / "Saved/SaveGames/Slot 1.save.json"));
+
+	// 7. The exported game has the compiled code but not its source, and runs without any part of .NET.
 	const FJson Exported = Game.Ok("ExportGame", FJson{{"Path", "Export"}});
 	for (const FJson& File : Exported["Files"])
 	{
 		const std::string Name = File.get<std::string>();
 		CHECK_MESSAGE(!Name.starts_with("Source/"), Name);
 		CHECK_MESSAGE(!Name.starts_with("Intermediate/"), Name);
+		CHECK_MESSAGE(!Name.starts_with("Saved/"), Name);
 		CHECK_MESSAGE(Name != "CMakeLists.txt", Name);
 	}
 	const std::filesystem::path Export = Game.Root / "Export";

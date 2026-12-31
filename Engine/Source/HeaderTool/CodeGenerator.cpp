@@ -67,8 +67,13 @@ void AppendClass(std::string& Code, const FModuleHeader& Header, const FParsedCl
 		{
 			Flags = "EClassPropertyFlags::Visible";
 		}
+		if (Property.bTransient)
+		{
+			Flags += " | EClassPropertyFlags::Transient";
+		}
 		AppendLine(Property.Line);
-		Code += "\t\tPP_CHECK_PROPERTY_TYPE(" + Cpp + ", " + Property.Member + ");\n";
+		Code += "\t\tPP_CHECK_PROPERTY_TYPE(" + Cpp + ", " + Property.Member + ", " +
+				(Property.bVisible ? "true" : "false") + ");\n";
 		AppendLine(Property.Line);
 		Code += "\t\tProperties.push_back(MakeClassProperty<&" + Cpp + "::" + Property.Member + ">(" +
 				Quote(Property.Name) + ", " + Quote(Property.Description) + ", " + Flags + "));\n";

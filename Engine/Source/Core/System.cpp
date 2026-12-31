@@ -12,10 +12,30 @@ FEngineLoop::FEngineLoop(double InFixedDeltaSeconds, int32 InMaxStepsPerFrame)
 
 FEngineLoop::~FEngineLoop()
 {
+	DestroySystems();
+}
+
+void FEngineLoop::DestroySystems()
+{
 	while (!Systems.empty())
 	{
 		Systems.pop_back();
 	}
+}
+
+void FEngineLoop::EndScene()
+{
+	// How long the first frame of the next scene is was measured before it was loaded, and loading is in the second.
+	constexpr int32 NumFramesOfLoading = 2;
+	bChangingScene = true;
+	DestroySystems();
+	bChangingScene = false;
+	// Code that ends has no say in what comes next: that is decided.
+	RequestedScene.reset();
+	Clock.Reset();
+	NumShortFrames = NumFramesOfLoading;
+	bPaused = false;
+	bWantsMouseCapture = false;
 }
 
 FSystem* FEngineLoop::AddSystem(std::unique_ptr<FSystem> System)
@@ -43,6 +63,11 @@ void FEngineLoop::Tick(FScene& Scene, double FrameDeltaSeconds)
 {
 	// A system that pauses the game or lets it play on does so for whole frames.
 	const bool bPausedFrame = bPaused;
+	if (NumShortFrames > 0)
+	{
+		--NumShortFrames;
+		FrameDeltaSeconds = std::min(FrameDeltaSeconds, Clock.GetFixedDelta());
+	}
 	for (const std::unique_ptr<FSystem>& System : Systems)
 	{
 		System->OnBeginFrame(Scene);

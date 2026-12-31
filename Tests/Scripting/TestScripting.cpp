@@ -4,6 +4,7 @@
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
 #include "Core/ProjectTemplate.h"
+#include "Core/SaveGameStore.h"
 #include "Core/SceneSerializer.h"
 #include "Core/WidgetInput.h"
 #include "Platform/Input.h"
@@ -27,7 +28,9 @@
 #include <cstdio>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <system_error>
 #include <vector>
 
 namespace
@@ -41,6 +44,22 @@ struct FLogLine
 };
 
 /** A started host with the test scripts loaded, plus everything scripts may touch. */
+/** A place for saved games, removed afterwards. */
+struct FSaveFolder
+{
+	std::filesystem::path Path = std::filesystem::temp_directory_path() / "pp_script_saves";
+	FSaveGameStore Store{Path};
+
+	FSaveFolder() { std::filesystem::remove_all(Path); }
+	~FSaveFolder()
+	{
+		std::error_code Error;
+		std::filesystem::remove_all(Path, Error);
+	}
+	FSaveFolder(const FSaveFolder&) = delete;
+	FSaveFolder& operator=(const FSaveFolder&) = delete;
+};
+
 struct FScriptFixture
 {
 	FTypeRegistry Types;
@@ -335,7 +354,10 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 #endif
 
 	FEngineLoop Loop;
+	Loop.SetScenePath("Scenes/Coverage.scene.json");
 	Host->SetLoop(&Loop);
+	const FSaveFolder Saves;
+	Host->SetSaveGames(&Saves.Store);
 
 	// One frame to establish the cursor, then a frame in which A and the left button go down.
 	Input.SetCursorPosition(glm::dvec2(97.0, 46.0));
@@ -359,7 +381,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	CHECK(CountLog(ELogVerbosity::Error, "API coverage error") == 1);
 	CHECK(Loop.IsQuitRequested());
 	CHECK_FALSE(Loop.IsPaused());
+	CHECK(Loop.TakeRequestedScene() == std::optional<std::string>("Prefabs/Crate.prefab.json"));
 	Host->SetLoop(nullptr);
+	Host->SetSaveGames(nullptr);
 #if defined(PP_TEST_WITH_PHYSICS)
 	// The world goes away before the fixture's host does.
 	Host->SetPhysics(nullptr);
@@ -367,6 +391,67 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 #if defined(PP_TEST_WITH_AUDIO)
 	Host->SetAudio(nullptr);
 #endif
+}
+
+TEST_CASE_FIXTURE(FScriptFixture,
+				  "Scenes and saved games need something that has them, and scripts hear when it is missing")
+{
+	AddScripted("Runner", "TestScripts.LevelRunner");
+	for (const EKey Key : {EKey::N, EKey::R, EKey::S, EKey::L})
+	{
+		Input.SetKey(Key, true);
+	}
+	Update();
+	CHECK(CountLog(ELogVerbosity::Log, " starts as level 1, kept entity gone") == 1);
+	CHECK(CountLog(ELogVerbosity::Warning, "Scene.Load was called, but nothing runs this session") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Next: False") == 1);
+	CHECK(CountLog(ELogVerbosity::Warning, "Scene.Restart was called, but nothing runs this session") == 1);
+	CHECK(CountLog(ELogVerbosity::Error, "SaveGame.Save was called, but this session has no place") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Nothing saved") == 1);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture,
+				  "A game saved by an older version of a class keeps what still fits, and lets scripts reload")
+{
+	const FSaveFolder Saves;
+	Host->SetSaveGames(&Saves.Store);
+	const auto Load = [&](const std::string& Text)
+	{
+		REQUIRE(Saves.Store.SaveText("Old", Text));
+		const FEntity Loader = AddScripted("Loader", "TestScripts.OldSaveLoader");
+		Log.clear();
+		Update();
+		Scene.DestroyEntity(Loader);
+	};
+	Load(R"({ "Format": "PolygonPounderSave", "Version": 1, "Class": "Whatever", "Values": {
+		"Coins": 5, "Health": "full", "Mode": "Impossible", "Times": [1, 2.5], "Names": ["Ann", "Bob"],
+		"Bag": { "key": 3 }, "Doors": [ { "Name": "Red", "Gone": 1 } ], "Level": null, "Hidden": 3, "Gone": [] } })");
+	CHECK(CountLog(ELogVerbosity::Log, "Old: 5 100 Easy 0 2 0 1  6") == 1);
+	for (const std::string Member : {"Health", "Mode", "Times", "Bag"})
+	{
+		CHECK_MESSAGE(CountLog(ELogVerbosity::Warning,
+							   "The game saved in 'Old' has a value for Progress." + Member + " that") == 1,
+					  Member);
+	}
+	CHECK(CountLog(ELogVerbosity::Warning, "") == 4);
+
+	for (const char* Text : {"{ nonsense",
+							 "[]",
+							 R"({ "Format": "Other", "Version": 1, "Values": {} })",
+							 R"({ "Format": "PolygonPounderSave", "Version": 2, "Values": {} })",
+							 R"({ "Format": "PolygonPounderSave", "Version": 1 })"})
+	{
+		CAPTURE(std::string(Text));
+		Load(Text);
+		CHECK(CountLog(ELogVerbosity::Error, "The game saved in 'Old' cannot be read: ") == 1);
+		CHECK(CountLog(ELogVerbosity::Log, "Old: nothing") == 1);
+	}
+
+	// Nothing of the script's classes stays behind in the engine.
+	Load(R"({ "Format": "PolygonPounderSave", "Version": 1, "Values": { "Doors": [ { "Name": "Red" } ] } })");
+	REQUIRE(Host->ReloadAssemblies(Scene));
+	CHECK(Host->GetNumUnloadingScriptContexts() == 0);
+	Host->SetSaveGames(nullptr);
 }
 
 TEST_CASE_FIXTURE(FScriptFixture, "Without input every key and button reads as released")

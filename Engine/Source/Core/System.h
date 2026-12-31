@@ -4,6 +4,9 @@
 #include "Core/Timer.h"
 
 #include <memory>
+#include <optional>
+#include <string>
+#include <utility>
 #include <vector>
 
 class FScene;
@@ -89,6 +92,29 @@ public:
 	void RequestQuit() { bQuitRequested = true; }
 	bool IsQuitRequested() const { return bQuitRequested; }
 
+	/** The scene that plays, as a path inside the project; empty if it has none, such as one that was never saved. */
+	void SetScenePath(std::string Path) { ScenePath = std::move(Path); }
+	const std::string& GetScenePath() const { return ScenePath; }
+
+	/**
+	 * Asks whoever drives the loop to play another scene in place of this one from the next frame on, as a game does
+	 * to open a level; Path is what its scene path will be, and the one that plays starts it anew. The rest of this
+	 * frame runs as usual, and the last request in it counts. RequestProjectScene checks the path first.
+	 */
+	void RequestScene(std::string Path) { RequestedScene = std::move(Path); }
+	/** The scene asked for, if one was, and forgets it: the loop's owner asks before each Tick. */
+	std::optional<std::string> TakeRequestedScene() { return std::exchange(RequestedScene, std::nullopt); }
+
+	/**
+	 * Ends the scene that plays, for the owner to replace it and add the systems of the next one: destroys the systems
+	 * as the destructor does. The next scene starts as the first did, with nothing paused, no backlog of fixed updates
+	 * and no mouse captured, and its first two frames are no longer than a fixed update: the time it took to load,
+	 * which the owner measures as part of a frame, is not the game's.
+	 */
+	void EndScene();
+	/** True while EndScene ends the systems, which tells them that the game goes on without them. */
+	bool IsChangingScene() const { return bChangingScene; }
+
 	/**
 	 * Asks whoever drives the loop to capture the mouse for the game, or to let it go: the cursor hidden and held in
 	 * the window, so the mouse turns the view without end (FWindow::SetCursorCaptured). A game's world asks every
@@ -103,9 +129,16 @@ public:
 	double GetFixedAlpha() const { return Clock.GetAlpha(); }
 
 private:
+	void DestroySystems();
+
 	FFixedTimestepClock Clock;
 	std::vector<std::unique_ptr<FSystem>> Systems;
+	std::string ScenePath;
+	std::optional<std::string> RequestedScene;
 	uint64 FrameCount = 0;
+	/** Frames of a new scene that are cut to a fixed update's length. */
+	int32 NumShortFrames = 0;
+	bool bChangingScene = false;
 	bool bPaused = false;
 	bool bQuitRequested = false;
 	bool bWantsMouseCapture = false;

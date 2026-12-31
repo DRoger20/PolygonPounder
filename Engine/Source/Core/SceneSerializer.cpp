@@ -954,6 +954,36 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 	return Result;
 }
 
+FJson SaveValue(const FDynamicValue& Value, IAssetResolver* Assets)
+{
+	const std::unordered_map<FEntity, int64> NoIds;
+	EAssetType AssetType = EAssetType::Mesh;
+	const void* Address = GetValueAddress(Value, AssetType);
+	return WriteValue(GetDynamicValueType(Value), AssetType, Address, FWriteContext{NoIds, Assets});
+}
+
+std::string LoadValue(const FJson& Json, FDynamicValue& OutValue, IAssetResolver* Assets)
+{
+	const std::unordered_map<int64, size_t> NoIds;
+	const std::vector<FEntity> NoEntities;
+	std::vector<std::string> Warnings;
+	FReadContext Context{NoIds, NoEntities, Assets, Warnings};
+	const EPropertyType Type = GetDynamicValueType(OutValue);
+	FDynamicValue Value = OutValue;
+	EAssetType AssetType = EAssetType::Mesh;
+	void* Address = GetValueAddress(Value, AssetType);
+	if (!ReadValue(Type, AssetType, Json, Address, Context, "the asset"))
+	{
+		return std::string("it must be ") + DescribeExpected(Type);
+	}
+	if (!Warnings.empty())
+	{
+		return Warnings.front();
+	}
+	OutValue = std::move(Value);
+	return {};
+}
+
 FJson FSceneSerializer::SaveComponents(const FScene& Scene,
 									   FEntity Entity,
 									   const FEntityWriter& WriteEntity,

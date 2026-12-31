@@ -208,6 +208,15 @@ FJson ReadLog(const FEditorLog& Log, size_t Since, ELogVerbosity MaxVerbosity, c
 	OutNext = Index;
 	return Lines;
 }
+
+/** Says which scene plays when it is not the one that is edited. */
+void AddPlayScene(FEditor& Editor, FJson& Result)
+{
+	if (Editor.GetSession().IsPlayingOtherScene())
+	{
+		Result["PlayingScene"] = Editor.GetPlayScenePath();
+	}
+}
 } // namespace
 
 // ---- Entity references ----
@@ -598,7 +607,8 @@ void FAgentApi::AddSceneCommands()
 		});
 
 	Add("GetScene",
-		"The scene's file, state and entity tree (each entity's reference, name, component names and children)",
+		"The scene's file, state and entity tree (each entity's reference, name, component names and children). While "
+		"the game plays another scene than the edited one, its entities, and PlayingScene names it",
 		Arguments(),
 		false,
 		[this](FAgentCall& Call)
@@ -641,6 +651,7 @@ void FAgentApi::AddSceneCommands()
 				Session.GetScenePath().empty() ? FJson(nullptr) : FJson(PathToUtf8(Session.GetScenePath()));
 			Call.Result["Modified"] = Session.IsModified();
 			Call.Result["Playing"] = Editor.IsPlaying();
+			AddPlayScene(Editor, Call.Result);
 			Call.Result["Selection"] = Selection.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Selection));
 			Call.Result["Entities"] = std::move(Roots);
 			return true;
@@ -1149,7 +1160,8 @@ void FAgentApi::AddFileAndPlayCommands()
 
 	Add("Step",
 		"While playing: runs the game for Frames frames of DeltaSeconds each (fixed updates at 60 per second). If the "
-		"game quits, play stops there and the result has Quit set; while the game has paused itself, GamePaused",
+		"game quits, play stops there and the result has Quit set; while the game has paused itself, GamePaused; and "
+		"while it plays another scene than the edited one, PlayingScene, whose entities all commands then show",
 		Arguments({{"Frames", Property("integer", "How many frames (default 1)")},
 				   {"DeltaSeconds", Property("number", "The length of a frame (default 1/60)")}}),
 		false,
@@ -1174,6 +1186,7 @@ void FAgentApi::AddFileAndPlayCommands()
 				return true;
 			}
 			Call.Result["Frame"] = Editor.GetPlayFrameCount();
+			AddPlayScene(Editor, Call.Result);
 			if (Editor.IsGamePaused())
 			{
 				Call.Result["GamePaused"] = true;
@@ -1468,15 +1481,16 @@ void FAgentApi::AddCodeCommands()
 		});
 
 	Add("CreateClass",
-		"Writes a new C++ class into the project's Source folder, <Name>.h and <Name>.cpp, with a BeginPlay and a Tick "
-		"to "
-		"fill in. A project without C++ code is prepared for it first. Edit the files, then Compile",
+		"Writes a new C++ class into the project's Source folder, <Name>.h and <Name>.cpp, with functions to fill in "
+		"such as BeginPlay and Tick. A project without C++ code is prepared for it first. Edit the files, then Compile",
 		Arguments(
 			{{"Name", Property("string", "Its name without the A or U that C++ puts before it, such as \"Door\"")},
 			 {"Parent",
-			  Property("string",
-					   "The class it derives from (default Actor), by the same kind of name; ActorComponent for a "
-					   "part of an actor")}},
+			  Property(
+				  "string",
+				  "The class it derives from (default Actor), by the same kind of name; ActorComponent for a "
+				  "part of an actor, GameInstance for what lasts between levels (Project.json's GameInstance names "
+				  "it), SaveGame for what the game saves")}},
 			{"Name"}),
 		false,
 		[this](FAgentCall& Call)

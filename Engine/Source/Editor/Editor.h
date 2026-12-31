@@ -94,7 +94,9 @@ struct FEditorDesc
  *
  * Play mode runs the scene's systems (FEditorDesc::PlaySystems) every frame, on the scene being edited, while the
  * panels keep showing and editing it live; Stop brings the scene back as it was (FEditorSession::BeginPlay). Files
- * cannot be saved, opened or created while playing, and opening or creating one stops play first.
+ * cannot be saved, opened or created while playing, and opening or creating one stops play first. A game that opens
+ * another level plays on in that one, which the panels then show, until Stop; when it comes back to the edited scene,
+ * that starts as it was at Play, with changes that are not saved yet.
  */
 class FEditor
 {
@@ -143,6 +145,9 @@ public:
 
 	/** While paused: the next frame runs the systems for one fixed time step. */
 	void StepFrame();
+
+	/** The scene that plays, as a path inside the project; empty if it was never saved, and when not playing. */
+	std::string GetPlayScenePath() const { return PlayLoop != nullptr ? PlayLoop->GetScenePath() : std::string(); }
 
 	/** Frames the play systems have run since Play (0 when not playing). */
 	uint64 GetPlayFrameCount() const { return PlayLoop != nullptr ? PlayLoop->GetFrameCount() : 0; }
@@ -295,8 +300,17 @@ private:
 	FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc);
 
 	void DrawMenuBar();
-	/** Runs one frame of the play systems; when the game asks to quit (FEngineLoop::RequestQuit), play stops. */
+	/**
+	 * Runs one frame of the play systems, after changing the scene if the game asked for another in the last one; when
+	 * the game asks to quit (FEngineLoop::RequestQuit), play stops.
+	 */
 	void TickPlay(double DeltaSeconds);
+	/** Adds the play systems for the session's scene, which the game knows by Path. */
+	void StartPlayScene(std::string Path);
+	/** Plays on in the scene at a path inside the project; if it cannot be loaded, the one that plays stays. */
+	void ChangePlayScene(const std::string& Path);
+	/** The edited scene as a path inside the project, or empty if it has no file there. */
+	std::string GetEditedScenePath() const;
 	bool HasCode() const { return Gameplay.HasModule() || Scripting != nullptr; }
 	bool CanCompileCpp() const { return Gameplay.HasModule() && GameBuild.CanBuild(); }
 	/** Logs what the running build wrote; loads the code once it has succeeded. */

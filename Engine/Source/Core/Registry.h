@@ -111,6 +111,12 @@ public:
 
 	bool IsValid(FEntity Entity) const;
 
+	/**
+	 * Makes sure that no handle to an entity Previous ever had is valid here: for the registry of a scene that plays in
+	 * place of another, since the game's code may have kept some. Only before this one has entities (checked).
+	 */
+	void InvalidateHandlesOf(const FRegistry& Previous);
+
 	/** Number of live entities. */
 	uint32 Num() const { return NumAlive; }
 
@@ -257,6 +263,8 @@ private:
 
 	std::vector<std::unique_ptr<IComponentPool>> Pools;
 	std::vector<uint32> Generations;
+	/** What an index starts with when it is first used. */
+	uint32 FirstGeneration = 0;
 	std::vector<uint32> FreeIndices;
 	uint32 NumAlive = 0;
 };

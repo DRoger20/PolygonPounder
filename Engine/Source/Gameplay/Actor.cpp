@@ -52,6 +52,11 @@ FTransformComponent* AActor::FindTransform() const
 	return HasEntity() ? Scene->GetRegistry().FindComponent<FTransformComponent>(Entity) : nullptr;
 }
 
+UGameInstance* AActor::FindGameInstance() const
+{
+	return World != nullptr ? World->GetGameInstance() : nullptr;
+}
+
 FString AActor::GetName() const
 {
 	const FNameComponent* Name = HasEntity() ? Scene->GetRegistry().FindComponent<FNameComponent>(Entity) : nullptr;

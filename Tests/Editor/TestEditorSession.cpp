@@ -14,6 +14,8 @@
 #include <glm/gtc/quaternion.hpp>
 
 #include <fstream>
+#include <memory>
+#include <utility>
 
 namespace
 {
@@ -931,6 +933,69 @@ TEST_CASE("After play the selection follows the entity, or goes back to the one 
 	REQUIRE(Session.BeginPlay());
 	Session.NewScene();
 	CHECK_FALSE(Session.IsPlaying());
+}
+
+TEST_CASE("Another scene can play in place of the edited one, which comes back at the end")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	Session.CreateEntity("First");
+	const FEntity Second = Session.CreateEntity("Second");
+	REQUIRE(Session.BeginPlay());
+	CHECK_FALSE(Session.IsPlayingOtherScene());
+	Session.GetScene().CreateEntity("Spawned");
+	Session.Select(Second);
+
+	auto Next = std::make_unique<FScene>();
+	Next->GetRegistry().InvalidateHandlesOf(Session.GetScene().GetRegistry());
+	const FEntity Stranger = Next->CreateEntity("Stranger");
+	Session.ReplacePlayScene(std::move(Next));
+	CHECK(Session.IsPlayingOtherScene());
+	CHECK(Session.GetScene().GetRegistry().Num() == 1);
+	CHECK(Session.GetSelection().IsNull());
+	// What happens in it is no edit, and what is selected there says nothing about the edited scene.
+	Session.Select(Stranger);
+	Session.CreateEntity("Made there");
+	CHECK_FALSE(Session.CanUndo());
+
+	SUBCASE("When play stops")
+	{
+		REQUIRE(Session.EndPlay());
+		CHECK_FALSE(Session.IsPlaying());
+		CHECK(Session.GetUndoDescription() == "Create Entity");
+	}
+	SUBCASE("When the game comes back to it, as it was at the start")
+	{
+		Session.RestartPlayScene();
+		CHECK(Session.IsPlaying());
+		// Handles kept from any scene that played are not valid in it.
+		CHECK_FALSE(Session.GetScene().GetRegistry().IsValid(Second));
+		CHECK_FALSE(Session.GetScene().GetRegistry().IsValid(Stranger));
+	}
+	CHECK_FALSE(Session.IsPlayingOtherScene());
+	CHECK(Session.GetScene().GetRegistry().Num() == 2);
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "Second");
+	CHECK_FALSE(Session.GetScene().FindEntityByName("First").IsNull());
+}
+
+TEST_CASE("Starting the edited scene anew while it plays keeps the selection on the same entity")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity First = Session.CreateEntity("First");
+	Session.CreateEntity("Second");
+	REQUIRE(Session.BeginPlay());
+	Session.Select(First);
+	Session.GetScene().DestroyEntity(Session.GetScene().FindEntityByName("Second"));
+	Session.RestartPlayScene();
+	CHECK(Session.GetScene().GetRegistry().Num() == 2);
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "First");
+	REQUIRE(Session.EndPlay());
+	CHECK(GetName(Session.GetScene(), Session.GetSelection()) == "First");
+
+	// Only while playing.
+	CHECK_THROWS(Session.RestartPlayScene());
+	CHECK_THROWS(Session.ReplacePlayScene(std::make_unique<FScene>()));
 }
 
 // ---- Camera ----

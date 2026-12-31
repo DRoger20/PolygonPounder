@@ -13,6 +13,8 @@
 std::vector<std::string> TakeGameplayEvents();
 /** Adds "<the actor's name> <Event>" to it. */
 void RecordGameplayEvent(const AActor& Actor, const std::string& Event);
+/** Adds a text to it that is about no actor. */
+void RecordGameplayText(std::string Text);
 
 /** Writes down what happens to it. */
 UCLASS()
@@ -100,6 +102,12 @@ public:
 
 	UPROPERTY()
 	TObjectPtr<URecorderComponent> Recorder = nullptr;
+
+	UPROPERTY()
+	TArray<AActor*> Friends;
+
+	UPROPERTY()
+	TArray<TObjectPtr<UActorComponent>> Parts;
 
 	float LastTick = 0.0f;
 	int32 NumFixedTicks = 0;

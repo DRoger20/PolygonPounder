@@ -66,7 +66,7 @@ struct FProjectInput
  *     { "Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
  *       "StartScene": "Scenes/Main.scene.json",
  *       "GameModule": "Pong",
- *       "GameMode": "PongGameMode",
+ *       "GameMode": "PongGameMode", "GameInstance": "PongGameInstance",
  *       "Input": { "Actions": [ { "Name": "Serve", "Key": "Space" } ],
  *                  "Axes": [ { "Name": "MoveUp", "Key": "W", "Scale": 1 }, { "Name": "MoveUp", "Key": "S", "Scale": -1
  * } ] }, "ScriptProject": "Scripts/Pong.Scripts.csproj", "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"],
@@ -92,9 +92,15 @@ struct FProject
 	std::string GameModule;
 	/**
 	 * The C++ class, without its A, that rules the game (AGameModeBase or one deriving from it): it gives the player a
-	 * controller and a pawn when the game starts. Empty for none: the entities' classes and scripts run on their own.
+	 * controller and a pawn when a scene starts. Empty for none: the entities' classes and scripts run on their own. A
+	 * scene can have another (FWorldSettingsComponent).
 	 */
 	std::string GameMode;
+	/**
+	 * The C++ class, without its U, that lasts from the game's first scene to its last (UGameInstance or one deriving
+	 * from it), for what is kept between scenes. Empty for a plain one.
+	 */
+	std::string GameInstance;
 	FProjectInput Input;
 	/** The C# project that builds the script assemblies (the editor's Compile builds it with dotnet), or empty.
 	 */

@@ -83,7 +83,9 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		GameplayDesc.Audio = AudioEngine;
 		GameplayDesc.Input = Input;
 		GameplayDesc.WidgetInput = WidgetInput;
+		GameplayDesc.SaveGames = Desc.SaveGames;
 		GameplayDesc.Loop = &Loop;
+		GameplayDesc.GameInstance = Desc.GameInstance;
 		GameplayDesc.GameMode = Desc.GameMode;
 		GameplayDesc.PlayerInput = Desc.PlayerInput;
 		Loop.AddSystem(std::make_unique<FGameplaySessionSystem>(*Desc.Gameplay, Scene, GameplayDesc));
@@ -96,6 +98,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		ScriptDesc.Audio = AudioEngine;
 		ScriptDesc.Input = Input;
 		ScriptDesc.WidgetInput = WidgetInput;
+		ScriptDesc.SaveGames = Desc.SaveGames;
 		ScriptDesc.Loop = &Loop;
 		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Desc.Scripts, Scene, ScriptDesc));
 	}

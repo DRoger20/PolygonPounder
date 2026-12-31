@@ -111,7 +111,12 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   in `UPROPERTY(VisibleAnywhere)` members or public script fields where an agent can read it. `GetWorld()->QuitGame()`
   or a script calling `Application.Quit()` ends play: `Step` stops there and its result has `"Quit": true`. While the
   game has paused itself (`SetGamePaused`, `Application.IsPaused`) the result has `"GamePaused": true`: frames go on, but
-  nothing moves until the game's menu lets it play on.
+  nothing moves until the game's menu lets it play on. When the game opens another scene (`OpenLevel`, `Scene.Load`),
+  `Step` and `GetScene` have its path as `PlayingScene`, and the commands see its entities; `Stop` brings the edited scene
+  back. Saved games are in the project's `Saved/SaveGames` folder: delete a file there to play as if for the first time.
+- A menu or a level can differ from the project: an entity with `"WorldSettings": { "GameMode": "None" }` plays the
+  scene without a game mode, so without a player that captures the mouse, and a class's name there replaces the
+  project's.
 - Playing it: `SetInput { "Keys": ["Left", "Space"] }` holds those keys (and releases all others) from the next
   `Step` on, as C#'s `Input` reads them: a key that goes down is "pressed" in exactly one frame. Hold a key for one
   `Step { "Frames": 1 }` and release it with `SetInput { "Keys": [] }` to tap it. `MouseButtons` and

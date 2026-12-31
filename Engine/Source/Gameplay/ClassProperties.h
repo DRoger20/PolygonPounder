@@ -57,6 +57,20 @@ template <typename T>
 inline constexpr bool bHasValue = TIsAlternative<T, FDynamicValue>::value || std::is_same_v<T, FRotator> ||
 								  TIsAssetHandle<T>::value || TIsSubclassOf<T>::value || bIsActorPointer<T>;
 
+/** The type of a list's elements, and whether T is a list of values with a dynamic form or of pointers to objects. */
+template <typename T>
+struct TListElement
+{
+	static constexpr bool bIsList = false;
+};
+
+template <typename T>
+struct TListElement<TArray<T>>
+{
+	using FElement = T;
+	static constexpr bool bIsList = bHasValue<T> || bIsObjectPointer<T>;
+};
+
 template <typename T>
 FDynamicValue ReadMember(const T& Member)
 {
@@ -142,16 +156,33 @@ bool WriteMember(T& Member, const FDynamicValue& Value, UWorld& World)
 		return true;
 	}
 }
+
+/** Makes a pointer to an object null if the object is being destroyed. */
+template <typename T>
+void ClearPointer(T& Pointer)
+{
+	if (Pointer != nullptr && Pointer->IsPendingKill())
+	{
+		Pointer = nullptr;
+	}
+}
 } // namespace PPClassPrivate
 
-/** Refuses members of types that cannot be properties. Generated code has it on the line of the member's UPROPERTY. */
-#define PP_CHECK_PROPERTY_TYPE(Class, Member)                                                                          \
+/**
+ * Refuses members of types that cannot be properties. Generated code has it on the line of the member's UPROPERTY;
+ * bShown is whether that asks for the editor and tools to show it.
+ */
+#define PP_CHECK_PROPERTY_TYPE(Class, Member, bShown)                                                                  \
 	static_assert(                                                                                                     \
 		PPClassPrivate::bHasValue<decltype(Class::Member)> ||                                                          \
-			PPClassPrivate::bIsObjectPointer<decltype(Class::Member)>,                                                 \
+			PPClassPrivate::bIsObjectPointer<decltype(Class::Member)> ||                                               \
+			PPClassPrivate::TListElement<decltype(Class::Member)>::bIsList,                                            \
 		"A UPROPERTY cannot have this type. These can: bool, int32, uint32, float, FVector2D, FVector, FVector4, "     \
 		"FQuat, FRotator, FString, FEntity, FMeshAsset, FTextureAsset, FEnvironmentAsset, FSoundAsset, "               \
-		"FFontAsset, FSkeletonAsset, FAnimationAsset, TSubclassOf, and pointers to actors and components")
+		"FFontAsset, FSkeletonAsset, FAnimationAsset, TSubclassOf, pointers to actors and components, and "            \
+		"TArrays of these");                                                                                           \
+	static_assert(!(bShown) || !PPClassPrivate::TListElement<decltype(Class::Member)>::bIsList,                        \
+				  "The editor does not show lists: a TArray is UPROPERTY() without anything in it")
 
 /** Describes one member for a UClass. */
 template <auto Member>
@@ -170,16 +201,52 @@ FClassProperty MakeClassProperty(std::string Name, std::string Description, ECla
 		Property.Set = [](UObject& Object, const FDynamicValue& Value, UWorld& World)
 		{ return PPClassPrivate::WriteMember(static_cast<FClass&>(Object).*Member, Value, World); };
 	}
+	if constexpr (PPClassPrivate::TListElement<FField>::bIsList)
+	{
+		using FElement = typename PPClassPrivate::TListElement<FField>::FElement;
+		if constexpr (PPClassPrivate::bHasValue<FElement>)
+		{
+			Property.ListElement = PPClassPrivate::ReadMember<FElement>(FElement{});
+			Property.GetList = [](const UObject& Object)
+			{
+				std::vector<FDynamicValue> Values;
+				for (const auto& Element : static_cast<const FClass&>(Object).*Member)
+				{
+					Values.push_back(PPClassPrivate::ReadMember<FElement>(Element));
+				}
+				return Values;
+			};
+			Property.SetList = [](UObject& Object, const std::vector<FDynamicValue>& Values, UWorld& World)
+			{
+				FField Elements;
+				for (const FDynamicValue& Value : Values)
+				{
+					FElement Element{};
+					if (!PPClassPrivate::WriteMember(Element, Value, World))
+					{
+						return false;
+					}
+					Elements.push_back(std::move(Element));
+				}
+				static_cast<FClass&>(Object).*Member = std::move(Elements);
+				return true;
+			};
+		}
+		if constexpr (PPClassPrivate::bIsObjectPointer<FElement>)
+		{
+			Property.ClearIfDestroyed = [](UObject& Object)
+			{
+				for (FElement& Pointer : static_cast<FClass&>(Object).*Member)
+				{
+					PPClassPrivate::ClearPointer(Pointer);
+				}
+			};
+		}
+	}
 	if constexpr (PPClassPrivate::bIsObjectPointer<FField>)
 	{
 		Property.ClearIfDestroyed = [](UObject& Object)
-		{
-			FField& Pointer = static_cast<FClass&>(Object).*Member;
-			if (Pointer != nullptr && Pointer->IsPendingKill())
-			{
-				Pointer = nullptr;
-			}
-		};
+		{ PPClassPrivate::ClearPointer(static_cast<FClass&>(Object).*Member); };
 	}
 	return Property;
 }

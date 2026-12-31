@@ -1,4 +1,6 @@
 using System;
+using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using PolygonPounder;
 using TestGame;
@@ -19,7 +21,8 @@ namespace TestScripts;
 /// manually, master volume 1), a root entity "Speaker" has a looping AudioSource playing nothing yet, and the asset
 /// manager loads sounds, among them "Audio/Sine440Stereo.flac"; without one there is no "Speaker" entity. The asset
 /// manager loads animations, and a root entity "Dancer" has a child "Legs" with one of its own, "Feet", that has an
-/// AnimationPlayer, and another child "Hat". The host has a quit handler, which the test expects to be called once.
+/// AnimationPlayer, and another child "Hat". The host has a loop, whose scene is "Scenes/Coverage.scene.json", which the
+/// test expects to be asked to quit and to play "Prefabs/Crate.prefab.json", and an empty folder for saved games.
 /// </remarks>
 public sealed class ApiCoverage : Script
 {
@@ -43,6 +46,9 @@ public sealed class ApiCoverage : Script
 		Run("input", CheckInput);
 		Run("time and log", CheckTimeAndLog);
 		Run("application", CheckApplication);
+		Run("levels", CheckLevels);
+		Run("saved games", CheckSavedGames);
+		Run("what cannot be saved", CheckUnsavable);
 
 		if (m_Failures == 0)
 		{
@@ -524,6 +530,140 @@ public sealed class ApiCoverage : Script
 		Check(Application.IsPaused, "Application.IsPaused once it is set");
 		Application.IsPaused = false;
 		Check(!Application.IsPaused, "Application.IsPaused once it plays on");
+	}
+
+	private void CheckLevels()
+	{
+		Check(Scene.Path == "Scenes/Coverage.scene.json", "Scene.Path");
+		Check(!Scene.Load("Scenes/Missing.scene.json"), "Scene.Load of a missing scene");
+		Check(!Scene.Load("../Scene.json"), "Scene.Load outside the project");
+		Check(Scene.Restart(), "Scene.Restart");
+		Check(Scene.Load("Prefabs\\Crate.prefab.json"), "Scene.Load");
+		Check(Entity.IsValid, "the scene plays on for the rest of the frame");
+		Throws<ArgumentNullException>(() => Scene.Load(null!), "Scene.Load needs a path");
+	}
+
+	private void CheckSavedGames()
+	{
+		Check(SaveGame.GetSlots().Length == 0 && !SaveGame.Exists("Slot 1"), "no games are saved at first");
+		Check(SaveGame.Load<Progress>("Slot 1") == null, "an empty slot has nothing to load");
+		Check(!SaveGame.Delete("Slot 1"), "an empty slot cannot be deleted");
+		var saved = new Progress
+		{
+			Level = "Höhle \"1\"\n",
+			Coins = -12,
+			Won = true,
+			Small = -8,
+			Tiny = 200,
+			Short = -30000,
+			UShort = 60000,
+			UInt = 4000000000,
+			Long = long.MinValue,
+			ULong = ulong.MaxValue,
+			Health = 0.1f,
+			Precise = 1.0 / 3.0,
+			Money = 12.34m,
+			Best = 7,
+			Record = null,
+			Mode = Progress.Difficulty.Hard,
+			Map = new Vector2(1, 2),
+			Place = new Vector3(1.5f, -2, 3),
+			Color = new Vector4(1, 2, 3, 4),
+			Facing = new Quaternion(0, 1, 0, 0),
+			Hat = Assets.Load(AssetType.Mesh, "builtin:Cube"),
+			Times = new[] { 3, 1, 2 },
+			Names = { "Ann", "Bö" },
+			Doors = { new Progress.Door { Name = "Red", Open = true }, new Progress.Door { Name = "Blue" } },
+			Bag = { ["key"] = new Progress.Item { Name = "Key", Count = 2 }, ["ünit"] = new Progress.Item() },
+			Grid = { new List<int> { 1, 2 }, new List<int>() },
+			Hand = new Progress.Item { Name = "Lamp" },
+			Front = new Progress.Door { Name = "Front", Open = true },
+		};
+		saved.Hide(9);
+		Check(SaveGame.Save("Slot 1", saved), "SaveGame.Save");
+		Check(SaveGame.Exists("Slot 1"), "SaveGame.Exists");
+		Progress? loaded = SaveGame.Load<Progress>("Slot 1");
+		if (loaded == null)
+		{
+			Fail("SaveGame.Load");
+			return;
+		}
+		Check(loaded.Level == saved.Level && loaded.Note == null, "strings");
+		Check(loaded.Coins == saved.Coins && loaded.Won && loaded.Small == saved.Small && loaded.Tiny == saved.Tiny &&
+			  loaded.Short == saved.Short && loaded.UShort == saved.UShort && loaded.UInt == saved.UInt &&
+			  loaded.Long == saved.Long && loaded.ULong == saved.ULong, "whole numbers and bool");
+		Check(loaded.Health == saved.Health && loaded.Precise == saved.Precise && loaded.Money == saved.Money,
+			  "numbers with fractions");
+		Check(loaded.Best == 7 && loaded.Record == null, "numbers that may be missing");
+		Check(loaded.Mode == saved.Mode, "enums");
+		Check(loaded.Map == saved.Map && loaded.Place == saved.Place && loaded.Color == saved.Color &&
+			  loaded.Facing == saved.Facing, "vectors");
+		Check(loaded.Hat == saved.Hat && loaded.Hat.Path == "builtin:Cube" && !loaded.NoHat.IsValid, "assets");
+		Check(loaded.Times.SequenceEqual(saved.Times) && loaded.Names.SequenceEqual(saved.Names), "lists");
+		Check(loaded.Doors.SequenceEqual(saved.Doors) && loaded.Front.Name == "Front", "structs");
+		Check(loaded.Bag.Count == 2 && loaded.Bag["key"].Name == "Key" && loaded.Bag["key"].Count == 2 &&
+			  loaded.Bag["ünit"].Name == "Thing" && loaded.Hand is { Name: "Lamp", Count: 1 }, "classes");
+		Check(loaded.Grid.Count == 2 && loaded.Grid[0].SequenceEqual(new[] { 1, 2 }) && loaded.Grid[1].Count == 0,
+			  "lists of lists");
+		Check(loaded.Hidden == 6 && loaded.Fixed == 5, "what cannot be set from outside is not saved");
+
+		// Numbers that JSON cannot write leave the member as its class makes it.
+		Check(SaveGame.Save("Slot 1", new Progress { Health = float.NaN, Precise = double.PositiveInfinity }) &&
+			  SaveGame.Load<Progress>("Slot 1") is { Health: 100, Precise: 0, Coins: 1 }, "NaN and infinity");
+
+		Check(SaveGame.Save("Another", new Progress.Item()), "a second slot");
+		Check(SaveGame.GetSlots().SequenceEqual(new[] { "Another", "Slot 1" }), "SaveGame.GetSlots");
+		Check(!SaveGame.Save("../Out", saved), "SaveGame.Save in a slot that cannot be");
+		Check(SaveGame.Delete("Another") && !SaveGame.Exists("Another"), "SaveGame.Delete");
+	}
+
+	private sealed class HoldsEntity
+	{
+		public List<Entity> Friends = new();
+		public Entity Friend = Entity.Null;
+	}
+
+	private sealed class HoldsItself
+	{
+		public HoldsItself? Self;
+	}
+
+	private sealed class HoldsAnything
+	{
+		public object Something = new Progress.Item();
+	}
+
+	private class Animal
+	{
+	}
+
+	private sealed class Dog : Animal
+	{
+	}
+
+	private sealed class HoldsAnimal
+	{
+		public Animal Pet = new Dog();
+	}
+
+	private sealed class HoldsDate
+	{
+		public DateTime When = DateTime.UnixEpoch;
+	}
+
+	private void CheckUnsavable()
+	{
+		Throws<NotSupportedException>(() => SaveGame.Save("Bad", new HoldsEntity()), "entities");
+		var circle = new HoldsItself();
+		circle.Self = circle;
+		Throws<NotSupportedException>(() => SaveGame.Save("Bad", circle), "an object inside itself");
+		Throws<NotSupportedException>(() => SaveGame.Save("Bad", new HoldsAnything()), "a member of any type");
+		Throws<NotSupportedException>(() => SaveGame.Save("Bad", new HoldsAnimal()), "a class in place of its base");
+		Throws<NotSupportedException>(() => SaveGame.Save("Bad", new HoldsDate()), "a type of the framework's");
+		Throws<NotSupportedException>(() => SaveGame.Save("Bad", 5), "a number by itself");
+		Throws<NotSupportedException>(() => SaveGame.Save("Bad", this), "a script");
+		Check(!SaveGame.Exists("Bad"), "what cannot be saved leaves no file");
+		Throws<ArgumentNullException>(() => SaveGame.Save("Bad", null!), "SaveGame.Save needs an object");
 	}
 
 	private void Run(string area, Action checks)

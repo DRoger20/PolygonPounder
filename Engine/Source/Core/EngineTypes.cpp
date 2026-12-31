@@ -326,4 +326,14 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 												  "class of the game module (without its A or U "
 												  "prefix) and values for its properties",
 												  EPropertyFlags::Native);
+
+	Types
+		.RegisterComponent<FWorldSettingsComponent>("WorldSettings",
+													"What this scene has other than the rest of the project")
+		.Property<&FWorldSettingsComponent::GameMode>(
+			"GameMode",
+			"The C++ class of the scene's rules, without its A, in place of "
+			"Project.json's GameMode; None for a scene without a player, such "
+			"as a menu",
+			EPropertyFlags::GameMode);
 }

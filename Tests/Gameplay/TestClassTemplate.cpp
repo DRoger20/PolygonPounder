@@ -10,6 +10,7 @@
 #include <iterator>
 #include <string>
 #include <system_error>
+#include <utility>
 
 namespace
 {
@@ -80,11 +81,41 @@ TEST_CASE("A new component class derives from a component, and ticks as componen
 	CHECK(Contains(ReadText(Result.Source), "Super::TickComponent(DeltaSeconds);"));
 }
 
-TEST_CASE("New classes need a free PascalCase name and a parent that is an actor or a component")
+TEST_CASE("New game instances and save games have what those are for, and no ticks")
+{
+	const FSourceFolder Folder;
+	const FClassRegistry Classes;
+	const FClassTemplateResult Instance = CreateGameplayClass(Folder.Path, "Session", "GameInstance", Classes);
+	REQUIRE_MESSAGE(Instance.bSuccess, Instance.Error);
+	CHECK(Instance.CppName == "USession");
+	const std::string InstanceHeader = ReadText(Instance.Header);
+	CHECK(Contains(InstanceHeader, "class USession : public UGameInstance"));
+	CHECK(Contains(InstanceHeader, "void Init() override;"));
+	CHECK(Contains(InstanceHeader, "\"GameInstance\": \"Session\""));
+	CHECK(Contains(ReadText(Instance.Source), "void USession::Shutdown()"));
+
+	const FClassTemplateResult Save = CreateGameplayClass(Folder.Path, "Progress", "SaveGame", Classes);
+	REQUIRE_MESSAGE(Save.bSuccess, Save.Error);
+	const std::string SaveHeader = ReadText(Save.Header);
+	CHECK(Contains(SaveHeader, "class UProgress : public USaveGame"));
+	CHECK(Contains(SaveHeader, "LoadGameFromSlot<UProgress>"));
+	CHECK(Contains(ReadText(Save.Source), "#include \"Progress.h\""));
+
+	for (const auto& [Text, File] :
+		 {std::pair(InstanceHeader, std::string("Session.h")), std::pair(SaveHeader, std::string("Progress.h"))})
+	{
+		const FParsedHeader Parsed = ParseHeader(Text, File);
+		CHECK_MESSAGE(Parsed.Errors.empty(), File);
+		CHECK(Parsed.Classes.size() == 1);
+		CHECK_FALSE(Contains(Text, "Tick"));
+	}
+}
+
+TEST_CASE("New classes need a free PascalCase name and a parent that is of a kind games derive from")
 {
 	const FSourceFolder Folder;
 	FClassRegistry Classes;
-	// A class that is neither an actor nor a component.
+	// A class of no kind that games derive from.
 	const UClass Plain("Plain", "", "Plain.h", UObject::StaticClass(), nullptr, EClassPlacement::Inherit, {});
 	REQUIRE(Classes.Add(&Plain));
 	const auto Error = [&](std::string_view Name, std::string_view Parent)

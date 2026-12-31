@@ -228,6 +228,7 @@ TEST_CASE("Type registration rejects duplicates and invalid descriptions")
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Size", "", EPropertyFlags::Bits); }());
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Lines", "", EPropertyFlags::MultiLine); }());
 	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Hand", "", EPropertyFlags::Bone); }());
+	CHECK_THROWS([&] { Builder.Property<&FReflectTestComponent::Size>("Rules", "", EPropertyFlags::GameMode); }());
 }
 
 TEST_CASE("Type registries are independent of each other")
@@ -264,7 +265,8 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 											"MeshRenderer",	 "Collider",		"RigidBody",		"Character",
 											"Joint",		 "AnimationPlayer", "BoneAttachment",	"AudioSource",
 											"AudioListener", "Widget",			"TextBlock",		"Image",
-											"ProgressBar",	 "Button",			"Script",			"Actor"});
+											"ProgressBar",	 "Button",			"Script",			"Actor",
+											"WorldSettings"});
 	CHECK(Types.GetEnums().size() == 11);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);
@@ -323,6 +325,7 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	CHECK(Player.FindProperty("Animation")->AssetType == EAssetType::Animation);
 	CHECK(Player.FindProperty("Finished")->HasFlag(EPropertyFlags::Transient));
 	CHECK(Types.FindComponentType("BoneAttachment")->FindProperty("Bone")->HasFlag(EPropertyFlags::Bone));
+	CHECK(Types.FindComponentType("WorldSettings")->FindProperty("GameMode")->HasFlag(EPropertyFlags::GameMode));
 	const FComponentTypeInfo& Script = *Types.FindComponentType("Script");
 	REQUIRE(Script.Properties.size() == 1);
 	CHECK(Script.FindProperty("Scripts")->Type == EPropertyType::Scripts);

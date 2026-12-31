@@ -28,6 +28,18 @@ public:
 	virtual uint32 ResolveAssetPath(EAssetType Type, std::string_view Path) = 0;
 };
 
+/**
+ * A single value as scene files write it, for other documents: assets as their paths, or their ids without Assets.
+ * Entities are null, since only a scene's own document can name them.
+ */
+FJson SaveValue(const FDynamicValue& Value, IAssetResolver* Assets);
+
+/**
+ * Reads what SaveValue wrote into OutValue, which says by the type it holds what to expect. Returns an empty string,
+ * or what is wrong, and then OutValue stays as it was: Json is something else, or an asset that cannot be found.
+ */
+std::string LoadValue(const FJson& Json, FDynamicValue& OutValue, IAssetResolver* Assets);
+
 struct FSceneLoadResult
 {
 	/** False only when the document is not a usable scene at all; then Error says why and nothing was created. */

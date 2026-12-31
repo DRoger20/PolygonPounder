@@ -178,9 +178,24 @@ public:
 	/**
 	 * Returns the scene to how it was when BeginPlay was called (entity handles change, as with undo). The selection
 	 * stays on the same entity if it existed before playing, is cleared if it was cleared, and otherwise (an entity
-	 * created while playing) goes back to the selection from before. False if not playing.
+	 * created while playing, or in another scene) goes back to the selection from before. False if not playing.
 	 */
 	bool EndPlay();
+
+	/**
+	 * While playing: puts another scene in place of the one that plays, as a game does that opens a level, and selects
+	 * nothing. EndPlay still brings back the scene that is edited.
+	 */
+	void ReplacePlayScene(std::unique_ptr<FScene> Next);
+
+	/**
+	 * While playing: puts the edited scene, as it was when BeginPlay was called, in place of the one that plays. The
+	 * selection stays on the same entity, as with EndPlay.
+	 */
+	void RestartPlayScene();
+
+	/** True while a scene plays that is not the edited one (ReplacePlayScene). */
+	bool IsPlayingOtherScene() const { return bPlayingOtherScene; }
 
 	bool IsPlaying() const { return bPlaying; }
 
@@ -223,6 +238,8 @@ private:
 	FSnapshot TakeSnapshot() const;
 	/** Rebuilds the scene and the selection from Current. */
 	void RestoreCurrent();
+	/** While playing the edited scene: keeps what is selected in it for when it comes back. */
+	void KeepPlaySelection();
 	/** Starts the history over from the scene as it is. */
 	void ResetHistory();
 	/** Before a change complete in one call: commits what is pending and notes the selection to come back to. */
@@ -250,6 +267,7 @@ private:
 	uint64 SavedVersion = 0;
 	bool bUncommitted = false;
 	bool bPlaying = false;
+	bool bPlayingOtherScene = false;
 	int32 EditGroupDepth = 0;
 	std::string EditGroupDescription;
 	std::string PendingDescription;

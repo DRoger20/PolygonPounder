@@ -369,6 +369,25 @@ bool EditBone(const FEditorSession& Session, FEntity Entity, std::string& Bone)
 	return bChanged;
 }
 
+/** The rules of a scene: the project's while it is empty, or a class that is typed or chosen from the game's. */
+bool EditGameMode(IEditorScripting* Gameplay, std::string& GameMode)
+{
+	ReserveTextChooser();
+	bool bChanged = InputString("##Value", GameMode, ImGuiInputTextFlags_None, "The project's");
+	const auto GetGameModes = [Gameplay]
+	{
+		std::vector<std::string> Names = Gameplay != nullptr ? Gameplay->GetGameModes() : std::vector<std::string>();
+		Names.insert(Names.begin(), FWorldSettingsComponent::NoGameMode);
+		return Names;
+	};
+	if (std::optional<std::string> Chosen = ChooseText(GameMode, GetGameModes))
+	{
+		GameMode = std::move(*Chosen);
+		bChanged = true;
+	}
+	return bChanged;
+}
+
 /**
  * An asset reference: its path, which can be typed (Enter loads it) or dropped from the content browser, and cleared
  * from its menu. For a part of a file, such as one of a model's animations, the others can be chosen. Without an asset
@@ -643,6 +662,10 @@ bool EditProperty(const FEditorSession& Session,
 			if (Property.HasFlag(EPropertyFlags::Bone))
 			{
 				return EditBone(Session, Entity, Property.GetRef<std::string>(Component));
+			}
+			if (Property.HasFlag(EPropertyFlags::GameMode))
+			{
+				return EditGameMode(Gameplay, Property.GetRef<std::string>(Component));
 			}
 			return InputString("##Value", Property.GetRef<std::string>(Component));
 		case EPropertyType::Enum:

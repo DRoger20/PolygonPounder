@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 8;
+	static constexpr uint32 CurrentVersion = 9;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -143,6 +143,25 @@ struct FScriptNativeApi
 	/** Application.IsPaused: 1 or 0; setting it without anything that runs the session only logs a warning. */
 	int32 (*GetPaused)();
 	void (*SetPaused)(int32 bPaused);
+
+	/**
+	 * Scene.Load and Scene.Restart: asks whatever runs the session to play a scene of the project, or this one anew
+	 * (FScriptHost::SetLoop). Return 1, or 0 after logging why.
+	 */
+	int32 (*LoadScene)(const uint8* Path, int32 Length);
+	int32 (*RestartScene)();
+	/** The path of the scene that plays; empty if it has none. Valid until the next call. */
+	void (*GetScenePath)(const uint8** OutData, int32* OutLength);
+
+	/** Writes a saved game's document into a slot (FSaveGameStore::SaveText). Returns 1, or 0 after logging why. */
+	int32 (*SaveGame)(const uint8* Slot, int32 SlotLength, const uint8* Text, int32 TextLength);
+	/** The document in a slot: returns 1, or 0 if there is none that can be read. Valid until the next call. */
+	int32 (*LoadGame)(const uint8* Slot, int32 SlotLength, const uint8** OutData, int32* OutLength);
+	int32 (*HasSavedGame)(const uint8* Slot, int32 SlotLength);
+	/** Returns 1 if the slot had a game, or 0. */
+	int32 (*DeleteSavedGame)(const uint8* Slot, int32 SlotLength);
+	/** The names of the slots that have a game, one per line. Valid until the next call. */
+	void (*GetSaveSlots)(const uint8** OutData, int32* OutLength);
 };
 
 /** Script lifecycle events passed to FScriptManagedApi::CallScript. */
@@ -182,7 +201,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 8;
+	static constexpr uint32 CurrentVersion = 9;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;

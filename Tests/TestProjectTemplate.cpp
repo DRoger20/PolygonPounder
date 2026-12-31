@@ -200,6 +200,7 @@ TEST_CASE("The project template writes a C++ project whose files load without wa
 	CHECK(Contains(GitIgnore, "Binaries/"));
 	CHECK(Contains(GitIgnore, "Intermediate/"));
 	CHECK(Contains(GitIgnore, "Export/"));
+	CHECK(Contains(GitIgnore, "Saved/"));
 	CHECK_FALSE(Contains(GitIgnore, "Scripts/"));
 }
 
@@ -238,6 +239,7 @@ TEST_CASE("The project template writes a C# project whose files load without war
 	const std::string GitIgnore = ReadText(Folder.Path / ".gitignore");
 	CHECK(Contains(GitIgnore, "Scripts/bin/"));
 	CHECK(Contains(GitIgnore, "Export/"));
+	CHECK(Contains(GitIgnore, "Saved/"));
 	CHECK_FALSE(Contains(GitIgnore, "Binaries/"));
 }
 

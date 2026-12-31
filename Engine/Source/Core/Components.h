@@ -707,6 +707,22 @@ struct FActorClassComponent
 	std::vector<FScriptEntry> Classes;
 };
 
+/**
+ * What a scene has other than the rest of the project while it plays, after Unreal's World Settings: a menu and a level
+ * differ in more than what is in them. The first in the scene counts, on whichever entity it is.
+ */
+struct FWorldSettingsComponent
+{
+	/** GameMode for a scene that plays without a game mode, so without a player: a menu. */
+	static constexpr const char* NoGameMode = "None";
+
+	/**
+	 * The C++ class of the scene's rules (deriving from AGameModeBase, without its A), in place of the project's
+	 * (Project.json's GameMode); empty for the project's.
+	 */
+	std::string GameMode;
+};
+
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */
 struct FHierarchyComponent
 {

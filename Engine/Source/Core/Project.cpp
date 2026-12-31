@@ -226,16 +226,16 @@ FProjectLoadResult LoadProject(const FJson& Document)
 				Result.Warnings.push_back("GameModule must be a name of letters, digits and underscores");
 			}
 		}
-		else if (Key == "GameMode")
+		else if (Key == "GameMode" || Key == "GameInstance")
 		{
 			// A class name, without its prefix.
 			if (Value.is_string() && IsIdentifier(Value.get<std::string>()))
 			{
-				Project.GameMode = Value.get<std::string>();
+				(Key == "GameMode" ? Project.GameMode : Project.GameInstance) = Value.get<std::string>();
 			}
 			else
 			{
-				Result.Warnings.push_back("GameMode must be the name of a C++ class");
+				Result.Warnings.push_back(Key + " must be the name of a C++ class");
 			}
 		}
 		else if (Key == "Input")
@@ -307,6 +307,10 @@ FJson SaveProject(const FProject& Project)
 	if (!Project.GameMode.empty())
 	{
 		Document["GameMode"] = Project.GameMode;
+	}
+	if (!Project.GameInstance.empty())
+	{
+		Document["GameInstance"] = Project.GameInstance;
 	}
 	if (!Project.Input.Actions.empty() || !Project.Input.Axes.empty())
 	{

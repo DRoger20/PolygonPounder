@@ -1,0 +1,33 @@
+#pragma once
+
+#include <string>
+#include <string_view>
+
+class FAssetManager;
+class FEngineLoop;
+class FScene;
+class FTypeRegistry;
+
+/**
+ * Asks whoever drives the loop to play a scene of the project next (FEngineLoop::RequestScene), named by its path in
+ * the project, such as "Scenes/Level2.scene.json". For the game's own code, so that a wrong path is reported where it
+ * was given: false, after logging why under LogCategory (a literal), if it is not a path inside the project or there is
+ * no such file, or while the scene is being changed.
+ */
+bool RequestProjectScene(FEngineLoop& Loop,
+						 const FAssetManager& Assets,
+						 std::string_view Reference,
+						 const char* LogCategory);
+
+/**
+ * The same for the scene that plays, which has a path only if it was saved once: it starts anew. False, after logging
+ * why, while the scene is being changed.
+ */
+bool RequestSceneRestart(FEngineLoop& Loop, const char* LogCategory);
+
+/**
+ * Reads the scene of the project at Path, as the loop has it, into Scene, which must be empty. Problems are logged
+ * under LogCategory (a literal); false if there is no scene to play.
+ */
+bool LoadProjectScene(
+	FScene& Scene, const std::string& Path, const FTypeRegistry& Types, FAssetManager& Assets, const char* LogCategory);

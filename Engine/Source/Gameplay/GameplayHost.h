@@ -11,6 +11,7 @@
 class FAssetManager;
 class FGameModule;
 class FInputState;
+class FSaveGameStore;
 class FTypeRegistry;
 class FWidgetInput;
 class IAudioEngine;
@@ -51,6 +52,8 @@ private:
 	bool bReloads;
 	FClassRegistry Classes;
 	std::unique_ptr<FGameModule> Module;
+	/** From the game's first session to the one that no other follows. */
+	std::unique_ptr<UGameInstance> GameInstance;
 	UWorld* World = nullptr;
 };
 
@@ -63,11 +66,16 @@ struct FGameplaySessionDesc
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
 	const FWidgetInput* WidgetInput = nullptr;
+	/** Where the game's progress is saved; null for nowhere. */
+	const FSaveGameStore* SaveGames = nullptr;
 	/**
-	 * The loop it runs in, which UWorld::QuitGame asks to quit, SetGamePaused to pause, and the player's controller to
-	 * capture the mouse.
+	 * The loop it runs in, which UWorld::QuitGame asks to quit, OpenLevel to play another scene, SetGamePaused to
+	 * pause, and the player's controller to capture the mouse. It knows the scene's path too.
 	 */
 	FEngineLoop* Loop = nullptr;
+	/** The project's class that lasts from the game's first scene to its last (UGameInstance); empty for a plain one.
+	 */
+	std::string GameInstance;
 	/** The project's game mode class and input mappings (see FWorldDesc). */
 	std::string GameMode;
 	FProjectInput PlayerInput;
@@ -78,6 +86,9 @@ struct FGameplaySessionDesc
  * the scene, and ends it when destroyed. Components only the module knows leave the scene with it, which must still
  * exist. Add it after the physics and audio systems: what touched in a step is told in the same fixed update, and the
  * loop destroys it while the code can still use them.
+ *
+ * The first session makes the game instance, which stays while the loop changes scenes (FEngineLoop::EndScene): it goes
+ * with the session that ends otherwise.
  */
 class FGameplaySessionSystem final : public FSystem
 {

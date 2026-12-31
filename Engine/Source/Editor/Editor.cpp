@@ -4,6 +4,7 @@
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
+#include "Core/ProjectScene.h"
 #include "Core/ProjectTemplate.h"
 #include "Core/WidgetLayout.h"
 #include "Editor/EditorStyle.h"
@@ -16,7 +17,10 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
+#include <optional>
+#include <string>
 #include <thread>
+#include <utility>
 
 namespace
 {
@@ -463,11 +467,12 @@ bool FEditor::Play()
 	{
 		return false;
 	}
-	PlayLoop = std::make_unique<FEngineLoop>(PlayFixedDeltaSeconds);
-	if (PlaySystems)
+	if (Scripting != nullptr)
 	{
-		PlaySystems(Session->GetScene(), *PlayLoop);
+		Scripting->OnPlayStarting();
 	}
+	PlayLoop = std::make_unique<FEngineLoop>(PlayFixedDeltaSeconds);
+	StartPlayScene(GetEditedScenePath());
 	bPaused = false;
 	bStepRequested = false;
 	// As Unreal's Play In Editor: the viewport gets the keyboard and the mouse, and looks through the game's camera.
@@ -555,8 +560,56 @@ bool FEditor::RunPlayFrames(uint32 NumFrames, double DeltaSeconds)
 	return true;
 }
 
+std::string FEditor::GetEditedScenePath() const
+{
+	const std::filesystem::path& File = Session->GetScenePath();
+	if (File.empty())
+	{
+		return {};
+	}
+	const std::filesystem::path Relative =
+		File.lexically_normal().lexically_relative(Assets.GetProjectRoot().lexically_normal());
+	return FAssetManager::NormalizeReference(PathToUtf8(Relative)).value_or(std::string());
+}
+
+void FEditor::StartPlayScene(std::string Path)
+{
+	PlayLoop->SetScenePath(std::move(Path));
+	if (PlaySystems)
+	{
+		PlaySystems(Session->GetScene(), *PlayLoop);
+	}
+}
+
+void FEditor::ChangePlayScene(const std::string& Path)
+{
+	if (Path == GetEditedScenePath())
+	{
+		// Not from its file, which lacks what is not saved yet.
+		PlayLoop->EndScene();
+		Session->RestartPlayScene();
+	}
+	else
+	{
+		auto Next = std::make_unique<FScene>();
+		Next->GetRegistry().InvalidateHandlesOf(Session->GetScene().GetRegistry());
+		if (!LoadProjectScene(*Next, Path, Types, Assets, "Editor"))
+		{
+			return;
+		}
+		PlayLoop->EndScene();
+		Session->ReplacePlayScene(std::move(Next));
+	}
+	PP_LOG(Editor, Log, "The game opened %s", Path.empty() ? "its scene anew" : Path.c_str());
+	StartPlayScene(Path);
+}
+
 void FEditor::TickPlay(double DeltaSeconds)
 {
+	if (const std::optional<std::string> Path = PlayLoop->TakeRequestedScene())
+	{
+		ChangePlayScene(*Path);
+	}
 	PlayLoop->Tick(Session->GetScene(), DeltaSeconds);
 	if (PlayLoop->IsQuitRequested())
 	{
@@ -950,7 +1003,7 @@ void FEditor::DrawNewClassPopup()
 		}
 		ImGui::EndCombo();
 	}
-	ImGui::TextUnformatted("Name, such as Door (C++ calls it ADoor, or UDoor if it is a component)");
+	ImGui::TextUnformatted("Name, such as Door (C++ calls it ADoor, or UDoor if it is no actor)");
 	if (bFocusNewClassName)
 	{
 		ImGui::SetKeyboardFocusHere();

@@ -2,6 +2,8 @@
 
 #include "Core/AudioTypes.h"
 #include "Core/Log.h"
+#include "Core/SaveGameStore.h"
+#include "Core/SceneSerializer.h"
 #include "Core/WidgetInput.h"
 #include "Gameplay/ClassRegistry.h"
 #include "Gameplay/GameModeBase.h"
@@ -11,6 +13,32 @@
 
 #include <algorithm>
 #include <utility>
+
+namespace
+{
+/** Makes the object's properties that point to something that is being destroyed null. */
+void ClearPointers(UObject& Object)
+{
+	for (const FClassProperty* Property : Object.GetClass()->GetProperties())
+	{
+		if (Property->ClearIfDestroyed != nullptr)
+		{
+			Property->ClearIfDestroyed(Object);
+		}
+	}
+}
+
+/** Whether a save game keeps a property. Entities and objects are not saved: they are of this level only. */
+bool IsSaved(const FClassProperty& Property, const UObject& SaveGame)
+{
+	if (Property.HasFlag(EClassPropertyFlags::Transient) || (Property.Get == nullptr && Property.GetList == nullptr))
+	{
+		return false;
+	}
+	return !std::holds_alternative<FEntity>(Property.GetList != nullptr ? Property.ListElement
+																		: Property.Get(SaveGame));
+}
+} // namespace
 
 UWorld::UWorld(FScene& InScene, FWorldDesc InDesc) : Scene(InScene), Desc(std::move(InDesc))
 {
@@ -24,15 +52,29 @@ UWorld::UWorld(FScene& InScene, FWorldDesc InDesc) : Scene(InScene), Desc(std::m
 	{
 		WarnOnce(std::move(Warning));
 	}
+	if (Desc.GameInstance != nullptr)
+	{
+		Desc.GameInstance->World = this;
+	}
 }
 
 UWorld::~UWorld()
 {
 	bEnding = true;
+	const bool bChangingLevel = IsChangingLevel();
 	TimerManager.ClearAllTimers();
 	for (size_t Index = 0; Index < Actors.size(); ++Index)
 	{
-		EndActor(*Actors[Index], EEndPlayReason::Quit);
+		EndActor(*Actors[Index], bChangingLevel ? EEndPlayReason::LevelTransition : EEndPlayReason::Quit);
+	}
+	if (UGameInstance* GameInstance = Desc.GameInstance)
+	{
+		ClearPointers(*GameInstance);
+		if (!bChangingLevel && GameInstance->bHasStarted)
+		{
+			GameInstance->Shutdown();
+		}
+		GameInstance->World = nullptr;
 	}
 }
 
@@ -167,6 +209,169 @@ void UWorld::QuitGame()
 	{
 		Desc.Quit();
 	}
+}
+
+bool UWorld::OpenLevel(std::string_view Path)
+{
+	if (!Desc.OpenLevel || bEnding)
+	{
+		PP_LOG(Gameplay,
+			   Error,
+			   "Cannot open the level '%s': %s",
+			   std::string(Path).c_str(),
+			   bEnding ? "the one that plays is ending already" : "nothing runs this world to change it");
+		return false;
+	}
+	return Desc.OpenLevel(Path);
+}
+
+bool UWorld::RestartLevel()
+{
+	if (!Desc.RestartLevel || bEnding)
+	{
+		PP_LOG(Gameplay,
+			   Error,
+			   "Cannot start the level anew: %s",
+			   bEnding ? "it is ending already" : "nothing runs this world to change it");
+		return false;
+	}
+	return Desc.RestartLevel();
+}
+
+// ---- Saving ----
+
+bool UWorld::SaveGameToSlot(const USaveGame& SaveGame, std::string_view Slot)
+{
+	if (Desc.SaveGames == nullptr || SaveGame.GetClass() == nullptr)
+	{
+		PP_LOG(Gameplay,
+			   Error,
+			   "Cannot save the game to '%s': %s",
+			   std::string(Slot).c_str(),
+			   Desc.SaveGames == nullptr ? "the world has no place for saved games"
+										 : "the save game was not made by CreateSaveGameObject");
+		return false;
+	}
+	FSavedGame Saved;
+	Saved.ClassName = SaveGame.GetClass()->GetName();
+	for (const FClassProperty* Property : SaveGame.GetClass()->GetProperties())
+	{
+		if (!IsSaved(*Property, SaveGame))
+		{
+			if (!Property->HasFlag(EClassPropertyFlags::Transient))
+			{
+				WarnOnce(Saved.ClassName + "'s " + Property->Name +
+						 " is not saved: it is an entity or object of this level, which is another the next time");
+			}
+			continue;
+		}
+		FJson& Json = Saved.Values[Property->Name];
+		if (Property->GetList != nullptr)
+		{
+			Json = FJson::array();
+			for (const FDynamicValue& Value : Property->GetList(SaveGame))
+			{
+				Json.push_back(SaveValue(Value, Desc.Assets));
+			}
+		}
+		else
+		{
+			Json = SaveValue(Property->Get(SaveGame), Desc.Assets);
+		}
+	}
+	return Desc.SaveGames->Save(Slot, Saved);
+}
+
+TUniquePtr<USaveGame> UWorld::LoadGameFromSlot(std::string_view Slot, const UClass* Class)
+{
+	std::optional<FSavedGame> Saved =
+		Desc.SaveGames != nullptr ? Desc.SaveGames->Load(Slot) : std::optional<FSavedGame>();
+	if (!Saved)
+	{
+		return nullptr;
+	}
+	// The class that was saved may derive from the one that is asked for. One that is gone may have been renamed.
+	const std::string Name(Slot);
+	if (const UClass* SavedClass = Desc.Classes->Find(Saved->ClassName))
+	{
+		if (!SavedClass->IsChildOf(Class))
+		{
+			PP_LOG(Gameplay,
+				   Error,
+				   "Cannot load the game in '%s': it is a %s, not a %s",
+				   Name.c_str(),
+				   Saved->ClassName.c_str(),
+				   Class->GetName().c_str());
+			return nullptr;
+		}
+		Class = SavedClass;
+	}
+	if (Class->IsAbstract() || !Class->IsChildOf(USaveGame::StaticClass()))
+	{
+		PP_LOG(Gameplay,
+			   Error,
+			   "Cannot load the game in '%s': %s is no class of save games that can be made",
+			   Name.c_str(),
+			   Class->GetName().c_str());
+		return nullptr;
+	}
+	TUniquePtr<USaveGame> SaveGame(static_cast<USaveGame*>(Class->CreateObject().release()));
+	for (const auto& [Key, Json] : Saved->Values.items())
+	{
+		const FClassProperty* Property = Class->FindProperty(Key);
+		if (Property == nullptr || !IsSaved(*Property, *SaveGame))
+		{
+			continue;
+		}
+		std::string Problem;
+		if (Property->SetList != nullptr)
+		{
+			std::vector<FDynamicValue> Values(Json.is_array() ? Json.size() : 0, Property->ListElement);
+			Problem = Json.is_array() ? std::string() : std::string("it must be a list");
+			for (size_t Index = 0; Index < Values.size() && Problem.empty(); ++Index)
+			{
+				Problem = LoadValue(Json[Index], Values[Index], Desc.Assets);
+			}
+			if (Problem.empty() && !Property->SetList(*SaveGame, Values, *this))
+			{
+				Problem = "it names something the game does not have";
+			}
+		}
+		else
+		{
+			FDynamicValue Value = Property->Get(*SaveGame);
+			Problem = LoadValue(Json, Value, Desc.Assets);
+			if (Problem.empty() && !Property->Set(*SaveGame, Value, *this))
+			{
+				Problem = "it names something the game does not have";
+			}
+		}
+		if (!Problem.empty())
+		{
+			PP_LOG(Gameplay,
+				   Warning,
+				   "The game in '%s' has a %s that is not used: %s",
+				   Name.c_str(),
+				   Key.c_str(),
+				   Problem.c_str());
+		}
+	}
+	return SaveGame;
+}
+
+bool UWorld::DoesSaveGameExist(std::string_view Slot) const
+{
+	return Desc.SaveGames != nullptr && Desc.SaveGames->Exists(Slot);
+}
+
+bool UWorld::DeleteGameInSlot(std::string_view Slot)
+{
+	return Desc.SaveGames != nullptr && Desc.SaveGames->Delete(Slot);
+}
+
+TArray<FString> UWorld::GetSaveGameSlots() const
+{
+	return Desc.SaveGames != nullptr ? Desc.SaveGames->GetSlots() : TArray<FString>();
 }
 
 bool UWorld::SetGamePaused(bool bPaused)
@@ -382,22 +587,45 @@ void UWorld::FollowScene()
 
 void UWorld::StartGame()
 {
-	if (Desc.GameMode.empty())
+	// Nothing begins to play before the player has a pawn.
+	bStartingGame = true;
+	if (UGameInstance* GameInstance = Desc.GameInstance; GameInstance != nullptr && !GameInstance->bHasStarted)
 	{
-		return;
+		GameInstance->bHasStarted = true;
+		GameInstance->Init();
 	}
-	const UClass* Class = Desc.Classes->Find(Desc.GameMode);
+	if (const std::string ClassName = FindGameMode(); !ClassName.empty())
+	{
+		SpawnGameMode(ClassName);
+	}
+	bStartingGame = false;
+}
+
+std::string UWorld::FindGameMode() const
+{
+	const FWorldSettingsComponent* Settings = nullptr;
+	// It goes from the last to the first.
+	Scene.GetRegistry().ForEach<FWorldSettingsComponent>([&Settings](FEntity, const FWorldSettingsComponent& Candidate)
+														 { Settings = &Candidate; });
+	if (Settings == nullptr || Settings->GameMode.empty())
+	{
+		return Desc.GameMode;
+	}
+	return Settings->GameMode == FWorldSettingsComponent::NoGameMode ? std::string() : Settings->GameMode;
+}
+
+void UWorld::SpawnGameMode(const std::string& ClassName)
+{
+	const UClass* Class = Desc.Classes->Find(ClassName);
 	if (Class == nullptr || !Class->IsChildOf(AGameModeBase::StaticClass()) || Class->IsAbstract())
 	{
-		WarnOnce("The game mode " + Desc.GameMode + " is " +
+		WarnOnce("The game mode " + ClassName + " is " +
 				 (Class == nullptr ? "no C++ class of the game"
 								   : (Class->IsAbstract() ? "an abstract class" : "no game mode (AGameModeBase)")) +
 				 ": the game plays without one");
 		return;
 	}
-	// The scene's actors get their values first, so that the game mode sees which pawn the player is to have. Nothing
-	// begins to play before the player has a pawn.
-	bStartingGame = true;
+	// The scene's actors get their values first, so that the game mode sees which pawn the player is to have.
 	StartNewObjects();
 	GameMode = static_cast<AGameModeBase*>(SpawnActor(Class));
 	if (GameMode != nullptr)
@@ -407,7 +635,6 @@ void UWorld::StartGame()
 			GameMode->PostLogin(Player);
 		}
 	}
-	bStartingGame = false;
 }
 
 const FScriptEntry* UWorld::FindActorEntry(FEntity Entity)
@@ -689,16 +916,10 @@ void UWorld::FreeEndedObjects()
 		return;
 	}
 	bHasEndedObjects = false;
-	const auto ClearPointers = [](UObject& Object)
+	if (Desc.GameInstance != nullptr)
 	{
-		for (const FClassProperty* Property : Object.GetClass()->GetProperties())
-		{
-			if (Property->ClearIfDestroyed != nullptr)
-			{
-				Property->ClearIfDestroyed(Object);
-			}
-		}
-	};
+		ClearPointers(*Desc.GameInstance);
+	}
 	for (const std::unique_ptr<AActor>& Actor : Actors)
 	{
 		if (Actor->bPendingKill)

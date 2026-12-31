@@ -544,7 +544,6 @@ private:
 											"BlueprintReadOnly",
 											"Category",
 											"meta",
-											"Transient",
 											"SaveGame",
 											"AdvancedDisplay",
 											"Instanced"};
@@ -558,6 +557,10 @@ private:
 			else if (IsOneOf(Visible))
 			{
 				Property.bVisible = true;
+			}
+			else if (Specifier.Name == "Transient")
+			{
+				Property.bTransient = true;
 			}
 			else if (!IsOneOf(Ignored))
 			{

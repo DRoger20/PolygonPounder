@@ -136,7 +136,7 @@ TEST_CASE("The registry has the engine's classes, and finds others by name once 
 
 	std::vector<const UClass*> Classes;
 	GetTestGameplayClasses(Classes);
-	CHECK(Classes.size() == 11);
+	CHECK(Classes.size() == 15);
 	for (const UClass* Class : Classes)
 	{
 		CHECK(Registry.Add(Class));

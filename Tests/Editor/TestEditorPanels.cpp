@@ -19,6 +19,7 @@
 
 #include <filesystem>
 #include <fstream>
+#include <functional>
 
 namespace
 {
@@ -28,6 +29,66 @@ FTypeRegistry MakeTypes()
 	RegisterEngineTypes(Types);
 	return Types;
 }
+
+/** Draws the Details panel headless and chooses from the lists behind its properties' arrows. */
+struct FDetailsDriver
+{
+	FHeadlessImGui Ui;
+	std::function<void()> DrawPanel;
+
+	void Frame()
+	{
+		Ui.Frame(
+			[this]
+			{
+				ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
+				ImGui::SetNextWindowSize(ImVec2(400.0f, 700.0f));
+				DrawPanel();
+			});
+	}
+
+	void Click(const ImVec2& Position)
+	{
+		ImGui::GetIO().AddMousePosEvent(Position.x, Position.y);
+		Frame();
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		Frame();
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		Frame();
+	}
+
+	/** Opens the list of a property. Its arrow is found by moving down the panel's right side; false without one. */
+	bool OpenList(const char* Component, const char* Property)
+	{
+		const ImGuiWindow* Window = ImGui::FindWindowByName(DetailsPanelName);
+		ImGuiID Arrow = Window->ID;
+		for (const char* Name : {Component, "##Properties", Property, "##Choose"})
+		{
+			Arrow = ImHashStr(Name, 0, Arrow);
+		}
+		const float X = Window->WorkRect.Max.x - 6.0f;
+		for (float Y = Window->WorkRect.Min.y; Y < Window->WorkRect.Max.y; Y += 4.0f)
+		{
+			ImGui::GetIO().AddMousePosEvent(X, Y);
+			Frame();
+			if (ImGui::GetCurrentContext()->HoveredId == Arrow)
+			{
+				Click(ImVec2(X, Y));
+				Frame();
+				return ImGui::GetCurrentContext()->OpenPopupStack.Size == 1;
+			}
+		}
+		return false;
+	}
+
+	void ClickRow(int32 Row)
+	{
+		const ImVec2 Start = ImGui::GetCurrentContext()->OpenPopupStack[0].Window->DC.CursorStartPos;
+		Click(
+			ImVec2(Start.x + 5.0f, Start.y + (static_cast<float>(Row) + 0.5f) * ImGui::GetTextLineHeightWithSpacing()));
+		Frame();
+	}
+};
 } // namespace
 
 TEST_CASE("The Outliner draws nested entities and deletes the selection with the Delete key")
@@ -130,63 +191,17 @@ TEST_CASE("The Details panel offers the animations of a model's file, and the bo
 	Player.AnimationId = Assets.Load(EAssetType::Animation, "Pole.fbx#Bend");
 	Session.Commit();
 
-	FHeadlessImGui Ui;
-	const auto Draw = [&]
-	{
-		ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
-		ImGui::SetNextWindowSize(ImVec2(400.0f, 700.0f));
-		DrawDetailsPanel(Session, &Assets);
-	};
-	const auto Click = [&](const ImVec2& Position)
-	{
-		ImGui::GetIO().AddMousePosEvent(Position.x, Position.y);
-		Ui.Frame(Draw);
-		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
-		Ui.Frame(Draw);
-		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
-		Ui.Frame(Draw);
-	};
-	ImGuiContext& Context = *ImGui::GetCurrentContext();
-	// Opens the list behind a property's arrow, which is found by moving down the panel's right side; false without
-	// one.
-	const auto OpenList = [&](const char* Component, const char* Property)
-	{
-		const ImGuiWindow* Window = ImGui::FindWindowByName(DetailsPanelName);
-		ImGuiID Arrow = Window->ID;
-		for (const char* Name : {Component, "##Properties", Property, "##Choose"})
-		{
-			Arrow = ImHashStr(Name, 0, Arrow);
-		}
-		const float X = Window->WorkRect.Max.x - 6.0f;
-		for (float Y = Window->WorkRect.Min.y; Y < Window->WorkRect.Max.y; Y += 4.0f)
-		{
-			ImGui::GetIO().AddMousePosEvent(X, Y);
-			Ui.Frame(Draw);
-			if (Context.HoveredId == Arrow)
-			{
-				Click(ImVec2(X, Y));
-				Ui.Frame(Draw);
-				return Context.OpenPopupStack.Size == 1;
-			}
-		}
-		return false;
-	};
-	const auto ClickRow = [&](int32 Row)
-	{
-		const ImVec2 Start = Context.OpenPopupStack[0].Window->DC.CursorStartPos;
-		Click(
-			ImVec2(Start.x + 5.0f, Start.y + (static_cast<float>(Row) + 0.5f) * ImGui::GetTextLineHeightWithSpacing()));
-		Ui.Frame(Draw);
-	};
+	FDetailsDriver Details;
+	Details.DrawPanel = [&] { DrawDetailsPanel(Session, &Assets); };
 
 	Session.Select(Model);
-	Ui.Frame(Draw);
-	Ui.Frame(Draw);
+	Details.Frame();
+	Details.Frame();
 	// There is no list for what is not set, as its file is not known.
-	CHECK_FALSE(OpenList("AnimationPlayer", "Skeleton"));
-	REQUIRE(OpenList("AnimationPlayer", "Animation"));
-	ClickRow(1);
-	CHECK(Context.OpenPopupStack.Size == 0);
+	CHECK_FALSE(Details.OpenList("AnimationPlayer", "Skeleton"));
+	REQUIRE(Details.OpenList("AnimationPlayer", "Animation"));
+	Details.ClickRow(1);
+	CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
 	CHECK(Assets.GetAssetPath(EAssetType::Animation, Player.AnimationId) == "Pole.fbx#Slide");
 	Session.Commit();
 	CHECK(Session.GetUndoDescription() == "Edit AnimationPlayer");
@@ -194,22 +209,55 @@ TEST_CASE("The Details panel offers the animations of a model's file, and the bo
 	// The bones are the ones of the skeleton that the model has now.
 	std::string& Bone = Registry.GetComponent<FBoneAttachmentComponent>(Hat).Bone;
 	Session.Select(Hat);
-	Ui.Frame(Draw);
-	Ui.Frame(Draw);
-	REQUIRE(OpenList("BoneAttachment", "Bone"));
-	ClickRow(0);
+	Details.Frame();
+	Details.Frame();
+	REQUIRE(Details.OpenList("BoneAttachment", "Bone"));
+	Details.ClickRow(0);
 	CHECK(Bone.empty());
 	ImGui::ClosePopupsOverWindow(nullptr, false);
 	Player.SkeletonId = Assets.Load(EAssetType::Skeleton, "Pole.fbx");
 	Library.UpdatePoses(Session.GetScene());
 	const std::vector<FSkeletonBone>& Bones = Library.FindSkeleton(Player.SkeletonId)->GetBones();
 	REQUIRE(Bones.size() > 2);
-	REQUIRE(OpenList("BoneAttachment", "Bone"));
-	ClickRow(2);
+	REQUIRE(Details.OpenList("BoneAttachment", "Bone"));
+	Details.ClickRow(2);
 	CHECK(Bone == Bones[2].Name);
 
 	std::error_code Error;
 	std::filesystem::remove_all(Root, Error);
+}
+
+TEST_CASE("The Details panel offers the game's modes for a scene's World Settings, and none")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Settings = Session.CreateEntity("World Settings");
+	REQUIRE(Session.AddComponent(Settings, *Types.FindComponentType("WorldSettings")));
+	std::string& GameMode = Session.GetScene().GetRegistry().GetComponent<FWorldSettingsComponent>(Settings).GameMode;
+	Session.Commit();
+	Session.Select(Settings);
+
+	FFakeEditorScripting Gameplay;
+	Gameplay.GameModes = {"GameModeBase", "ShooterGameMode"};
+	FDetailsDriver Details;
+	Details.DrawPanel = [&] { DrawDetailsPanel(Session, nullptr, nullptr, &Gameplay); };
+	Details.Frame();
+	Details.Frame();
+	REQUIRE(Details.OpenList("WorldSettings", "GameMode"));
+	Details.ClickRow(2);
+	CHECK(GameMode == "ShooterGameMode");
+	REQUIRE(Details.OpenList("WorldSettings", "GameMode"));
+	Details.ClickRow(0);
+	CHECK(GameMode == "None");
+	Session.Commit();
+	CHECK(Session.GetUndoDescription() == "Edit WorldSettings");
+
+	// Without C++ code there is still None.
+	GameMode.clear();
+	Details.DrawPanel = [&] { DrawDetailsPanel(Session, nullptr); };
+	REQUIRE(Details.OpenList("WorldSettings", "GameMode"));
+	Details.ClickRow(0);
+	CHECK(GameMode == "None");
 }
 
 TEST_CASE("The log and content panels draw without input changing anything")
