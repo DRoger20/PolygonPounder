@@ -34,11 +34,6 @@ std::optional<std::vector<uint8>> ReadFile(const std::filesystem::path& File)
 	return Bytes;
 }
 
-uint32 CreateColorTexture(FRenderer& Renderer, const FImageData& Image)
-{
-	return Renderer.CreateTexture(Image, /*bGenerateMips*/ true, /*bSRGB*/ true);
-}
-
 /**
  * The model the last part came from, kept for the next part: a model's prefab asks for its meshes and embedded
  * textures in a row.
@@ -114,7 +109,10 @@ GetNames(FLastModel& Last, const std::filesystem::path& File, std::vector<T> FMo
 	return Names;
 }
 
-uint32 LoadModelMesh(FRenderer& Renderer, FLastModel& Last, const std::filesystem::path& File, std::string_view Part)
+uint32 LoadModelMesh(const FMeshAndTextureTarget& Target,
+					 FLastModel& Last,
+					 const std::filesystem::path& File,
+					 std::string_view Part)
 {
 	const FModelData* Model = LoadModel(Last, File);
 	if (Model == nullptr)
@@ -132,10 +130,13 @@ uint32 LoadModelMesh(FRenderer& Renderer, FLastModel& Last, const std::filesyste
 			   ListNames(Model->Parts).c_str());
 		return InvalidAssetId;
 	}
-	return Renderer.CreateMesh(Found->Mesh);
+	return Target.CreateMesh(Found->Mesh);
 }
 
-uint32 LoadModelTexture(FRenderer& Renderer, FLastModel& Last, const std::filesystem::path& File, std::string_view Part)
+uint32 LoadModelTexture(const FMeshAndTextureTarget& Target,
+						FLastModel& Last,
+						const std::filesystem::path& File,
+						std::string_view Part)
 {
 	const std::string FileName = PathToUtf8(File.filename());
 	if (!IsModelFileName(FileName))
@@ -169,15 +170,15 @@ uint32 LoadModelTexture(FRenderer& Renderer, FLastModel& Last, const std::filesy
 			   FileName.c_str());
 		return InvalidAssetId;
 	}
-	return CreateColorTexture(Renderer, *Image);
+	return Target.CreateTexture(*Image);
 }
 } // namespace
 
-void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
+void RegisterMeshAndTextureAssets(FAssetManager& Assets, const FMeshAndTextureTarget& Target)
 {
 	// Files are read here (rather than by path in the image loaders) so non-ASCII paths work on every platform.
 	Assets.SetLoader(EAssetType::Texture,
-					 [&Renderer](const std::filesystem::path& File) -> uint32
+					 [Target](const std::filesystem::path& File) -> uint32
 					 {
 						 const std::optional<std::vector<uint8>> Bytes = ReadFile(File);
 						 if (!Bytes)
@@ -189,8 +190,52 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 						 {
 							 return InvalidAssetId;
 						 }
-						 return CreateColorTexture(Renderer, *Image);
+						 return Target.CreateTexture(*Image);
 					 });
+
+	Assets.SetLoader(EAssetType::Mesh,
+					 [Target](const std::filesystem::path& File) -> uint32
+					 {
+						 const std::optional<std::vector<uint8>> Bytes = ReadFile(File);
+						 if (!Bytes)
+						 {
+							 return InvalidAssetId;
+						 }
+						 const FMeshImportResult Import =
+							 ImportMeshFromMemory(Bytes->data(), Bytes->size(), PathToUtf8(File.filename()));
+						 LogImportWarnings(Import.Warnings);
+						 if (!Import.Mesh)
+						 {
+							 PP_LOG(Assets, Warning, "%s", Import.Error.c_str());
+							 return InvalidAssetId;
+						 }
+						 return Target.CreateMesh(*Import.Mesh);
+					 });
+	// One last model for both, so instantiating a model reads its file once.
+	const auto Last = std::make_shared<FLastModel>();
+	Assets.SetPartLoader(
+		EAssetType::Mesh,
+		[Target, Last](const std::filesystem::path& File, std::string_view Part)
+		{ return LoadModelMesh(Target, *Last, File, Part); },
+		[Last](const std::filesystem::path& File) { return GetNames(*Last, File, &FModelData::Parts); });
+	Assets.SetPartLoader(
+		EAssetType::Texture,
+		[Target, Last](const std::filesystem::path& File, std::string_view Part)
+		{ return LoadModelTexture(Target, *Last, File, Part); },
+		[Last](const std::filesystem::path& File) { return GetNames(*Last, File, &FModelData::Textures); });
+
+	Assets.Register(EAssetType::Mesh, "builtin:Cube", Target.CreateMesh(FMeshPrimitives::CreateBox(glm::vec3(1.0f))));
+	Assets.Register(EAssetType::Mesh, "builtin:Sphere", Target.CreateMesh(FMeshPrimitives::CreateSphere(0.5f)));
+	Assets.Register(EAssetType::Mesh, "builtin:Plane", Target.CreateMesh(FMeshPrimitives::CreatePlane(1.0f, 1.0f)));
+	Assets.Register(EAssetType::Texture, "builtin:Smoke", Target.CreateTexture(MakeSmokePuffs()));
+}
+
+void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
+{
+	RegisterMeshAndTextureAssets(Assets,
+								 {[&Renderer](const FMeshData& Mesh) { return Renderer.CreateMesh(Mesh); },
+								  [&Renderer](const FImageData& Image)
+								  { return Renderer.CreateTexture(Image, /*bGenerateMips*/ true, /*bSRGB*/ true); }});
 
 	Assets.SetLoader(EAssetType::Environment,
 					 [&Renderer](const std::filesystem::path& File) -> uint32
@@ -218,40 +263,4 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 						 }
 						 return Renderer.LoadFont(std::move(*Bytes), PathToUtf8(File.filename()));
 					 });
-
-	Assets.SetLoader(EAssetType::Mesh,
-					 [&Renderer](const std::filesystem::path& File) -> uint32
-					 {
-						 const std::optional<std::vector<uint8>> Bytes = ReadFile(File);
-						 if (!Bytes)
-						 {
-							 return InvalidAssetId;
-						 }
-						 const FMeshImportResult Import =
-							 ImportMeshFromMemory(Bytes->data(), Bytes->size(), PathToUtf8(File.filename()));
-						 LogImportWarnings(Import.Warnings);
-						 if (!Import.Mesh)
-						 {
-							 PP_LOG(Assets, Warning, "%s", Import.Error.c_str());
-							 return InvalidAssetId;
-						 }
-						 return Renderer.CreateMesh(*Import.Mesh);
-					 });
-	// One last model for both, so instantiating a model reads its file once.
-	const auto Last = std::make_shared<FLastModel>();
-	Assets.SetPartLoader(
-		EAssetType::Mesh,
-		[&Renderer, Last](const std::filesystem::path& File, std::string_view Part)
-		{ return LoadModelMesh(Renderer, *Last, File, Part); },
-		[Last](const std::filesystem::path& File) { return GetNames(*Last, File, &FModelData::Parts); });
-	Assets.SetPartLoader(
-		EAssetType::Texture,
-		[&Renderer, Last](const std::filesystem::path& File, std::string_view Part)
-		{ return LoadModelTexture(Renderer, *Last, File, Part); },
-		[Last](const std::filesystem::path& File) { return GetNames(*Last, File, &FModelData::Textures); });
-
-	Assets.Register(EAssetType::Mesh, "builtin:Cube", Renderer.CreateMesh(FMeshPrimitives::CreateBox(glm::vec3(1.0f))));
-	Assets.Register(EAssetType::Mesh, "builtin:Sphere", Renderer.CreateMesh(FMeshPrimitives::CreateSphere(0.5f)));
-	Assets.Register(EAssetType::Mesh, "builtin:Plane", Renderer.CreateMesh(FMeshPrimitives::CreatePlane(1.0f, 1.0f)));
-	Assets.Register(EAssetType::Texture, "builtin:Smoke", CreateColorTexture(Renderer, MakeSmokePuffs()));
 }

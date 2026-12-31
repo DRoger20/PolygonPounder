@@ -207,6 +207,25 @@ struct FEditorFixture
 		return std::nullopt;
 	}
 
+	/** Where the tile of a project file is in the Content Browser, found by moving the mouse over the panel. */
+	std::optional<glm::vec2> FindTile(const char* Path)
+	{
+		const ImGuiWindow* Browser = ImGui::FindWindowByName(ContentBrowserPanelName);
+		REQUIRE(Browser != nullptr);
+		REQUIRE(Browser->DC.ChildWindows.Size == 1);
+		const ImGuiWindow* Files = Browser->DC.ChildWindows[0];
+		const ImGuiID Tile = ImHashStr("##Tile", 0, ImHashStr(Path, 0, Files->ID));
+		for (float X = Files->Pos.x + 30.0f; X < Files->Pos.x + Files->Size.x; X += 40.0f)
+		{
+			const std::optional<glm::vec2> Place = FindItem(Files->Name, Tile, X);
+			if (Place)
+			{
+				return Place;
+			}
+		}
+		return std::nullopt;
+	}
+
 	/** Drags with the left button from an item to a point, over a few frames, and lets go. */
 	void DragAndDrop(const glm::vec2& From, const glm::vec2& To)
 	{
@@ -2077,16 +2096,12 @@ TEST_CASE("Prefab files dragged from the Content Browser onto the viewport are p
 	Fixture.Editor->GetContentBrowser().Refresh();
 	Fixture.Frames(3);
 	FEditorSession& Session = Fixture.Editor->GetSession();
-	const ImGuiWindow* Browser = ImGui::FindWindowByName(ContentBrowserPanelName);
-	REQUIRE(Browser != nullptr);
-	const float Column = Browser->Pos.x + 30.0f;
 	const ImRect Rect = Fixture.GetViewportRect();
 	// ImGui keeps the mouse on whole pixels.
 	const glm::vec2 Drop =
 		glm::floor(glm::vec2(Rect.Min.x + Rect.GetWidth() * 0.3f, Rect.Min.y + Rect.GetHeight() * 0.7f));
 
-	const std::optional<glm::vec2> Crate = Fixture.FindItem(
-		ContentBrowserPanelName, ImHashStr("Crate.prefab.json##Crate.prefab.json", 0, Browser->ID), Column);
+	const std::optional<glm::vec2> Crate = Fixture.FindTile("Crate.prefab.json");
 	REQUIRE(Crate.has_value());
 	const glm::vec3 Ground = Fixture.GetPlacement(Drop - glm::vec2(Rect.Min.x, Rect.Min.y)).Offset.World;
 	Fixture.DragAndDrop(*Crate, Drop);
@@ -2097,12 +2112,45 @@ TEST_CASE("Prefab files dragged from the Content Browser onto the viewport are p
 					  (Ground + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
 
 	// What is no prefab is not placed, and the log says why.
-	const std::optional<glm::vec2> Notes =
-		Fixture.FindItem(ContentBrowserPanelName, ImHashStr("Notes.txt##Notes.txt", 0, Browser->ID), Column);
+	const std::optional<glm::vec2> Notes = Fixture.FindTile("Notes.txt");
 	REQUIRE(Notes.has_value());
 	Fixture.DragAndDrop(*Notes, Drop);
 	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Error, "Cannot place 'Notes.txt'") == 1);
 	CHECK(Session.GetSelection() == Placed);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("The Content Browser shows what prefabs look like, and says nothing of problems with files not used yet")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	const std::filesystem::path File = Fixture.Project / "Crate.prefab.json";
+	std::ofstream(File) << R"({ "Format": "PolygonPounderScene", "Version": 2,
+		"Entities": [ { "Id": 0, "Name": "Crate", "Components": {
+		"MeshRenderer": { "Mesh": "builtin:Cube", "Texture": "Missing.png" } } } ] })";
+	const auto GetPicture = [&Fixture, &File]
+	{ return Fixture.Editor->GetThumbnails().Get("Crate.prefab.json", std::filesystem::last_write_time(File)); };
+	Fixture.Editor->GetContentBrowser().Refresh();
+	// Not while a button is held: it might be a drag.
+	ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, true);
+	for (int32 Frame = 0; Frame < 30; ++Frame)
+	{
+		Fixture.Frames(1);
+		CHECK(GetPicture() == nullptr);
+	}
+	ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Right, false);
+	const auto End = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+	while (GetPicture() == nullptr && std::chrono::steady_clock::now() < End)
+	{
+		Fixture.Frames(1);
+	}
+	CHECK(GetPicture() != nullptr);
+	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Warning, "Missing.png") == 0);
+
+	std::string Error;
+	std::vector<std::string> Warnings;
+	REQUIRE_FALSE(
+		Fixture.Editor->GetSession().InstantiateFile(Fixture.Project, File, NullEntity, Error, Warnings).IsNull());
+	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Warning, "Missing.png") > 0);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
@@ -2170,6 +2218,48 @@ TEST_CASE("Widgets are placed, selected and dragged on the viewport's screen, an
 	Session.Select(NullEntity);
 	Fixture.Click(Middle);
 	CHECK(Session.GetSelection() == Image);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Selected widgets are dragged together, and a click without a drag selects one of them")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const FEntity Left = Session.CreateEntity("Left");
+	const FEntity Right = Session.CreateEntity("Right");
+	const FEntity Label = Session.CreateEntity("Label", Right);
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	const auto AddWidget = [&Registry](FEntity Entity, const glm::vec2& Position)
+	{
+		FWidgetComponent& Widget = Registry.AddComponent<FWidgetComponent>(Entity);
+		Widget.AnchorMin = Widget.AnchorMax = Widget.Alignment = glm::vec2(0.5f);
+		Widget.Position = Position;
+		Widget.Size = glm::vec2(200.0f);
+		Registry.AddComponent<FImageComponent>(Entity);
+	};
+	AddWidget(Left, glm::vec2(-300.0f, 0.0f));
+	AddWidget(Right, glm::vec2(300.0f, 0.0f));
+	AddWidget(Label, glm::vec2(0.0f, 0.0f));
+	const auto GetPosition = [&Registry](FEntity Entity)
+	{ return Registry.GetComponent<FWidgetComponent>(Entity).Position; };
+	Session.SetSelection(std::vector<FEntity>{Right, Label, Left});
+	Session.Commit();
+	Fixture.Frames(2);
+
+	const float Scale = GetWidgetScale(Fixture.Editor->GetViewport().GetImageSize());
+	const glm::vec2 OnLeft = glm::floor(Fixture.GetViewportCenter() - glm::vec2(300.0f * Scale, 0.0f));
+	const glm::vec2 Moved(30.0f, 20.0f);
+	Fixture.Drag(ImGuiMouseButton_Left, OnLeft, OnLeft + Moved);
+	CHECK(glm::length(GetPosition(Left) - (glm::vec2(-300.0f, 0.0f) + Moved / Scale)) < 0.01f);
+	CHECK(glm::length(GetPosition(Right) - (glm::vec2(300.0f, 0.0f) + Moved / Scale)) < 0.01f);
+	// It moves with the one it is on.
+	CHECK(GetPosition(Label) == glm::vec2(0.0f));
+	CHECK(Session.GetSelectedEntities().size() == 3);
+	CHECK(Session.GetUndoDescription() == "Move Widget");
+
+	Fixture.Click(OnLeft + Moved);
+	CHECK(Session.GetSelectedEntities() == std::vector<FEntity>{Left});
+	CHECK(Session.GetUndoDescription() == "Move Widget");
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

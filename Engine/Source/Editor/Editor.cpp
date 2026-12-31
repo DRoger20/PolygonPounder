@@ -111,8 +111,9 @@ std::string GiveGameIcon(const std::filesystem::path& ProjectRoot, const std::fi
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
 	: Device(InDevice), Assets(Desc.ProjectRoot), GameBuild(Desc.GameBuild), Viewport(Desc.TargetFormat),
-	  ContentBrowser(Desc.ProjectRoot), ProjectSettings(Desc.ProjectRoot), ProjectChanged(Desc.ProjectChanged),
-	  PlaySystems(Desc.PlaySystems), PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
+	  ContentBrowser(Desc.ProjectRoot), Thumbnails(InDevice, Types, Desc.ProjectRoot, Desc.TargetFormat),
+	  ProjectSettings(Desc.ProjectRoot), ProjectChanged(Desc.ProjectChanged), PlaySystems(Desc.PlaySystems),
+	  PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
 {
 }
 
@@ -123,6 +124,10 @@ std::unique_ptr<FEditor> FEditor::Create(FRenderDevice& Device, FWindow* Window,
 	FLog::SetSink(
 		[&Log](ELogVerbosity Verbosity, const char* Category, const std::string& Message)
 		{
+			if (FThumbnails::IsWorking())
+			{
+				return;
+			}
 			Log.Add(Verbosity, Category, Message);
 			// Problems also go to the terminal, where they are still readable if the editor goes down.
 			if (Verbosity <= ELogVerbosity::Warning)
@@ -277,7 +282,9 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	// The log before the browser: of the windows sharing a dock node, the one created last comes to the front.
 	DrawOutputLogPanel(Log);
-	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw())
+	// Neither a game nor a drag is to be held up by them.
+	Thumbnails.Update(!IsPlaying() && !IsGestureActive() && !ImGui::IsAnyMouseDown());
+	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw(&Thumbnails))
 	{
 		SceneToOpen = std::move(*Path);
 		RunOrConfirm(EPendingAction::Open);

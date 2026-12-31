@@ -45,3 +45,9 @@ struct FImageData
  * For odd sizes the last source row/column is dropped from the average at that level.
  */
 std::vector<FImageData> GenerateMipChain(const FImageData& Base);
+
+/**
+ * The whole image, smaller or larger, in the middle of a square of Size pixels with nothing beside it: each pixel is
+ * the mean of the part of the image that it covers. Empty for an invalid image.
+ */
+FImageData MakeSquareImage(const FImageData& Image, uint32 Size);

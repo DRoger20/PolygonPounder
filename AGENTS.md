@@ -29,7 +29,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Navigation, Application, SaveGame); component classes are generated |
-| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the project's settings and their window (`FProjectSettings`, `FProjectSettingsPanel`), the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
+| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the Content Browser (`FContentBrowser`) with pictures of files (`FThumbnails`), the project's settings and their window (`FProjectSettings`, `FProjectSettingsPanel`), the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
 | `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, navigation, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it, the input (`FGameInputSystem`) among them |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`), and captures the mouse while the game asks for it (`FGame::WantsMouseCapture`, `FWindow::SetCursorCaptured`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules it and its play mode use (physics, navigation, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
@@ -252,6 +252,8 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   up to the whole clip square, so only that pixel is rasterised, with the colour pass's culling and depth test. A widget
   in the world is picked unless a mesh nearer than it is there: the depth buffer is cleared to the widget's depth to
   ask. It waits for the GPU, so it is for clicks only.
+- `FRenderer::Raycast` finds where a line meets the surface of the scene's meshes, on the CPU, for tools: from the front
+  only unless a mesh is double sided, skinned ones as they are in their file, blended and cutout ones as if solid.
 - Outlines (`FRenderView::Outlined`) come after the tonemap: the listed entities' meshes are drawn into an R8 mask
   (culled, not depth tested, so hidden parts are outlined too), and a fullscreen pass blends the outline colour over
   pixels outside the mask that have a masked pixel within `OutlineWidth`. The colour is authored for display and
@@ -797,9 +799,15 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 
 - `FEditorSession` is the document: one scene, its file, the selection, the modified flag and the undo history. Every
   scene change the editor makes goes through a session function (create, destroy, duplicate, instantiate a prefab,
-  reparent, rename, set a world matrix, add/remove components, new/open/save), so the agent control API can hook in
-  there later. The inspector edits property values in place and calls `MarkModified("Edit <Component>")`.
+  reparent, group, rename, set a world matrix, add/remove components, new/open/save), so the agent control API can hook
+  in there later. The inspector edits property values in place and calls `MarkModified("Edit <Component>")`.
   Duplicating saves the subtree as a prefab and loads it again, so references inside the copy point into the copy.
+- Several entities can be selected (`GetSelectedEntities`, in the order they were chosen; `GetSelection` is the last
+  one, whose values and gizmo are shown). What moves, copies or deletes them works on `GetSelectedRoots`, those that are
+  below no other selected one, or a child would move twice, and is one undo step. A group (Ctrl+G, `GroupEntities`) is an
+  entity without components of its own above them, and Shift+G takes it away. `Editor/SelectionTools.h` has what needs
+  their meshes too (`GroupSelection`, `SnapSelectionToFloor`, `FindEntitiesInBox`) and how the gizmo moves them all
+  (`FollowGizmo`).
 - Undo is snapshot based: after each recorded step the session keeps the scene as a document saved with raw asset ids
   (valid for the run, so assets without a path survive), and undo/redo load a snapshot into a new scene. Entity
   handles therefore change on undo; the selection is carried over by document index (`SaveScene`'s `OutEntities`).
@@ -817,11 +825,13 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - Place Actors (`Editor/PlaceActors.h`) offers the engine's entities by Unreal's categories (an empty actor, a camera, a
   player start, lights, the built-in shapes with colliders, effects from fire to rain, trigger volumes, an ambient sound, the widgets of a user
   interface) and every placeable actor class under All Classes (`GetPlaceableActors`), each a prefab document (`MakePlaceableDocument`). A click places
-  one where the middle of the viewport sees the ground, a drag where it is dropped; prefab and model files dragged from
-  the Content Browser onto the viewport are placed the same way. `PlaceDocument` moves the document's roots to the
-  point as one undo step ("Place Cube"); the point is where the camera's ray meets the plane y = 0, within 100 m, else
-  in front of the camera (`FEditorCamera::GetGroundPoint`), and `Lift` makes things stand on it. Widgets go to that
-  point of the screen instead (`FPlacementOffset`).
+  one where the middle of the viewport looks, a drag where it is dropped, with a ring there meanwhile; prefab and model
+  files dragged from the Content Browser onto the viewport are placed the same way. `PlaceDocument` moves the document's
+  roots to the point as one undo step ("Place Cube"). The point (`FViewportPanel::GetPlacement`) is on the surface of the
+  scene's meshes that the camera's ray meets, else where it meets the plane y = 0, within 100 m, else in front of the
+  camera (`FEditorCamera::GetGroundPoint`). `Lift` makes things stand on it; on walls and ceilings
+  (`FViewportPanel::Place`) they are moved out until their box touches the surface. Widgets go to that point of the
+  screen instead (`FPlacementOffset`).
 - Panels (`Editor/EditorPanels.h`) draw one ImGui window each and change the scene only through the session; tree
   edits are collected while drawing and applied afterwards. Drag and drop payloads: `PP_ENTITY` (an `FEntity`),
   `PP_ASSET` (a project relative path) and `PP_PLACE_ACTOR` (a prefab document as text). The inspector is driven
@@ -830,6 +840,19 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   the angles set there are kept in ImGui's state storage while the rotation stays the one they make, so a drag past
   90 degrees goes on as it started. An asset that is part of a file and a bone (`EPropertyFlags::Bone`) have an arrow
   after them with a list to choose from (`ChooseText`), which is asked for only while it is open.
+- With several entities selected, the Details panel shows the components they all have with the last one's values, and
+  colours the names of those that differ. It draws and edits the last one, and `ApplyPropertyChange`
+  (`Editor/PropertyEdits.h`) gives the others what changed and no more: one number of a vector, one bit, one field of a
+  script, so that setting the height of ten lamps leaves them where they stand.
+- The Outliner selects with ImGui's multi-select: Ctrl adds, Shift takes all between. Its rows are in an id scope of
+  their own, since ImGui clears a selection when the keyboard leaves its scope, which a click on the panel would do.
+- The Content Browser (`Editor/ContentBrowser.h`) reads its folder again once a second and draws only the tiles in
+  sight. `FThumbnails` (`Editor/Thumbnails.h`) makes their pictures: files are read on up to four threads, into plain
+  data and with textures made smaller (`RegisterMeshAndTextureAssets` with a target of its own), and then drawn, one per
+  frame, by a renderer that is made for one picture (some 10 ms) and thrown away, or the GPU's memory would fill with
+  whatever is in the folder. It draws nothing while a game plays or a button is held. What the engine logs meanwhile is
+  dropped (`FThumbnails::IsWorking`): it is said when somebody uses the file. A new kind of file gets a line in
+  `FileKinds`, and a picture in `FThumbnails::HasPicture` and `Read`.
 - The viewport renders the scene with `FEditorCamera` (a camera that is not in the scene) through `FRenderView` into a
   texture of the panel's size, sRGB when the frame is sRGB. Its controls are Unreal's: the right button looks around
   and flies with WASD, Q and E (`Look`, `Fly`; the wheel sets the speed), Alt and the left button orbit, Alt and the
@@ -841,10 +864,11 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - Viewport input: the scene image is not an ImGui item, because ImGuizmo only starts a drag when no item is hovered.
   Camera drags are tracked by the panel (`EDragMode`) and last while their button is held; while the camera flies
   (`IsFlying`) the keyboard is the camera's, not the gizmo's or the game's (`WantsGameInput`). A left click picks only
-  when it is not on a gizmo handle or the toolbar. The gizmo (`FTransformGizmo`, the only code that talks to ImGuizmo)
+  when it is not on a gizmo handle or the toolbar; Ctrl and Shift add to the selection, and dragging from it draws a box
+  that selects the meshes and icons whose middle is inside. The gizmo (`FTransformGizmo`, the only code that talks to ImGuizmo)
   edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
   (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped). The selection and its
-  descendants are outlined, and F frames their meshes (`FRenderer::GetWorldBounds`).
+  descendants are outlined, F frames their meshes (`FRenderer::GetWorldBounds`), and End puts them on what is below.
 - Prefabs are saved from the Outliner (Save as Prefab... in an entity's menu) or the File menu, through
   `FEditorSession::SavePrefab`: the entity with all below it, standing at the origin, at its own height if it is a root,
   so that copies are where they are put. The scene keeps no link to the file, and no undo step. Files are asked for in

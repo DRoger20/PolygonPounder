@@ -37,7 +37,6 @@ inline constexpr const char* EditorDragPlaceActor = "PP_PLACE_ACTOR";
 inline constexpr const char* OutlinerPanelName = "Outliner";
 inline constexpr const char* DetailsPanelName = "Details";
 inline constexpr const char* ViewportPanelName = "Viewport";
-inline constexpr const char* ContentBrowserPanelName = "Content Browser";
 inline constexpr const char* OutputLogPanelName = "Output Log";
 inline constexpr const char* PlaceActorsPanelName = "Place Actors";
 
@@ -141,41 +140,6 @@ bool ResetScriptField(FScriptEntry& Entry, std::string_view Name);
 
 /** The Output Log: the log, coloured by verbosity, with a filter and a button to clear it. */
 void DrawOutputLogPanel(FEditorLog& Log);
-
-/**
- * The project's files. Folders are browsed with a click, files can be dragged (EditorDragAsset), and double clicking a
- * scene file (*.scene.json) asks to open it.
- */
-class FContentBrowser
-{
-public:
-	explicit FContentBrowser(std::filesystem::path InRoot);
-
-	/** Draws the panel. Returns a project file the user asked to open as a scene. */
-	std::optional<std::filesystem::path> Draw();
-
-	/** The folder shown, relative to the project root ("" for the root). */
-	const std::string& GetFolder() const { return Folder; }
-
-	/** Shows a folder (relative to the project root); false, changing nothing, if it is not a folder in the project. */
-	bool OpenFolder(const std::string& RelativeFolder);
-
-	/** The folder's entries as shown: folders first, then files, each sorted by name. Refreshed when it changes. */
-	struct FEntry
-	{
-		std::string Name;
-		bool bFolder = false;
-	};
-	const std::vector<FEntry>& GetEntries() const { return Entries; }
-
-	/** Reads the folder again (the panel does when asked and when the folder changes). */
-	void Refresh();
-
-private:
-	std::filesystem::path Root;
-	std::string Folder;
-	std::vector<FEntry> Entries;
-};
 
 /** The nav mesh as triangles to be shown over the scene (FRenderView::Overlay): a little above the ground it is on. */
 std::vector<glm::vec3> MakeNavMeshOverlay(const INavigationSystem& Navigation);

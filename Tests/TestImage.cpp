@@ -93,6 +93,27 @@ TEST_CASE("Mip chain handles non-square and odd sizes")
 	CHECK(GenerateMipChain(FImageData::CreateSolid(1, 1, Red)).empty());
 }
 
+TEST_CASE("Any image fits into a square: in the middle, smaller or larger, with nothing beside it")
+{
+	const FColor8 Nothing{0, 0, 0, 0};
+	const FImageData Wide = FImageData::CreateCheckerboard(8, 4, 4, Red, Blue);
+	const FImageData Small = MakeSquareImage(Wide, 4);
+	REQUIRE(Small.IsValid());
+	CHECK((Small.Width == 4 && Small.Height == 4));
+	CHECK(Small.GetPixel(0, 0) == Nothing);
+	CHECK(Small.GetPixel(0, 1) == Red);
+	CHECK(Small.GetPixel(3, 2) == Blue);
+	CHECK(Small.GetPixel(3, 3) == Nothing);
+
+	const FImageData Large = MakeSquareImage(FImageData::CreateCheckerboard(2, 2, 1, Red, Blue), 6);
+	CHECK(Large.GetPixel(2, 2) == Red);
+	CHECK(Large.GetPixel(3, 2) == Blue);
+	CHECK(Large.GetPixel(5, 5) == Red);
+
+	CHECK_FALSE(MakeSquareImage(FImageData{}, 4).IsValid());
+	CHECK_FALSE(MakeSquareImage(Wide, 0).IsValid());
+}
+
 TEST_CASE("PNG encoding round-trips pixel data exactly")
 {
 	FImageData Image = FImageData::CreateCheckerboard(7, 5, 2, Red, Blue);

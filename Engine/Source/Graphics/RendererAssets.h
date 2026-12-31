@@ -20,3 +20,16 @@
  * The renderer must outlive the asset manager's use of it.
  */
 void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer);
+
+/** What takes the meshes and images that were read from files, and gives them ids. */
+struct FMeshAndTextureTarget
+{
+	std::function<uint32(const FMeshData& Mesh)> CreateMesh;
+	std::function<uint32(const FImageData& Image)> CreateTexture;
+};
+
+/**
+ * The part of RegisterRendererAssets that is about meshes and textures, the built-in ones too, for whoever reads them
+ * without a renderer, such as on another thread.
+ */
+void RegisterMeshAndTextureAssets(FAssetManager& Assets, const FMeshAndTextureTarget& Target);

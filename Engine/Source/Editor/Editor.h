@@ -9,11 +9,13 @@
 #include "Editor/CodeBuild.h"
 #include "Editor/EditorGameplay.h"
 #include "Editor/EditorLog.h"
+#include "Editor/ContentBrowser.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
 #include "Editor/GameBuild.h"
 #include "Editor/PlaceActors.h"
 #include "Editor/ProjectSettingsPanel.h"
+#include "Editor/Thumbnails.h"
 #include "Gameplay/ClassTemplate.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/Renderer.h"
@@ -319,6 +321,7 @@ public:
 	const FTypeRegistry& GetTypes() const { return Types; }
 	FViewportPanel& GetViewport() { return Viewport; }
 	FContentBrowser& GetContentBrowser() { return ContentBrowser; }
+	FThumbnails& GetThumbnails() { return Thumbnails; }
 	FPlaceActorsPanel& GetPlaceActors() { return PlaceActors; }
 	FUiContext& GetUi() { return *Ui; }
 
@@ -404,6 +407,7 @@ private:
 	std::unique_ptr<FEditorSession> Session;
 	FViewportPanel Viewport;
 	FContentBrowser ContentBrowser;
+	FThumbnails Thumbnails;
 	FPlaceActorsPanel PlaceActors;
 	FProjectSettingsPanel ProjectSettings;
 	std::function<void(const FProject&)> ProjectChanged;

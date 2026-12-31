@@ -126,6 +126,8 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   button or on any entity above it.
 - Read the `Warnings` of every response: a misspelt property or a wrong type is skipped, never fatal, and the warning
   names it. Fix and send `SetComponents` again.
+- `Select { "Entities": ["Lamp", "Board/Ball"] }` selects several at once for the user to see and go on with; `GetScene`
+  lists what is selected as `SelectedEntities`, the last one also as `Selection`.
 - `GetScene` shows the tree; `GetEntity` shows every value. `SaveScene { "Path": "Scenes/Main.scene.json" }` writes
   the file (folders are created); name it as the project's `StartScene` in `Project.json`.
 

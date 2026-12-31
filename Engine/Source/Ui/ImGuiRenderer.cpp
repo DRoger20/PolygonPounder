@@ -83,6 +83,12 @@ ImTextureID FImGuiRenderer::GetTextureId(nvrhi::ITexture* Texture)
 	return static_cast<ImTextureID>(reinterpret_cast<uintptr_t>(Texture));
 }
 
+nvrhi::Format FImGuiRenderer::GetImageFormat(nvrhi::Format TargetFormat)
+{
+	const bool bSrgb = TargetFormat == nvrhi::Format::SRGBA8_UNORM || TargetFormat == nvrhi::Format::SBGRA8_UNORM;
+	return bSrgb ? nvrhi::Format::SRGBA8_UNORM : nvrhi::Format::RGBA8_UNORM;
+}
+
 bool FImGuiRenderer::Initialize()
 {
 	nvrhi::IDevice* NvDevice = Device.GetDevice();

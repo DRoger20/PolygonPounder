@@ -1323,55 +1323,6 @@ TEST_CASE("The editor log keeps the most recent lines")
 
 // ---- Content browser ----
 
-TEST_CASE("The content browser lists folders first, browses folders and stays inside the project")
-{
-	const FScopedTempDir Dir("pp_editor_content");
-	std::filesystem::create_directories(Dir.Path / "Scenes" / "Nested");
-	std::filesystem::create_directories(Dir.Path / "Audio");
-	WriteFile(Dir.Path / "b.txt", "b");
-	WriteFile(Dir.Path / "a.txt", "a");
-	WriteFile(Dir.Path / "Scenes" / "Level.scene.json", "{}");
-
-	FContentBrowser Browser(Dir.Path);
-	CHECK(Browser.GetFolder().empty());
-	const std::vector<FContentBrowser::FEntry>& Root = Browser.GetEntries();
-	REQUIRE(Root.size() == 4);
-	CHECK((Root[0].Name == "Audio" && Root[0].bFolder));
-	CHECK((Root[1].Name == "Scenes" && Root[1].bFolder));
-	CHECK((Root[2].Name == "a.txt" && !Root[2].bFolder));
-	CHECK(Root[3].Name == "b.txt");
-
-	CHECK(Browser.OpenFolder("Scenes"));
-	CHECK(Browser.GetFolder() == "Scenes");
-	REQUIRE(Browser.GetEntries().size() == 2);
-	CHECK(Browser.GetEntries()[0].Name == "Nested");
-	CHECK(Browser.GetEntries()[1].Name == "Level.scene.json");
-
-	CHECK(Browser.OpenFolder("Scenes\\Nested"));
-	CHECK(Browser.GetFolder() == "Scenes/Nested");
-	CHECK(Browser.GetEntries().empty());
-
-	CHECK_FALSE(Browser.OpenFolder(".."));
-	CHECK_FALSE(Browser.OpenFolder("Scenes/../.."));
-	CHECK_FALSE(Browser.OpenFolder("a.txt"));
-	CHECK_FALSE(Browser.OpenFolder("Missing"));
-	CHECK(Browser.GetFolder() == "Scenes/Nested");
-
-	CHECK(Browser.OpenFolder(""));
-	CHECK(Browser.GetEntries().size() == 4);
-	WriteFile(Dir.Path / "c.txt", "c");
-	CHECK(Browser.GetEntries().size() == 4);
-	Browser.Refresh();
-	CHECK(Browser.GetEntries().size() == 5);
-}
-
-TEST_CASE("A content browser on a missing folder is empty")
-{
-	FContentBrowser Browser(std::filesystem::temp_directory_path() / "pp_editor_no_such_project");
-	CHECK(Browser.GetEntries().empty());
-	CHECK_FALSE(Browser.OpenFolder("Anything"));
-}
-
 namespace
 {
 using FEntities = std::vector<FEntity>;

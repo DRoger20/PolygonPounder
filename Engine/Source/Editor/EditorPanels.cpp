@@ -337,11 +337,6 @@ ImVec4 GetLogColor(ELogVerbosity Verbosity)
 	return ImVec4(0.9f, 0.9f, 0.9f, 1.0f);
 }
 
-bool HasSuffix(std::string_view Text, std::string_view Suffix)
-{
-	return Text.size() >= Suffix.size() && Text.substr(Text.size() - Suffix.size()) == Suffix;
-}
-
 // ---- Inspector ----
 
 /** The name of a value that is not the same in all selected entities. */
@@ -1327,111 +1322,6 @@ void DrawOutputLogPanel(FEditorLog& Log)
 	ImGui::End();
 }
 
-// ---- Content browser ----
-
-FContentBrowser::FContentBrowser(std::filesystem::path InRoot) : Root(std::move(InRoot))
-{
-	Refresh();
-}
-
-bool FContentBrowser::OpenFolder(const std::string& RelativeFolder)
-{
-	std::string Normalized;
-	if (!RelativeFolder.empty())
-	{
-		const std::optional<std::string> Reference = FAssetManager::NormalizeReference(RelativeFolder);
-		if (!Reference)
-		{
-			return false;
-		}
-		Normalized = *Reference;
-	}
-	std::error_code Error;
-	const std::filesystem::path Path =
-		Root / std::filesystem::path(std::u8string(Normalized.begin(), Normalized.end()));
-	if (!std::filesystem::is_directory(Path, Error))
-	{
-		return false;
-	}
-	Folder = std::move(Normalized);
-	Refresh();
-	return true;
-}
-
-void FContentBrowser::Refresh()
-{
-	Entries.clear();
-	std::error_code Error;
-	const std::filesystem::path Path = Root / std::filesystem::path(std::u8string(Folder.begin(), Folder.end()));
-	for (std::filesystem::directory_iterator It(Path, Error), End; !Error && It != End; It.increment(Error))
-	{
-		const std::u8string Name = It->path().filename().u8string();
-		std::error_code TypeError;
-		Entries.push_back({std::string(Name.begin(), Name.end()), It->is_directory(TypeError)});
-	}
-	std::sort(Entries.begin(),
-			  Entries.end(),
-			  [](const FEntry& A, const FEntry& B) { return A.bFolder != B.bFolder ? A.bFolder : A.Name < B.Name; });
-}
-
-std::optional<std::filesystem::path> FContentBrowser::Draw()
-{
-	std::optional<std::filesystem::path> SceneToOpen;
-	if (!ImGui::Begin(ContentBrowserPanelName))
-	{
-		ImGui::End();
-		return SceneToOpen;
-	}
-	if (!Folder.empty())
-	{
-		if (ImGui::Button("Up"))
-		{
-			const size_t Slash = Folder.rfind('/');
-			OpenFolder(Slash == std::string::npos ? std::string() : Folder.substr(0, Slash));
-		}
-		ImGui::SameLine();
-	}
-	if (ImGui::Button("Refresh"))
-	{
-		Refresh();
-	}
-	ImGui::SameLine();
-	ImGui::TextUnformatted(Folder.empty() ? "(project)" : Folder.c_str());
-	ImGui::Separator();
-
-	std::string FolderToOpen;
-	bool bOpenFolder = false;
-	for (const FEntry& Entry : Entries)
-	{
-		const std::string Path = Folder.empty() ? Entry.Name : Folder + "/" + Entry.Name;
-		const std::string Label = (Entry.bFolder ? "[" + Entry.Name + "]" : Entry.Name) + "##" + Path;
-		if (ImGui::Selectable(Label.c_str(), false, ImGuiSelectableFlags_AllowDoubleClick))
-		{
-			if (Entry.bFolder)
-			{
-				FolderToOpen = Path;
-				bOpenFolder = true;
-			}
-			else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && HasSuffix(Entry.Name, ".scene.json"))
-			{
-				SceneToOpen = Root / std::filesystem::path(std::u8string(Path.begin(), Path.end()));
-			}
-		}
-		if (!Entry.bFolder && ImGui::BeginDragDropSource())
-		{
-			ImGui::SetDragDropPayload(EditorDragAsset, Path.data(), Path.size());
-			ImGui::TextUnformatted(Path.c_str());
-			ImGui::EndDragDropSource();
-		}
-	}
-	ImGui::End();
-	if (bOpenFolder)
-	{
-		OpenFolder(FolderToOpen);
-	}
-	return SceneToOpen;
-}
-
 // ---- Viewport ----
 
 namespace
@@ -1841,10 +1731,8 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	const uint32 Height = static_cast<uint32>(std::max(Available.y, 1.0f));
 	if (!SceneTexture || SceneTexture->getDesc().width != Width || SceneTexture->getDesc().height != Height)
 	{
-		// An sRGB frame needs an sRGB scene texture: sampling decodes it, and the frame encodes the result again.
-		const bool bSrgb = TargetFormat == nvrhi::Format::SRGBA8_UNORM || TargetFormat == nvrhi::Format::SBGRA8_UNORM;
-		SceneTexture = Device.CreateRenderTarget(
-			Width, Height, bSrgb ? nvrhi::Format::SRGBA8_UNORM : nvrhi::Format::RGBA8_UNORM, "Editor Viewport");
+		SceneTexture =
+			Device.CreateRenderTarget(Width, Height, FImGuiRenderer::GetImageFormat(TargetFormat), "Editor Viewport");
 	}
 	// The image is not an ImGui item, so nothing stops the gizmo from taking the mouse over it. The scene is rendered
 	// into it at the end, once this frame's edits are made; the UI is drawn after that.

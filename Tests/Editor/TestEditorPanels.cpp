@@ -5,6 +5,7 @@
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
+#include "Editor/ContentBrowser.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
 #include "Gameplay/GameTypes.h"

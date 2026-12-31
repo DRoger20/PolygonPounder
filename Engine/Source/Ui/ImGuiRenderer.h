@@ -41,6 +41,13 @@ public:
 	/** The ImGui texture id for an NVRHI texture, for ImGui::Image and draw lists. */
 	static ImTextureID GetTextureId(nvrhi::ITexture* Texture);
 
+	/**
+	 * The format of an image with 8 bits per colour, as it is to look on the screen, that is shown in a user interface
+	 * drawn to a target of TargetFormat: an sRGB target needs an sRGB image, since drawing decodes the one and encodes
+	 * the other.
+	 */
+	static nvrhi::Format GetImageFormat(nvrhi::Format TargetFormat);
+
 	/** Textures created for ImGui's own requests (the font atlas). */
 	uint32 GetNumManagedTextures() const { return static_cast<uint32>(ManagedTextures.size()); }
 
