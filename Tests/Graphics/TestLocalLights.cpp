@@ -198,7 +198,7 @@ TEST_CASE("Every point that a light reaches is in a cluster that has the light")
 		uint32 NumMissing = 0;
 		for (int32 Index = 0; Index < 40000; ++Index)
 		{
-			const uint32 Light = Random() % static_cast<uint32>(Lights.size());
+			const uint32 Light = static_cast<uint32>(Random() % Lights.size());
 			const glm::vec3 Offset(Between(-1.0f, 1.0f), Between(-1.0f, 1.0f), Between(-1.0f, 1.0f));
 			if (glm::length(Offset) > 1.0f)
 			{
