@@ -107,6 +107,12 @@ struct FEditorFixture
 		}
 	}
 
+	/** Where something put at a pixel of the viewport's image would go now. */
+	FPlacement GetPlacement(const glm::vec2& Pixel) const
+	{
+		return Editor->GetViewport().GetPlacement(Editor->GetSession().GetScene(), Editor->GetRenderer(), Pixel);
+	}
+
 	// Input, one event per frame (ImGui applies one button change per frame).
 
 	void MoveMouse(const glm::vec2& Position)
@@ -520,6 +526,243 @@ TEST_CASE("Dragging the gizmo in the viewport moves the selected entity")
 	Fixture.PressCtrlShortcut(ImGuiKey_Y);
 	CHECK(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Fixture.Find("Box")).Position == Moved);
 	CHECK_FALSE(Session.CanRedo());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+namespace
+{
+/** Three boxes of a metre next to each other along X, seen from the front. */
+struct FBoxesFixture : FEditorFixture
+{
+	std::vector<FEntity> Boxes;
+
+	bool Init()
+	{
+		if (!FEditorFixture::Init())
+		{
+			return false;
+		}
+		std::ofstream(Project / "Boxes.scene.json") << R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+				{ "Id": 0, "Name": "Left", "Components": { "Transform": { "Position": [-2, 2, 0] },
+					"MeshRenderer": { "Mesh": "builtin:Cube" } } },
+				{ "Id": 1, "Name": "Middle", "Components": { "Transform": { "Position": [0, 2, 0] },
+					"MeshRenderer": { "Mesh": "builtin:Cube" } } },
+				{ "Id": 2, "Name": "Right", "Components": { "Transform": { "Position": [2, 2, 0] },
+					"MeshRenderer": { "Mesh": "builtin:Cube" } } },
+				{ "Id": 3, "Name": "Floor", "Components": { "Transform": { "Position": [0, -0.5, 0], "Scale": [30, 1, 30] },
+					"MeshRenderer": { "Mesh": "builtin:Cube" } } } ] })";
+		REQUIRE(Editor->OpenScene("Boxes.scene.json"));
+		FEditorCamera& Camera = Editor->GetViewport().GetCamera();
+		Camera.Orbit(-Camera.GetYaw(), -0.3f - Camera.GetPitch());
+		Camera.Frame(glm::vec3(0.0f, 2.0f, 0.0f), 3.0f);
+		Frames(3);
+		Boxes = {Find("Left"), Find("Middle"), Find("Right")};
+		return true;
+	}
+
+	glm::vec3 GetPosition(FEntity Entity) const
+	{
+		return Editor->GetSession().GetScene().GetRegistry().GetComponent<FTransformComponent>(Entity).Position;
+	}
+
+	/** Holds a key, which on macOS is Cmd for Ctrl (PressCtrlShortcut). */
+	void HoldKey(ImGuiKey Key, bool bDown)
+	{
+		const bool bSwap = Key == ImGuiMod_Ctrl && ImGui::GetIO().ConfigMacOSXBehaviors;
+		ImGui::GetIO().AddKeyEvent(bSwap ? ImGuiMod_Super : Key, bDown);
+		Frames(1);
+	}
+
+	/** Where the gizmo's arrow along world X, from an entity at Position, can be dragged. */
+	glm::vec2 FindArrow(const glm::vec3& Position)
+	{
+		const glm::vec2 Origin = ToScreen(Position);
+		const glm::vec2 Direction = glm::normalize(ToScreen(Position + glm::vec3(1.0f, 0.0f, 0.0f)) - Origin);
+		std::vector<glm::vec2> Run;
+		for (float Distance = 12.0f; Distance <= 200.0f; Distance += 3.0f)
+		{
+			MoveMouse(Origin + Direction * Distance);
+			if (Editor->GetViewport().GetGizmo().IsHovered())
+			{
+				Run.push_back(Origin + Direction * Distance);
+			}
+			else if (!Run.empty())
+			{
+				break;
+			}
+		}
+		REQUIRE_FALSE(Run.empty());
+		return Run[Run.size() / 2];
+	}
+};
+} // namespace
+
+TEST_CASE("Ctrl and Shift select several entities in the viewport, and so does a box around them")
+{
+	FBoxesFixture Fixture;
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	using FEntities = std::vector<FEntity>;
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const FEntity Left = Fixture.Boxes[0];
+	const FEntity Middle = Fixture.Boxes[1];
+	const FEntity Right = Fixture.Boxes[2];
+	// Beside the gizmo of the one that is selected.
+	const auto OnBox = [&](FEntity Box)
+	{ return Fixture.ToScreen(Fixture.GetPosition(Box) + glm::vec3(-0.35f, -0.35f, 0.5f)); };
+
+	Fixture.Click(OnBox(Left));
+	CHECK(Session.GetSelectedEntities() == FEntities{Left});
+	Fixture.HoldKey(ImGuiMod_Ctrl, true);
+	Fixture.Click(OnBox(Right));
+	CHECK(Session.GetSelectedEntities() == FEntities{Left, Right});
+	Fixture.Click(OnBox(Left));
+	CHECK(Session.GetSelectedEntities() == FEntities{Right});
+	Fixture.HoldKey(ImGuiMod_Ctrl, false);
+	Fixture.HoldKey(ImGuiMod_Shift, true);
+	Fixture.Click(OnBox(Middle));
+	Fixture.Click(OnBox(Right));
+	CHECK(Session.GetSelectedEntities() == FEntities{Right, Middle});
+	Fixture.HoldKey(ImGuiMod_Shift, false);
+
+	// A box over nothing that is in front, around the middle and the right one.
+	const glm::vec2 TopRight = Fixture.ToScreen(glm::vec3(3.0f, 4.0f, 0.0f));
+	const glm::vec2 BottomMiddle = Fixture.ToScreen(glm::vec3(-0.7f, 1.0f, 0.0f));
+	Fixture.Drag(ImGuiMouseButton_Left, TopRight, BottomMiddle);
+	CHECK(Session.GetSelectedEntities() == FEntities{Middle, Right});
+	// With Shift it adds what is in it.
+	Session.Select(Left);
+	Fixture.HoldKey(ImGuiMod_Shift, true);
+	Fixture.Drag(ImGuiMouseButton_Left, TopRight, Fixture.ToScreen(glm::vec3(1.2f, 1.0f, 0.0f)));
+	Fixture.HoldKey(ImGuiMod_Shift, false);
+	CHECK(Session.GetSelectedEntities() == FEntities{Left, Right});
+	// None of that is an edit, and a click on nothing clears it.
+	CHECK_FALSE(Session.IsModified());
+	Fixture.Click(TopRight);
+	CHECK(Session.GetSelectedEntities().empty());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("The gizmo moves all that is selected, as one undo step")
+{
+	FBoxesFixture Fixture;
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const FEntity Left = Fixture.Boxes[0];
+	const FEntity Middle = Fixture.Boxes[1];
+	const FEntity Right = Fixture.Boxes[2];
+	Session.SetSelection(std::vector<FEntity>{Left, Middle});
+	Fixture.Frames(2);
+	const glm::vec2 Arrow = Fixture.FindArrow(Fixture.GetPosition(Middle));
+	Fixture.Drag(ImGuiMouseButton_Left, Arrow, Arrow + glm::vec2(70.0f, 0.0f));
+	const float Way = Fixture.GetPosition(Middle).x;
+	CHECK(Way > 0.1f);
+	CHECK(glm::distance(Fixture.GetPosition(Left), glm::vec3(-2.0f + Way, 2.0f, 0.0f)) < 1e-4f);
+	CHECK(Fixture.GetPosition(Right) == glm::vec3(2.0f, 2.0f, 0.0f));
+	CHECK(Session.GetSelectedEntities().size() == 2);
+
+	// Another drag goes on from there.
+	const glm::vec2 Again = Fixture.FindArrow(Fixture.GetPosition(Middle));
+	Fixture.Drag(ImGuiMouseButton_Left, Again, Again - glm::vec2(30.0f, 0.0f));
+	const float Back = Fixture.GetPosition(Middle).x;
+	CHECK(Back < Way);
+	CHECK(glm::distance(Fixture.GetPosition(Left), glm::vec3(-2.0f + Back, 2.0f, 0.0f)) < 1e-4f);
+	Fixture.PressCtrlShortcut(ImGuiKey_Z);
+	Fixture.PressCtrlShortcut(ImGuiKey_Z);
+	CHECK(Fixture.GetPosition(Fixture.Find("Left")) == glm::vec3(-2.0f, 2.0f, 0.0f));
+	CHECK(Fixture.GetPosition(Fixture.Find("Middle")) == glm::vec3(0.0f, 2.0f, 0.0f));
+	CHECK_FALSE(Session.IsModified());
+	CHECK(Session.GetSelectedEntities().size() == 2);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Keys select all, group, take groups apart and put the selection on the floor")
+{
+	FBoxesFixture Fixture;
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	Fixture.PressCtrlShortcut(ImGuiKey_A);
+	CHECK(Session.GetSelectedEntities().size() == 4);
+
+	Session.SetSelection(std::vector<FEntity>{Fixture.Boxes[0], Fixture.Boxes[2]});
+	Fixture.PressCtrlShortcut(ImGuiKey_G);
+	const FEntity Group = Fixture.Find("Group");
+	REQUIRE_FALSE(Group.IsNull());
+	CHECK(Session.GetScene().GetParent(Fixture.Boxes[2]) == Group);
+	// Below the middle of the two, which is on the floor after End, with both.
+	CHECK(glm::distance(Fixture.GetPosition(Group), glm::vec3(0.0f, 1.5f, 0.0f)) < 1e-4f);
+	Fixture.MoveMouse(Fixture.GetViewportCenter());
+	Fixture.PressKey(ImGuiKey_End);
+	CHECK(glm::distance(Fixture.GetPosition(Group), glm::vec3(0.0f)) < 1e-4f);
+	CHECK(Session.GetUndoDescription() == "Snap to Floor");
+
+	Fixture.HoldKey(ImGuiMod_Shift, true);
+	Fixture.PressKey(ImGuiKey_G);
+	Fixture.HoldKey(ImGuiMod_Shift, false);
+	CHECK(Fixture.Find("Group").IsNull());
+	CHECK(glm::distance(Fixture.GetPosition(Fixture.Boxes[0]), glm::vec3(-2.0f, 0.5f, 0.0f)) < 1e-4f);
+	CHECK(Session.GetSelectedEntities().size() == 2);
+
+	// F shows them all.
+	Fixture.PressKey(ImGuiKey_F);
+	CHECK(glm::distance(Fixture.Editor->GetViewport().GetCamera().GetTarget(), glm::vec3(0.0f, 0.5f, 0.0f)) < 1e-4f);
+	Fixture.PressKey(ImGuiKey_Delete);
+	CHECK(Session.GetScene().GetRegistry().Num() == 2);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Things are placed on the surface under the mouse, and in front of walls")
+{
+	FBoxesFixture Fixture;
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	const FRenderer& Renderer = Fixture.Editor->GetRenderer();
+	const ImRect Rect = Fixture.GetViewportRect();
+	const auto GetPixel = [&](const glm::vec3& Point)
+	{ return Fixture.ToScreen(Point) - glm::vec2(Rect.Min.x, Rect.Min.y); };
+	const FJson Crate = *ParseJson(R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 0, "Name": "Crate", "Components": { "Transform": { "Position": [0, 0.25, 0], "Scale": [0.5, 0.5, 0.5] },
+			"MeshRenderer": { "Mesh": "builtin:Cube" } } } ] })");
+
+	// On top of a box.
+	const FPlacement Top = Fixture.GetPlacement(GetPixel(glm::vec3(0.1f, 2.5f, 0.2f)));
+	CHECK(glm::distance(Top.Offset.World, glm::vec3(0.1f, 2.5f, 0.2f)) < 1e-3f);
+	CHECK(glm::distance(Top.Normal, glm::vec3(0.0f, 1.0f, 0.0f)) < 1e-4f);
+	Viewport.Place(Session, Renderer, Crate, Top, "the crate");
+	CHECK(glm::distance(Fixture.GetPosition(Session.GetSelection()), Top.Offset.World + glm::vec3(0.0f, 0.25f, 0.0f)) <
+		  1e-4f);
+	CHECK(Session.GetUndoDescription() == "Place Crate");
+	REQUIRE(Session.Undo());
+
+	// At its front: outside of it, touching it, the middle where the mouse points.
+	const FPlacement Front = Fixture.GetPlacement(GetPixel(glm::vec3(0.1f, 2.1f, 0.5f)));
+	CHECK(glm::distance(Front.Normal, glm::vec3(0.0f, 0.0f, 1.0f)) < 1e-4f);
+	Viewport.Place(Session, Renderer, Crate, Front, "the crate");
+	CHECK(glm::distance(Fixture.GetPosition(Session.GetSelection()), glm::vec3(0.1f, 2.1f, 0.75f)) < 1e-3f);
+	CHECK(Session.GetUndoDescription() == "Place Crate");
+	REQUIRE(Session.Undo());
+	CHECK_FALSE(Session.CanUndo());
+
+	// What cannot be placed changes nothing.
+	FScopedLogCapture Capture;
+	Viewport.Place(Session, Renderer, FJson(3), Front, "the number");
+	CHECK_FALSE(Session.CanUndo());
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
@@ -1797,11 +2040,11 @@ TEST_CASE(
 	// Clicked: on the ground where the middle of the viewport looks, standing on it.
 	const std::optional<glm::vec2> Cube = Fixture.FindItem(PlaceActorsPanelName, ItemId("Cube"), Column);
 	REQUIRE(Cube.has_value());
+	const glm::vec3 Middle = Fixture.GetPlacement(Viewport.GetImageSize() * 0.5f).Offset.World;
 	Fixture.Click(*Cube);
 	const FEntity Clicked = Session.GetScene().FindEntityByName("Cube");
 	REQUIRE_FALSE(Clicked.IsNull());
 	CHECK(Session.GetSelection() == Clicked);
-	const glm::vec3 Middle = Viewport.GetPlacement(Viewport.GetImageSize() * 0.5f).World;
 	CHECK(Middle.y == 0.0f);
 	CHECK(glm::length(PositionOf(Clicked) - (Middle + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
 
@@ -1812,12 +2055,12 @@ TEST_CASE(
 	// ImGui keeps the mouse on whole pixels.
 	const glm::vec2 Drop =
 		glm::floor(glm::vec2(Rect.Min.x + Rect.GetWidth() * 0.7f, Rect.Min.y + Rect.GetHeight() * 0.75f));
+	const glm::vec3 Ground = Fixture.GetPlacement(Drop - glm::vec2(Rect.Min.x, Rect.Min.y)).Offset.World;
 	Fixture.DragAndDrop(*Sphere, Drop);
 	const FEntity Dropped = Session.GetScene().FindEntityByName("Sphere");
 	REQUIRE_FALSE(Dropped.IsNull());
 	CHECK(Session.GetSelection() == Dropped);
 	CHECK(Session.GetUndoDescription() == "Place Sphere");
-	const glm::vec3 Ground = Viewport.GetPlacement(Drop - glm::vec2(Rect.Min.x, Rect.Min.y)).World;
 	CHECK(Ground.y == 0.0f);
 	CHECK(glm::length(Ground - Middle) > 0.5f);
 	CHECK(glm::length(PositionOf(Dropped) - (Ground + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
@@ -1845,12 +2088,11 @@ TEST_CASE("Prefab files dragged from the Content Browser onto the viewport are p
 	const std::optional<glm::vec2> Crate = Fixture.FindItem(
 		ContentBrowserPanelName, ImHashStr("Crate.prefab.json##Crate.prefab.json", 0, Browser->ID), Column);
 	REQUIRE(Crate.has_value());
+	const glm::vec3 Ground = Fixture.GetPlacement(Drop - glm::vec2(Rect.Min.x, Rect.Min.y)).Offset.World;
 	Fixture.DragAndDrop(*Crate, Drop);
 	const FEntity Placed = Session.GetScene().FindEntityByName("Crate");
 	REQUIRE_FALSE(Placed.IsNull());
 	CHECK(Session.GetSelection() == Placed);
-	const FViewportPanel& Viewport = Fixture.Editor->GetViewport();
-	const glm::vec3 Ground = Viewport.GetPlacement(Drop - glm::vec2(Rect.Min.x, Rect.Min.y)).World;
 	CHECK(glm::length(Session.GetScene().GetRegistry().GetComponent<FTransformComponent>(Placed).Position -
 					  (Ground + glm::vec3(0.0f, 0.5f, 0.0f))) < 1e-4f);
 
@@ -2034,7 +2276,8 @@ TEST_CASE("What is dragged onto another entity in the Outliner keeps its place i
 	{
 		const int32 Index = static_cast<int32>(Entity.Index);
 		const int32 Generation = static_cast<int32>(Entity.Generation);
-		const ImGuiID Id = ImHashData(&Generation, sizeof(Generation), ImHashData(&Index, sizeof(Index), Outliner->ID));
+		const ImGuiID Rows = ImHashStr("Entities", 0, Outliner->ID);
+		const ImGuiID Id = ImHashData(&Generation, sizeof(Generation), ImHashData(&Index, sizeof(Index), Rows));
 		return Fixture.FindItem(OutlinerPanelName, ImHashStr("##Entity", 0, Id), Outliner->Pos.x + 60.0f);
 	};
 	const std::optional<glm::vec2> From = FindRow(Tag);

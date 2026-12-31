@@ -164,6 +164,267 @@ TEST_CASE("An entity's menu in the Outliner asks to save it as a prefab, but not
 	CHECK(NumAsked == 1);
 }
 
+namespace
+{
+/** An Outliner with a few entities, whose rows can be clicked and dragged. */
+struct FOutlinerDriver : FPanelDriver
+{
+	FTypeRegistry Types = MakeTypes();
+	FEditorSession Session{Types};
+
+	FOutlinerDriver()
+	{
+		// As the editor has it.
+		ImGui::GetIO().ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
+		DrawPanel = [this] { DrawOutlinerPanel(Session, nullptr); };
+	}
+
+	/** The id of an entity's row, which is within those of the entities above it. */
+	ImGuiID GetRowId(FEntity Entity) const
+	{
+		if (Entity.IsNull())
+		{
+			return ImHashStr("Entities", 0, ImGui::FindWindowByName(OutlinerPanelName)->ID);
+		}
+		const int32 Index = static_cast<int32>(Entity.Index);
+		const int32 Generation = static_cast<int32>(Entity.Generation);
+		const ImGuiID Above = GetRowId(Session.GetScene().GetParent(Entity));
+		return ImHashStr(
+			"##Entity", 0, ImHashData(&Generation, sizeof(int32), ImHashData(&Index, sizeof(int32), Above)));
+	}
+
+	/** Where an entity's row is, found by moving the mouse down the panel, or nothing if it shows none. */
+	std::optional<ImVec2> FindRow(FEntity Entity)
+	{
+		const ImGuiWindow* Window = ImGui::FindWindowByName(OutlinerPanelName);
+		const ImGuiID Id = GetRowId(Entity);
+		for (float Y = Window->WorkRect.Min.y; Y < Window->InnerRect.Max.y; Y += 4.0f)
+		{
+			ImGui::GetIO().AddMousePosEvent(120.0f, Y);
+			Frame();
+			if (ImGui::GetCurrentContext()->HoveredId == Id)
+			{
+				return ImVec2(120.0f, Y);
+			}
+		}
+		return std::nullopt;
+	}
+
+	void ClickEntity(FEntity Entity, ImGuiKey Modifier = ImGuiKey_None, ImGuiMouseButton Button = ImGuiMouseButton_Left)
+	{
+		const std::optional<ImVec2> Row = FindRow(Entity);
+		REQUIRE(Row.has_value());
+		if (Modifier != ImGuiKey_None)
+		{
+			ImGui::GetIO().AddKeyEvent(Modifier, true);
+		}
+		Click(*Row, Button);
+		if (Modifier != ImGuiKey_None)
+		{
+			ImGui::GetIO().AddKeyEvent(Modifier, false);
+		}
+		Frame();
+	}
+};
+
+/** What ImGui takes for Ctrl, which is Cmd on macOS. */
+ImGuiKey GetCtrl()
+{
+	return ImGui::GetIO().ConfigMacOSXBehaviors ? ImGuiMod_Super : ImGuiMod_Ctrl;
+}
+} // namespace
+
+TEST_CASE("Ctrl and Shift select several entities in the Outliner, and its menu is about all of them")
+{
+	FOutlinerDriver Panel;
+	FEditorSession& Session = Panel.Session;
+	const FEntity A = Session.CreateEntity("A");
+	const FEntity B = Session.CreateEntity("B");
+	const FEntity Child = Session.CreateEntity("Child", B);
+	const FEntity C = Session.CreateEntity("C");
+	Session.Select(NullEntity);
+	Panel.Frame();
+	Panel.Frame();
+	using FEntities = std::vector<FEntity>;
+
+	// A child's row shows once those above it are opened, which selecting it elsewhere does.
+	CHECK_FALSE(Panel.FindRow(Child).has_value());
+	Session.Select(Child);
+	Panel.Frame();
+	Panel.Frame();
+	CHECK(Panel.FindRow(Child).has_value());
+
+	Panel.ClickEntity(A);
+	CHECK(Session.GetSelectedEntities() == FEntities{A});
+	Panel.ClickEntity(C, GetCtrl());
+	CHECK(Session.GetSelectedEntities() == FEntities{A, C});
+	Panel.ClickEntity(A, GetCtrl());
+	CHECK(Session.GetSelectedEntities() == FEntities{C});
+	// From the last one that was clicked to this one, which is the active one then.
+	Panel.ClickEntity(C);
+	Panel.ClickEntity(B, ImGuiMod_Shift);
+	CHECK(Session.GetSelectedEntities().size() == 3);
+	CHECK(Session.GetSelection() == B);
+	CHECK_FALSE(Session.IsSelected(A));
+	Panel.ClickEntity(A);
+	Panel.ClickEntity(Child, ImGuiMod_Shift);
+	CHECK(Session.GetSelectedEntities() == FEntities{A, B, Child});
+
+	// The menu of one that is selected keeps the others, and what it does is done to all.
+	constexpr int32 DuplicateRow = 1;
+	constexpr int32 SaveAsPrefabRow = 2;
+	Panel.ClickEntity(A, ImGuiKey_None, ImGuiMouseButton_Right);
+	REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+	CHECK(Session.GetSelectedEntities().size() == 3);
+	// Only one entity makes a prefab.
+	Panel.ClickRow(SaveAsPrefabRow);
+	CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+	Panel.ClickRow(DuplicateRow);
+	CHECK(Session.GetScene().GetRegistry().Num() == 7);
+	CHECK(Session.GetUndoDescription() == "Duplicate");
+	CHECK(Session.GetSelectedEntities().size() == 2);
+
+	const auto PressEscape = [&Panel]
+	{
+		ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, true);
+		Panel.Frame();
+		ImGui::GetIO().AddKeyEvent(ImGuiKey_Escape, false);
+		Panel.Frame();
+		Panel.Frame();
+	};
+
+	// The menu of one that is not selected is about that one. Closing a menu leaves the selection as it is.
+	Panel.ClickEntity(C, ImGuiKey_None, ImGuiMouseButton_Right);
+	REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+	PressEscape();
+	CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
+	CHECK(Session.GetSelectedEntities() == FEntities{C});
+	Panel.ClickEntity(A, GetCtrl());
+	Panel.ClickEntity(A, ImGuiKey_None, ImGuiMouseButton_Right);
+	REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+	PressEscape();
+	CHECK(Session.GetSelectedEntities() == FEntities{C, A});
+	// Escape in the panel clears it.
+	PressEscape();
+	CHECK(Session.GetSelectedEntities().empty());
+
+	// Delete is for all of them too.
+	Session.SetSelection(FEntities{A, B});
+	Panel.Frame();
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, true);
+	Panel.Frame();
+	ImGui::GetIO().AddKeyEvent(ImGuiKey_Delete, false);
+	Panel.Frame();
+	CHECK_FALSE(Session.GetScene().GetRegistry().IsValid(A));
+	CHECK_FALSE(Session.GetScene().GetRegistry().IsValid(Child));
+	CHECK(Session.GetScene().GetRegistry().IsValid(C));
+}
+
+TEST_CASE("Entities that are selected together are dragged together in the Outliner")
+{
+	FOutlinerDriver Panel;
+	FEditorSession& Session = Panel.Session;
+	const FEntity Folder = Session.CreateEntity("Folder");
+	const FEntity A = Session.CreateEntity("A");
+	const FEntity B = Session.CreateEntity("B");
+	const FEntity C = Session.CreateEntity("C");
+	Session.SetSelection(std::vector<FEntity>{A, C});
+	Panel.Frame();
+	Panel.Frame();
+	const auto Drag = [&](FEntity From, FEntity To)
+	{
+		const std::optional<ImVec2> End = Panel.FindRow(To);
+		const std::optional<ImVec2> Start = Panel.FindRow(From);
+		REQUIRE(Start.has_value());
+		REQUIRE(End.has_value());
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		Panel.Frame();
+		ImGui::GetIO().AddMousePosEvent(Start->x + 30.0f, Start->y);
+		Panel.Frame();
+		ImGui::GetIO().AddMousePosEvent(End->x, End->y);
+		Panel.Frame();
+		Panel.Frame();
+		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		Panel.Frame();
+		Panel.Frame();
+	};
+
+	Drag(C, Folder);
+	const FScene& Scene = Session.GetScene();
+	CHECK(Scene.GetParent(A) == Folder);
+	CHECK(Scene.GetParent(C) == Folder);
+	CHECK(Scene.GetParent(B).IsNull());
+	CHECK(Session.GetUndoDescription() == "Reparent");
+	CHECK(Session.GetSelectedEntities().size() == 2);
+
+	// One that is not selected goes alone, and the selection stays for the Details panel.
+	Drag(B, Folder);
+	CHECK(Scene.GetParent(B) == Folder);
+	CHECK(Session.GetSelectedEntities().size() == 2);
+}
+
+TEST_CASE("What is changed in the Details panel is changed in all selected entities that have it")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	std::vector<FEntity> Lamps;
+	for (int32 Index = 0; Index < 3; ++Index)
+	{
+		const FEntity Lamp = Session.CreateEntity("Lamp");
+		Registry.GetComponent<FTransformComponent>(Lamp).Position = glm::vec3(static_cast<float>(Index), 2.0f, 0.0f);
+		Registry.AddComponent<FPointLightComponent>(Lamp).bCastShadows = Index != 1;
+		Lamps.push_back(Lamp);
+	}
+	Registry.AddComponent<FAudioSourceComponent>(Lamps[0]);
+	Session.SetSelection(Lamps);
+	FPanelDriver Panel;
+	Panel.DrawPanel = [&] { DrawDetailsPanel(Session, nullptr); };
+	Panel.Frame();
+	Panel.Frame();
+
+	const ImGuiWindow* Window = ImGui::FindWindowByName(DetailsPanelName);
+	REQUIRE(Window != nullptr);
+	const auto GetId = [Window](std::initializer_list<const char*> Names)
+	{
+		ImGuiID Id = Window->ID;
+		for (const char* Name : Names)
+		{
+			Id = ImHashStr(Name, 0, Id);
+		}
+		return Id;
+	};
+	const auto Press = [&](ImGuiID Id)
+	{
+		ImGui::ActivateItemByID(Id);
+		Panel.Frame();
+		Panel.Frame();
+	};
+
+	// The last one's value turns, and the others get what it has then.
+	Press(GetId({"PointLight", "##Properties", "CastShadows", "##Value"}));
+	for (FEntity Lamp : Lamps)
+	{
+		CHECK_FALSE(Registry.GetComponent<FPointLightComponent>(Lamp).bCastShadows);
+	}
+	CHECK(Session.GetUndoDescription() == "Edit PointLight");
+	Session.Commit();
+
+	// Components that only some have are not shown, but offered, and are added to those without them.
+	Press(GetId({"AudioSource"}));
+	Press(GetId({"Add Component"}));
+	REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+	Registry.GetComponent<FAudioSourceComponent>(Lamps[0]).Volume = 0.25f;
+	const ImGuiWindow* Popup = ImGui::GetCurrentContext()->OpenPopupStack[0].Window;
+	Press(ImHashStr("AudioSource", 0, Popup->ID));
+	for (FEntity Lamp : Lamps)
+	{
+		CHECK(Registry.HasComponent<FAudioSourceComponent>(Lamp));
+	}
+	CHECK(Registry.GetComponent<FAudioSourceComponent>(Lamps[0]).Volume == 0.25f);
+	CHECK(Session.GetUndoDescription() == "Add AudioSource");
+}
+
 TEST_CASE("The Details panel draws every engine component and every kind of script field")
 {
 	const FTypeRegistry Types = MakeTypes();

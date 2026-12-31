@@ -28,6 +28,7 @@
 #include "TonemapResolve_frag.spv.h"
 #include "Tonemap_frag.spv.h"
 
+#include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/packing.hpp>
 #include <nvrhi/utils.h>
@@ -2086,6 +2087,41 @@ std::optional<FBounds> FRenderer::GetWorldBounds(const FScene& Scene, std::span<
 		return std::nullopt;
 	}
 	return FBounds{Min, Max};
+}
+
+std::optional<FSurfaceHit> FRenderer::Raycast(const FScene& Scene,
+											  const glm::vec3& Origin,
+											  const glm::vec3& Direction,
+											  float MaxDistance,
+											  std::span<const FEntity> Ignored) const
+{
+	const glm::vec3 Unit = glm::normalize(Direction);
+	const std::unordered_set<FEntity> LeftOut(Ignored.begin(), Ignored.end());
+	std::optional<FSurfaceHit> Closest;
+	Scene.GetRegistry().ForEach<FMeshRendererComponent>(
+		[&](FEntity Entity, const FMeshRendererComponent& MeshRenderer)
+		{
+			if (!IsValidMesh(MeshRenderer.MeshId) || LeftOut.contains(Entity))
+			{
+				return;
+			}
+			// Distances along the ray are the same in the mesh's space, where its direction is scaled along.
+			const FGpuMesh& Mesh = Meshes[MeshRenderer.MeshId];
+			const glm::mat4 World = Scene.GetWorldMatrix(Entity);
+			const glm::mat4 ToMesh = glm::affineInverse(World);
+			const std::optional<FMeshRayHit> Hit = RaycastMesh(Mesh.Geometry,
+															   Mesh.Bounds,
+															   glm::vec3(ToMesh * glm::vec4(Origin, 1.0f)),
+															   glm::vec3(ToMesh * glm::vec4(Unit, 0.0f)),
+															   Closest ? Closest->Distance : MaxDistance,
+															   MeshRenderer.bDoubleSided);
+			if (Hit)
+			{
+				const glm::vec3 Normal = glm::transpose(glm::mat3(ToMesh)) * Hit->Normal;
+				Closest = FSurfaceHit{Entity, Origin + Unit * Hit->Distance, glm::normalize(Normal), Hit->Distance};
+			}
+		});
+	return Closest;
 }
 
 bool FRenderer::EnsureOutlineResources(uint32 Width, uint32 Height)

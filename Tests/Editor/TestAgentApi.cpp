@@ -216,6 +216,33 @@ TEST_CASE("Agents build and edit a scene, each edit one undo step")
 	CHECK(Fixture.Ok("Redo")["Redone"] == "CreateEntity");
 }
 
+TEST_CASE("Agents select one entity, several or none")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	const FJson A = Fixture.Ok("CreateEntity", FJson{{"Name", "A"}})["Entity"];
+	const FJson B = Fixture.Ok("CreateEntity", FJson{{"Name", "B"}})["Entity"];
+	CHECK(Fixture.Ok("GetScene")["SelectedEntities"] == FJson::array({B}));
+
+	Fixture.Ok("Select", FJson{{"Entities", {"B", A}}});
+	FJson Scene = Fixture.Ok("GetScene");
+	CHECK(Scene["Selection"] == A);
+	CHECK(Scene["SelectedEntities"] == FJson::array({B, A}));
+
+	// A list with an entity that is not there, or no list at all, changes nothing.
+	CHECK(Contains(Fixture.Run("Select", FJson{{"Entities", {"A", "C"}}})["Error"].get<std::string>(), "\"Entities\""));
+	CHECK(Fixture.Run("Select", FJson{{"Entities", "A"}})["Ok"] == false);
+	CHECK(Fixture.Run("Select", FJson{{"Entity", "A"}, {"Entities", {"B"}}})["Ok"] == false);
+	CHECK(Fixture.Ok("GetScene")["SelectedEntities"] == FJson::array({B, A}));
+
+	Fixture.Ok("Select", FJson{{"Entity", "B"}});
+	CHECK(Fixture.Ok("GetScene")["SelectedEntities"] == FJson::array({B}));
+	Fixture.Ok("Select");
+	Scene = Fixture.Ok("GetScene");
+	CHECK(Scene["Selection"].is_null());
+	CHECK(Scene["SelectedEntities"].empty());
+}
+
 TEST_CASE("Agents save entities as prefabs and make copies of them")
 {
 	FAgentFixture Fixture;

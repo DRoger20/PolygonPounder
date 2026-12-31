@@ -1371,3 +1371,226 @@ TEST_CASE("A content browser on a missing folder is empty")
 	CHECK(Browser.GetEntries().empty());
 	CHECK_FALSE(Browser.OpenFolder("Anything"));
 }
+
+namespace
+{
+using FEntities = std::vector<FEntity>;
+
+std::vector<std::string> GetNames(const FScene& Scene, const FEntities& Entities)
+{
+	std::vector<std::string> Names;
+	for (FEntity Entity : Entities)
+	{
+		Names.push_back(GetName(Scene, Entity));
+	}
+	return Names;
+}
+
+glm::vec3 GetPlace(const FScene& Scene, FEntity Entity)
+{
+	return glm::vec3(Scene.GetWorldMatrix(Entity)[3]);
+}
+} // namespace
+
+TEST_CASE("Several entities are selected in an order, the last of which is the selection")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity House = Session.CreateEntity("House");
+	const FEntity Door = Session.CreateEntity("Door", House);
+	const FEntity Tree = Session.CreateEntity("Tree");
+	const FEntity Rock = Session.CreateEntity("Rock");
+	CHECK(Session.GetSelectedEntities() == FEntities{Rock});
+
+	Session.SetSelection(FEntities{Tree, Door, NullEntity, Tree, House});
+	CHECK(Session.GetSelectedEntities() == FEntities{Door, Tree, House});
+	CHECK(Session.GetSelection() == House);
+	CHECK(Session.IsSelected(Door));
+	CHECK_FALSE(Session.IsSelected(Rock));
+	CHECK_FALSE(Session.IsSelected(NullEntity));
+	// What moves: the house takes its door along.
+	CHECK(Session.GetSelectedRoots() == FEntities{House, Tree});
+	CHECK(Session.GetSelectedRoot() == House);
+	Session.SetSelection(FEntities{House, Tree, Door});
+	CHECK(Session.GetSelectedRoot() == House);
+
+	Session.ToggleSelected(Door);
+	CHECK(Session.GetSelectedEntities() == FEntities{House, Tree});
+	Session.ToggleSelected(Rock);
+	CHECK(Session.GetSelection() == Rock);
+	Session.ToggleSelected(NullEntity);
+	CHECK(Session.GetSelectedEntities() == FEntities{House, Tree, Rock});
+
+	Session.SelectAll();
+	CHECK(Session.GetSelectedEntities() == FEntities{House, Door, Tree, Rock});
+	Session.Select(Tree);
+	CHECK(Session.GetSelectedEntities() == FEntities{Tree});
+	Session.SetSelection({});
+	CHECK(Session.GetSelectedEntities().empty());
+	CHECK(Session.GetSelectedRoots().empty());
+	CHECK(Session.GetSelectedRoot().IsNull());
+
+	// Those that are gone are not selected any more.
+	Session.SetSelection(FEntities{Tree, House, Rock});
+	Session.DestroyEntity(Rock);
+	CHECK(Session.GetSelectedEntities() == FEntities{Tree, House});
+}
+
+TEST_CASE("Several entities are deleted, duplicated and moved under another in one step each")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity House = Session.CreateEntity("House");
+	const FEntity Door = Session.CreateEntity("Door", House);
+	Session.CreateEntity("Handle", Door);
+	const FEntity Tree = Session.CreateEntity("Tree");
+	const FEntity Rock = Session.CreateEntity("Rock");
+	const FScene& Scene = Session.GetScene();
+	Session.SetWorldMatrix(House, glm::translate(glm::mat4(1.0f), glm::vec3(5.0f, 0.0f, 0.0f)));
+	Session.GetScene().GetRegistry().AddComponent<FJointComponent>(Rock).Connected = Tree;
+	Session.MarkModified("Join");
+	Session.Commit();
+
+	// Each copy next to the one it is of, and the copy of the active one active.
+	Session.SetSelection(FEntities{Rock, Door, Tree});
+	const FEntities Copies = Session.DuplicateEntities(Session.GetSelectedEntities());
+	REQUIRE(Copies.size() == 3);
+	CHECK(GetNames(Scene, Copies) == std::vector<std::string>{"Door", "Tree", "Rock"});
+	CHECK(Scene.GetParent(Copies[0]) == House);
+	CHECK(GetNames(Scene, Scene.GetChildren(Copies[0])) == std::vector<std::string>{"Handle"});
+	CHECK(Scene.GetParent(Copies[1]).IsNull());
+	CHECK(Session.GetSelection() == Copies[1]);
+	CHECK(Session.GetSelectedEntities().size() == 3);
+	// What refers to one that was copied too refers to the copy.
+	CHECK(Scene.GetRegistry().GetComponent<FJointComponent>(Copies[2]).Connected == Copies[1]);
+	CHECK(Session.GetUndoDescription() == "Duplicate");
+	REQUIRE(Session.Undo());
+	// Handles are new after undo; the selection is the same one, in its order.
+	CHECK(GetNames(Session.GetScene(), Session.GetSelectedEntities()) ==
+		  std::vector<std::string>{"Rock", "Door", "Tree"});
+	CHECK(Session.GetScene().GetRegistry().Num() == 5);
+	REQUIRE(Session.Redo());
+	CHECK(GetNames(Session.GetScene(), Session.GetSelectedEntities()) ==
+		  std::vector<std::string>{"Door", "Rock", "Tree"});
+	REQUIRE(Session.Undo());
+
+	// Under another entity, where they stay in their places; what cannot go there stays.
+	const FScene& Again = Session.GetScene();
+	const FEntity Garden = Again.FindEntityByName("Rock");
+	const FEntities All = {Again.FindEntityByName("Door"), Again.FindEntityByName("House"), Garden};
+	const glm::vec3 Before = GetPlace(Again, All[0]);
+	CHECK(Session.SetParents(All, Garden, true));
+	CHECK(Again.GetParent(All[1]) == Garden);
+	CHECK(Again.GetParent(All[0]) == All[1]);
+	CHECK(Again.GetParent(Garden).IsNull());
+	CHECK(GetPlace(Again, All[0]) == Before);
+	CHECK(Session.GetUndoDescription() == "Reparent");
+	CHECK_FALSE(Session.SetParents(FEntities{Garden}, All[1]));
+	CHECK_FALSE(Session.SetParents({}, Garden));
+
+	// Deleting an entity and one below it is no problem.
+	Session.DestroyEntities(FEntities{All[0], All[1], NullEntity});
+	CHECK(Again.GetRegistry().Num() == 2);
+	CHECK(Session.GetUndoDescription() == "Delete");
+	REQUIRE(Session.Undo());
+	CHECK(Session.GetScene().GetRegistry().Num() == 5);
+	CHECK(Session.GetUndoDescription() == "Reparent");
+	Session.DestroyEntities({});
+	CHECK(Session.GetUndoDescription() == "Reparent");
+	CHECK(Session.DuplicateEntities(FEntities{NullEntity}).empty());
+}
+
+TEST_CASE("Entities are grouped without moving, and a group is taken apart again")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FScene& Scene = Session.GetScene();
+	const FEntity Room = Session.CreateEntity("Room");
+	Session.SetWorldMatrix(Room,
+						   glm::translate(glm::mat4(1.0f), glm::vec3(10.0f, 0.0f, 0.0f)) *
+							   glm::rotate(glm::mat4(1.0f), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)));
+	const FEntity Table = Session.CreateEntity("Table", Room);
+	const FEntity Chair = Session.CreateEntity("Chair", Room);
+	const FEntity Lamp = Session.CreateEntity("Lamp");
+	Session.SetWorldMatrix(Table, glm::translate(glm::mat4(1.0f), glm::vec3(11.0f, 0.0f, 2.0f)));
+	Session.SetWorldMatrix(Chair, glm::translate(glm::mat4(1.0f), glm::vec3(13.0f, 0.0f, 2.0f)));
+	Session.Commit();
+
+	// Below the parent that they have in common.
+	const FEntity Group = Session.GroupEntities(FEntities{Table, Chair}, glm::vec3(12.0f, 0.0f, 2.0f));
+	REQUIRE_FALSE(Group.IsNull());
+	CHECK(GetName(Scene, Group) == "Group");
+	CHECK(Session.GetSelectedEntities() == FEntities{Group});
+	CHECK(Session.GetUndoDescription() == "Group");
+	CHECK(Scene.GetParent(Group) == Room);
+	CHECK(Scene.GetChildren(Group) == FEntities{Table, Chair});
+	CHECK(glm::distance(GetPlace(Scene, Group), glm::vec3(12.0f, 0.0f, 2.0f)) < 1e-5f);
+	CHECK(glm::distance(GetPlace(Scene, Table), glm::vec3(11.0f, 0.0f, 2.0f)) < 1e-5f);
+	CHECK(Session.IsGroup(Group));
+	CHECK_FALSE(Session.IsGroup(Table));
+
+	// Taken apart, they are back where they were. An entity that does something itself is no group.
+	CHECK_FALSE(Session.UngroupEntities(FEntities{Table, Lamp}));
+	CHECK(Session.UngroupEntities(FEntities{Group, Lamp}));
+	CHECK_FALSE(Scene.GetRegistry().IsValid(Group));
+	CHECK(Scene.GetParent(Chair) == Room);
+	CHECK(glm::distance(GetPlace(Scene, Chair), glm::vec3(13.0f, 0.0f, 2.0f)) < 1e-5f);
+	CHECK(Session.GetSelectedEntities() == FEntities{Table, Chair});
+	CHECK(Session.GetUndoDescription() == "Ungroup");
+	Session.GetScene().GetRegistry().AddComponent<FPointLightComponent>(Room);
+	CHECK_FALSE(Session.IsGroup(Room));
+
+	// Without a parent in common it is at the root.
+	const FEntity Mixed = Session.GroupEntities(FEntities{Lamp, Table}, glm::vec3(0.0f));
+	CHECK(Scene.GetParent(Mixed).IsNull());
+	CHECK(Scene.GetParent(Table) == Mixed);
+	CHECK(glm::distance(GetPlace(Scene, Table), glm::vec3(11.0f, 0.0f, 2.0f)) < 1e-5f);
+	CHECK(Session.GroupEntities({}, glm::vec3(0.0f)).IsNull());
+}
+
+TEST_CASE("Several entities are copied and pasted with their places next to each other")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Shelf = Session.CreateEntity("Shelf");
+	Session.SetWorldMatrix(Shelf, glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 5.0f, 0.0f)));
+	const FEntity Book = Session.CreateEntity("Book", Shelf);
+	const FEntity Cat = Session.CreateEntity("Cat");
+	Session.SetWorldMatrix(Cat, glm::translate(glm::mat4(1.0f), glm::vec3(2.0f, 5.0f, 0.0f)));
+	Session.Commit();
+	std::string Error;
+	std::vector<std::string> Warnings;
+
+	// Next to the last one: the cat as the shelf sees it.
+	const std::string OnShelf = Session.CopyEntities(FEntities{Cat, Book});
+	REQUIRE_FALSE(Session.Paste(OnShelf, Shelf, Error, Warnings).IsNull());
+	const FScene& Scene = Session.GetScene();
+	CHECK(GetNames(Scene, Scene.GetChildren(Shelf)) == std::vector<std::string>{"Book", "Book", "Cat"});
+	CHECK(glm::distance(GetPlace(Scene, Scene.GetChildren(Shelf)[2]), glm::vec3(2.0f, 5.0f, 0.0f)) < 1e-5f);
+	CHECK(Session.GetSelectedEntities().size() == 2);
+	CHECK(Session.GetSelection() == Scene.GetChildren(Shelf)[1]);
+
+	// Next to the cat, at the root: the book where it is in the world.
+	const std::string AtRoot = Session.CopyEntities(FEntities{Book, Cat});
+	const FEntity Pasted = Session.Paste(AtRoot, NullEntity, Error, Warnings);
+	CHECK(GetName(Scene, Pasted) == "Book");
+	CHECK(glm::distance(GetPlace(Scene, Pasted), glm::vec3(0.0f, 5.0f, 0.0f)) < 1e-5f);
+	CHECK(Warnings.empty());
+	CHECK(Session.CopyEntities({}).empty());
+}
+
+TEST_CASE("After play all that were selected are selected again")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity First = Session.CreateEntity("First");
+	const FEntity Second = Session.CreateEntity("Second");
+	Session.CreateEntity("Third");
+	Session.SetSelection(FEntities{Second, First});
+	REQUIRE(Session.BeginPlay());
+	const FEntity Spawned = Session.GetScene().CreateEntity("Spawned");
+	Session.ToggleSelected(Spawned);
+	CHECK(Session.GetSelectedEntities().size() == 3);
+	REQUIRE(Session.EndPlay());
+	CHECK(GetNames(Session.GetScene(), Session.GetSelectedEntities()) == std::vector<std::string>{"Second", "First"});
+}

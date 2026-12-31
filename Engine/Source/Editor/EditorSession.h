@@ -10,6 +10,7 @@
 #include <deque>
 #include <filesystem>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -46,31 +47,84 @@ public:
 
 	// ---- Selection ----
 
-	/** The selected entity, or NullEntity. It is always a valid entity of the scene. */
+	/**
+	 * The entity that was selected last, or NullEntity: the one that the Details panel shows the values of. It is
+	 * always a valid entity of the scene.
+	 */
 	FEntity GetSelection() const;
 
-	/** Selects an entity; NullEntity or an entity that is not valid clears the selection. */
+	/** All selected entities in the order they were selected, so that GetSelection is the last. */
+	std::vector<FEntity> GetSelectedEntities() const;
+
+	/**
+	 * The selected entities that are below no other selected one, in the order the scene has them: what is moved,
+	 * copied and deleted, since all below them goes with them.
+	 */
+	std::vector<FEntity> GetSelectedRoots() const;
+
+	/** Of GetSelectedRoots, the one that GetSelection is or is below, or NullEntity: where the gizmo is. */
+	FEntity GetSelectedRoot() const;
+
+	bool IsSelected(FEntity Entity) const;
+
+	/** Selects only this entity; NullEntity or an entity that is not valid clears the selection. */
 	void Select(FEntity Entity);
+
+	/** Selects these entities, the last of which GetSelection is then. Invalid and repeated ones are left out. */
+	void SetSelection(std::span<const FEntity> Entities);
+
+	/** Adds an entity to the selection, as the last, or takes it out if it is selected. */
+	void ToggleSelected(FEntity Entity);
+
+	/** Selects every entity of the scene. */
+	void SelectAll();
 
 	// ---- Edits ----
 
 	/** Creates an entity (under Parent unless that is NullEntity or not valid) and selects it. */
 	FEntity CreateEntity(std::string Name = "Entity", FEntity Parent = NullEntity);
 
-	/** Destroys an entity and its descendants; the selection is cleared if it was among them. */
+	/** Destroys an entity and its descendants, which are not selected any more then. */
 	void DestroyEntity(FEntity Entity);
+	/** Destroys entities with their descendants, as one undo step. */
+	void DestroyEntities(std::span<const FEntity> Entities);
 
 	/**
 	 * Copies an entity with its descendants and components next to it (under the same parent), and selects the copy.
 	 * Entity references inside the copied subtree point into the copy. Returns NullEntity for an invalid entity.
 	 */
 	FEntity DuplicateEntity(FEntity Entity);
+	/**
+	 * Copies entities with their descendants, each next to the one it is a copy of, as one undo step, and selects the
+	 * copies. References between them point to the copies. Returns those of the topmost entities, in the order the
+	 * scene has the originals.
+	 */
+	std::vector<FEntity> DuplicateEntities(std::span<const FEntity> Entities);
+
+	/**
+	 * Puts entities under a new one named "Group", which it selects and returns, as one undo step. They stay where they
+	 * are in the world, and the group stands at Position in it. It is below their parent if they have the same one,
+	 * else at the root. Returns NullEntity if none of the entities is valid.
+	 */
+	FEntity GroupEntities(std::span<const FEntity> Entities, const glm::vec3& Position);
+
+	/**
+	 * True for an entity that only holds others together, as GroupEntities makes them: it has children and no component
+	 * but the Transform.
+	 */
+	bool IsGroup(FEntity Entity) const;
+
+	/**
+	 * Takes the groups (IsGroup) among the entities apart, as one undo step: what is in one moves to its parent, where
+	 * it stays in its place in the world and is selected, and the group is gone. False if there is none.
+	 */
+	bool UngroupEntities(std::span<const FEntity> Entities);
 
 	/**
 	 * Adds a copy of a prefab (or scene) document's entities under Parent (NullEntity: at the root) and selects its
-	 * first root, as one undo step. Documents come from LoadPrefabDocument (Core/Prefab.h), which also makes them for
-	 * model files. Returns NullEntity with OutError set, changing nothing, if it is not a scene document; warnings
-	 * about its contents are returned either way.
+	 * roots, the first as GetSelection, which it returns, as one undo step. Documents come from LoadPrefabDocument
+	 * (Core/Prefab.h), which also makes them for model files. Returns NullEntity with OutError set, changing nothing,
+	 * if it is not a scene document; warnings about its contents are returned either way.
 	 */
 	FEntity InstantiatePrefab(const FJson& Document,
 							  FEntity Parent,
@@ -93,6 +147,12 @@ public:
 	 * editors. Empty for an invalid entity.
 	 */
 	std::string CopyEntity(FEntity Entity) const;
+	/**
+	 * The same for several entities, in the order the scene has them. Where their parents are not the same one, the
+	 * places are written as seen from the parent of the last entity, next to which they are pasted: they keep their
+	 * places next to each other.
+	 */
+	std::string CopyEntities(std::span<const FEntity> Entities) const;
 
 	/**
 	 * Writes an entity with its descendants to a prefab file, in a new folder if need be, for scenes and games to add
@@ -105,8 +165,8 @@ public:
 
 	/**
 	 * Adds the entities of prefab text (from CopyEntity, or written by hand) under Parent (NullEntity: at the root) and
-	 * selects its first root, as one undo step. Returns NullEntity with OutError set, changing nothing, for text that
-	 * is not a scene document; warnings about its contents are returned either way.
+	 * selects its roots, as InstantiatePrefab does, as one undo step. Returns NullEntity with OutError set, changing
+	 * nothing, for text that is not a scene document; warnings about its contents are returned either way.
 	 */
 	FEntity Paste(std::string_view Text, FEntity Parent, std::string& OutError, std::vector<std::string>& OutWarnings);
 
@@ -115,6 +175,11 @@ public:
 	 * bKeepWorldTransform its place in the world, but for the shear that no transform can hold.
 	 */
 	bool SetParent(FEntity Entity, FEntity NewParent, bool bKeepWorldTransform = false);
+	/**
+	 * Moves entities under another, as one undo step. Those that are the new parent itself or above it stay where they
+	 * are, and so do those that are below others of the entities, with which they go. False if none was moved.
+	 */
+	bool SetParents(std::span<const FEntity> Entities, FEntity NewParent, bool bKeepWorldTransform = false);
 
 	/**
 	 * Moves an entity so its world transform becomes World, by setting its local transform under its parent (what the
@@ -186,7 +251,7 @@ public:
 
 	/**
 	 * Returns the scene to how it was when BeginPlay was called (entity handles change, as with undo). The selection
-	 * stays on the same entity if it existed before playing, is cleared if it was cleared, and otherwise (an entity
+	 * stays on the same entities if they existed before playing, is cleared if it was cleared, and otherwise (entities
 	 * created while playing, or in another scene) goes back to the selection from before. False if not playing.
 	 */
 	bool EndPlay();
@@ -234,8 +299,8 @@ private:
 	struct FSnapshot
 	{
 		FJson Document;
-		/** Document index of the selected entity, or -1. */
-		int64 Selection = -1;
+		/** Document indices of the selected entities, in the order of FEditorSession::Selection. */
+		std::vector<size_t> Selection;
 		/** Live entities in document order; only kept up to date for the current state. */
 		std::vector<FEntity> Entities;
 		/** Tells states apart, to know whether the current one is the saved one. */
@@ -255,18 +320,22 @@ private:
 	void BeginEdit();
 	/** Records the change just made as one undo step. */
 	void Record(std::string_view Description);
-	/** Loads a document's entities under Parent and selects the first root, as one undo step named Description. */
+	/** Loads a document's entities under Parent and selects the roots, as one undo step named Description. */
 	FEntity AddDocument(const FJson& Document,
 						FEntity Parent,
 						const char* Description,
 						std::string& OutError,
 						std::vector<std::string>& OutWarnings);
-	int64 FindSelectionIndex() const;
+	/** Where Entities, the scene's in document order, have the selected ones. */
+	std::vector<size_t> FindSelection(const std::vector<FEntity>& Entities) const;
+	/** Moves an entity under a parent, keeping its place in the world if asked to, without recording it. */
+	bool MoveToParent(FEntity Entity, FEntity NewParent, bool bKeepWorldTransform);
 
 	const FTypeRegistry& Types;
 	IAssetResolver* Assets = nullptr;
 	std::unique_ptr<FScene> Scene;
-	FEntity Selection = NullEntity;
+	/** In the order they were selected. Some may be gone from the scene. */
+	std::vector<FEntity> Selection;
 	std::filesystem::path ScenePath;
 
 	FSnapshot Current;

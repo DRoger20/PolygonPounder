@@ -5,6 +5,8 @@
 #include "Core/Prefab.h"
 #include "Core/Skeleton.h"
 #include "Core/WidgetLayout.h"
+#include "Editor/PropertyEdits.h"
+#include "Editor/SelectionTools.h"
 #include "Gameplay/GameTypes.h"
 #include "Ui/ImGuiRenderer.h"
 
@@ -19,8 +21,10 @@
 #include <array>
 #include <cfloat>
 #include <cstring>
+#include <iterator>
 #include <string_view>
 #include <system_error>
+#include <unordered_set>
 #include <variant>
 
 namespace
@@ -41,16 +45,83 @@ struct FHierarchyAction
 	{
 		Reparent,
 		Create,
+		/** These are done with all that is selected. */
 		Duplicate,
 		Destroy,
+		Group,
+		Ungroup,
 		Instantiate,
 		SavePrefab,
 	};
 	EKind Kind = EKind::Create;
-	FEntity Entity = NullEntity;
+	std::vector<FEntity> Entities;
 	FEntity Target = NullEntity;
 	std::string Path;
 };
+
+/** What the Outliner's rows need to know of its frame, and gather. */
+struct FOutlinerRows
+{
+	std::unordered_set<FEntity> Selected;
+	/** The entities that have a row, from top to bottom, for selecting from one to another. */
+	std::vector<FEntity> Shown;
+	/** An entity whose row is to be scrolled into view, with those above it opened, or null. */
+	FEntity Reveal = NullEntity;
+	std::vector<FHierarchyAction> Actions;
+};
+
+/** An entity as what ImGui's multi-selection calls its items by. */
+ImGuiSelectionUserData ToSelectionItem(FEntity Entity)
+{
+	return static_cast<ImGuiSelectionUserData>((static_cast<uint64>(Entity.Generation) << 32) | Entity.Index);
+}
+
+FEntity FromSelectionItem(ImGuiSelectionUserData Item)
+{
+	const uint64 Bits = static_cast<uint64>(Item);
+	return FEntity{static_cast<uint32>(Bits), static_cast<uint32>(Bits >> 32)};
+}
+
+/** Does what clicks and keys on the rows ask for. */
+void ApplySelectionRequests(FEditorSession& Session,
+							const ImGuiMultiSelectIO& Requests,
+							const std::vector<FEntity>& Shown)
+{
+	for (const ImGuiSelectionRequest& Request : Requests.Requests)
+	{
+		if (Request.Type == ImGuiSelectionRequestType_SetAll)
+		{
+			Session.SetSelection(Request.Selected ? std::span<const FEntity>(Shown) : std::span<const FEntity>());
+			continue;
+		}
+		auto First = std::find(Shown.begin(), Shown.end(), FromSelectionItem(Request.RangeFirstItem));
+		auto Last = std::find(Shown.begin(), Shown.end(), FromSelectionItem(Request.RangeLastItem));
+		// The one that the range began at may have no row any more.
+		First = First != Shown.end() ? First : Last;
+		Last = Last != Shown.end() ? Last : First;
+		if (First == Shown.end())
+		{
+			continue;
+		}
+		std::vector<FEntity> Range(std::min(First, Last), std::max(First, Last) + 1);
+		std::vector<FEntity> Entities = Session.GetSelectedEntities();
+		if (Request.Selected)
+		{
+			// The one that was clicked is the last of the selection.
+			if (Request.RangeDirection < 0)
+			{
+				std::reverse(Range.begin(), Range.end());
+			}
+			Entities.insert(Entities.end(), Range.begin(), Range.end());
+		}
+		else
+		{
+			const std::unordered_set<FEntity> Out(Range.begin(), Range.end());
+			std::erase_if(Entities, [&Out](FEntity Entity) { return Out.contains(Entity); });
+		}
+		Session.SetSelection(Entities);
+	}
+}
 
 std::string ReadAssetPayload(const ImGuiPayload& Payload)
 {
@@ -65,18 +136,56 @@ void AcceptHierarchyDrops(FEntity Target, std::vector<FHierarchyAction>& Actions
 	}
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragEntity))
 	{
-		FEntity Dragged;
-		std::memcpy(&Dragged, Payload->Data, sizeof(Dragged));
-		Actions.push_back({FHierarchyAction::EKind::Reparent, Dragged, Target, {}});
+		std::vector<FEntity> Dragged(static_cast<size_t>(Payload->DataSize) / sizeof(FEntity));
+		std::memcpy(Dragged.data(), Payload->Data, Dragged.size() * sizeof(FEntity));
+		Actions.push_back({FHierarchyAction::EKind::Reparent, std::move(Dragged), Target, {}});
 	}
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
 	{
-		Actions.push_back({FHierarchyAction::EKind::Instantiate, NullEntity, Target, ReadAssetPayload(*Payload)});
+		Actions.push_back({FHierarchyAction::EKind::Instantiate, {}, Target, ReadAssetPayload(*Payload)});
 	}
 	ImGui::EndDragDropTarget();
 }
 
-void DrawEntityNode(FEditorSession& Session, FEntity Entity, std::vector<FHierarchyAction>& Actions)
+/** The menu of an entity's row, which is about all that is selected with it. */
+void DrawEntityMenu(FEditorSession& Session, FEntity Entity, std::vector<FHierarchyAction>& Actions)
+{
+	using EKind = FHierarchyAction::EKind;
+	if (!Session.IsSelected(Entity))
+	{
+		Session.Select(Entity);
+	}
+	const std::vector<FEntity> Selected = Session.GetSelectedEntities();
+	const bool bOne = Selected.size() == 1;
+	if (ImGui::MenuItem("Create Child", nullptr, false, bOne))
+	{
+		Actions.push_back({EKind::Create, {}, Entity, {}});
+	}
+	if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
+	{
+		Actions.push_back({EKind::Duplicate, {}, NullEntity, {}});
+	}
+	if (ImGui::MenuItem("Save as Prefab...", nullptr, false, bOne && !Session.IsPlaying()))
+	{
+		Actions.push_back({EKind::SavePrefab, {}, NullEntity, {}});
+	}
+	if (ImGui::MenuItem("Group", "Ctrl+G"))
+	{
+		Actions.push_back({EKind::Group, {}, NullEntity, {}});
+	}
+	const bool bAnyGroup =
+		std::any_of(Selected.begin(), Selected.end(), [&Session](FEntity Each) { return Session.IsGroup(Each); });
+	if (ImGui::MenuItem("Ungroup", "Shift+G", false, bAnyGroup))
+	{
+		Actions.push_back({EKind::Ungroup, {}, NullEntity, {}});
+	}
+	if (ImGui::MenuItem("Delete", "Del"))
+	{
+		Actions.push_back({EKind::Destroy, {}, NullEntity, {}});
+	}
+}
+
+void DrawEntityNode(FEditorSession& Session, FEntity Entity, FOutlinerRows& Rows)
 {
 	const FScene& Scene = Session.GetScene();
 	const std::vector<FEntity>& Children = Scene.GetChildren(Entity);
@@ -88,43 +197,45 @@ void DrawEntityNode(FEditorSession& Session, FEntity Entity, std::vector<FHierar
 	{
 		Flags |= ImGuiTreeNodeFlags_Leaf;
 	}
-	if (Session.GetSelection() == Entity)
+	const bool bSelected = Rows.Selected.contains(Entity);
+	if (bSelected)
 	{
 		Flags |= ImGuiTreeNodeFlags_Selected;
 	}
+	if (!Rows.Reveal.IsNull() && Scene.IsAncestorOf(Entity, Rows.Reveal))
+	{
+		ImGui::SetNextItemOpen(true);
+	}
 	ImGui::PushID(static_cast<int>(Entity.Index));
 	ImGui::PushID(static_cast<int>(Entity.Generation));
+	ImGui::SetNextItemSelectionUserData(ToSelectionItem(Entity));
+	Rows.Shown.push_back(Entity);
 	const bool bOpen = ImGui::TreeNodeEx("##Entity", Flags, "%s", Label.c_str());
-	if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+	if (Entity == Rows.Reveal && !ImGui::IsItemVisible())
 	{
-		Session.Select(Entity);
+		ImGui::SetScrollHereY();
 	}
 	if (ImGui::BeginDragDropSource())
 	{
-		ImGui::SetDragDropPayload(EditorDragEntity, &Entity, sizeof(Entity));
-		ImGui::TextUnformatted(Label.c_str());
+		// The one under the mouse, and with it all that are selected if it is one of them.
+		std::vector<FEntity> Dragged = {Entity};
+		if (bSelected)
+		{
+			const std::vector<FEntity> Roots = Session.GetSelectedRoots();
+			std::copy_if(Roots.begin(),
+						 Roots.end(),
+						 std::back_inserter(Dragged),
+						 [Entity](FEntity Root) { return Root != Entity; });
+		}
+		ImGui::SetDragDropPayload(EditorDragEntity, Dragged.data(), Dragged.size() * sizeof(FEntity));
+		ImGui::TextUnformatted(
+			(Dragged.size() == 1 ? Label : Label + " and " + std::to_string(Dragged.size() - 1) + " more").c_str());
 		ImGui::EndDragDropSource();
 	}
-	AcceptHierarchyDrops(Entity, Actions);
+	AcceptHierarchyDrops(Entity, Rows.Actions);
 	if (ImGui::BeginPopupContextItem())
 	{
-		Session.Select(Entity);
-		if (ImGui::MenuItem("Create Child"))
-		{
-			Actions.push_back({FHierarchyAction::EKind::Create, NullEntity, Entity, {}});
-		}
-		if (ImGui::MenuItem("Duplicate"))
-		{
-			Actions.push_back({FHierarchyAction::EKind::Duplicate, Entity, NullEntity, {}});
-		}
-		if (ImGui::MenuItem("Save as Prefab...", nullptr, false, !Session.IsPlaying()))
-		{
-			Actions.push_back({FHierarchyAction::EKind::SavePrefab, Entity, NullEntity, {}});
-		}
-		if (ImGui::MenuItem("Delete"))
-		{
-			Actions.push_back({FHierarchyAction::EKind::Destroy, Entity, NullEntity, {}});
-		}
+		DrawEntityMenu(Session, Entity, Rows.Actions);
 		ImGui::EndPopup();
 	}
 	if (bOpen)
@@ -133,7 +244,7 @@ void DrawEntityNode(FEditorSession& Session, FEntity Entity, std::vector<FHierar
 		const std::vector<FEntity> Copy = Children;
 		for (FEntity Child : Copy)
 		{
-			DrawEntityNode(Session, Child, Actions);
+			DrawEntityNode(Session, Child, Rows);
 		}
 		ImGui::TreePop();
 	}
@@ -150,6 +261,7 @@ std::filesystem::path MakeProjectPath(const FAssetManager* Assets, const std::st
 /** Returns true if the selection is to be saved as a prefab (DrawOutlinerPanel). */
 bool ApplyHierarchyActions(FEditorSession& Session,
 						   const FAssetManager* Assets,
+						   const FRenderer* Renderer,
 						   const std::vector<FHierarchyAction>& Actions)
 {
 	bool bSavePrefab = false;
@@ -158,7 +270,8 @@ bool ApplyHierarchyActions(FEditorSession& Session,
 		switch (Action.Kind)
 		{
 			case FHierarchyAction::EKind::Reparent:
-				if (Action.Entity != Action.Target && !Session.SetParent(Action.Entity, Action.Target, true))
+				if (Action.Entities != std::vector<FEntity>{Action.Target} &&
+					!Session.SetParents(Action.Entities, Action.Target, true))
 				{
 					PP_LOG(Editor, Warning, "Cannot move an entity under its own descendant");
 				}
@@ -167,13 +280,18 @@ bool ApplyHierarchyActions(FEditorSession& Session,
 				Session.CreateEntity("Entity", Action.Target);
 				break;
 			case FHierarchyAction::EKind::Duplicate:
-				Session.DuplicateEntity(Action.Entity);
+				Session.DuplicateEntities(Session.GetSelectedEntities());
 				break;
 			case FHierarchyAction::EKind::Destroy:
-				Session.DestroyEntity(Action.Entity);
+				Session.DestroyEntities(Session.GetSelectedEntities());
+				break;
+			case FHierarchyAction::EKind::Group:
+				GroupSelection(Session, Renderer);
+				break;
+			case FHierarchyAction::EKind::Ungroup:
+				Session.UngroupEntities(Session.GetSelectedEntities());
 				break;
 			case FHierarchyAction::EKind::SavePrefab:
-				Session.Select(Action.Entity);
 				bSavePrefab = true;
 				break;
 			case FHierarchyAction::EKind::Instantiate:
@@ -225,6 +343,9 @@ bool HasSuffix(std::string_view Text, std::string_view Suffix)
 }
 
 // ---- Inspector ----
+
+/** The name of a value that is not the same in all selected entities. */
+constexpr ImVec4 MixedColor(1.0f, 0.65f, 0.25f, 1.0f);
 
 int ResizeStringCallback(ImGuiInputTextCallbackData* Data)
 {
@@ -685,12 +806,19 @@ bool EditProperty(const FEditorSession& Session,
 }
 } // namespace
 
-void BeginPropertyRow(const char* Name, const std::string& Description)
+void BeginPropertyRow(const char* Name, const std::string& Description, bool bMixed)
 {
 	ImGui::TableNextRow();
 	ImGui::TableSetColumnIndex(0);
 	ImGui::AlignTextToFramePadding();
-	ImGui::TextUnformatted(Name);
+	if (bMixed)
+	{
+		ImGui::TextColored(MixedColor, "%s", Name);
+	}
+	else
+	{
+		ImGui::TextUnformatted(Name);
+	}
 	if (!Description.empty() && ImGui::IsItemHovered())
 	{
 		ImGui::SetTooltip("%s", Description.c_str());
@@ -822,35 +950,53 @@ bool EditorInputBits(const char* Label, uint32& Bits)
 	return Bits != Before;
 }
 
-bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets)
+bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets, const FRenderer* Renderer)
 {
 	if (!ImGui::Begin(OutlinerPanelName))
 	{
 		ImGui::End();
 		return false;
 	}
-	std::vector<FHierarchyAction> Actions;
+	FOutlinerRows Rows;
+	std::vector<FHierarchyAction>& Actions = Rows.Actions;
 	if (ImGui::Button("+ Entity"))
 	{
-		Actions.push_back({FHierarchyAction::EKind::Create, NullEntity, NullEntity, {}});
+		Actions.push_back({FHierarchyAction::EKind::Create, {}, NullEntity, {}});
 	}
 	ImGui::Separator();
 
-	// Roots in creation order, the order scene files use.
-	std::vector<FEntity> Roots;
-	Session.GetScene().GetRegistry().ForEach<FHierarchyComponent>(
-		[&Roots](FEntity Entity, const FHierarchyComponent& Hierarchy)
-		{
-			if (Hierarchy.Parent.IsNull())
-			{
-				Roots.push_back(Entity);
-			}
-		});
-	std::sort(Roots.begin(), Roots.end(), [](FEntity A, FEntity B) { return A.Index < B.Index; });
-	for (FEntity Root : Roots)
+	// What was selected since the last frame, here or elsewhere, is shown. Kept in two halves, with 0 for nothing.
+	ImGuiStorage& Storage = *ImGui::GetStateStorage();
+	const std::array<ImGuiID, 2> Keys = {ImGui::GetID("##ShownIndex"), ImGui::GetID("##ShownGeneration")};
+	const FEntity Selection = Session.GetSelection();
+	const int ShownIndex = Selection.IsNull() ? 0 : static_cast<int>(Selection.Index) + 1;
+	const int ShownGeneration = Selection.IsNull() ? 0 : static_cast<int>(Selection.Generation);
+	if (Storage.GetInt(Keys[0]) != ShownIndex || Storage.GetInt(Keys[1]) != ShownGeneration)
 	{
-		DrawEntityNode(Session, Root, Actions);
+		Storage.SetInt(Keys[0], ShownIndex);
+		Storage.SetInt(Keys[1], ShownGeneration);
+		Rows.Reveal = Selection;
 	}
+
+	// A click selects when it ends, so that an entity can be dragged to where the Details panel of another takes one.
+	// Select All is a shortcut of the editor's (Ctrl+A).
+	constexpr ImGuiMultiSelectFlags SelectFlags = ImGuiMultiSelectFlags_NoSelectAll |
+												  ImGuiMultiSelectFlags_ClearOnEscape |
+												  ImGuiMultiSelectFlags_SelectOnClickRelease;
+	// In a scope of their own: ImGui clears the selection when the keyboard leaves the scope for the button above.
+	ImGui::PushID("Entities");
+	const ImGuiMultiSelectIO* Requests =
+		ImGui::BeginMultiSelect(SelectFlags, static_cast<int>(Session.GetSelectedEntities().size()));
+	ApplySelectionRequests(Session, *Requests, Rows.Shown);
+	const std::vector<FEntity> Selected = Session.GetSelectedEntities();
+	Rows.Selected.insert(Selected.begin(), Selected.end());
+	for (FEntity Root : Session.GetScene().GetRoots())
+	{
+		DrawEntityNode(Session, Root, Rows);
+	}
+	Requests = ImGui::EndMultiSelect();
+	ImGui::PopID();
+	ApplySelectionRequests(Session, *Requests, Rows.Shown);
 
 	// The space below the tree: drop here to make an entity a root, right click to create one.
 	const ImVec2 Free = ImGui::GetContentRegionAvail();
@@ -864,17 +1010,16 @@ bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets)
 	{
 		if (ImGui::MenuItem("Create Entity"))
 		{
-			Actions.push_back({FHierarchyAction::EKind::Create, NullEntity, NullEntity, {}});
+			Actions.push_back({FHierarchyAction::EKind::Create, {}, NullEntity, {}});
 		}
 		ImGui::EndPopup();
 	}
-	if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Delete) &&
-		!Session.GetSelection().IsNull())
+	if (ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) && ImGui::IsKeyPressed(ImGuiKey_Delete))
 	{
-		Actions.push_back({FHierarchyAction::EKind::Destroy, Session.GetSelection(), NullEntity, {}});
+		Actions.push_back({FHierarchyAction::EKind::Destroy, {}, NullEntity, {}});
 	}
 	ImGui::End();
-	return ApplyHierarchyActions(Session, Assets, Actions);
+	return ApplyHierarchyActions(Session, Assets, Renderer, Actions);
 }
 
 bool DrawScriptClassPicker(IEditorScripting& Scripting, std::string& ClassName)
@@ -979,6 +1124,8 @@ void DrawDetailsPanel(FEditorSession& Session,
 		return;
 	}
 	const FEntity Entity = Session.GetSelection();
+	std::vector<FEntity> Others = Session.GetSelectedEntities();
+	std::erase(Others, Entity);
 	if (Entity.IsNull())
 	{
 		ImGui::TextDisabled("Nothing selected");
@@ -986,19 +1133,37 @@ void DrawDetailsPanel(FEditorSession& Session,
 		return;
 	}
 	FRegistry& Registry = Session.GetScene().GetRegistry();
-	const FNameComponent* NameComponent = Registry.FindComponent<FNameComponent>(Entity);
-	std::string Name = NameComponent != nullptr ? NameComponent->Name : std::string();
-	ImGui::SetNextItemWidth(-FLT_MIN);
-	if (InputString("##Name", Name))
+	if (Others.empty())
 	{
-		Session.RenameEntity(Entity, std::move(Name));
+		const FNameComponent* NameComponent = Registry.FindComponent<FNameComponent>(Entity);
+		std::string Name = NameComponent != nullptr ? NameComponent->Name : std::string();
+		ImGui::SetNextItemWidth(-FLT_MIN);
+		if (InputString("##Name", Name))
+		{
+			Session.RenameEntity(Entity, std::move(Name));
+		}
+	}
+	else
+	{
+		ImGui::Text("%zu entities selected", Others.size() + 1);
+		ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+		ImGui::TextWrapped("Shows the values of %s. What you change is changed in all.",
+						   GetEntityLabel(Session.GetScene(), Entity).c_str());
+		ImGui::PopStyleColor();
+		ImGui::TextColored(MixedColor, "This colour: not the same in all");
 	}
 
 	const FComponentTypeInfo* ToRemove = nullptr;
 	for (const std::unique_ptr<FComponentTypeInfo>& Type : Session.GetTypes().GetComponentTypes())
 	{
 		void* Component = Type->Find(Registry, Entity);
-		if (Component == nullptr)
+		std::vector<void*> OtherComponents;
+		for (FEntity Other : Others)
+		{
+			OtherComponents.push_back(Type->Find(Registry, Other));
+		}
+		if (Component == nullptr ||
+			std::find(OtherComponents.begin(), OtherComponents.end(), nullptr) != OtherComponents.end())
 		{
 			continue;
 		}
@@ -1022,12 +1187,25 @@ void DrawDetailsPanel(FEditorSession& Session,
 		{
 			// Runtime state is shown for reference; the system that owns it would overwrite an edit.
 			const bool bReadOnly = Property.HasFlag(EPropertyFlags::Transient);
+			const FPropertyValue Before =
+				OtherComponents.empty() ? FPropertyValue() : GetPropertyValue(Property, Component);
 			ImGui::BeginDisabled(bReadOnly);
 			if (EditProperty(Session, Entity, Assets, Scripting, Gameplay, Property, Component) && !bReadOnly)
 			{
+				for (void* Other : OtherComponents)
+				{
+					ApplyPropertyChange(Property, Other, Before, GetPropertyValue(Property, Component));
+				}
 				Session.MarkModified("Edit " + Type->Name);
 			}
 			ImGui::EndDisabled();
+		};
+		const auto IsMixed = [&](const FPropertyInfo& Property)
+		{
+			return std::any_of(OtherComponents.begin(),
+							   OtherComponents.end(),
+							   [&](const void* Other)
+							   { return GetPropertyValue(Property, Other) != GetPropertyValue(Property, Component); });
 		};
 		const bool bHasPlain = !std::all_of(Type->Properties.begin(), Type->Properties.end(), IsScripts);
 		if (bOpen && bHasPlain && ImGui::BeginTable("##Properties", 2, ImGuiTableFlags_SizingStretchProp))
@@ -1041,7 +1219,7 @@ void DrawDetailsPanel(FEditorSession& Session,
 					continue;
 				}
 				ImGui::PushID(Property.Name.c_str());
-				BeginPropertyRow(Property.Name.c_str(), Property.Description);
+				BeginPropertyRow(Property.Name.c_str(), Property.Description, IsMixed(Property));
 				EditOne(Property);
 				ImGui::PopID();
 			}
@@ -1049,18 +1227,38 @@ void DrawDetailsPanel(FEditorSession& Session,
 		}
 		for (const FPropertyInfo& Property : Type->Properties)
 		{
-			if (bOpen && IsScripts(Property))
+			if (!bOpen || !IsScripts(Property))
 			{
-				ImGui::PushID(Property.Name.c_str());
-				EditOne(Property);
-				ImGui::PopID();
+				continue;
 			}
+			const auto GetScripts = [&Property](void* From) -> const std::vector<FScriptEntry>&
+			{ return *static_cast<const std::vector<FScriptEntry>*>(Property.Access(From)); };
+			if (!std::all_of(OtherComponents.begin(),
+							 OtherComponents.end(),
+							 [&](void* Other) { return HaveSameClasses(GetScripts(Other), GetScripts(Component)); }))
+			{
+				ImGui::TextDisabled("Not the same classes in all of them");
+				continue;
+			}
+			if (IsMixed(Property))
+			{
+				ImGui::TextColored(MixedColor, "Not the same values in all of them");
+			}
+			ImGui::PushID(Property.Name.c_str());
+			EditOne(Property);
+			ImGui::PopID();
 		}
 		ImGui::PopID();
 	}
+	const std::vector<FEntity> Selected = Session.GetSelectedEntities();
 	if (ToRemove != nullptr)
 	{
-		Session.RemoveComponent(Entity, *ToRemove);
+		Session.BeginEditGroup("Remove " + ToRemove->Name);
+		for (FEntity Each : Selected)
+		{
+			Session.RemoveComponent(Each, *ToRemove);
+		}
+		Session.EndEditGroup();
 	}
 
 	ImGui::Separator();
@@ -1072,9 +1270,16 @@ void DrawDetailsPanel(FEditorSession& Session,
 	{
 		for (const std::unique_ptr<FComponentTypeInfo>& Type : Session.GetTypes().GetComponentTypes())
 		{
-			if (!Type->Has(Registry, Entity) && ImGui::MenuItem(Type->Name.c_str()))
+			const bool bInAll =
+				std::all_of(Selected.begin(), Selected.end(), [&](FEntity Each) { return Type->Has(Registry, Each); });
+			if (!bInAll && ImGui::MenuItem(Type->Name.c_str()))
 			{
-				Session.AddComponent(Entity, *Type);
+				Session.BeginEditGroup("Add " + Type->Name);
+				for (FEntity Each : Selected)
+				{
+					Session.AddComponent(Each, *Type);
+				}
+				Session.EndEditGroup();
 			}
 		}
 		ImGui::EndPopup();
@@ -1250,25 +1455,53 @@ bool ToolbarButton(const char* Label, const char* Tooltip, bool bActive)
 	return bClicked;
 }
 
-/** An entity and all of its descendants (none if it is null). */
-std::vector<FEntity> CollectSubtree(const FScene& Scene, FEntity Root)
+/** Whether something placed on a surface stands on it, rather than hanging from it or sticking to it. */
+bool IsFloor(const glm::vec3& Normal)
 {
-	std::vector<FEntity> Entities;
-	if (Root.IsNull())
+	constexpr float SteepestFloor = 0.7f;
+	return Normal.y >= SteepestFloor;
+}
+
+/** Moves what was placed at a wall or a ceiling out of it: its middle in front of Place, and its box touching it. */
+void PutAgainstWall(FEditorSession& Session, const FRenderer& Renderer, const FPlacement& Place)
+{
+	const FScene& Scene = Session.GetScene();
+	const std::vector<FEntity> Roots = Session.GetSelectedRoots();
+	const std::optional<FBounds> Bounds = Renderer.GetWorldBounds(Scene, Scene.GetSubtrees(Roots));
+	if (IsFloor(Place.Normal) || !Bounds)
 	{
-		return Entities;
+		return;
 	}
-	Entities.push_back(Root);
-	for (size_t Index = 0; Index < Entities.size(); ++Index)
+	const float Depth = glm::dot(Bounds->GetExtent() * 0.5f, glm::abs(Place.Normal));
+	const glm::vec3 Way = Place.Offset.World + Place.Normal * Depth - Bounds->GetCenter();
+	for (FEntity Root : Roots)
 	{
-		const std::vector<FEntity>& Children = Scene.GetChildren(Entities[Index]);
-		Entities.insert(Entities.end(), Children.begin(), Children.end());
+		if (HasPlaceInWorld(Scene, Root))
+		{
+			Session.SetWorldMatrix(Root, glm::translate(glm::mat4(1.0f), Way) * Scene.GetWorldMatrix(Root));
+		}
 	}
-	return Entities;
 }
 } // namespace
 
-void FViewportPanel::AcceptDrops(FEditorSession& Session, const FAssetManager* Assets, const glm::vec2& Origin)
+void FViewportPanel::Place(FEditorSession& Session,
+						   const FRenderer& Renderer,
+						   const FJson& Document,
+						   const FPlacement& Place,
+						   const std::string& Source)
+{
+	Session.BeginEditGroup(GetPlaceDescription(Document));
+	if (!PlaceDocumentAndLog(Session, Document, Place.Offset, Source).IsNull())
+	{
+		PutAgainstWall(Session, Renderer, Place);
+	}
+	Session.EndEditGroup();
+}
+
+void FViewportPanel::AcceptDrops(FEditorSession& Session,
+								 const FRenderer& Renderer,
+								 const FAssetManager* Assets,
+								 const glm::vec2& Origin)
 {
 	if (!ImGui::BeginDragDropTargetCustom(ImRect(Origin.x, Origin.y, Origin.x + ImageSize.x, Origin.y + ImageSize.y),
 										  ImGui::GetID("##SceneDrop")))
@@ -1276,13 +1509,19 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session, const FAssetManager* A
 		return;
 	}
 	const ImVec2 Mouse = ImGui::GetMousePos();
-	const FPlacementOffset Place = GetPlacement(glm::vec2(Mouse.x - Origin.x, Mouse.y - Origin.y));
+	const FPlacement Place =
+		GetPlacement(Session.GetScene(), Renderer, glm::vec2(Mouse.x - Origin.x, Mouse.y - Origin.y));
+	if (const ImGuiPayload* Dragged = ImGui::GetDragDropPayload();
+		Dragged->IsDataType(EditorDragPlaceActor) || Dragged->IsDataType(EditorDragAsset))
+	{
+		DrawPlacementMark(Place);
+	}
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragPlaceActor))
 	{
 		const std::string_view Text(static_cast<const char*>(Payload->Data), static_cast<size_t>(Payload->DataSize));
 		if (const std::optional<FJson> Document = ParseJson(Text))
 		{
-			PlaceDocumentAndLog(Session, *Document, Place, "the dropped actor");
+			this->Place(Session, Renderer, *Document, Place, "the dropped actor");
 		}
 	}
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
@@ -1297,7 +1536,9 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session, const FAssetManager* A
 		if (Loaded.Document)
 		{
 			// A prefab's widgets are laid out already.
-			PlaceDocumentAndLog(Session, *Loaded.Document, FPlacementOffset{Place.World, {}}, "'" + Path + "'");
+			FPlacement InWorld = Place;
+			InWorld.Offset.Widget = glm::vec2(0.0f);
+			this->Place(Session, Renderer, *Loaded.Document, InWorld, "'" + Path + "'");
 		}
 		else
 		{
@@ -1307,11 +1548,41 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session, const FAssetManager* A
 	ImGui::EndDragDropTarget();
 }
 
-FPlacementOffset FViewportPanel::GetPlacement(const glm::vec2& Pixel) const
+FPlacement FViewportPanel::GetPlacement(const FScene& Scene, const FRenderer& Renderer, const glm::vec2& Pixel) const
 {
 	const glm::vec2 Size = glm::max(ImageSize, glm::vec2(1.0f));
 	const glm::vec2 Ndc(Pixel.x / Size.x * 2.0f - 1.0f, 1.0f - Pixel.y / Size.y * 2.0f);
-	return {Camera.GetGroundPoint(Ndc, Size.x / Size.y), (Pixel - Size * 0.5f) / GetWidgetScale(Size)};
+	FPlacement Place;
+	Place.Offset.Widget = (Pixel - Size * 0.5f) / GetWidgetScale(Size);
+	const std::optional<FSurfaceHit> Surface = Renderer.Raycast(
+		Scene, Camera.GetPosition(), Camera.GetRayDirection(Ndc, Size.x / Size.y), Camera.Lens.FarPlane);
+	Place.Offset.World = Surface ? Surface->Position : Camera.GetGroundPoint(Ndc, Size.x / Size.y);
+	Place.Normal = Surface ? Surface->Normal : glm::vec3(0.0f, 1.0f, 0.0f);
+	return Place;
+}
+
+void FViewportPanel::DrawPlacementMark(const FPlacement& Place) const
+{
+	// A ring on the surface and a line that stands on it, as large on the screen wherever they are.
+	constexpr int32 NumSides = 32;
+	constexpr float RadiusAtOneMetre = 0.03f;
+	const glm::vec3 Middle = Place.Offset.World;
+	const glm::vec3 Normal = Place.Normal;
+	const float Radius = RadiusAtOneMetre * glm::distance(Camera.GetPosition(), Middle);
+	const glm::vec3 Side = glm::normalize(
+		glm::cross(Normal, std::abs(Normal.y) < 0.9f ? glm::vec3(0.0f, 1.0f, 0.0f) : glm::vec3(1.0f, 0.0f, 0.0f)));
+	const glm::vec3 Other = glm::cross(Normal, Side);
+	const auto GetRingPoint = [&](int32 Index)
+	{
+		const float Angle = glm::two_pi<float>() * static_cast<float>(Index) / static_cast<float>(NumSides);
+		return Middle + (Side * std::cos(Angle) + Other * std::sin(Angle)) * Radius;
+	};
+	std::vector<FWorldLine> Lines = {{Middle, Middle + Normal * Radius}};
+	for (int32 Index = 0; Index < NumSides; ++Index)
+	{
+		Lines.push_back({GetRingPoint(Index), GetRingPoint(Index + 1)});
+	}
+	DrawLines(Lines, Camera.GetView());
 }
 
 std::vector<glm::vec3> MakeNavMeshOverlay(const INavigationSystem& Navigation)
@@ -1352,18 +1623,8 @@ void FViewportPanel::ShowNavMesh(const FScene& Scene, INavigationSystem& Navigat
 		Message);
 }
 
-void FViewportPanel::ShowEntityVisuals(const FScene& Scene, FEntity Selected, FRenderer& Renderer, FRenderView& View)
+void FViewportPanel::DrawLines(const std::vector<FWorldLine>& Lines, const FRenderView& View) const
 {
-	for (size_t Index = 0; Index < NumEntityIcons; ++Index)
-	{
-		if (IconTextures[Index] == InvalidTextureId)
-		{
-			IconTextures[Index] = Renderer.CreateTexture(MakeEntityIcon(static_cast<EEntityIcon>(Index)));
-		}
-	}
-	View.Icons = GetEntityIcons(Scene, IconTextures);
-
-	const std::vector<FWorldLine> Lines = GetEntityShape(Scene, Selected);
 	const glm::mat4 ViewProjection = View.GetViewProjectionMatrix(ImageSize.x / ImageSize.y);
 	ImDrawList& DrawList = *ImGui::GetWindowDrawList();
 	DrawList.PushClipRect(
@@ -1381,6 +1642,174 @@ void FViewportPanel::ShowEntityVisuals(const FScene& Scene, FEntity Selected, FR
 		}
 	}
 	DrawList.PopClipRect();
+}
+
+void FViewportPanel::ShowEntityVisuals(const FScene& Scene,
+									   std::span<const FEntity> Selected,
+									   FRenderer& Renderer,
+									   FRenderView& View)
+{
+	for (size_t Index = 0; Index < NumEntityIcons; ++Index)
+	{
+		if (IconTextures[Index] == InvalidTextureId)
+		{
+			IconTextures[Index] = Renderer.CreateTexture(MakeEntityIcon(static_cast<EEntityIcon>(Index)));
+		}
+	}
+	View.Icons = GetEntityIcons(Scene, IconTextures);
+
+	for (FEntity Entity : Selected)
+	{
+		DrawLines(GetEntityShape(Scene, Entity), View);
+	}
+}
+
+void FViewportPanel::DragWidgets(FEditorSession& Session)
+{
+	// Nothing until the mouse has moved enough to be no click.
+	const ImVec2 Dragged = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+	for (const FDraggedWidget& Dragging : DraggedWidgets)
+	{
+		FWidgetComponent* const Widget =
+			Session.GetScene().GetRegistry().FindComponent<FWidgetComponent>(Dragging.Entity);
+		const glm::vec2 Position = Dragging.Start + glm::vec2(Dragged.x, Dragged.y) / GetWidgetScale(ImageSize);
+		if (Widget != nullptr && Position != Widget->Position)
+		{
+			Widget->Position = Position;
+			Session.MarkModified("Move Widget");
+			bSelectOnRelease = false;
+		}
+	}
+}
+
+void FViewportPanel::DragBox(FEditorSession& Session, const FRenderer& Renderer, const FRenderView& View)
+{
+	if (!ImGui::IsMouseDragging(ImGuiMouseButton_Left))
+	{
+		return;
+	}
+	const ImVec2 Mouse = ImGui::GetMousePos();
+	const glm::vec2 Corner = glm::clamp(glm::vec2(Mouse.x, Mouse.y) - ImageOrigin, glm::vec2(0.0f), ImageSize);
+	const glm::vec2 Min = glm::min(BoxStart, Corner);
+	const glm::vec2 Max = glm::max(BoxStart, Corner);
+	std::vector<FEntity> Selected = SelectedBeforeBox;
+	const std::vector<FEntity> Found = FindEntitiesInBox(Session.GetScene(), Renderer, View, ImageSize, Min, Max);
+	Selected.insert(Selected.end(), Found.begin(), Found.end());
+	Session.SetSelection(Selected);
+
+	const ImVec2 From(ImageOrigin.x + Min.x, ImageOrigin.y + Min.y);
+	const ImVec2 To(ImageOrigin.x + Max.x, ImageOrigin.y + Max.y);
+	ImGui::GetWindowDrawList()->AddRectFilled(From, To, IM_COL32(90, 160, 255, 40));
+	ImGui::GetWindowDrawList()->AddRect(From, To, IM_COL32(120, 180, 255, 220));
+}
+
+void FViewportPanel::ClickScene(FEditorSession& Session, FRenderer& Renderer, const FRenderView& View)
+{
+	const ImGuiIO& Io = ImGui::GetIO();
+	const glm::vec2 Pixel = glm::vec2(Io.MousePos.x, Io.MousePos.y) - ImageOrigin;
+	const FScene& Scene = Session.GetScene();
+	const FEntity Picked = Renderer.Pick(Scene, View, glm::uvec2(ImageSize), Pixel);
+	const bool bAdds = Io.KeyCtrl || Io.KeyShift;
+	bSelectOnRelease = false;
+	if (bAdds)
+	{
+		if (!Picked.IsNull() && (Io.KeyCtrl || !Session.IsSelected(Picked)))
+		{
+			Session.ToggleSelected(Picked);
+		}
+	}
+	else if (!Picked.IsNull() && !HasPlaceInWorld(Scene, Picked) && Session.IsSelected(Picked))
+	{
+		// All that are selected may be about to be dragged. If they are not, this one is meant.
+		bSelectOnRelease = true;
+	}
+	else
+	{
+		Session.Select(Picked);
+	}
+
+	// The gizmo moves those in the world.
+	if (Session.IsSelected(Picked) && !HasPlaceInWorld(Scene, Picked))
+	{
+		DragMode = EDragMode::Widget;
+		DraggedWidgets.clear();
+		for (FEntity Root : Session.GetSelectedRoots())
+		{
+			if (!HasPlaceInWorld(Scene, Root))
+			{
+				DraggedWidgets.push_back({Root, Scene.GetRegistry().GetComponent<FWidgetComponent>(Root).Position});
+			}
+		}
+		return;
+	}
+	DragMode = EDragMode::Box;
+	BoxStart = Pixel;
+	SelectedBeforeBox = Session.GetSelectedEntities();
+}
+
+void FViewportPanel::MoveSelection(FEditorSession& Session, const FRenderView& View)
+{
+	const FScene& Scene = Session.GetScene();
+	const FEntity Pivot = Session.GetSelectedRoot();
+	if (!Gizmo.IsUsing())
+	{
+		GizmoStart.clear();
+	}
+	if (!HasPlaceInWorld(Scene, Pivot))
+	{
+		return;
+	}
+	const glm::mat4 Before = Scene.GetWorldMatrix(Pivot);
+	glm::mat4 World = Before;
+	if (!Gizmo.Manipulate(View, ImageOrigin, ImageSize, World, ImGui::GetIO().KeyCtrl))
+	{
+		return;
+	}
+	if (GizmoStart.empty())
+	{
+		// Where all are when the drag begins, the pivot first: from there, small errors do not add up.
+		GizmoStart.push_back({Pivot, Before});
+		for (FEntity Root : Session.GetSelectedRoots())
+		{
+			if (Root != Pivot && HasPlaceInWorld(Scene, Root))
+			{
+				GizmoStart.push_back({Root, Scene.GetWorldMatrix(Root)});
+			}
+		}
+	}
+	Session.SetWorldMatrix(Pivot, World);
+	for (size_t Index = 1; Index < GizmoStart.size(); ++Index)
+	{
+		const FGizmoStart& Other = GizmoStart[Index];
+		Session.SetWorldMatrix(Other.Entity,
+							   FollowGizmo(Gizmo.Operation, GizmoStart.front().World, World, Other.World));
+	}
+}
+
+void FViewportPanel::FrameSelection(const FEditorSession& Session, const FRenderer& Renderer)
+{
+	const FScene& Scene = Session.GetScene();
+	std::vector<FEntity> Entities = Session.GetSelectedRoots();
+	std::erase_if(Entities, [&Scene](FEntity Entity) { return !HasPlaceInWorld(Scene, Entity); });
+	if (Entities.empty())
+	{
+		return;
+	}
+	// Around the meshes of the selection and its children, or a metre around entities without any.
+	if (const std::optional<FBounds> Bounds = Renderer.GetWorldBounds(Scene, Scene.GetSubtrees(Entities)))
+	{
+		Camera.Frame(Bounds->GetCenter(), glm::length(Bounds->GetExtent()) * 0.5f);
+		return;
+	}
+	const glm::vec3 First(Scene.GetWorldMatrix(Entities.front())[3]);
+	FBounds Places{First, First};
+	for (FEntity Entity : Entities)
+	{
+		const glm::vec3 Place(Scene.GetWorldMatrix(Entity)[3]);
+		Places.Min = glm::min(Places.Min, Place);
+		Places.Max = glm::max(Places.Max, Place);
+	}
+	Camera.Frame(Places.GetCenter(), 1.0f + glm::length(Places.GetExtent()) * 0.5f);
 }
 
 void FViewportPanel::Draw(FEditorSession& Session,
@@ -1477,36 +1906,32 @@ void FViewportPanel::Draw(FEditorSession& Session,
 			Camera.Pan(Delta, Size.y);
 			break;
 		case EDragMode::Widget:
-			if (FWidgetComponent* Widget =
-					Session.GetScene().GetRegistry().FindComponent<FWidgetComponent>(Session.GetSelection());
-				Widget != nullptr && ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
 			{
-				// Nothing until the mouse has moved enough to be no click.
-				const ImVec2 Dragged = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
-				const glm::vec2 Position = DragStart + glm::vec2(Dragged.x, Dragged.y) / GetWidgetScale(Size);
-				if (Position != Widget->Position)
-				{
-					Widget->Position = Position;
-					Session.MarkModified("Move Widget");
-				}
+				DragWidgets(Session);
 				break;
 			}
+			if (bSelectOnRelease)
+			{
+				Session.Select(Renderer.Pick(Session.GetScene(),
+											 Camera.GetView(),
+											 glm::uvec2(Width, Height),
+											 glm::vec2(Io.MousePos.x, Io.MousePos.y) - ImageOrigin));
+			}
 			DragMode = EDragMode::None;
+			break;
+		case EDragMode::Box:
+			// The box is drawn and selects further down, where the view is known.
+			if (!ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			{
+				DragMode = EDragMode::None;
+			}
 			break;
 	}
 
 	// Shortcuts, unless a text field has the keyboard, a Ctrl (Cmd) shortcut is meant, or the game playing in here has
 	// it.
 	bFocused = ImGui::IsWindowFocused();
-	FEntity Selected = Session.GetSelection();
-	const auto IsWidget = [&Session](FEntity Entity)
-	{ return Session.GetScene().GetRegistry().HasComponent<FWidgetComponent>(Entity); };
-	// Widgets are on the screen, where their transform means nothing, but for those that say they are in the world.
-	const auto HasPlaceInWorld = [&Session](FEntity Entity)
-	{
-		const FWidgetComponent* Widget = Session.GetScene().GetRegistry().FindComponent<FWidgetComponent>(Entity);
-		return !Entity.IsNull() && (Widget == nullptr || Widget->Space == EWidgetSpace::World);
-	};
 	if ((bHovered || bFocused) && !Io.WantTextInput && !Io.KeyCtrl && !Session.IsPlaying() && !Gizmo.IsUsing() &&
 		DragMode != EDragMode::Look)
 	{
@@ -1526,32 +1951,25 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		{
 			bShowNavMesh = !bShowNavMesh;
 		}
-		else if (ImGui::IsKeyPressed(ImGuiKey_F, false) && HasPlaceInWorld(Selected))
+		else if (ImGui::IsKeyPressed(ImGuiKey_F, false))
 		{
-			// Around the meshes of the selection and its children, or a metre around an entity without any.
-			const std::vector<FEntity> Subtree = CollectSubtree(Session.GetScene(), Selected);
-			if (const std::optional<FBounds> Bounds = Renderer.GetWorldBounds(Session.GetScene(), Subtree))
-			{
-				Camera.Frame(Bounds->GetCenter(), glm::length(Bounds->GetExtent()) * 0.5f);
-			}
-			else
-			{
-				Camera.Frame(glm::vec3(Session.GetScene().GetWorldMatrix(Selected)[3]), 1.0f);
-			}
+			FrameSelection(Session, Renderer);
 		}
-		else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && !Selected.IsNull())
+		else if (ImGui::IsKeyPressed(ImGuiKey_End, false))
 		{
-			Session.DestroyEntity(Selected);
+			SnapSelectionToFloor(Session, Renderer);
+		}
+		else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+		{
+			Session.DestroyEntities(Session.GetSelectedEntities());
 		}
 	}
-	// The keys may have deleted it.
-	Selected = Session.GetSelection();
 
 	// Before the toolbar, which is over the lines.
 	FRenderView View = Camera.GetView();
 	if (!bSceneCamera)
 	{
-		ShowEntityVisuals(Session.GetScene(), Selected, Renderer, View);
+		ShowEntityVisuals(Session.GetScene(), Session.GetSelectedEntities(), Renderer, View);
 	}
 
 	ImGui::SetCursorScreenPos(ImVec2(Origin.x + 8.0f, Origin.y + 8.0f));
@@ -1602,16 +2020,9 @@ void FViewportPanel::Draw(FEditorSession& Session,
 
 	// Through the scene's camera the editor's tools (gizmo, picking, camera controls) have no view to work in.
 	View.bDrawWidgets = bShowWidgets;
-	// The frame of a widget is enough: those of the widgets in it would only clutter it.
-	View.Outlined = CollectSubtree(Session.GetScene(), Selected);
-	std::erase_if(View.Outlined, [&](FEntity Entity) { return Entity != Selected && IsWidget(Entity); });
-	if (!bSceneCamera && HasPlaceInWorld(Selected))
+	if (!bSceneCamera)
 	{
-		glm::mat4 World = Session.GetScene().GetWorldMatrix(Selected);
-		if (Gizmo.Manipulate(View, glm::vec2(Origin.x, Origin.y), Size, World, Io.KeyCtrl))
-		{
-			Session.SetWorldMatrix(Selected, World);
-		}
+		MoveSelection(Session, View);
 	}
 
 	bSceneClicked =
@@ -1633,14 +2044,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		}
 		else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 		{
-			const glm::vec2 Pixel(Io.MousePos.x - Origin.x, Io.MousePos.y - Origin.y);
-			Session.Select(Renderer.Pick(Session.GetScene(), View, glm::uvec2(Width, Height), Pixel));
-			// The gizmo moves those in the world.
-			if (const FEntity Picked = Session.GetSelection(); !Picked.IsNull() && !HasPlaceInWorld(Picked))
-			{
-				DragMode = EDragMode::Widget;
-				DragStart = Session.GetScene().GetRegistry().GetComponent<FWidgetComponent>(Picked).Position;
-			}
+			ClickScene(Session, Renderer, View);
 		}
 		// While flying, the wheel changes the speed instead.
 		if (DragMode != EDragMode::Look && Io.MouseWheel != 0.0f)
@@ -1649,18 +2053,32 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		}
 	}
 
-	// Things dropped here are placed where the mouse points, on the ground.
 	if (!bSceneCamera)
 	{
-		AcceptDrops(Session, Assets, glm::vec2(Origin.x, Origin.y));
+		if (DragMode == EDragMode::Box)
+		{
+			DragBox(Session, Renderer, View);
+		}
+		// Things dropped here are placed where the mouse points.
+		AcceptDrops(Session, Renderer, Assets, glm::vec2(Origin.x, Origin.y));
 	}
 
+	// Once the selection is what it will be in this frame.
+	const std::vector<FEntity> Selected = Session.GetSelectedEntities();
+	View.Outlined = Session.GetScene().GetSubtrees(Selected);
+	// The frame of a widget is enough: those of the widgets in it would only clutter it.
+	const std::unordered_set<FEntity> Framed(Selected.begin(), Selected.end());
+	const FRegistry& Registry = Session.GetScene().GetRegistry();
+	std::erase_if(View.Outlined,
+				  [&](FEntity Entity)
+				  { return !Framed.contains(Entity) && Registry.HasComponent<FWidgetComponent>(Entity); });
 	if (!bSceneCamera)
 	{
-		// The selection may have changed since.
 		if (Navigation != nullptr &&
 			(bShowNavMesh ||
-			 Session.GetScene().GetRegistry().HasComponent<FNavMeshBoundsComponent>(Session.GetSelection())))
+			 std::any_of(Selected.begin(),
+						 Selected.end(),
+						 [&](FEntity Entity) { return Registry.HasComponent<FNavMeshBoundsComponent>(Entity); })))
 		{
 			ShowNavMesh(Session.GetScene(), *Navigation, View);
 		}

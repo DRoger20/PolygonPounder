@@ -19,6 +19,65 @@ FBounds FBounds::TransformedBy(const glm::mat4& Transform) const
 	return Result;
 }
 
+std::optional<FMeshRayHit> RaycastMesh(const FMeshGeometry& Geometry,
+									   const FBounds& Bounds,
+									   const glm::vec3& Origin,
+									   const glm::vec3& Direction,
+									   float MaxDistance,
+									   bool bBothSides)
+{
+	// The part of the ray that is between each two sides of the box.
+	float Enter = 0.0f;
+	float Leave = MaxDistance;
+	for (glm::length_t Axis = 0; Axis < 3; ++Axis)
+	{
+		if (Direction[Axis] == 0.0f)
+		{
+			if (Origin[Axis] < Bounds.Min[Axis] || Origin[Axis] > Bounds.Max[Axis])
+			{
+				return std::nullopt;
+			}
+			continue;
+		}
+		const float ToMin = (Bounds.Min[Axis] - Origin[Axis]) / Direction[Axis];
+		const float ToMax = (Bounds.Max[Axis] - Origin[Axis]) / Direction[Axis];
+		Enter = std::max(Enter, std::min(ToMin, ToMax));
+		Leave = std::min(Leave, std::max(ToMin, ToMax));
+	}
+	// A little more room than none: a flat mesh has a box without any, which rounding can miss.
+	if (!(Enter <= Leave + std::abs(Leave) * 1e-5f))
+	{
+		return std::nullopt;
+	}
+
+	std::optional<FMeshRayHit> Closest;
+	for (size_t Index = 0; Index + 2 < Geometry.Indices.size(); Index += 3)
+	{
+		const glm::vec3& A = Geometry.Positions[Geometry.Indices[Index]];
+		const glm::vec3 AB = Geometry.Positions[Geometry.Indices[Index + 1]] - A;
+		const glm::vec3 AC = Geometry.Positions[Geometry.Indices[Index + 2]] - A;
+		const glm::vec3 Normal = glm::cross(AB, AC);
+		// How much the ray goes into the front.
+		const float Facing = -glm::dot(Direction, Normal);
+		if (Facing == 0.0f || (Facing < 0.0f && !bBothSides))
+		{
+			continue;
+		}
+		const glm::vec3 AO = Origin - A;
+		const float Distance = glm::dot(AO, Normal) / Facing;
+		const glm::vec3 Across = glm::cross(AO, Direction);
+		const float U = glm::dot(AC, Across) / Facing;
+		const float V = -glm::dot(AB, Across) / Facing;
+		// Written so that NaN fails.
+		if (U >= 0.0f && V >= 0.0f && U + V <= 1.0f && Distance >= 0.0f &&
+			Distance <= (Closest ? Closest->Distance : MaxDistance))
+		{
+			Closest = FMeshRayHit{Distance, Facing > 0.0f ? Normal : -Normal};
+		}
+	}
+	return Closest;
+}
+
 bool FMeshData::IsValid() const
 {
 	if (Vertices.empty() || Indices.empty() || Indices.size() % 3 != 0)

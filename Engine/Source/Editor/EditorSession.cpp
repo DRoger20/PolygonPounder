@@ -7,6 +7,44 @@
 #include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
+#include <unordered_map>
+#include <unordered_set>
+
+namespace
+{
+/** The topmost of some entities, in the order the scene has them. */
+std::vector<FEntity> GetTopmostInOrder(const FScene& Scene, std::span<const FEntity> Entities)
+{
+	std::vector<FEntity> Topmost = Scene.GetTopmost(Entities);
+	if (Topmost.size() > 1)
+	{
+		const std::unordered_set<FEntity> Listed(Topmost.begin(), Topmost.end());
+		Topmost = Scene.GetSubtrees(Scene.GetRoots());
+		std::erase_if(Topmost, [&Listed](FEntity Entity) { return !Listed.contains(Entity); });
+	}
+	return Topmost;
+}
+
+/** The one of Roots that Entity is or is below, or NullEntity. */
+FEntity FindRootOf(const FScene& Scene, std::span<const FEntity> Roots, FEntity Entity)
+{
+	while (!Entity.IsNull() && std::find(Roots.begin(), Roots.end(), Entity) == Roots.end())
+	{
+		Entity = Scene.GetParent(Entity);
+	}
+	return Entity;
+}
+
+/** The same entities with Last at the end, where the selection has the one that was selected last. */
+std::vector<FEntity> MoveToEnd(std::vector<FEntity> Entities, FEntity Last)
+{
+	if (const auto Found = std::find(Entities.begin(), Entities.end(), Last); Found != Entities.end())
+	{
+		std::rotate(Found, Found + 1, Entities.end());
+	}
+	return Entities;
+}
+} // namespace
 
 FEditorSession::FEditorSession(const FTypeRegistry& InTypes, IAssetResolver* InAssets)
 	: Types(InTypes), Assets(InAssets), Scene(std::make_unique<FScene>())
@@ -16,12 +54,69 @@ FEditorSession::FEditorSession(const FTypeRegistry& InTypes, IAssetResolver* InA
 
 FEntity FEditorSession::GetSelection() const
 {
-	return Scene->GetRegistry().IsValid(Selection) ? Selection : NullEntity;
+	const FRegistry& Registry = Scene->GetRegistry();
+	const auto Last = std::find_if(
+		Selection.rbegin(), Selection.rend(), [&Registry](FEntity Entity) { return Registry.IsValid(Entity); });
+	return Last != Selection.rend() ? *Last : NullEntity;
+}
+
+std::vector<FEntity> FEditorSession::GetSelectedEntities() const
+{
+	std::vector<FEntity> Entities = Selection;
+	std::erase_if(Entities, [this](FEntity Entity) { return !Scene->GetRegistry().IsValid(Entity); });
+	return Entities;
+}
+
+std::vector<FEntity> FEditorSession::GetSelectedRoots() const
+{
+	return GetTopmostInOrder(*Scene, Selection);
+}
+
+FEntity FEditorSession::GetSelectedRoot() const
+{
+	return FindRootOf(*Scene, Scene->GetTopmost(Selection), GetSelection());
+}
+
+bool FEditorSession::IsSelected(FEntity Entity) const
+{
+	return Scene->GetRegistry().IsValid(Entity) &&
+		   std::find(Selection.begin(), Selection.end(), Entity) != Selection.end();
 }
 
 void FEditorSession::Select(FEntity Entity)
 {
-	Selection = Scene->GetRegistry().IsValid(Entity) ? Entity : NullEntity;
+	SetSelection({&Entity, 1});
+}
+
+void FEditorSession::SetSelection(std::span<const FEntity> Entities)
+{
+	std::vector<FEntity> Selected;
+	std::unordered_set<FEntity> Taken;
+	// From the end, since the last place of one that is repeated is the one that counts.
+	for (auto Entity = Entities.rbegin(); Entity != Entities.rend(); ++Entity)
+	{
+		if (Scene->GetRegistry().IsValid(*Entity) && Taken.insert(*Entity).second)
+		{
+			Selected.push_back(*Entity);
+		}
+	}
+	std::reverse(Selected.begin(), Selected.end());
+	Selection = std::move(Selected);
+}
+
+void FEditorSession::ToggleSelected(FEntity Entity)
+{
+	std::vector<FEntity> Selected = GetSelectedEntities();
+	if (std::erase(Selected, Entity) == 0)
+	{
+		Selected.push_back(Entity);
+	}
+	SetSelection(Selected);
+}
+
+void FEditorSession::SelectAll()
+{
+	SetSelection(Scene->GetSubtrees(Scene->GetRoots()));
 }
 
 FEntity FEditorSession::CreateEntity(std::string Name, FEntity Parent)
@@ -39,39 +134,130 @@ FEntity FEditorSession::CreateEntity(std::string Name, FEntity Parent)
 
 void FEditorSession::DestroyEntity(FEntity Entity)
 {
-	if (!Scene->GetRegistry().IsValid(Entity))
+	DestroyEntities({&Entity, 1});
+}
+
+void FEditorSession::DestroyEntities(std::span<const FEntity> Entities)
+{
+	const std::vector<FEntity> Topmost = Scene->GetTopmost(Entities);
+	if (Topmost.empty())
 	{
 		return;
 	}
 	BeginEdit();
-	const FEntity Selected = GetSelection();
-	if (Selected == Entity || Scene->IsAncestorOf(Entity, Selected))
+	for (FEntity Entity : Topmost)
 	{
-		Selection = NullEntity;
+		Scene->DestroyEntity(Entity);
 	}
-	Scene->DestroyEntity(Entity);
+	Selection = GetSelectedEntities();
 	Record("Delete");
 }
 
 FEntity FEditorSession::DuplicateEntity(FEntity Entity)
 {
-	if (!Scene->GetRegistry().IsValid(Entity))
+	const std::vector<FEntity> Copies = DuplicateEntities({&Entity, 1});
+	return Copies.empty() ? NullEntity : Copies.front();
+}
+
+std::vector<FEntity> FEditorSession::DuplicateEntities(std::span<const FEntity> Entities)
+{
+	const std::vector<FEntity> Originals = GetTopmostInOrder(*Scene, Entities);
+	if (Originals.empty())
+	{
+		return {};
+	}
+	BeginEdit();
+	// A prefab of them all, loaded again: the serializer remaps references into the copies.
+	const FSceneSerializer Serializer(Types, Assets);
+	const FSceneLoadResult Result = Serializer.Load(*Scene, Serializer.SaveEntities(*Scene, Originals));
+	if (!Result.bSuccess || Result.Roots.size() != Originals.size())
+	{
+		return {};
+	}
+	const FEntity Selected = GetSelectedRoot();
+	FEntity Last = Result.Roots.back();
+	for (size_t Index = 0; Index < Originals.size(); ++Index)
+	{
+		Scene->SetParent(Result.Roots[Index], Scene->GetParent(Originals[Index]));
+		if (Originals[Index] == Selected)
+		{
+			Last = Result.Roots[Index];
+		}
+	}
+	SetSelection(MoveToEnd(Result.Roots, Last));
+	Record("Duplicate");
+	return Result.Roots;
+}
+
+FEntity FEditorSession::GroupEntities(std::span<const FEntity> Entities, const glm::vec3& Position)
+{
+	const std::vector<FEntity> Members = GetTopmostInOrder(*Scene, Entities);
+	if (Members.empty())
 	{
 		return NullEntity;
 	}
 	BeginEdit();
-	// A prefab of the subtree, loaded again under the same parent: the serializer remaps references into the copy.
-	const FSceneSerializer Serializer(Types, Assets);
-	const FEntity Roots[] = {Entity};
-	const FSceneLoadResult Result =
-		Serializer.Load(*Scene, Serializer.SaveEntities(*Scene, Roots), Scene->GetParent(Entity));
-	if (!Result.bSuccess || Result.Roots.empty())
+	const FEntity Parent = Scene->GetParent(Members.front());
+	const bool bSameParent =
+		std::all_of(Members.begin(), Members.end(), [&](FEntity Member) { return Scene->GetParent(Member) == Parent; });
+	const FEntity Group = Scene->CreateEntity("Group");
+	if (bSameParent && !Parent.IsNull())
 	{
-		return NullEntity;
+		Scene->SetParent(Group, Parent);
 	}
-	Select(Result.Roots.front());
-	Record("Duplicate");
-	return Result.Roots.front();
+	// Turned and scaled as its parent is, so that what is in it need not make up for that.
+	const glm::vec4 Local = glm::affineInverse(Scene->GetParentMatrix(Group)) * glm::vec4(Position, 1.0f);
+	Scene->GetRegistry().GetComponent<FTransformComponent>(Group).Position = glm::vec3(Local);
+	for (FEntity Member : Members)
+	{
+		MoveToParent(Member, Group, true);
+	}
+	Select(Group);
+	Record("Group");
+	return Group;
+}
+
+bool FEditorSession::IsGroup(FEntity Entity) const
+{
+	if (Scene->GetChildren(Entity).empty())
+	{
+		return false;
+	}
+	const std::vector<std::unique_ptr<FComponentTypeInfo>>& Components = Types.GetComponentTypes();
+	return std::none_of(Components.begin(),
+						Components.end(),
+						[&](const std::unique_ptr<FComponentTypeInfo>& Type)
+						{
+							return Type->ComponentTypeId != GetComponentTypeId<FTransformComponent>() &&
+								   Type->Has(Scene->GetRegistry(), Entity);
+						});
+}
+
+bool FEditorSession::UngroupEntities(std::span<const FEntity> Entities)
+{
+	std::vector<FEntity> Groups = GetTopmostInOrder(*Scene, Entities);
+	std::erase_if(Groups, [this](FEntity Entity) { return !IsGroup(Entity); });
+	if (Groups.empty())
+	{
+		return false;
+	}
+	BeginEdit();
+	std::vector<FEntity> Freed;
+	for (FEntity Group : Groups)
+	{
+		// A copy: moving one takes it out of the list.
+		const std::vector<FEntity> Members = Scene->GetChildren(Group);
+		const FEntity Parent = Scene->GetParent(Group);
+		for (FEntity Member : Members)
+		{
+			MoveToParent(Member, Parent, true);
+		}
+		Freed.insert(Freed.end(), Members.begin(), Members.end());
+		Scene->DestroyEntity(Group);
+	}
+	SetSelection(Freed);
+	Record("Ungroup");
+	return true;
 }
 
 FEntity FEditorSession::InstantiatePrefab(const FJson& Document,
@@ -118,7 +304,7 @@ FEntity FEditorSession::AddDocument(const FJson& Document,
 	}
 	if (!Result.Roots.empty())
 	{
-		Select(Result.Roots.front());
+		SetSelection(MoveToEnd(Result.Roots, Result.Roots.front()));
 	}
 	Record(Description);
 	return Result.Roots.empty() ? NullEntity : Result.Roots.front();
@@ -126,13 +312,43 @@ FEntity FEditorSession::AddDocument(const FJson& Document,
 
 std::string FEditorSession::CopyEntity(FEntity Entity) const
 {
-	if (!Scene->GetRegistry().IsValid(Entity))
+	return CopyEntities({&Entity, 1});
+}
+
+std::string FEditorSession::CopyEntities(std::span<const FEntity> Entities) const
+{
+	const std::vector<FEntity> Roots = GetTopmostInOrder(*Scene, Entities);
+	if (Roots.empty())
 	{
 		return std::string();
 	}
 	const FSceneSerializer Serializer(Types, Assets);
-	const FEntity Roots[] = {Entity};
-	return WriteJson(Serializer.SaveEntities(*Scene, Roots));
+	std::vector<FEntity> Saved;
+	FJson Document = Serializer.SaveEntities(*Scene, Roots, &Saved);
+
+	const FEntity Parent = Scene->GetParent(FindRootOf(*Scene, Roots, Entities.back()));
+	const glm::mat4 ToParent =
+		Parent.IsNull() ? glm::mat4(1.0f) : glm::mat4(glm::affineInverse(Scene->GetWorldMatrix(Parent)));
+	for (size_t Index = 0; Index < Saved.size(); ++Index)
+	{
+		const FEntity Entity = Saved[Index];
+		FJson& Written = Document["Entities"][Index];
+		if (Written.contains("Parent") || Scene->GetParent(Entity) == Parent ||
+			Scene->GetRegistry().HasComponent<FBoneAttachmentComponent>(Entity))
+		{
+			continue;
+		}
+		if (const std::optional<FTransformComponent> Transform =
+				FTransformComponent::FromMatrix(ToParent * Scene->GetWorldMatrix(Entity)))
+		{
+			FScene Scratch;
+			const FEntity Moved = Scratch.CreateEntity();
+			Scratch.GetRegistry().GetComponent<FTransformComponent>(Moved) = *Transform;
+			const auto NoEntities = [](FEntity) { return FJson(); };
+			Written["Components"]["Transform"] = Serializer.SaveComponents(Scratch, Moved, NoEntities)["Transform"];
+		}
+	}
+	return WriteJson(Document);
 }
 
 bool FEditorSession::SavePrefab(FEntity Entity, const std::filesystem::path& Path, std::string& OutError) const
@@ -191,7 +407,26 @@ FEntity FEditorSession::Paste(std::string_view Text,
 
 bool FEditorSession::SetParent(FEntity Entity, FEntity NewParent, bool bKeepWorldTransform)
 {
+	return SetParents({&Entity, 1}, NewParent, bKeepWorldTransform);
+}
+
+bool FEditorSession::SetParents(std::span<const FEntity> Entities, FEntity NewParent, bool bKeepWorldTransform)
+{
 	BeginEdit();
+	bool bMoved = false;
+	for (FEntity Entity : GetTopmostInOrder(*Scene, Entities))
+	{
+		bMoved |= MoveToParent(Entity, NewParent, bKeepWorldTransform);
+	}
+	if (bMoved)
+	{
+		Record("Reparent");
+	}
+	return bMoved;
+}
+
+bool FEditorSession::MoveToParent(FEntity Entity, FEntity NewParent, bool bKeepWorldTransform)
+{
 	const glm::mat4 World = Scene->GetWorldMatrix(Entity);
 	if (!Scene->SetParent(Entity, NewParent))
 	{
@@ -202,7 +437,6 @@ bool FEditorSession::SetParent(FEntity Entity, FEntity NewParent, bool bKeepWorl
 	{
 		SetWorldMatrix(Entity, World);
 	}
-	Record("Reparent");
 	return true;
 }
 
@@ -293,7 +527,7 @@ void FEditorSession::MarkModified(std::string_view Description)
 	{
 		PendingDescription = Description;
 		// The selection to come back to on undo. In place edits leave the entities as Current lists them.
-		Current.Selection = FindSelectionIndex();
+		Current.Selection = FindSelection(Current.Entities);
 	}
 	bUncommitted = true;
 }
@@ -320,7 +554,7 @@ void FEditorSession::BeginEditGroup(std::string_view Description)
 		Commit();
 		if (!bPlaying)
 		{
-			Current.Selection = FindSelectionIndex();
+			Current.Selection = FindSelection(Current.Entities);
 		}
 		EditGroupDescription = Description;
 	}
@@ -363,7 +597,7 @@ bool FEditorSession::Undo()
 		return false;
 	}
 	// Redo comes back to this state with the selection it has now.
-	Current.Selection = FindSelectionIndex();
+	Current.Selection = FindSelection(Current.Entities);
 	RedoStack.push_back(std::move(Current));
 	Current = std::move(UndoStack.back());
 	UndoStack.pop_back();
@@ -382,7 +616,7 @@ bool FEditorSession::Redo()
 	{
 		return false;
 	}
-	Current.Selection = FindSelectionIndex();
+	Current.Selection = FindSelection(Current.Entities);
 	UndoStack.push_back(std::move(Current));
 	Current = std::move(RedoStack.back());
 	RedoStack.pop_back();
@@ -396,9 +630,7 @@ FEditorSession::FSnapshot FEditorSession::TakeSnapshot() const
 	const FSceneSerializer Serializer(Types);
 	FSnapshot Snapshot;
 	Snapshot.Document = Serializer.SaveScene(*Scene, &Snapshot.Entities);
-	const auto Found = std::find(Snapshot.Entities.begin(), Snapshot.Entities.end(), GetSelection());
-	Snapshot.Selection =
-		Found != Snapshot.Entities.end() ? static_cast<int64>(Found - Snapshot.Entities.begin()) : int64(-1);
+	Snapshot.Selection = FindSelection(Snapshot.Entities);
 	return Snapshot;
 }
 
@@ -414,9 +646,11 @@ void FEditorSession::RestoreCurrent()
 			  "An undo snapshot did not load back");
 	Scene = std::move(Restored);
 	Current.Entities = Result.Entities;
-	const bool bHasSelection =
-		Current.Selection >= 0 && static_cast<size_t>(Current.Selection) < Result.Entities.size();
-	Selection = bHasSelection ? Result.Entities[static_cast<size_t>(Current.Selection)] : NullEntity;
+	Selection.clear();
+	for (size_t Index : Current.Selection)
+	{
+		Selection.push_back(Result.Entities[Index]);
+	}
 	bUncommitted = false;
 	PendingDescription.clear();
 }
@@ -441,7 +675,7 @@ void FEditorSession::BeginEdit()
 	// before the group (Current no longer describes the scene after the group's first edit).
 	if (!bPlaying && !bUncommitted)
 	{
-		Current.Selection = FindSelectionIndex();
+		Current.Selection = FindSelection(Current.Entities);
 	}
 }
 
@@ -482,11 +716,27 @@ void FEditorSession::Record(std::string_view Description)
 	Current = std::move(Next);
 }
 
-int64 FEditorSession::FindSelectionIndex() const
+std::vector<size_t> FEditorSession::FindSelection(const std::vector<FEntity>& Entities) const
 {
-	// Current.Entities describes the live scene whenever nothing is uncommitted, which is when this is called.
-	const auto Found = std::find(Current.Entities.begin(), Current.Entities.end(), GetSelection());
-	return Found != Current.Entities.end() ? static_cast<int64>(Found - Current.Entities.begin()) : int64(-1);
+	std::vector<size_t> Indices;
+	const std::vector<FEntity> Selected = GetSelectedEntities();
+	if (Selected.empty())
+	{
+		return Indices;
+	}
+	std::unordered_map<FEntity, size_t> Places;
+	for (size_t Index = 0; Index < Entities.size(); ++Index)
+	{
+		Places.emplace(Entities[Index], Index);
+	}
+	for (FEntity Entity : Selected)
+	{
+		if (const auto Found = Places.find(Entity); Found != Places.end())
+		{
+			Indices.push_back(Found->second);
+		}
+	}
+	return Indices;
 }
 
 // ---- Play mode ----
@@ -498,7 +748,7 @@ bool FEditorSession::BeginPlay()
 		return false;
 	}
 	Commit();
-	Current.Selection = FindSelectionIndex();
+	Current.Selection = FindSelection(Current.Entities);
 	bPlaying = true;
 	return true;
 }
@@ -522,7 +772,7 @@ void FEditorSession::ReplacePlayScene(std::unique_ptr<FScene> Next)
 	KeepPlaySelection();
 	bPlayingOtherScene = true;
 	Scene = std::move(Next);
-	Selection = NullEntity;
+	Selection.clear();
 }
 
 void FEditorSession::RestartPlayScene()
@@ -540,10 +790,10 @@ void FEditorSession::KeepPlaySelection()
 		return;
 	}
 	// Current.Entities still names the entities that existed before playing, by the handles they have kept since.
-	const int64 Live = FindSelectionIndex();
-	if (Live >= 0 || GetSelection().IsNull())
+	std::vector<size_t> Live = FindSelection(Current.Entities);
+	if (!Live.empty() || GetSelection().IsNull())
 	{
-		Current.Selection = Live;
+		Current.Selection = std::move(Live);
 	}
 }
 
@@ -552,7 +802,7 @@ void FEditorSession::KeepPlaySelection()
 void FEditorSession::NewScene()
 {
 	Scene = std::make_unique<FScene>();
-	Selection = NullEntity;
+	Selection.clear();
 	ScenePath.clear();
 	ResetHistory();
 }
@@ -572,7 +822,7 @@ bool FEditorSession::OpenScene(const std::filesystem::path& Path,
 		return false;
 	}
 	Scene = std::move(Loaded);
-	Selection = NullEntity;
+	Selection.clear();
 	ScenePath = Path;
 	ResetHistory();
 	return true;

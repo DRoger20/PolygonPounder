@@ -464,6 +464,17 @@ void AddEntities(const FPlaceableActor& Actor, std::optional<size_t> Parent, FJs
 		AddEntities(Child, Id, Entities);
 	}
 }
+
+/** True for a document's entity without a parent; false for what is no entity at all. */
+bool IsRoot(const FJson& Entity)
+{
+	if (!Entity.is_object())
+	{
+		return false;
+	}
+	const auto Parent = Entity.find("Parent");
+	return Parent == Entity.end() || Parent->is_null();
+}
 } // namespace
 
 FJson MakePlaceableDocument(const FPlaceableActor& Actor)
@@ -475,6 +486,27 @@ FJson MakePlaceableDocument(const FPlaceableActor& Actor)
 				 {"Entities", std::move(Entities)}};
 }
 
+std::string GetPlaceDescription(const FJson& Document)
+{
+	const auto Entities = Document.is_object() ? Document.find("Entities") : Document.end();
+	if (Entities != Document.end() && Entities->is_array())
+	{
+		for (const FJson& Entity : *Entities)
+		{
+			if (!IsRoot(Entity))
+			{
+				continue;
+			}
+			if (const auto Name = Entity.find("Name");
+				Name != Entity.end() && Name->is_string() && !Name->get<std::string>().empty())
+			{
+				return "Place " + Name->get<std::string>();
+			}
+		}
+	}
+	return "Place Prefab";
+}
+
 FEntity PlaceDocument(FEditorSession& Session,
 					  const FJson& Document,
 					  const FPlacementOffset& Offset,
@@ -483,20 +515,14 @@ FEntity PlaceDocument(FEditorSession& Session,
 {
 	// The roots move; their children go with them. What is malformed is left for the loader to report.
 	FJson Moved = Document;
-	std::string Name;
 	const auto Entities = Moved.is_object() ? Moved.find("Entities") : Moved.end();
 	if (Entities != Moved.end() && Entities->is_array())
 	{
 		for (FJson& Entity : *Entities)
 		{
-			const auto Parent = Entity.is_object() ? Entity.find("Parent") : Entity.end();
-			if (!Entity.is_object() || (Parent != Entity.end() && !Parent->is_null()))
+			if (!IsRoot(Entity))
 			{
 				continue;
-			}
-			if (const auto Found = Entity.find("Name"); Name.empty() && Found != Entity.end() && Found->is_string())
-			{
-				Name = Found->get<std::string>();
 			}
 			FJson& Components = Entity["Components"];
 			if (Components.is_null())
@@ -521,7 +547,7 @@ FEntity PlaceDocument(FEditorSession& Session,
 		}
 	}
 
-	Session.BeginEditGroup("Place " + (Name.empty() ? std::string("Prefab") : Name));
+	Session.BeginEditGroup(GetPlaceDescription(Document));
 	const FEntity Root = Session.InstantiatePrefab(Moved, NullEntity, OutError, OutWarnings);
 	Session.EndEditGroup();
 	if (Root.IsNull() && OutError.empty())

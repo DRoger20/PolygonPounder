@@ -107,6 +107,17 @@ struct FRenderStats
 	uint32 NumParticleSystems = 0;
 };
 
+/** Where a line meets the surface of the scene's meshes. */
+struct FSurfaceHit
+{
+	FEntity Entity;
+	glm::vec3 Position{0.0f};
+	/** Of length 1, towards where the line came from. */
+	glm::vec3 Normal{0.0f, 1.0f, 0.0f};
+	/** From where the line began, in metres. */
+	float Distance = 0.0f;
+};
+
 // Defined in Renderer.cpp.
 struct FMeshBatch;
 struct FMeshDraw;
@@ -213,6 +224,18 @@ public:
 	 * included unless listed.
 	 */
 	std::optional<FBounds> GetWorldBounds(const FScene& Scene, std::span<const FEntity> Entities) const;
+
+	/**
+	 * The first surface of a mesh on the way from Origin along Direction, at most MaxDistance metres away, as Render
+	 * draws them: from the front only unless they are double sided. Colliders do not matter, holes in cutout surfaces
+	 * are closed, and skinned meshes are as in their file. The meshes of Ignored are left out. It is worked out on the
+	 * CPU, without waiting for the GPU, from every triangle of the meshes whose box is in the way.
+	 */
+	std::optional<FSurfaceHit> Raycast(const FScene& Scene,
+									   const glm::vec3& Origin,
+									   const glm::vec3& Direction,
+									   float MaxDistance,
+									   std::span<const FEntity> Ignored = {}) const;
 
 	/** Constant ambient light added to every surface. */
 	void SetAmbientColor(const glm::vec3& NewAmbient) { AmbientColor = NewAmbient; }

@@ -35,10 +35,13 @@ public:
 	 */
 	void Fly(const glm::vec3& Direction, float DeltaSeconds);
 
+	/** The way from the camera through a point of the view, of length 1. Ndc and AspectRatio as in GetGroundPoint. */
+	glm::vec3 GetRayDirection(const glm::vec2& Ndc, float AspectRatio) const;
+
 	/**
-	 * Where something put at a point of the view goes: where the ray from the camera through it meets the ground (the
-	 * plane y = 0) within MaxGroundDistance, else Distance along the ray. Ndc is the point in normalised device
-	 * coordinates, -1 to 1 with +y up; AspectRatio is the view's width over its height.
+	 * Where something put at a point of the view goes if there is nothing to put it on: where the ray from the camera
+	 * through it meets the ground (the plane y = 0) within MaxGroundDistance, else Distance along the ray. Ndc is the
+	 * point in normalised device coordinates, -1 to 1 with +y up; AspectRatio is the view's width over its height.
 	 */
 	glm::vec3 GetGroundPoint(const glm::vec2& Ndc, float AspectRatio) const;
 

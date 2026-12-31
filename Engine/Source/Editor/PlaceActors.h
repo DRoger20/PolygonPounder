@@ -57,10 +57,13 @@ struct FPlacementOffset
 	glm::vec2 Widget{0.0f};
 };
 
+/** What the undo step of placing a document is called: "Place <the first root's name>". */
+std::string GetPlaceDescription(const FJson& Document);
+
 /**
- * Adds a prefab document to the session's scene with its roots moved by Offset, as one undo step named "Place <the
- * first root's name>", and selects the first root, which it returns. On failure returns null with OutError saying why,
- * and changes nothing. Problems that did not stop it are in OutWarnings.
+ * Adds a prefab document to the session's scene with its roots moved by Offset, as one undo step
+ * (GetPlaceDescription), and selects the roots, of which it returns the first. On failure returns null with OutError
+ * saying why, and changes nothing. Problems that did not stop it are in OutWarnings.
  */
 FEntity PlaceDocument(FEditorSession& Session,
 					  const FJson& Document,

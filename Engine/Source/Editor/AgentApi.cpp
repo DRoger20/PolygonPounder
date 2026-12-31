@@ -150,22 +150,6 @@ FJson Arguments(std::vector<std::pair<const char*, FJson>> Properties = {}, std:
 
 // ---- Scene helpers ----
 
-std::vector<FEntity> GetRoots(const FScene& Scene)
-{
-	std::vector<FEntity> Roots;
-	Scene.GetRegistry().ForEach<FHierarchyComponent>(
-		[&Roots](FEntity Entity, const FHierarchyComponent& Hierarchy)
-		{
-			if (Hierarchy.Parent.IsNull())
-			{
-				Roots.push_back(Entity);
-			}
-		});
-	// Creation order, as the hierarchy panel and scene files list them.
-	std::sort(Roots.begin(), Roots.end(), [](FEntity A, FEntity B) { return A.Index < B.Index; });
-	return Roots;
-}
-
 std::string GetName(const FScene& Scene, FEntity Entity)
 {
 	const FNameComponent* Name = Scene.GetRegistry().FindComponent<FNameComponent>(Entity);
@@ -279,7 +263,7 @@ std::optional<FEntity> FAgentApi::FindEntity(const FScene& Scene, const FJson& R
 		return Entity;
 	}
 
-	std::vector<FEntity> Candidates = GetRoots(Scene);
+	std::vector<FEntity> Candidates = Scene.GetRoots();
 	FEntity Found = NullEntity;
 	std::string Walked;
 	size_t Start = 0;
@@ -677,7 +661,7 @@ void FAgentApi::AddSceneCommands()
 				return Node;
 			};
 			FJson Roots = FJson::array();
-			for (FEntity Root : GetRoots(Scene))
+			for (FEntity Root : Scene.GetRoots())
 			{
 				Roots.push_back(Describe(Root));
 			}
@@ -688,6 +672,12 @@ void FAgentApi::AddSceneCommands()
 			Call.Result["Playing"] = Editor.IsPlaying();
 			AddPlayScene(Editor, Call.Result);
 			Call.Result["Selection"] = Selection.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Selection));
+			FJson Selected = FJson::array();
+			for (FEntity Entity : Session.GetSelectedEntities())
+			{
+				Selected.push_back(MakeEntityReference(Entity));
+			}
+			Call.Result["SelectedEntities"] = std::move(Selected);
 			Call.Result["Entities"] = std::move(Roots);
 			return true;
 		});
@@ -1064,8 +1054,15 @@ void FAgentApi::AddEditCommands()
 		});
 
 	Add("Select",
-		"Selects an entity (null: none), as clicking it would",
-		Arguments({{"Entity", EntityProperty("The entity, or null")}}),
+		"Selects an entity (null: none), as clicking it would, or several",
+		Arguments(
+			{{"Entity", EntityProperty("The entity, or null")},
+			 {"Entities",
+			  FJson{{"type", "array"},
+					{"items", {{"type", "string"}}},
+					{"description",
+					 "Several entities in place of Entity, each as Entity takes one. The last is the one that the "
+					 "gizmo is at"}}}}),
 		false,
 		[this](FAgentCall& Call)
 		{
@@ -1074,7 +1071,29 @@ void FAgentApi::AddEditCommands()
 			{
 				return false;
 			}
-			Editor.GetSession().Select(Entity);
+			std::vector<FEntity> Selected;
+			if (const FJson* List = FindArgument(Call.Args, "Entities"))
+			{
+				if (!List->is_array() || !Entity.IsNull())
+				{
+					return Call.Fail("\"Entities\" must be a list of entities, without \"Entity\"");
+				}
+				for (const FJson& Reference : *List)
+				{
+					std::string Error;
+					const std::optional<FEntity> Found = FindEntity(Editor.GetSession().GetScene(), Reference, Error);
+					if (!Found)
+					{
+						return Call.Fail("\"Entities\": " + Error);
+					}
+					Selected.push_back(*Found);
+				}
+			}
+			else if (!Entity.IsNull())
+			{
+				Selected.push_back(Entity);
+			}
+			Editor.GetSession().SetSelection(Selected);
 			return true;
 		});
 

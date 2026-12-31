@@ -4,6 +4,7 @@
 #include "Core/Registry.h"
 
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -42,6 +43,18 @@ public:
 
 	/** True if Ancestor is a strict ancestor of Entity. */
 	bool IsAncestorOf(FEntity Ancestor, FEntity Entity) const;
+
+	/** The entities without a parent, in the order they were created, which scene files and the Outliner have too. */
+	std::vector<FEntity> GetRoots() const;
+
+	/** Those of Entities that are below no other of them, each once, in the same order. Invalid ones are left out. */
+	std::vector<FEntity> GetTopmost(std::span<const FEntity> Entities) const;
+
+	/**
+	 * Entities and all that is below them, each once: parents before their children, children in order. Invalid ones
+	 * are left out.
+	 */
+	std::vector<FEntity> GetSubtrees(std::span<const FEntity> Entities) const;
 
 	/** Transform of the entity in world space, composed through all of its ancestors and the bones it is attached to.
 	 */

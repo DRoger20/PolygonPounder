@@ -7,7 +7,6 @@
 #include <limits>
 #include <type_traits>
 #include <unordered_map>
-#include <unordered_set>
 
 namespace
 {
@@ -685,38 +684,6 @@ std::string DescribeEntity(const FJson& EntityJson, size_t Index)
 	}
 	return Description;
 }
-
-/** Entities to save in document order: parents before children, children in order. */
-std::vector<FEntity> CollectPreOrder(const FScene& Scene, std::span<const FEntity> Roots)
-{
-	std::vector<FEntity> Ordered;
-	std::unordered_set<FEntity> Visited;
-	std::vector<FEntity> Stack;
-	for (FEntity Root : Roots)
-	{
-		if (!Scene.GetRegistry().HasComponent<FHierarchyComponent>(Root) || Visited.contains(Root))
-		{
-			continue;
-		}
-		Stack.push_back(Root);
-		while (!Stack.empty())
-		{
-			const FEntity Entity = Stack.back();
-			Stack.pop_back();
-			if (!Visited.insert(Entity).second)
-			{
-				continue;
-			}
-			Ordered.push_back(Entity);
-			const std::vector<FEntity>& Children = Scene.GetChildren(Entity);
-			for (auto Child = Children.rbegin(); Child != Children.rend(); ++Child)
-			{
-				Stack.push_back(*Child);
-			}
-		}
-	}
-	return Ordered;
-}
 } // namespace
 
 FSceneSerializer::FSceneSerializer(const FTypeRegistry& InTypes, IAssetResolver* InAssets)
@@ -726,18 +693,7 @@ FSceneSerializer::FSceneSerializer(const FTypeRegistry& InTypes, IAssetResolver*
 
 FJson FSceneSerializer::SaveScene(const FScene& Scene, std::vector<FEntity>* OutEntities) const
 {
-	std::vector<FEntity> Roots;
-	Scene.GetRegistry().ForEach<FHierarchyComponent>(
-		[&Roots](FEntity Entity, const FHierarchyComponent& Hierarchy)
-		{
-			if (Hierarchy.Parent.IsNull())
-			{
-				Roots.push_back(Entity);
-			}
-		});
-	// Entity indices follow creation order, which keeps saved files stable from one save to the next.
-	std::sort(Roots.begin(), Roots.end(), [](FEntity A, FEntity B) { return A.Index < B.Index; });
-	return SaveEntities(Scene, Roots, OutEntities);
+	return SaveEntities(Scene, Scene.GetRoots(), OutEntities);
 }
 
 FJson FSceneSerializer::SaveEntities(const FScene& Scene,
@@ -745,20 +701,7 @@ FJson FSceneSerializer::SaveEntities(const FScene& Scene,
 									 std::vector<FEntity>* OutEntities) const
 {
 	// A listed entity that is a descendant of another listed one is saved as part of that one's subtree.
-	std::vector<FEntity> TopRoots;
-	for (FEntity Root : Roots)
-	{
-		const bool bCovered =
-			std::any_of(Roots.begin(),
-						Roots.end(),
-						[&Scene, Root](FEntity Other) { return Other != Root && Scene.IsAncestorOf(Other, Root); });
-		if (!bCovered)
-		{
-			TopRoots.push_back(Root);
-		}
-	}
-
-	const std::vector<FEntity> Ordered = CollectPreOrder(Scene, TopRoots);
+	const std::vector<FEntity> Ordered = Scene.GetSubtrees(Scene.GetTopmost(Roots));
 	std::unordered_map<FEntity, int64> Ids;
 	for (size_t Index = 0; Index < Ordered.size(); ++Index)
 	{

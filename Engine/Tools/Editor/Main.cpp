@@ -8,7 +8,8 @@
 //   ... --screenshot OUT.png [--size WxH] [--frames N]
 //                                           renders N editor frames offscreen (no window needed) and saves the last
 //   ... --frames N                          closes the window after N frames (smoke tests)
-//   ... --select NAME                       selects the first entity called NAME (its gizmo shows in screenshots)
+//   ... --select NAME                       selects the first entity called NAME (its gizmo shows in screenshots);
+//                                           several times, several entities
 //   ... --play                              starts in play mode (screenshots then show the scene N frames in)
 //   ... --agent                             serves the agent API (Editor/AgentApi.h) without a window: one JSON
 //                                           request per line on standard input, one response per line on standard
@@ -55,6 +56,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <vector>
 
 namespace
 {
@@ -62,7 +64,7 @@ struct FArguments
 {
 	std::filesystem::path Project;
 	std::string Scene;
-	std::string Select;
+	std::vector<std::string> Select;
 	std::string ScreenshotPath;
 	uint32 Width = 1280;
 	uint32 Height = 720;
@@ -93,7 +95,7 @@ bool ParseArguments(int Argc, char** Argv, FArguments& Out)
 		}
 		else if (std::strcmp(Argument, "--select") == 0 && bHasValue)
 		{
-			Out.Select = Argv[++Index];
+			Out.Select.emplace_back(Argv[++Index]);
 		}
 		else if (std::strcmp(Argument, "--screenshot") == 0 && bHasValue)
 		{
@@ -204,16 +206,18 @@ bool OpenStartScene(FEditorInstance& Instance, const FArguments& Arguments)
 	{
 		return false;
 	}
-	if (!Arguments.Select.empty())
+	std::vector<FEntity> Selected;
+	for (const std::string& Name : Arguments.Select)
 	{
-		const FEntity Entity = Editor.GetSession().GetScene().FindEntityByName(Arguments.Select);
+		const FEntity Entity = Editor.GetSession().GetScene().FindEntityByName(Name);
 		if (Entity.IsNull())
 		{
-			PP_LOG(Editor, Error, "No entity is called '%s'", Arguments.Select.c_str());
+			PP_LOG(Editor, Error, "No entity is called '%s'", Name.c_str());
 			return false;
 		}
-		Editor.GetSession().Select(Entity);
+		Selected.push_back(Entity);
 	}
+	Editor.GetSession().SetSelection(Selected);
 	if (Arguments.bPlay)
 	{
 		Editor.Play();

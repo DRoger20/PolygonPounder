@@ -6,6 +6,7 @@
 
 #include <array>
 #include <functional>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -94,6 +95,26 @@ struct FMeshGeometry
 	/** Three per triangle, counter-clockwise seen from outside. */
 	std::vector<uint32> Indices;
 };
+
+/** Where a ray meets a mesh. */
+struct FMeshRayHit
+{
+	/** How many times the ray's Direction it is from its Origin. */
+	float Distance = 0.0f;
+	/** Of the triangle, outwards; not normalised. */
+	glm::vec3 Normal{0.0f};
+};
+
+/**
+ * The first triangle that a ray meets, all of it in the mesh's space, at most MaxDistance times Direction away from
+ * Origin. Triangles are seen from their front only, unless bBothSides. Bounds is the box around the mesh.
+ */
+std::optional<FMeshRayHit> RaycastMesh(const FMeshGeometry& Geometry,
+									   const FBounds& Bounds,
+									   const glm::vec3& Origin,
+									   const glm::vec3& Direction,
+									   float MaxDistance,
+									   bool bBothSides);
 
 /** Finds a mesh's geometry by its id (FMeshId), or returns nullptr. The renderer, which owns the meshes, has one. */
 using FMeshGeometrySource = std::function<const FMeshGeometry*(uint32 MeshId)>;

@@ -211,3 +211,32 @@ TEST_CASE("The scene is seen through its active camera while it has one, else it
 	Scene.SetActiveCamera(NullEntity);
 	CHECK(Scene.FindViewCamera() == First);
 }
+
+TEST_CASE("Of several entities the scene knows the topmost ones and all below them")
+{
+	FScene Scene;
+	const FEntity House = Scene.CreateEntity("House");
+	const FEntity Door = Scene.CreateEntity("Door");
+	const FEntity Handle = Scene.CreateEntity("Handle");
+	const FEntity Window = Scene.CreateEntity("Window");
+	const FEntity Tree = Scene.CreateEntity("Tree");
+	const FEntity Gone = Scene.CreateEntity("Gone");
+	Scene.SetParent(Door, House);
+	Scene.SetParent(Handle, Door);
+	Scene.SetParent(Window, House);
+	Scene.DestroyEntity(Gone);
+	using FEntities = std::vector<FEntity>;
+
+	CHECK(Scene.GetRoots() == FEntities{House, Tree});
+	CHECK(FScene().GetRoots().empty());
+
+	// In the order they are given, each once, whatever is between them in the hierarchy.
+	CHECK(Scene.GetTopmost(FEntities{Tree, Handle, House, Tree}) == FEntities{Tree, House});
+	CHECK(Scene.GetTopmost(FEntities{Handle, Window}) == FEntities{Handle, Window});
+	CHECK(Scene.GetTopmost(FEntities{Gone, NullEntity, Door}) == FEntities{Door});
+	CHECK(Scene.GetTopmost({}).empty());
+
+	CHECK(Scene.GetSubtrees(FEntities{House}) == FEntities{House, Door, Handle, Window});
+	CHECK(Scene.GetSubtrees(FEntities{Door, Tree, House}) == FEntities{Door, Handle, Tree, House, Window});
+	CHECK(Scene.GetSubtrees(FEntities{Gone, NullEntity}).empty());
+}

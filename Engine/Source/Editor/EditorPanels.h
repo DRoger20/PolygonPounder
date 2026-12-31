@@ -24,8 +24,9 @@
 
 /*
  * The editor's panels. Each draws one ImGui window into the current frame and changes the scene only through the
- * session. Drag and drop payloads between them: EditorDragEntity (an FEntity), EditorDragAsset (a project relative
- * path, without a terminating NUL) and EditorDragPlaceActor (a prefab document as text, from the Place Actors panel).
+ * session. Drag and drop payloads between them: EditorDragEntity (one FEntity or several in a row, the one that the
+ * mouse has first), EditorDragAsset (a project relative path, without a terminating NUL) and EditorDragPlaceActor (a
+ * prefab document as text, from the Place Actors panel).
  */
 
 inline constexpr const char* EditorDragEntity = "PP_ENTITY";
@@ -42,9 +43,10 @@ inline constexpr const char* PlaceActorsPanelName = "Place Actors";
 
 /**
  * Starts a row of a table with two columns: the name of a setting in the first, with its description as a tooltip, and
- * room for the widget that follows in the second, all of its width.
+ * room for the widget that follows in the second, all of its width. The name is coloured if bMixed: the value is only
+ * that of one of several entities, and others have another.
  */
-void BeginPropertyRow(const char* Name, const std::string& Description);
+void BeginPropertyRow(const char* Name, const std::string& Description, bool bMixed = false);
 
 /** ImGui::InputText over a std::string, which grows as needed. Hint is shown greyed while it is empty. */
 bool EditorInputText(const char* Label,
@@ -73,13 +75,16 @@ bool EditorInputRotation(const char* Label, glm::quat& Rotation);
 bool EditorInputBits(const char* Label, uint32& Bits);
 
 /**
- * The Outliner: the scene's entities as a tree. Click to select, drag an entity onto another to parent it (or onto the
- * empty space below to make it a root), drop a prefab file from the content browser to instantiate it, and use the
- * context menus to create, duplicate and delete. Problems (a prefab that fails to load) are logged. Dropped paths are
- * relative to the root of Assets (or to the working directory without one). Returns true when the entity that is
- * selected then is to be saved as a prefab: asking for a file is the caller's.
+ * The Outliner: the scene's entities as a tree. Click to select, with Ctrl to add or take out one and with Shift to
+ * select all from the last one to this. What is selected elsewhere is scrolled into view. Drag an entity, or all that
+ * are selected with it, onto another to parent it (or onto the empty space below to make it a root), drop a prefab file
+ * from the content browser to instantiate it, and use the context menus to create, duplicate, group and delete.
+ * Problems (a prefab that fails to load) are logged. Dropped paths are relative to the root of Assets (or to the
+ * working directory without one). Renderer, when given, knows how large things are, for where a group stands
+ * (GroupSelection). Returns true when the entity that is selected then is to be saved as a prefab: asking for a file is
+ * the caller's.
  */
-bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets);
+bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets, const FRenderer* Renderer = nullptr);
 
 /**
  * The Details panel: the selected entity's name and components, every reflected property editable with a widget for its
@@ -87,6 +92,10 @@ bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets);
  * enum menus, entity references (drop an entity from the hierarchy), asset references (type a project path or drop a
  * file; Assets resolves them) and the lists of scripts and C++ classes with their fields (Scripting and Gameplay know
  * which there are). Components can be added and removed (except the Transform).
+ *
+ * With several entities selected it shows the components they all have, with the values of the one selected last. The
+ * names of values that are not the same in all are coloured. What is changed is changed in all of them
+ * (ApplyPropertyChange), and so are components that are added or removed.
  */
 void DrawDetailsPanel(FEditorSession& Session,
 					  FAssetManager* Assets,
@@ -171,17 +180,27 @@ private:
 /** The nav mesh as triangles to be shown over the scene (FRenderView::Overlay): a little above the ground it is on. */
 std::vector<glm::vec3> MakeNavMeshOverlay(const INavigationSystem& Navigation);
 
+/** Where something is put in the viewport. */
+struct FPlacement
+{
+	FPlacementOffset Offset;
+	/** The way out of the surface at Offset.World; up where there is none. */
+	glm::vec3 Normal{0.0f, 1.0f, 0.0f};
+};
+
 /**
  * The scene as the editor camera sees it, rendered into a texture the size of the panel. Click to select what is under
- * the mouse (nothing clears the selection), and drag the selection's gizmo handles to move, rotate or scale it (W, E
- * and R, or the toolbar, switch between them; hold Ctrl to snap). Delete deletes the selection. The camera works as
- * Unreal's: hold the right mouse button to look around and fly with W, A, S and D (Q and E go down and up, the wheel
- * changes the speed); drag with Alt and the left button to orbit, with Alt and the right to come closer or go away,
- * and with the middle button to pan; scroll to zoom. The selection and its children are outlined, and F frames their
- * meshes. Widgets are over the scene as in the game: the mouse drags them, and only those in the world (EWidgetSpace)
- * have the gizmo. While the scene plays, the keyboard belongs to the game when the viewport has focus, unless the
- * camera flies. Drop something from the Place Actors panel, or a prefab or model file from the Content Browser, to
- * place it where the mouse points (GetPlacement).
+ * the mouse (nothing clears the selection), with Ctrl to add it or take it out and with Shift to add it, or drag a box
+ * around what is to be selected (FindEntitiesInBox). Drag the gizmo's handles to move, rotate or scale all that is
+ * selected (W, E and R, or the toolbar, switch between them; hold Ctrl to snap): the gizmo is at the one selected last,
+ * and the others follow it (FollowGizmo). End puts the selection on what is below it, and Delete deletes it. The camera
+ * works as Unreal's: hold the right mouse button to look around and fly with W, A, S and D (Q and E go down and up, the
+ * wheel changes the speed); drag with Alt and the left button to orbit, with Alt and the right to come closer or go
+ * away, and with the middle button to pan; scroll to zoom. The selection and its children are outlined, and F frames
+ * their meshes. Widgets are over the scene as in the game: the mouse drags those that are selected, and only those in
+ * the world (EWidgetSpace) have the gizmo. While the scene plays, the keyboard belongs to the game when the viewport
+ * has focus, unless the camera flies. Drop something from the Place Actors panel, or a prefab or model file from the
+ * Content Browser, to place it on what the mouse points at (GetPlacement).
  */
 class FViewportPanel
 {
@@ -229,10 +248,24 @@ public:
 	const glm::vec2& GetImageOrigin() const { return ImageOrigin; }
 
 	/**
-	 * Where something put at a pixel of the scene's image (from its top left) goes: in the world, where the editor
-	 * camera sees the ground there (FEditorCamera::GetGroundPoint), and widgets that far from the middle of the screen.
+	 * Where something put at a pixel of the scene's image (from its top left) goes: in the world, on the surface that
+	 * the editor camera sees there (FRenderer::Raycast), or without one on the ground (FEditorCamera::GetGroundPoint),
+	 * and widgets that far from the middle of the screen.
 	 */
-	FPlacementOffset GetPlacement(const glm::vec2& Pixel) const;
+	FPlacement GetPlacement(const FScene& Scene, const FRenderer& Renderer, const glm::vec2& Pixel) const;
+
+	/**
+	 * Places a document (PlaceDocumentAndLog, Source is what the log calls it) as one undo step. On a floor it stands
+	 * where Place says; at a wall or a ceiling it is moved out until its meshes only touch it.
+	 */
+	void Place(FEditorSession& Session,
+			   const FRenderer& Renderer,
+			   const FJson& Document,
+			   const FPlacement& Place,
+			   const std::string& Source);
+
+	/** Turns the camera to all that is selected in the world, as the F key does. */
+	void FrameSelection(const FEditorSession& Session, const FRenderer& Renderer);
 
 	/**
 	 * Shows the user interface over the scene (FRenderView::bDrawWidgets), where its widgets can be selected and
@@ -249,7 +282,7 @@ public:
 	void SetShowNavMesh(bool bShow) { bShowNavMesh = bShow; }
 	bool IsShowingNavMesh() const { return bShowNavMesh; }
 
-	/** True while the mouse drags the selected widget: a gesture, whose changes are one undo step. */
+	/** True while the mouse drags the selected widgets: a gesture, whose changes are one undo step. */
 	bool IsDraggingWidget() const { return DragMode == EDragMode::Widget; }
 
 	/** The texture the scene was last rendered into (null before the first frame). */
@@ -269,18 +302,49 @@ private:
 		Dolly,
 		/** The middle button. */
 		Pan,
-		/** The left button on a widget: moving it. */
+		/** The left button on a widget: moving it and those selected with it. */
 		Widget,
+		/** The left button elsewhere: selecting what is in a box. */
+		Box,
 	};
 
-	void AcceptDrops(FEditorSession& Session, const FAssetManager* Assets, const glm::vec2& Origin);
+	/** A widget that is dragged, and its FWidgetComponent::Position before. */
+	struct FDraggedWidget
+	{
+		FEntity Entity;
+		glm::vec2 Start{0.0f};
+	};
+
+	/** An entity that the gizmo moves, and its world matrix before. */
+	struct FGizmoStart
+	{
+		FEntity Entity;
+		glm::mat4 World{1.0f};
+	};
+
+	void AcceptDrops(FEditorSession& Session,
+					 const FRenderer& Renderer,
+					 const FAssetManager* Assets,
+					 const glm::vec2& Origin);
+	/** A ring where something dragged over the image would be placed. */
+	void DrawPlacementMark(const FPlacement& Place) const;
+	/** Draws lines in the world over the image. */
+	void DrawLines(const std::vector<FWorldLine>& Lines, const FRenderView& View) const;
+	/** Selects what the left button was pressed on, and begins to drag widgets or a box. */
+	void ClickScene(FEditorSession& Session, FRenderer& Renderer, const FRenderView& View);
+	void DragWidgets(FEditorSession& Session);
+	/** Draws the box and selects what is in it. */
+	void DragBox(FEditorSession& Session, const FRenderer& Renderer, const FRenderView& View);
+	/** The gizmo, which moves all that is selected in the world. */
+	void MoveSelection(FEditorSession& Session, const FRenderView& View);
 	/** Puts the nav mesh into View, or a message at the bottom of the image if there is none. */
 	void ShowNavMesh(const FScene& Scene, INavigationSystem& Navigation, FRenderView& View);
 	/**
 	 * Puts an icon for each light and particle system into View, and lines over the image that show what the selected
-	 * one shines on or comes from.
+	 * ones shine on or come from.
 	 */
-	void ShowEntityVisuals(const FScene& Scene, FEntity Selected, FRenderer& Renderer, FRenderView& View);
+	void
+	ShowEntityVisuals(const FScene& Scene, std::span<const FEntity> Selected, FRenderer& Renderer, FRenderView& View);
 
 	nvrhi::Format TargetFormat;
 	nvrhi::TextureHandle SceneTexture;
@@ -289,8 +353,14 @@ private:
 	FEditorCamera Camera;
 	FTransformGizmo Gizmo;
 	EDragMode DragMode = EDragMode::None;
-	/** FWidgetComponent::Position of the widget being dragged before the drag. */
-	glm::vec2 DragStart{0.0f};
+	std::vector<FDraggedWidget> DraggedWidgets;
+	/** The widget under the mouse is to be selected alone when the button comes up without a drag. */
+	bool bSelectOnRelease = false;
+	/** Where the box began, in pixels of the image, and what was selected and stays so. */
+	glm::vec2 BoxStart{0.0f};
+	std::vector<FEntity> SelectedBeforeBox;
+	/** Empty while no handle is dragged; else the entity at the gizmo first. */
+	std::vector<FGizmoStart> GizmoStart;
 	bool bSceneCamera = false;
 	bool bShowWidgets = true;
 	bool bShowNavMesh = false;

@@ -13,6 +13,7 @@
 #include "Core/WidgetLayout.h"
 #include "Editor/EditorStyle.h"
 #include "Editor/ParticlePreview.h"
+#include "Editor/SelectionTools.h"
 #include "Gameplay/GameModule.h"
 #include "Graphics/ClearTexture.h"
 #include "Graphics/RendererAssets.h"
@@ -247,7 +248,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	DrawMenuBar();
 	DrawToolbar();
 	DrawDockSpace();
-	if (DrawOutlinerPanel(*Session, &Assets))
+	if (DrawOutlinerPanel(*Session, &Assets, Renderer.get()))
 	{
 		RequestSavePrefab();
 	}
@@ -255,7 +256,8 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	if (const std::optional<FJson> Clicked = PlaceActors.Draw(Gameplay.GetClasses()))
 	{
 		// Where the middle of the viewport looks.
-		PlaceDocumentAndLog(*Session, *Clicked, Viewport.GetPlacement(Viewport.GetImageSize() * 0.5f), "the actor");
+		const FPlacement Place = Viewport.GetPlacement(Session->GetScene(), *Renderer, Viewport.GetImageSize() * 0.5f);
+		Viewport.Place(*Session, *Renderer, *Clicked, Place, "the actor");
 	}
 	if (ProjectSettings.Draw(Gameplay.GetClasses(), DeltaSeconds) && ProjectChanged)
 	{
@@ -338,23 +340,35 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	{
 		Session->Redo();
 	}
-	// The clipboard keys belong to a text field while one is being typed in.
-	const bool bTyping = ImGui::GetIO().WantTextInput;
-	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, ImGuiInputFlags_RouteGlobal) && !bTyping && !bGesture)
+	// The keys that edit the selection belong to a text field while one is being typed in, and to a game that has them.
+	const bool bEditKeys = !ImGui::GetIO().WantTextInput && !bGesture && !WantsGameInput();
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_C, ImGuiInputFlags_RouteGlobal) && bEditKeys)
 	{
 		CopySelection();
 	}
-	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_X, ImGuiInputFlags_RouteGlobal) && !bTyping && !bGesture)
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_X, ImGuiInputFlags_RouteGlobal) && bEditKeys)
 	{
 		CutSelection();
 	}
-	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, ImGuiInputFlags_RouteGlobal) && !bTyping && !bGesture)
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_V, ImGuiInputFlags_RouteGlobal) && bEditKeys)
 	{
 		PasteClipboard();
 	}
-	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal) && !bTyping && !bGesture)
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_D, ImGuiInputFlags_RouteGlobal) && bEditKeys)
 	{
-		Session->DuplicateEntity(Session->GetSelection());
+		Session->DuplicateEntities(Session->GetSelectedEntities());
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_A, ImGuiInputFlags_RouteGlobal) && bEditKeys)
+	{
+		Session->SelectAll();
+	}
+	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_G, ImGuiInputFlags_RouteGlobal) && bEditKeys)
+	{
+		GroupSelection(*Session, Renderer.get());
+	}
+	if (ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_G, ImGuiInputFlags_RouteGlobal) && bEditKeys)
+	{
+		Session->UngroupEntities(Session->GetSelectedEntities());
 	}
 	DrawPopups();
 	// Once no gesture holds them, the frame's edits (a gizmo drag, a dragged number, a typed name) become one undo
@@ -727,7 +741,7 @@ void FEditor::DrawMenuBar()
 			RequestFile(EFileRequest::SaveScene);
 		}
 		if (ImGui::MenuItem(
-				"Save Selected as Prefab...", nullptr, false, bEditing && !Session->GetSelection().IsNull()))
+				"Save Selected as Prefab...", nullptr, false, bEditing && Session->GetSelectedEntities().size() == 1))
 		{
 			RequestSavePrefab();
 		}
@@ -773,11 +787,28 @@ void FEditor::DrawMenuBar()
 		}
 		if (ImGui::MenuItem("Duplicate", "Ctrl+D", false, bSelected))
 		{
-			Session->DuplicateEntity(Session->GetSelection());
+			Session->DuplicateEntities(Session->GetSelectedEntities());
 		}
 		if (ImGui::MenuItem("Delete", "Del", false, bSelected))
 		{
-			Session->DestroyEntity(Session->GetSelection());
+			Session->DestroyEntities(Session->GetSelectedEntities());
+		}
+		ImGui::Separator();
+		if (ImGui::MenuItem("Select All", "Ctrl+A"))
+		{
+			Session->SelectAll();
+		}
+		if (ImGui::MenuItem("Group", "Ctrl+G", false, bSelected))
+		{
+			GroupSelection(*Session, Renderer.get());
+		}
+		if (ImGui::MenuItem("Ungroup", "Shift+G", false, bSelected))
+		{
+			Session->UngroupEntities(Session->GetSelectedEntities());
+		}
+		if (ImGui::MenuItem("Snap to Floor", "End", false, bSelected))
+		{
+			SnapSelectionToFloor(*Session, *Renderer);
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("Project Settings..."))
@@ -1129,7 +1160,7 @@ void FEditor::RunAction(EPendingAction Action)
 
 void FEditor::CopySelection()
 {
-	const std::string Text = Session->CopyEntity(Session->GetSelection());
+	const std::string Text = Session->CopyEntities(Session->GetSelectedEntities());
 	if (!Text.empty())
 	{
 		ImGui::SetClipboardText(Text.c_str());
@@ -1138,12 +1169,12 @@ void FEditor::CopySelection()
 
 void FEditor::CutSelection()
 {
-	const FEntity Selected = Session->GetSelection();
-	const std::string Text = Session->CopyEntity(Selected);
+	const std::vector<FEntity> Selected = Session->GetSelectedEntities();
+	const std::string Text = Session->CopyEntities(Selected);
 	if (!Text.empty())
 	{
 		ImGui::SetClipboardText(Text.c_str());
-		Session->DestroyEntity(Selected);
+		Session->DestroyEntities(Selected);
 	}
 }
 
@@ -1155,7 +1186,7 @@ void FEditor::PasteClipboard()
 		return;
 	}
 	// Next to the selection (under its parent), or at the root.
-	const FEntity Selected = Session->GetSelection();
+	const FEntity Selected = Session->GetSelectedRoot();
 	const FEntity Parent = Selected.IsNull() ? NullEntity : Session->GetScene().GetParent(Selected);
 	std::string Error;
 	std::vector<std::string> Warnings;
@@ -1199,7 +1230,7 @@ void FEditor::SavePrefab(const std::filesystem::path& File)
 
 void FEditor::RequestSavePrefab()
 {
-	if (!IsPlaying() && !Session->GetSelection().IsNull())
+	if (!IsPlaying() && Session->GetSelectedEntities().size() == 1)
 	{
 		RequestFile(EFileRequest::SavePrefab);
 	}

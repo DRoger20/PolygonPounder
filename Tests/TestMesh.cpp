@@ -253,3 +253,56 @@ TEST_CASE("New components have sane defaults")
 	const FDirectionalLightComponent Light;
 	CHECK(Light.Intensity == 1.0f);
 }
+
+TEST_CASE("A ray meets the closest front of a mesh within its reach")
+{
+	const FMeshData Box = FMeshPrimitives::CreateBox(glm::vec3(1.0f));
+	FMeshGeometry Geometry;
+	for (const FVertex& Vertex : Box.Vertices)
+	{
+		Geometry.Positions.push_back(Vertex.Position);
+	}
+	Geometry.Indices = Box.Indices;
+	const FBounds Bounds = Box.ComputeBounds();
+	const auto Raycast = [&](const glm::vec3& Origin, const glm::vec3& Direction, float Max, bool bBothSides)
+	{ return RaycastMesh(Geometry, Bounds, Origin, Direction, Max, bBothSides); };
+	constexpr float Far = 1000.0f;
+
+	const std::optional<FMeshRayHit> Top = Raycast({0.2f, 3.0f, -0.1f}, {0.0f, -1.0f, 0.0f}, Far, false);
+	REQUIRE(Top.has_value());
+	CHECK(Top->Distance == doctest::Approx(2.5f));
+	CHECK(glm::distance(glm::normalize(Top->Normal), glm::vec3(0.0f, 1.0f, 0.0f)) < 1e-6f);
+
+	// In parts of the direction, whatever its length, and at an angle.
+	const std::optional<FMeshRayHit> Side = Raycast({-2.5f, 0.1f, 0.0f}, {4.0f, 0.0f, 0.4f}, Far, false);
+	REQUIRE(Side.has_value());
+	CHECK(Side->Distance == doctest::Approx(0.5f));
+	CHECK(glm::distance(glm::normalize(Side->Normal), glm::vec3(-1.0f, 0.0f, 0.0f)) < 1e-6f);
+
+	// Beside it, away from it, and not far enough.
+	CHECK_FALSE(Raycast({0.6f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, Far, false).has_value());
+	CHECK_FALSE(Raycast({0.0f, 3.0f, 0.0f}, {0.0f, 1.0f, 0.0f}, Far, false).has_value());
+	CHECK_FALSE(Raycast({0.0f, 3.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, 2.4f, false).has_value());
+
+	// From inside there are only backs, whose normal is towards the ray.
+	CHECK_FALSE(Raycast(glm::vec3(0.0f), {0.0f, -1.0f, 0.0f}, Far, false).has_value());
+	const std::optional<FMeshRayHit> Inside = Raycast(glm::vec3(0.0f), {0.0f, -1.0f, 0.0f}, Far, true);
+	REQUIRE(Inside.has_value());
+	CHECK(Inside->Distance == doctest::Approx(0.5f));
+	CHECK(Inside->Normal.y > 0.0f);
+
+	// A flat mesh has a box without height.
+	const FMeshData Plane = FMeshPrimitives::CreatePlane(10.0f, 10.0f);
+	Geometry.Positions.clear();
+	for (const FVertex& Vertex : Plane.Vertices)
+	{
+		Geometry.Positions.push_back(Vertex.Position);
+	}
+	Geometry.Indices = Plane.Indices;
+	const FBounds Flat = Plane.ComputeBounds();
+	const std::optional<FMeshRayHit> Ground =
+		RaycastMesh(Geometry, Flat, {1.3f, 7.7f, -2.1f}, {0.1f, -0.7f, 0.3f}, Far, false);
+	REQUIRE(Ground.has_value());
+	CHECK(Ground->Distance == doctest::Approx(11.0f));
+	CHECK_FALSE(RaycastMesh(FMeshGeometry(), Flat, {0.0f, 1.0f, 0.0f}, {0.0f, -1.0f, 0.0f}, Far, true).has_value());
+}
