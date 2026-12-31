@@ -315,7 +315,7 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 				  {"Components",
 				   {{"Widget", {{"Position", {100, 100}}, {"Size", {300, 80}}}},
 					{"Image", FJson::object()},
-					{"Button", FJson::object()}}}});
+					{"Button", {{"DefaultFocus", true}}}}}});
 	Game.Ok("Play");
 	Game.Ok("SetInput", FJson{{"Keys", {"W"}}, {"MouseOver", "Menu/Play"}});
 	Game.Ok("Step", FJson{{"Frames", 2}});
@@ -353,6 +353,24 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	CHECK(GetPawnPosition() != Paused);
 	CHECK(GetYaw(Game, "Cube") != Yaw);
 	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Menu"}})["Components"]["Widget"]["Visible"] == false);
+	Game.Ok("Stop");
+
+	// The same with a gamepad, whose stick flies the pawn once its button has started the game.
+	Game.Ok("Play");
+	const FJson Stick = {{"LeftY", 1}};
+	Game.Ok("SetInput", FJson{{"GamepadAxes", Stick}});
+	Game.Ok("Step", FJson{{"Frames", 2}});
+	CHECK(GetPawnPosition() == Start);
+	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Menu/Play"}})["Components"]["Button"]["State"] == "Hovered");
+	Game.Ok("SetInput", FJson{{"GamepadAxes", Stick}, {"GamepadButtons", {"FaceBottom"}}});
+	Game.Ok("Step");
+	Game.Ok("SetInput", FJson{{"GamepadAxes", Stick}});
+	Game.Ok("Step", FJson{{"Frames", 10}});
+	CHECK(Game.Ok("GetEntity", FJson{{"Entity", "Menu"}})["RunningClasses"][0]["Fields"]["Started"]["Value"] == true);
+	CHECK(glm::length(GetPawnPosition()) < glm::length(Start) - 0.5f);
+	// That button makes the pawn rise too, but not when it was the menu's.
+	CHECK(GetPawnPosition().y == doctest::Approx(Start.y));
+	Game.Ok("SetInput");
 	Game.Ok("Stop");
 	Game.Ok("SaveScene");
 

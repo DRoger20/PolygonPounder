@@ -206,6 +206,8 @@ struct FScriptContext
 	IAudioEngine* Audio = nullptr;
 	/** The loop of the session, which Application ends and pauses; null when nothing would. */
 	FEngineLoop* Loop = nullptr;
+	/** Whether scripts want the mouse, once one has said so in this session. */
+	std::optional<bool> MouseCaptured;
 	/** Null when there is nowhere to save a game. */
 	const FSaveGameStore* SaveGames = nullptr;
 	/** Keeps strings returned to C# alive until the next call that returns one. */
@@ -812,6 +814,66 @@ void NativeGetMouseState(double* OutState)
 	}
 }
 
+uint8 NativeGetGamepadButtonState(int32 Button, int32 Query)
+{
+	if (GContext == nullptr || GContext->Input == nullptr || Button < 0 ||
+		Button >= static_cast<int32>(EGamepadButton::Count))
+	{
+		return 0;
+	}
+	const EGamepadButton TypedButton = static_cast<EGamepadButton>(Button);
+	switch (Query)
+	{
+		case 0:
+			return GContext->Input->IsGamepadButtonDown(TypedButton) ? 1 : 0;
+		case 1:
+			return GContext->Input->WasGamepadButtonPressed(TypedButton) ? 1 : 0;
+		case 2:
+			return GContext->Input->WasGamepadButtonReleased(TypedButton) ? 1 : 0;
+		default:
+			return 0;
+	}
+}
+
+float NativeGetGamepadAxis(int32 Axis)
+{
+	if (GContext == nullptr || GContext->Input == nullptr || Axis < 0 ||
+		Axis >= static_cast<int32>(EGamepadAxis::Count))
+	{
+		return 0.0f;
+	}
+	return GContext->Input->GetGamepadAxis(static_cast<EGamepadAxis>(Axis));
+}
+
+uint8 NativeGetGamepadState(int32 Query)
+{
+	if (GContext == nullptr || GContext->Input == nullptr)
+	{
+		return 0;
+	}
+	return (Query == 0 ? GContext->Input->IsGamepadConnected() : GContext->Input->IsUsingGamepad()) ? 1 : 0;
+}
+
+int32 NativeGetMouseCaptured()
+{
+	if (GContext == nullptr || GContext->Loop == nullptr)
+	{
+		return 0;
+	}
+	return GContext->MouseCaptured.value_or(GContext->Loop->WantsMouseCapture()) ? 1 : 0;
+}
+
+void NativeSetMouseCaptured(int32 bCaptured)
+{
+	if (GContext == nullptr || GContext->Loop == nullptr)
+	{
+		PP_LOG(Script, Warning, "Input.IsMouseCaptured was set, but nothing runs this session to capture the mouse");
+		return;
+	}
+	GContext->MouseCaptured = bCaptured != 0;
+	GContext->Loop->SetWantsMouseCapture(bCaptured != 0);
+}
+
 // ---- Physics ----
 
 /** Reads three floats into Out; false if any is not finite. */
@@ -1276,6 +1338,11 @@ FScriptNativeApi MakeNativeApi()
 	Api.GetKeyState = &NativeGetKeyState;
 	Api.GetMouseButtonState = &NativeGetMouseButtonState;
 	Api.GetMouseState = &NativeGetMouseState;
+	Api.GetGamepadButtonState = &NativeGetGamepadButtonState;
+	Api.GetGamepadAxis = &NativeGetGamepadAxis;
+	Api.GetGamepadState = &NativeGetGamepadState;
+	Api.GetMouseCaptured = &NativeGetMouseCaptured;
+	Api.SetMouseCaptured = &NativeSetMouseCaptured;
 	Api.Raycast = &NativeRaycast;
 	Api.OverlapSphere = &NativeOverlapSphere;
 	Api.AddForce = &NativeAddForce;
@@ -1900,6 +1967,11 @@ struct FScriptHost::FImpl
 		Sync(Scene);
 		DeliverButtonEvents(Scene);
 		Broadcast(Scene, UpdateEvent, static_cast<float>(DeltaSeconds));
+		if (Context.Loop != nullptr && Context.MouseCaptured)
+		{
+			// The world of C++ gameplay asks every frame, also when it has no player who would want the mouse.
+			Context.Loop->SetWantsMouseCapture(*Context.MouseCaptured);
+		}
 		UnpausedSeconds += DeltaSeconds;
 		++FrameCount;
 	}
@@ -2107,6 +2179,7 @@ void FScriptHost::SetSaveGames(const FSaveGameStore* SaveGames)
 void FScriptHost::SetLoop(FEngineLoop* Loop)
 {
 	Impl->Context.Loop = Loop;
+	Impl->Context.MouseCaptured.reset();
 }
 
 uint32 FScriptHost::GetNumScripts() const

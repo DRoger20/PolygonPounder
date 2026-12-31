@@ -49,7 +49,7 @@ struct FProjectRendering
 struct FInputActionKey
 {
 	std::string Name;
-	/** As gameplay code's FKey names them: "Space", "W", "LeftMouseButton". */
+	/** As gameplay code's FKey names them: "Space", "W", "LeftMouseButton", "Gamepad_FaceButton_Bottom". */
 	std::string Key;
 
 	bool operator==(const FInputActionKey&) const = default;
@@ -57,7 +57,8 @@ struct FInputActionKey
 
 /**
  * A key that moves an axis of the game while held, such as MoveForward by 1 on W and by -1 on S. Mouse movements
- * ("MouseX", "MouseY", "MouseWheelAxis") move it by how far the mouse moved, times Scale.
+ * ("MouseX", "MouseY", "MouseWheelAxis") move it by how far the mouse moved, times Scale, and a gamepad's sticks and
+ * triggers ("Gamepad_LeftX", "Gamepad_RightTriggerAxis") by where they are, from -1 to 1.
  */
 struct FInputAxisKey
 {

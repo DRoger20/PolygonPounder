@@ -1,8 +1,10 @@
 #include <doctest/doctest.h>
 
 #include "Core/Log.h"
+#include "LogCapture.h"
 #include "Platform/Application.h"
 #include "Platform/ExecutablePath.h"
+#include "Platform/GlfwGamepad.h"
 #include "Platform/Window.h"
 
 #include <GLFW/glfw3.h>
@@ -136,6 +138,38 @@ TEST_CASE("A press says where the cursor is, and losing the focus lets go of the
 	Window->SetCursorCaptured(true);
 	OnMouseButton(Handle, GLFW_MOUSE_BUTTON_LEFT, GLFW_PRESS, 0);
 	CHECK_FALSE(Input.HasCursorPosition());
+}
+
+TEST_CASE("The system is asked about gamepads, and those that are connected can be read")
+{
+	FWindowDesc Desc;
+	Desc.bVisible = false;
+	std::unique_ptr<FWindow> Window = TryCreateWindow(Desc);
+	if (!Window)
+	{
+		MESSAGE("No windowing system available - skipped");
+		return;
+	}
+	FScopedLogCapture Log;
+	if (!CanReadGlfwGamepads())
+	{
+		MESSAGE("This system cannot be asked about gamepads - skipped");
+		return;
+	}
+	// Whatever is connected to this computer, asking again and again says nothing in the log.
+	for (int32 Frame = 0; Frame < 3; ++Frame)
+	{
+		Window->PollEvents();
+		for (const GLFWgamepadstate& Gamepad : ReadGlfwGamepads())
+		{
+			for (const float Axis : Gamepad.axes)
+			{
+				CHECK(Axis >= -1.0f);
+				CHECK(Axis <= 1.0f);
+			}
+		}
+	}
+	CHECK(Log.Count("GLFW error") == 0);
 }
 
 TEST_CASE("Windows can be created again after all were destroyed")

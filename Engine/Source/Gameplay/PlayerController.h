@@ -8,9 +8,9 @@
 class UInputComponent;
 
 /**
- * The player's controller, after Unreal's: it passes the keyboard and mouse to its pawn's input bindings and its own,
- * turns where it looks with the mouse (AddYawInput and its sisters), and shows the game through the camera of its view
- * target, which is its pawn once it possesses one. The game mode makes it when the game starts.
+ * The player's controller, after Unreal's: it passes keyboard, mouse and gamepad to its pawn's input bindings and its
+ * own, turns where it looks with the mouse (AddYawInput and its sisters), and shows the game through the camera of its
+ * view target, which is its pawn once it possesses one. The game mode makes it when the game starts.
  */
 UCLASS()
 class APlayerController : public AController
@@ -51,8 +51,12 @@ public:
 	bool IsInputKeyDown(FKey Key) const;
 	bool WasInputKeyJustPressed(FKey Key) const;
 	bool WasInputKeyJustReleased(FKey Key) const;
-	/** What a key gives this frame: 1 or 0, or for the mouse how far it moved (see FKey::GetValue). */
+	/** What a key gives this frame: 1 or 0, how far the mouse moved, or where a stick is (see FKey::GetValue). */
 	float GetInputKeyValue(FKey Key) const;
+	bool IsGamepadConnected() const;
+	/** Whether the player used the gamepad last, rather than keyboard and mouse: which buttons to tell them to press.
+	 */
+	bool IsUsingGamepad() const;
 
 	/**
 	 * Shows the game through an actor's camera: the first entity with a Camera component at the actor or below it,

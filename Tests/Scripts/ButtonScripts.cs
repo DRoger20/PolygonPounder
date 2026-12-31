@@ -96,3 +96,16 @@ public sealed class Pauser : Script
 		throw new InvalidOperationException("Paused went wrong");
 	}
 }
+
+/// <summary>Captures the mouse when C is pressed, frees it when F is, and is named after who has it.</summary>
+public sealed class MouseCapturer : Script
+{
+	protected override void OnUpdate(float deltaTime)
+	{
+		if (Input.WasKeyPressed(Key.C) || Input.WasKeyPressed(Key.F))
+		{
+			Input.IsMouseCaptured = Input.WasKeyPressed(Key.C);
+		}
+		Entity.Name = Input.IsMouseCaptured ? "Captured" : "Free";
+	}
+}

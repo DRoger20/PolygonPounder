@@ -978,6 +978,18 @@ TEST_CASE("While playing, the game gets the input when the viewport has focus, a
 	CHECK(Editor.WantsGameInput());
 	Fixture.PressKey(ImGuiKey_E);
 	CHECK(Editor.GetViewport().GetGizmo().Operation == EGizmoOperation::Translate);
+	// Nor do the arrow keys and Space, which choose from the game's menu, go through the viewport's buttons.
+	Fixture.PressKey(ImGuiKey_RightArrow);
+	CHECK_FALSE(ImGui::GetIO().NavActive);
+	CHECK_FALSE(ImGui::GetIO().NavVisible);
+	const bool bShowedNavMesh = Editor.GetViewport().IsShowingNavMesh();
+	for (int32 Press = 0; Press < 12; ++Press)
+	{
+		Fixture.PressKey(ImGuiKey_RightArrow);
+		Fixture.PressKey(ImGuiKey_Space);
+	}
+	CHECK(Editor.GetViewport().IsShowingNavMesh() == bShowedNavMesh);
+	CHECK(Editor.IsPlaying());
 
 	// The viewport's image is the game's screen, as a window is an exported game's.
 	FInputState Window;

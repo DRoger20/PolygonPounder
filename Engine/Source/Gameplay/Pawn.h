@@ -91,6 +91,12 @@ public:
 	void AddControllerYawInput(float Value);
 	void AddControllerPitchInput(float Value);
 	void AddControllerRollInput(float Value);
+	/**
+	 * The same for as long as something is held, such as a gamepad's stick, in degrees per second: bind an axis that
+	 * the stick moves with its fastest turn as the scale. Up is positive on a stick too, so pitch takes a negative one.
+	 */
+	void AddControllerYawRate(float DegreesPerSecond);
+	void AddControllerPitchRate(float DegreesPerSecond);
 	/** Where its controller looks; its own rotation without one. */
 	FRotator GetControlRotation() const;
 

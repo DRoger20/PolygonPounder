@@ -86,13 +86,55 @@ enum class EMouseButton : uint8
 	Count
 };
 
-/** The enumerator's name, as the C# Key and MouseButton enums spell it ("Space", "LeftShift", "Left"). */
+/**
+ * The buttons of a gamepad, by where they are, since what is on them differs: FaceBottom is A on an Xbox gamepad and
+ * the cross on a PlayStation one, SpecialLeft is View or Create, and SpecialRight Menu or Options. The triggers are
+ * buttons too, which go down some way into their axes.
+ */
+enum class EGamepadButton : uint8
+{
+	FaceBottom,
+	FaceRight,
+	FaceLeft,
+	FaceTop,
+	LeftShoulder,
+	RightShoulder,
+	LeftTrigger,
+	RightTrigger,
+	SpecialLeft,
+	SpecialRight,
+	LeftThumbstick,
+	RightThumbstick,
+	DPadUp,
+	DPadDown,
+	DPadLeft,
+	DPadRight,
+	Count
+};
+
+/** What moves on a gamepad: the sticks from -1 to 1, right and up being positive, and the triggers from 0 to 1. */
+enum class EGamepadAxis : uint8
+{
+	LeftX,
+	LeftY,
+	RightX,
+	RightY,
+	LeftTrigger,
+	RightTrigger,
+	Count
+};
+
+/** The enumerator's name, as the C# enums of the same names spell it ("Space", "Left", "DPadUp", "LeftX"). */
 const char* LexToString(EKey Key);
 const char* LexToString(EMouseButton Button);
+const char* LexToString(EGamepadButton Button);
+const char* LexToString(EGamepadAxis Axis);
 
 /** Parse the names LexToString returns (not Unknown or Count). Return false, leaving Out alone, for any other text. */
 bool LexFromString(std::string_view Text, EKey& OutKey);
 bool LexFromString(std::string_view Text, EMouseButton& OutButton);
+bool LexFromString(std::string_view Text, EGamepadButton& OutButton);
+bool LexFromString(std::string_view Text, EGamepadAxis& OutAxis);
 
 /**
  * Per-frame input snapshot. Call BeginFrame once per frame before feeding events: "pressed" and "released"
@@ -104,7 +146,10 @@ public:
 	/** Clears one-frame state (edges, cursor delta, scroll). Held state is kept. */
 	void BeginFrame();
 
-	/** Releases every held key and button (generating release edges). Use when the window loses focus. */
+	/**
+	 * Releases every held key and button (generating release edges), and lets go of the gamepad's sticks and triggers.
+	 * Use when the window loses focus.
+	 */
 	void ReleaseAll();
 
 	/**
@@ -128,8 +173,19 @@ public:
 	/** The next cursor position only sets where the cursor is, as the first one does: the jump to it is no movement. */
 	void ForgetCursorPosition() { bHasCursorPosition = false; }
 	void AddScroll(const glm::dvec2& Offset);
-	/** Reads as if the button were not touched, in this frame neither, for one whose press belongs to someone else. */
-	void IgnoreMouseButton(EMouseButton Button);
+	/** Whether there is a gamepad. One that goes lets go of everything first. */
+	void SetGamepadConnected(bool bConnected);
+	/** The triggers go all the way with their buttons. Whatever is held on a gamepad says that there is one. */
+	void SetGamepadButton(EGamepadButton Button, bool bDown);
+	/** Values outside of the axis's range are cut off, and what is no number is 0. */
+	void SetGamepadAxis(EGamepadAxis Axis, float Value);
+	/**
+	 * Reads as if the button were not touched, in this frame neither, for one whose press belongs to someone else. With
+	 * bWasDown it goes up in this frame, for whoever reads this and has seen it down until now.
+	 */
+	void IgnoreKey(EKey Key, bool bWasDown = false);
+	void IgnoreMouseButton(EMouseButton Button, bool bWasDown = false);
+	void IgnoreGamepadButton(EGamepadButton Button, bool bWasDown = false);
 
 	bool IsKeyDown(EKey Key) const;
 	bool WasKeyPressed(EKey Key) const;
@@ -152,6 +208,18 @@ public:
 
 	const glm::dvec2& GetScroll() const { return Scroll; }
 
+	/** Whether a gamepad is connected. Several read as one: any of them plays. */
+	bool IsGamepadConnected() const { return bGamepadConnected; }
+	bool IsGamepadButtonDown(EGamepadButton Button) const;
+	bool WasGamepadButtonPressed(EGamepadButton Button) const;
+	bool WasGamepadButtonReleased(EGamepadButton Button) const;
+	float GetGamepadAxis(EGamepadAxis Axis) const;
+	/**
+	 * Whether the player used a gamepad last, rather than the keyboard and mouse: which buttons to tell them of. A
+	 * mouse that is only nudged was not used.
+	 */
+	bool IsUsingGamepad() const { return bUsingGamepad; }
+
 private:
 	template <size_t N>
 	struct FButtonSet
@@ -163,14 +231,23 @@ private:
 		void Set(size_t Index, bool bIsDown);
 		void ClearEdges();
 		void ReleaseAll();
-		void Ignore(size_t Index);
+		void Ignore(size_t Index, bool bWasDown);
 	};
+
+	/** The player has something on a gamepad in hand. */
+	void UseGamepad();
 
 	FButtonSet<static_cast<size_t>(EKey::Count)> Keys;
 	FButtonSet<static_cast<size_t>(EMouseButton::Count)> MouseButtons;
+	FButtonSet<static_cast<size_t>(EGamepadButton::Count)> GamepadButtons;
+	std::array<float, static_cast<size_t>(EGamepadAxis::Count)> GamepadAxes{};
 	glm::dvec2 CursorPosition{0.0};
 	glm::dvec2 CursorDelta{0.0};
 	glm::dvec2 Scroll{0.0};
 	glm::dvec2 ScreenSize{0.0};
 	bool bHasCursorPosition = false;
+	/** Where the cursor was when a gamepad was used last. */
+	glm::dvec2 CursorAtRest{0.0};
+	bool bGamepadConnected = false;
+	bool bUsingGamepad = false;
 };

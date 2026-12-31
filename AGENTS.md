@@ -19,7 +19,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | Path | Purpose |
 | --- | --- |
 | `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
-| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), input state, application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`) |
+| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -505,10 +505,17 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `FWidgetInput` (`Core/WidgetInput.h`) turns the mouse into events once per frame (hovered, unhovered, pressed, released,
   clicked: down and up on the same button) and keeps `State`. The button under the cursor is the widget `FindWidgetAt`
   finds, or the closest one above it with a Button, so what covers a button keeps the mouse from it; a disabled button
-  takes the mouse and has no events. `FGameInputSystem` (`Runtime/GameInput.h`) runs it at the start of a frame
+  takes the mouse and has no events. `FGameInputSystem` (see Input) runs it at the start of a frame
   (`FSystem::OnBeginFrame`, before the fixed updates), without a cursor while the game has the mouse captured, and gives
   the game's code an input without the left button from a press on a button until it is let go of, so that a click is no
   shot too. `UWorld` and `FScriptHost` deliver the events in their next update, once per `GetUpdateCount`.
+- Buttons without a mouse: while a button with `bDefaultFocus` can be seen on the screen, that is an open menu, and the
+  directional pad, the left stick, the arrow keys, the bottom face button, Enter and Space are its, not the game's. One of
+  its buttons is chosen at a time (`Focused`), beginning there, and what happens to it is what would under the mouse, with
+  the same events and state. It has to be asked for, or any button on a game's screen would take the arrow keys from the
+  game. `FindNext` is where a direction leads. Buttons that something covers in their middle are left out, so a dialog
+  with an image over the menu keeps the keys to itself. The mouse has the buttons from when it moves 8 pixels or presses
+  until a key does something. Without a screen size there are no menus: agents call `SetInput` first.
 - Cursor positions need a screen: `FInputState::GetScreenSize` is the window's, and in the editor the viewport's image
   (`FEditor::UpdateGameInput`, `CropScreen`), or what the agent API's `SetInput` says.
 - `FFont` (`Core/Font.h`) reads TTF and OTF files and makes a signed distance field per glyph on first use, in one
@@ -698,6 +705,27 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `Physics/TestColliderSurfaces.cpp`, `Graphics/TestOverlay.cpp`, and whole games in `Scripting/Runtime/TestGame.cpp`
   (C#) and `TestCppGame.cpp` (C++). Whatever walks has to arrive at 10 frames per second as well as at 60.
 
+## Input
+
+- `FInputState` (`Platform/Input.h`) is everything a player holds in a frame, whoever sets it: the window, the editor for the
+  game that plays in it (`Follow`, `CropScreen`), agents (`SetInput`), tests. Nothing else in the engine asks GLFW.
+- Gamepads: `FWindow::PollEvents` reads them once a frame while the window has the focus, which they have none of their
+  own of. `ApplyGlfwGamepads` makes one gamepad of all that are connected, names buttons by where they are, turns the
+  sticks' up positive, and leaves out what is near their rest: a round dead zone, from whose edge values grow evenly.
+  Triggers are axes and buttons (down at 0.3, up again at 0.2). GLFW knows the layouts of gamepads by a list of its own;
+  other joysticks are left out. `IsUsingGamepad` says what the player had in hand last. GLFW cannot make them vibrate.
+- C++ games name what is on a gamepad as Unreal does (`FKey`: `Gamepad_FaceButton_Bottom`, `Gamepad_LeftX`), C# ones as
+  the engine (`GamepadButton.FaceBottom`, `Input.LeftStick`); those enums' order must match `EGamepadButton`'s and
+  `EGamepadAxis`'s. A stick is held where the mouse moves: what it turns takes the time into account
+  (`APawn::AddControllerYawRate`, with degrees per second as the mapping's scale).
+- `FGameInputSystem` (`Runtime/GameInput.h`) stands between the player and a play session: what the user interface takes,
+  a click on a button or the keys of an open menu, goes up for the game's code, and is not its again before it was let go
+  of. The game's code reads the system's input, never the window's.
+- C# games capture the mouse with `Input.IsMouseCaptured`. The world of C++ gameplay asks for the mouse, or not, in every
+  frame (`FEngineLoop::SetWantsMouseCapture`), so the script host says again what scripts have said, after it.
+- Tests: `TestInput.cpp` (GLFW's gamepads by their states, without a device), `TestPlatform.cpp` (asks the system),
+  `Gameplay/TestPlayerInput.cpp`, `TestWidgetInput.cpp`, and `Scripting/Runtime/TestGameInput.cpp`.
+
 ## Audio
 
 - miniaudio is hidden behind the `FAudioEngine` pimpl; no miniaudio header may appear in a public header or outside
@@ -855,7 +883,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   installed where it runs (only the engine's assembly is in its Managed folder).
 - Game input: the game reads an `FInputState` that follows the window (`FEditor::UpdateGameInput`, with the viewport's
   image as the game's screen) only while `FEditor::WantsGameInput()` (playing, viewport focused, the camera not flying, and the game has the mouse unless it shows the cursor); the viewport's own
-  keys are off while playing.
+  keys are off while playing, and ImGui's keyboard navigation in it while the game has the keys, or the arrow keys and
+  Space would press the viewport's buttons.
 - The clipboard holds prefab text: `CopyEntity` writes the subtree with asset paths (so it pastes into other scenes,
   editors and text files) and `Paste` loads it next to the selection as one undo step. Ctrl+C/X/V/D (copy, cut,
   paste, duplicate) are global shortcuts unless a text field is typed in; Delete works in the hierarchy and viewport.
@@ -874,7 +903,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   change the sample, its `Build.json` and its scene together. `TestCppGame.cpp` does the same for a C++ game.
   `FEditorInstanceDesc::bKeepBuildServers = false` keeps builds from leaving MSBuild nodes or the compiler server
   running after a test.
-- The agents' game input: `SetInput` sets `FEditor::GetGameInput` directly (its `MouseOver` puts the cursor on a widget,
+- The agents' game input: `SetInput` sets `FEditor::GetGameInput` directly, keys, mouse and gamepad (its `MouseOver` puts the cursor on a widget,
   on a screen of `ScreenSize`, or of a screenshot's size), and `RunPlayFrames` starts a new input frame after each
   frame, so a key that goes down is pressed in exactly one frame. Key names (`LexToString`/`LexFromString` in
   `Platform/Input.h`) are the C# `Key` enum's.

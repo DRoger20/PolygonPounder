@@ -74,6 +74,16 @@ void APawn::AddControllerRollInput(float Value)
 	}
 }
 
+void APawn::AddControllerYawRate(float DegreesPerSecond)
+{
+	AddControllerYawInput(GetWorld() != nullptr ? DegreesPerSecond * GetWorld()->GetDeltaSeconds() : 0.0f);
+}
+
+void APawn::AddControllerPitchRate(float DegreesPerSecond)
+{
+	AddControllerPitchInput(GetWorld() != nullptr ? DegreesPerSecond * GetWorld()->GetDeltaSeconds() : 0.0f);
+}
+
 FRotator APawn::GetControlRotation() const
 {
 	return Controller != nullptr ? Controller->GetControlRotation() : GetActorRotation();

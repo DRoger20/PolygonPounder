@@ -6,6 +6,7 @@
 #include <glm/glm.hpp>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 struct GLFWwindow;
@@ -36,7 +37,7 @@ public:
 	FWindow(const FWindow&) = delete;
 	FWindow& operator=(const FWindow&) = delete;
 
-	/** Starts a new input frame and pumps the OS event queue. */
+	/** Starts a new input frame, pumps the OS event queue, and reads the gamepads while the window is focused. */
 	void PollEvents();
 
 	bool ShouldClose() const;
@@ -76,6 +77,8 @@ public:
 private:
 	FWindow() = default;
 
+	void PollGamepads();
+
 	static void OnKey(GLFWwindow* Window, int Key, int ScanCode, int Action, int Mods);
 	static void OnMouseButton(GLFWwindow* Window, int Button, int Action, int Mods);
 	static void OnCursorPosition(GLFWwindow* Window, double X, double Y);
@@ -88,4 +91,6 @@ private:
 	glm::ivec2 WindowedPosition{0, 0};
 	glm::ivec2 WindowedSize{0, 0};
 	bool bCursorCaptured = false;
+	/** Whether the system can say anything about gamepads, once it was asked. */
+	std::optional<bool> bCanReadGamepads;
 };

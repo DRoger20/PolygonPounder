@@ -375,7 +375,7 @@ TEST_CASE("A game's pause menu stops what falls, and its button lets it fall on"
 			"Widget": { "AnchorMax": [1, 1], "Size": [0, 0], "Visible": false },
 			"Script": { "Scripts": [ { "Class": "TestScripts.PauseMenu" } ] } } },
 		{ "Id": 2, "Name": "Resume", "Parent": 1, "Components": {
-			"Widget": { "Size": [100, 100] }, "Image": {}, "Button": {} } },
+			"Widget": { "Size": [100, 100] }, "Image": {}, "Button": { "DefaultFocus": true } } },
 		{ "Id": 3, "Name": "Ball", "Components": {
 			"Transform": { "Position": [0, 50, 0] }, "RigidBody": {}, "Collider": { "Shape": "Sphere" } } }
 	] })");
@@ -393,32 +393,34 @@ TEST_CASE("A game's pause menu stops what falls, and its button lets it fall on"
 	const FEntity Menu = Scene.FindEntityByName("Menu");
 	const auto GetHeight = [&]() { return Scene.GetRegistry().GetComponent<FTransformComponent>(Ball).Position.y; };
 	const auto IsMenuOpen = [&]() { return Scene.GetRegistry().GetComponent<FWidgetComponent>(Menu).bVisible; };
-	const auto Run = [&](int32 NumFrames, bool bKey, bool bButton)
+	const auto Run = [&](int32 NumFrames, bool bKey, bool bMouse, bool bGamepad)
 	{
 		for (int32 Frame = 0; Frame < NumFrames; ++Frame)
 		{
 			Input.BeginFrame();
 			Input.SetCursorPosition(glm::dvec2(50.0));
 			Input.SetKey(EKey::P, bKey);
-			Input.SetMouseButton(EMouseButton::Left, bButton);
+			Input.SetMouseButton(EMouseButton::Left, bMouse);
+			Input.SetGamepadButton(EGamepadButton::FaceBottom, bGamepad);
 			Game->Update(FrameSeconds);
 		}
 	};
-	Run(30, false, false);
+	Run(30, false, false, false);
 	CHECK(GetHeight() < 49.0f);
 
-	for (const bool bWithButton : {true, false})
+	// It is closed with the mouse on its button, with a gamepad, which begins there, and with the key again.
+	for (const int32 Way : {0, 1, 2})
 	{
-		CAPTURE(bWithButton);
-		Run(1, true, false);
+		CAPTURE(Way);
+		Run(1, true, false, false);
 		CHECK(IsMenuOpen());
 		const float Height = GetHeight();
-		Run(30, false, false);
+		Run(30, false, false, false);
 		CHECK(GetHeight() == Height);
-		Run(1, !bWithButton, bWithButton);
-		Run(1, false, false);
+		Run(1, Way == 2, Way == 0, Way == 1);
+		Run(1, false, false, false);
 		CHECK_FALSE(IsMenuOpen());
-		Run(5, false, false);
+		Run(5, false, false, false);
 		CHECK(GetHeight() < Height);
 		// It goes on from where it was: it has not caught up on the time of the menu, half a second at 5 m/s or more.
 		CHECK(GetHeight() > Height - 2.0f);

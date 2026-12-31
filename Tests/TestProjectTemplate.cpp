@@ -167,8 +167,9 @@ TEST_CASE("The project template writes a C++ project whose files load without wa
 	CHECK(Project.Project.ScriptProject.empty());
 	CHECK(Project.Project.ScriptAssemblies.empty());
 	// Input mappings with Unreal's usual names, every key of them known.
-	CHECK(Project.Project.Input.Actions == std::vector<FInputActionKey>{{"Jump", "Space"}});
-	CHECK(Project.Project.Input.Axes.size() == 6);
+	CHECK(Project.Project.Input.Actions ==
+		  std::vector<FInputActionKey>{{"Jump", "Space"}, {"Jump", "Gamepad_FaceButton_Bottom"}});
+	CHECK(Project.Project.Input.Axes.size() == 10);
 	FPlayerInput Mappings;
 	std::vector<std::string> KeyWarnings;
 	Mappings.AddMappings(Project.Project.Input, KeyWarnings);

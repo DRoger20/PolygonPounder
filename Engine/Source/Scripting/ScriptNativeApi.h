@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 10;
+	static constexpr uint32 CurrentVersion = 11;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -67,6 +67,16 @@ struct FScriptNativeApi
 	uint8 (*GetMouseButtonState)(int32 Button, int32 Query);
 	/** Writes six doubles: cursor position x, y, cursor delta x, y, scroll x, y. */
 	void (*GetMouseState)(double* OutState);
+	/** Query as for keys. */
+	uint8 (*GetGamepadButtonState)(int32 Button, int32 Query);
+	/** Where a stick or trigger is, 0 for an unknown axis. */
+	float (*GetGamepadAxis)(int32 Axis);
+	/** Query 0: a gamepad is connected, 1: the player used it last, rather than keyboard and mouse. */
+	uint8 (*GetGamepadState)(int32 Query);
+	/** Whether the game has the mouse to itself: the cursor hidden and held in the window. */
+	int32 (*GetMouseCaptured)();
+	/** Asks for it, or lets the mouse go. Logs a warning without a session that could. */
+	void (*SetMouseCaptured)(int32 bCaptured);
 
 	/*
 	 * Physics. Vectors are three floats. Every function returns InvalidArgument when the host has no physics world
@@ -220,7 +230,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 10;
+	static constexpr uint32 CurrentVersion = 11;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;

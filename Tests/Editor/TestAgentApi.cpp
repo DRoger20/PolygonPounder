@@ -745,6 +745,44 @@ TEST_CASE("Agents hold keys for the game, which sees each press and release in o
 	Fixture.Ok("Stop");
 }
 
+TEST_CASE("Agents hold a gamepad for the game")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	FInputState& Input = Fixture.Editor->GetGameInput();
+	Fixture.Ok("SetInput");
+	CHECK_FALSE(Input.IsGamepadConnected());
+	const FJson Held = {{"GamepadButtons", {"FaceBottom", "LeftTrigger"}},
+						{"GamepadAxes", {{"LeftX", -0.5}, {"RightTrigger", 0.25}, {"RightY", 7}}}};
+	Fixture.Ok("SetInput", Held);
+	CHECK(Input.IsGamepadConnected());
+	CHECK(Input.IsUsingGamepad());
+	CHECK(Input.WasGamepadButtonPressed(EGamepadButton::FaceBottom));
+	CHECK(Input.WasGamepadButtonPressed(EGamepadButton::LeftTrigger));
+	CHECK_FALSE(Input.IsGamepadButtonDown(EGamepadButton::RightTrigger));
+	CHECK(Input.GetGamepadAxis(EGamepadAxis::LeftX) == -0.5f);
+	CHECK(Input.GetGamepadAxis(EGamepadAxis::LeftTrigger) == 1.0f);
+	CHECK(Input.GetGamepadAxis(EGamepadAxis::RightTrigger) == 0.25f);
+	CHECK(Input.GetGamepadAxis(EGamepadAxis::RightY) == 1.0f);
+
+	// What stays held is not pressed again, and what is left out is let go of.
+	Input.BeginFrame();
+	Fixture.Ok("SetInput", Held);
+	CHECK_FALSE(Input.WasGamepadButtonPressed(EGamepadButton::FaceBottom));
+	CHECK_FALSE(Input.WasGamepadButtonPressed(EGamepadButton::LeftTrigger));
+	CHECK_FALSE(Input.WasGamepadButtonReleased(EGamepadButton::LeftTrigger));
+	Fixture.Ok("SetInput", FJson{{"Keys", {"W"}}});
+	CHECK(Input.WasGamepadButtonReleased(EGamepadButton::FaceBottom));
+	CHECK(Input.WasGamepadButtonReleased(EGamepadButton::LeftTrigger));
+	CHECK(Input.GetGamepadAxis(EGamepadAxis::LeftX) == 0.0f);
+	CHECK_FALSE(Input.IsUsingGamepad());
+
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"GamepadButtons", {"A"}}}), "\"A\" is not one of the names"));
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"GamepadAxes", {1, 0}}}), "must be an object"));
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"GamepadAxes", {{"Left", 1}}}}), "\"Left\" must be one of"));
+	CHECK(Contains(Fixture.Error("SetInput", FJson{{"GamepadAxes", {{"LeftX", "far"}}}}), "its value a number"));
+}
+
 TEST_CASE("Agents put the cursor over a widget, on a screen of any shape")
 {
 	FAgentFixture Fixture;

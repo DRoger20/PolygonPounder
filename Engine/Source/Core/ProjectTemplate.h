@@ -50,13 +50,14 @@ std::string CheckProjectName(std::string_view Name);
  *     .gitignore                       what is built from the project, and the editor's layout file
  *
  * and for C++ code, which makes the cube a Spinner, names the game mode in Project.json and gives it input mappings to
- * bind to (MoveForward and MoveRight on W, A, S and D, Turn and LookUp on the mouse, Jump on Space):
+ * bind to (MoveForward and MoveRight on W, A, S and D and a gamepad's left stick, Turn and LookUp on the mouse,
+ * TurnRate and LookUpRate on the right stick, Jump on Space and the bottom face button):
  *
  *     CMakeLists.txt                   builds the game's module, Binaries/<Name>.dll (.so, .dylib), when the editor or
  *                                      whoever runs it passes the engine to build for (PP_ENGINE)
  *     Source/<Name>GameModeBase.h, .cpp
  *                                      A<Name>GameModeBase, the game mode, whose default pawn (ADefaultPawn) flies
- *                                      and looks around with the mouse
+ *                                      and looks around with the mouse or a gamepad
  *     Source/Spinner.h, Spinner.cpp    ASpinner, an actor that turns
  *
  * or for C# code, which gives the cube a script:

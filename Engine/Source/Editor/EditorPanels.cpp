@@ -1386,8 +1386,9 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		bFocusRequested = false;
 	}
 	ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(0.0f, 0.0f));
-	const bool bVisible =
-		ImGui::Begin(ViewportPanelName, nullptr, ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse);
+	const ImGuiWindowFlags Flags = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse |
+								   (bGameHasKeys ? ImGuiWindowFlags_NoNavInputs : ImGuiWindowFlags_None);
+	const bool bVisible = ImGui::Begin(ViewportPanelName, nullptr, Flags);
 	ImGui::PopStyleVar();
 	if (!bVisible)
 	{

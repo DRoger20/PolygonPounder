@@ -6,8 +6,10 @@
 
 /**
  * A pawn that flies where it looks, after Unreal's: the game mode's pawn unless it names another. It moves with W, A,
- * S and D or the arrow keys, rises with E or Space and sinks with Q or C, and looks around with the mouse, through the
- * DefaultPawn_ input names it adds if the project has none of them. Without a camera below it, it becomes one.
+ * S and D or the arrow keys, rises with E or Space and sinks with Q or C, and looks around with the mouse. On a gamepad
+ * the left stick moves it and the right one looks around, the bottom face button or pressing the left stick rises, and
+ * pressing the right one sinks. All that is through the DefaultPawn_ input names it adds if the project has none of
+ * them. Without a camera below it, it becomes one.
  */
 UCLASS()
 class ADefaultPawn : public APawn
@@ -30,4 +32,7 @@ public:
 	void MoveUp(float Value);
 	void Turn(float Value);
 	void LookUp(float Value);
+	/** In degrees per second, for a stick. */
+	void TurnAtRate(float Rate);
+	void LookUpAtRate(float Rate);
 };

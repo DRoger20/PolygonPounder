@@ -1,6 +1,7 @@
 #include "Platform/Window.h"
 
 #include "Core/Log.h"
+#include "Platform/GlfwGamepad.h"
 #include "Platform/GlfwKeyMap.h"
 
 #include <GLFW/glfw3.h>
@@ -152,6 +153,24 @@ void FWindow::PollEvents()
 	Input.BeginFrame();
 	glfwPollEvents();
 	Input.SetScreenSize(glm::dvec2(GetSize()));
+	PollGamepads();
+}
+
+void FWindow::PollGamepads()
+{
+	// They have no focus of their own: without this, they would play a game that is behind other windows.
+	if (glfwGetWindowAttrib(Handle, GLFW_FOCUSED) != GLFW_TRUE)
+	{
+		return;
+	}
+	if (!bCanReadGamepads)
+	{
+		bCanReadGamepads = CanReadGlfwGamepads();
+	}
+	if (*bCanReadGamepads)
+	{
+		ApplyGlfwGamepads(ReadGlfwGamepads(), Input);
+	}
 }
 
 bool FWindow::ShouldClose() const

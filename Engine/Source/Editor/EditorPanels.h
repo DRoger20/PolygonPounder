@@ -208,6 +208,8 @@ public:
 	bool IsFocused() const { return bFocused; }
 	/** Gives the viewport the keyboard focus in the next frame drawn, as starting to play does. */
 	void RequestFocus() { bFocusRequested = true; }
+	/** While a game has the keys, the arrow keys and Space do not go through the viewport's buttons too. */
+	void SetGameHasKeys(bool bHasKeys) { bGameHasKeys = bHasKeys; }
 	/** True when the last frame drawn had a left click on the scene's image, not on the toolbar or a gizmo handle. */
 	bool WasSceneClicked() const { return bSceneClicked; }
 
@@ -289,5 +291,6 @@ private:
 	std::array<FTextureId, NumLightIcons> LightIconTextures{InvalidTextureId, InvalidTextureId, InvalidTextureId};
 	bool bFocused = false;
 	bool bFocusRequested = false;
+	bool bGameHasKeys = false;
 	bool bSceneClicked = false;
 };

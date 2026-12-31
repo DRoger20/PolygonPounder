@@ -28,6 +28,74 @@ TEST_CASE("Keys are named as input mappings name them")
 	CHECK(FKey::MouseX().IsAxis());
 	CHECK(FKey::MouseWheelAxis().IsAxis());
 	CHECK_FALSE(FKey(EKey::W).IsAxis());
+	CHECK_FALSE(FKey(EKey::W).IsGamepadKey());
+}
+
+TEST_CASE("What is on a gamepad has Unreal's names")
+{
+	CHECK(FKey::FromName("Gamepad_FaceButton_Bottom") == FKey(EGamepadButton::FaceBottom));
+	CHECK(FKey::FromName("Gamepad_Special_Right") == FKey(EGamepadButton::SpecialRight));
+	CHECK(FKey::FromName("Gamepad_DPad_Left") == FKey(EGamepadButton::DPadLeft));
+	CHECK(FKey::FromName("Gamepad_RightY") == FKey(EGamepadAxis::RightY));
+	// The same trigger, as a button and as a value.
+	CHECK(FKey::FromName("Gamepad_LeftTrigger") == FKey(EGamepadButton::LeftTrigger));
+	CHECK(FKey::FromName("Gamepad_LeftTriggerAxis") == FKey(EGamepadAxis::LeftTrigger));
+	CHECK_FALSE(FKey::FromName("Gamepad_A").IsValid());
+	CHECK_FALSE(FKey::FromName("FaceBottom").IsValid());
+	CHECK(FKey(EGamepadAxis::LeftX).IsAxis());
+	CHECK(FKey(EGamepadAxis::LeftX).IsGamepadKey());
+	CHECK_FALSE(FKey(EGamepadButton::FaceTop).IsAxis());
+	CHECK(FKey(EGamepadButton::FaceTop).IsGamepadKey());
+
+	// Every one has a name, and no two the same.
+	for (uint8 Index = 0; Index < static_cast<uint8>(EGamepadButton::Count); ++Index)
+	{
+		const FKey Key(static_cast<EGamepadButton>(Index));
+		CAPTURE(Key.GetName());
+		CHECK(FKey::FromName(Key.GetName()) == Key);
+	}
+	for (uint8 Index = 0; Index < static_cast<uint8>(EGamepadAxis::Count); ++Index)
+	{
+		const FKey Key(static_cast<EGamepadAxis>(Index));
+		CAPTURE(Key.GetName());
+		CHECK(FKey::FromName(Key.GetName()) == Key);
+	}
+	CHECK(FKey(EGamepadButton::Count).GetName() == "None");
+}
+
+TEST_CASE("A gamepad's buttons and sticks set off actions and move axes, beside the keyboard's")
+{
+	FProjectInput Project;
+	Project.Actions = {{"Jump", "Space"}, {"Jump", "Gamepad_FaceButton_Bottom"}, {"Fire", "Gamepad_RightTrigger"}};
+	Project.Axes = {{"MoveForward", "W", 1.0f},
+					{"MoveForward", "Gamepad_LeftY", 1.0f},
+					{"Throttle", "Gamepad_RightTriggerAxis", 2.0f}};
+	FPlayerInput Mappings;
+	std::vector<std::string> Warnings;
+	Mappings.AddMappings(Project, Warnings);
+	CHECK(Warnings.empty());
+
+	FInputState Input;
+	Input.SetGamepadButton(EGamepadButton::FaceBottom, true);
+	Input.SetGamepadAxis(EGamepadAxis::LeftY, -0.5f);
+	Input.SetGamepadAxis(EGamepadAxis::RightTrigger, 0.75f);
+	CHECK(Mappings.WasActionPressed(Input, "Jump"));
+	CHECK(Mappings.IsActionDown(Input, "Jump"));
+	CHECK(Mappings.WasActionPressed(Input, "Fire"));
+	CHECK(Mappings.GetAxisValue(Input, "MoveForward") == -0.5f);
+	CHECK(Mappings.GetAxisValue(Input, "Throttle") == 1.5f);
+	CHECK(FKey(EGamepadButton::FaceBottom).GetValue(Input) == 1.0f);
+	// A stick has a value, and is neither down nor up.
+	CHECK(FKey(EGamepadAxis::LeftY).GetValue(Input) == -0.5f);
+	CHECK_FALSE(FKey(EGamepadAxis::LeftY).IsDown(Input));
+	CHECK_FALSE(FKey(EGamepadAxis::LeftY).WasPressed(Input));
+	CHECK_FALSE(FKey(EGamepadAxis::LeftY).WasReleased(Input));
+
+	Input.BeginFrame();
+	Input.SetGamepadButton(EGamepadButton::FaceBottom, false);
+	CHECK(Mappings.WasActionReleased(Input, "Jump"));
+	CHECK_FALSE(Mappings.IsActionDown(Input, "Jump"));
+	CHECK(Mappings.IsActionDown(Input, "Fire"));
 }
 
 TEST_CASE("Keys say whether they are down, and how far the mouse moved")

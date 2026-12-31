@@ -6,16 +6,42 @@
 
 namespace
 {
-struct FMouseName
+struct FNamedKey
 {
 	const char* Name;
-	EMouseButton Button;
+	FKey Key;
 };
 
-constexpr FMouseName MouseButtonNames[] = {
+/** The keys that are not the keyboard's, with Unreal's names. */
+constexpr FNamedKey NamedKeys[] = {
 	{"LeftMouseButton", EMouseButton::Left},
 	{"RightMouseButton", EMouseButton::Right},
 	{"MiddleMouseButton", EMouseButton::Middle},
+	{"MouseX", FKey::MouseX()},
+	{"MouseY", FKey::MouseY()},
+	{"MouseWheelAxis", FKey::MouseWheelAxis()},
+	{"Gamepad_FaceButton_Bottom", EGamepadButton::FaceBottom},
+	{"Gamepad_FaceButton_Right", EGamepadButton::FaceRight},
+	{"Gamepad_FaceButton_Left", EGamepadButton::FaceLeft},
+	{"Gamepad_FaceButton_Top", EGamepadButton::FaceTop},
+	{"Gamepad_LeftShoulder", EGamepadButton::LeftShoulder},
+	{"Gamepad_RightShoulder", EGamepadButton::RightShoulder},
+	{"Gamepad_LeftTrigger", EGamepadButton::LeftTrigger},
+	{"Gamepad_RightTrigger", EGamepadButton::RightTrigger},
+	{"Gamepad_Special_Left", EGamepadButton::SpecialLeft},
+	{"Gamepad_Special_Right", EGamepadButton::SpecialRight},
+	{"Gamepad_LeftThumbstick", EGamepadButton::LeftThumbstick},
+	{"Gamepad_RightThumbstick", EGamepadButton::RightThumbstick},
+	{"Gamepad_DPad_Up", EGamepadButton::DPadUp},
+	{"Gamepad_DPad_Down", EGamepadButton::DPadDown},
+	{"Gamepad_DPad_Left", EGamepadButton::DPadLeft},
+	{"Gamepad_DPad_Right", EGamepadButton::DPadRight},
+	{"Gamepad_LeftX", EGamepadAxis::LeftX},
+	{"Gamepad_LeftY", EGamepadAxis::LeftY},
+	{"Gamepad_RightX", EGamepadAxis::RightX},
+	{"Gamepad_RightY", EGamepadAxis::RightY},
+	{"Gamepad_LeftTriggerAxis", EGamepadAxis::LeftTrigger},
+	{"Gamepad_RightTriggerAxis", EGamepadAxis::RightTrigger},
 };
 } // namespace
 
@@ -28,71 +54,75 @@ FKey FKey::FromName(std::string_view Name)
 	{
 		return FKey(Key);
 	}
-	for (const FMouseName& Mouse : MouseButtonNames)
+	for (const FNamedKey& Named : NamedKeys)
 	{
-		if (Name == Mouse.Name)
+		if (Name == Named.Name)
 		{
-			return FKey(Mouse.Button);
+			return Named.Key;
 		}
-	}
-	if (Name == "MouseX")
-	{
-		return MouseX();
-	}
-	if (Name == "MouseY")
-	{
-		return MouseY();
-	}
-	if (Name == "MouseWheelAxis")
-	{
-		return MouseWheelAxis();
 	}
 	return FKey();
 }
 
 std::string FKey::GetName() const
 {
-	switch (Kind)
+	if (Kind == EKind::Keyboard)
 	{
-		case EKind::Keyboard:
-			return LexToString(Key);
-		case EKind::MouseButton:
-			for (const FMouseName& Mouse : MouseButtonNames)
-			{
-				if (Mouse.Button == Button)
-				{
-					return Mouse.Name;
-				}
-			}
-			break;
-		case EKind::MouseX:
-			return "MouseX";
-		case EKind::MouseY:
-			return "MouseY";
-		case EKind::MouseWheel:
-			return "MouseWheelAxis";
-		case EKind::None:
-			break;
+		return LexToString(Key);
+	}
+	for (const FNamedKey& Named : NamedKeys)
+	{
+		if (Named.Key == *this)
+		{
+			return Named.Name;
+		}
 	}
 	return "None";
 }
 
 bool FKey::IsDown(const FInputState& Input) const
 {
-	return Kind == EKind::Keyboard ? Input.IsKeyDown(Key)
-								   : Kind == EKind::MouseButton && Input.IsMouseButtonDown(Button);
+	switch (Kind)
+	{
+		case EKind::Keyboard:
+			return Input.IsKeyDown(Key);
+		case EKind::MouseButton:
+			return Input.IsMouseButtonDown(Button);
+		case EKind::GamepadButton:
+			return Input.IsGamepadButtonDown(GamepadButton);
+		default:
+			return false;
+	}
 }
 
 bool FKey::WasPressed(const FInputState& Input) const
 {
-	return Kind == EKind::Keyboard ? Input.WasKeyPressed(Key)
-								   : Kind == EKind::MouseButton && Input.WasMouseButtonPressed(Button);
+	switch (Kind)
+	{
+		case EKind::Keyboard:
+			return Input.WasKeyPressed(Key);
+		case EKind::MouseButton:
+			return Input.WasMouseButtonPressed(Button);
+		case EKind::GamepadButton:
+			return Input.WasGamepadButtonPressed(GamepadButton);
+		default:
+			return false;
+	}
 }
 
 bool FKey::WasReleased(const FInputState& Input) const
 {
-	return Kind == EKind::Keyboard ? Input.WasKeyReleased(Key)
-								   : Kind == EKind::MouseButton && Input.WasMouseButtonReleased(Button);
+	switch (Kind)
+	{
+		case EKind::Keyboard:
+			return Input.WasKeyReleased(Key);
+		case EKind::MouseButton:
+			return Input.WasMouseButtonReleased(Button);
+		case EKind::GamepadButton:
+			return Input.WasGamepadButtonReleased(GamepadButton);
+		default:
+			return false;
+	}
 }
 
 float FKey::GetValue(const FInputState& Input) const
@@ -106,6 +136,8 @@ float FKey::GetValue(const FInputState& Input) const
 			return static_cast<float>(-Input.GetCursorDelta().y);
 		case EKind::MouseWheel:
 			return static_cast<float>(Input.GetScroll().y);
+		case EKind::GamepadAxis:
+			return Input.GetGamepadAxis(GamepadAxis);
 		default:
 			return IsDown(Input) ? 1.0f : 0.0f;
 	}

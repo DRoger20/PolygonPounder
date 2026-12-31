@@ -13,9 +13,11 @@ namespace TestScripts;
 /// </summary>
 /// <remarks>
 /// Expected setup: this entity is named "ApiCoverage" and has a RigidBody, a Collider and a MeshRenderer, plus two
-/// children "Child A" and "Child B"; a root entity "Target" and a root entity "Config" whose Transform.Scale.X is the
-/// engine's key count; the asset manager knows "builtin:Cube"; key A is held and was pressed this frame, the left
-/// mouse button is held, the cursor is at (100, 50), moved by (3, 4), and the wheel scrolled (0, 1). With a physics
+/// children "Child A" and "Child B"; a root entity "Target" and a root entity "Config" whose Transform.Scale holds the
+/// engine's numbers of keys, gamepad buttons and gamepad axes; the asset manager knows "builtin:Cube"; key A is held and
+/// was pressed this frame, the left mouse button is held, the cursor is at (100, 50), moved by (3, 4), and the wheel
+/// scrolled (0, 1); then a gamepad was used, with the button DPadLeft held and pressed this frame, the left stick at
+/// (0.5, -0.25), the right one at (-1, 0) and the right trigger at 0.75. With a physics
 /// world, a static "Ground" box covers x and z from -5 to 5 with its top at y = 0, gravity is the default, and the
 /// world has stepped once so the bodies exist; without one there is no "Ground" entity. With navigation, an entity
 /// "NavMesh" has a box around the ground; without it there is none. With an audio engine (mixed
@@ -46,6 +48,7 @@ public sealed class ApiCoverage : Script
 		Run("destroyed entities", CheckDestroyedEntities);
 		Run("scene", CheckScene);
 		Run("input", CheckInput);
+		Run("gamepad", CheckGamepad);
 		Run("time and log", CheckTimeAndLog);
 		Run("application", CheckApplication);
 		Run("levels", CheckLevels);
@@ -563,6 +566,26 @@ public sealed class ApiCoverage : Script
 		Check(Input.Scroll == new Vector2(0, 1), "Scroll");
 	}
 
+	private void CheckGamepad()
+	{
+		Vector3 counts = Scene.FindEntity("Config").Transform.Scale;
+		Check(Enum.GetValues<GamepadButton>().Length == (int)counts.Y, "GamepadButton matches EGamepadButton");
+		Check(Enum.GetValues<GamepadAxis>().Length == (int)counts.Z, "GamepadAxis matches EGamepadAxis");
+		Check(Input.IsGamepadConnected && Input.IsUsingGamepad, "a gamepad is in use");
+		Check(Input.IsGamepadButtonDown(GamepadButton.DPadLeft) && Input.WasGamepadButtonPressed(GamepadButton.DPadLeft) &&
+			!Input.WasGamepadButtonReleased(GamepadButton.DPadLeft), "DPadLeft");
+		Check(!Input.IsGamepadButtonDown(GamepadButton.DPadRight) && !Input.IsGamepadButtonDown(GamepadButton.LeftTrigger),
+			"other gamepad buttons");
+		Check(Input.IsGamepadButtonDown(GamepadButton.RightTrigger), "a trigger that is pulled is down");
+		Check(!Input.IsGamepadButtonDown((GamepadButton)1000) && !Input.IsGamepadButtonDown((GamepadButton)(-1)),
+			"gamepad buttons outside the enum read as released");
+		Check(Input.LeftStick == new Vector2(0.5f, -0.25f) && Input.RightStick == new Vector2(-1, 0), "sticks");
+		Check(Input.GetGamepadAxis(GamepadAxis.RightTrigger) == 0.75f &&
+			Input.GetGamepadAxis(GamepadAxis.LeftTrigger) == 0, "triggers");
+		Check(Input.GetGamepadAxis((GamepadAxis)6) == 0 && Input.GetGamepadAxis((GamepadAxis)(-1)) == 0,
+			"axes outside the enum are 0");
+	}
+
 	private void CheckTimeAndLog()
 	{
 		Check(Time.DeltaTime == 0.25f && Time.FrameCount == 0 && Time.TotalTime == 0 && Time.UnpausedTime == 0,
@@ -580,6 +603,9 @@ public sealed class ApiCoverage : Script
 		Check(Application.IsPaused, "Application.IsPaused once it is set");
 		Application.IsPaused = false;
 		Check(!Application.IsPaused, "Application.IsPaused once it plays on");
+		Check(!Input.IsMouseCaptured, "Input.IsMouseCaptured of a game that did not ask");
+		Input.IsMouseCaptured = true;
+		Check(Input.IsMouseCaptured, "Input.IsMouseCaptured once it is set");
 	}
 
 	private void CheckLevels()

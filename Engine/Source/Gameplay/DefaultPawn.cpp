@@ -65,16 +65,23 @@ void ADefaultPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 		{"DefaultPawn_MoveForward", EKey::S, -1.0f},
 		{"DefaultPawn_MoveForward", EKey::Up, 1.0f},
 		{"DefaultPawn_MoveForward", EKey::Down, -1.0f},
+		{"DefaultPawn_MoveForward", EGamepadAxis::LeftY, 1.0f},
 		{"DefaultPawn_MoveRight", EKey::D, 1.0f},
 		{"DefaultPawn_MoveRight", EKey::A, -1.0f},
 		{"DefaultPawn_MoveRight", EKey::Right, 1.0f},
 		{"DefaultPawn_MoveRight", EKey::Left, -1.0f},
+		{"DefaultPawn_MoveRight", EGamepadAxis::LeftX, 1.0f},
 		{"DefaultPawn_MoveUp", EKey::E, 1.0f},
 		{"DefaultPawn_MoveUp", EKey::Space, 1.0f},
 		{"DefaultPawn_MoveUp", EKey::Q, -1.0f},
 		{"DefaultPawn_MoveUp", EKey::C, -1.0f},
+		{"DefaultPawn_MoveUp", EGamepadButton::FaceBottom, 1.0f},
+		{"DefaultPawn_MoveUp", EGamepadButton::LeftThumbstick, 1.0f},
+		{"DefaultPawn_MoveUp", EGamepadButton::RightThumbstick, -1.0f},
 		{"DefaultPawn_Turn", FKey::MouseX(), 0.15f},
 		{"DefaultPawn_LookUp", FKey::MouseY(), -0.15f},
+		{"DefaultPawn_TurnRate", EGamepadAxis::RightX, 120.0f},
+		{"DefaultPawn_LookUpRate", EGamepadAxis::RightY, -90.0f},
 	};
 	FPlayerInput& Mappings = GetWorld()->GetPlayerInput();
 	std::vector<std::string> Known;
@@ -92,6 +99,8 @@ void ADefaultPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCompone
 	PlayerInputComponent->BindAxis("DefaultPawn_MoveUp", this, &ADefaultPawn::MoveUp);
 	PlayerInputComponent->BindAxis("DefaultPawn_Turn", this, &ADefaultPawn::Turn);
 	PlayerInputComponent->BindAxis("DefaultPawn_LookUp", this, &ADefaultPawn::LookUp);
+	PlayerInputComponent->BindAxis("DefaultPawn_TurnRate", this, &ADefaultPawn::TurnAtRate);
+	PlayerInputComponent->BindAxis("DefaultPawn_LookUpRate", this, &ADefaultPawn::LookUpAtRate);
 }
 
 void ADefaultPawn::MoveForward(float Value)
@@ -126,4 +135,14 @@ void ADefaultPawn::Turn(float Value)
 void ADefaultPawn::LookUp(float Value)
 {
 	AddControllerPitchInput(Value);
+}
+
+void ADefaultPawn::TurnAtRate(float Rate)
+{
+	AddControllerYawRate(Rate);
+}
+
+void ADefaultPawn::LookUpAtRate(float Rate)
+{
+	AddControllerPitchRate(Rate);
 }

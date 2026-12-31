@@ -224,6 +224,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	// After the panels, so that what they changed shows at once.
 	UpdatePoses();
+	Viewport.SetGameHasKeys(WantsGameInput());
 	Viewport.Draw(*Session, *Renderer, Device, &Assets, Navigation.get());
 	if (IsPlaying() && Viewport.IsUsingSceneCamera() && Viewport.WasSceneClicked())
 	{

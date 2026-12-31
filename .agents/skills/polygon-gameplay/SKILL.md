@@ -86,6 +86,10 @@ public:
   `OnPressed`, `OnReleased`, `OnHovered` and `OnUnhovered` alike. `AddWeakLambda(this, [this]() { ... })` takes any
   function, such as one that knows which button it is for. A click on a button is not in `GetInput()` nor in the pawn's
   bindings. Setting the Button component's `bEnabled` to false greys it out.
+- For a gamepad and the arrow keys, tick `DefaultFocus` on the button of each menu where choosing begins. While that one
+  is on the screen, the directional pad, the left stick and the arrow keys go from button to button, the bottom face
+  button, Enter and Space press the chosen one, with the same events as the mouse, and the game's code has none of these
+  keys. Leave it off for buttons that are on the screen while the game is played.
 - Events of your own: a member `TMulticastDelegate<int32> OnScoreChanged;`, others `AddDynamic` to it, and
   `OnScoreChanged.Broadcast(Score)` calls them. Bindings end with the object they were added for.
 - Levels: `GetWorld()->OpenLevel("Scenes/Level2.scene.json")` plays another scene from the next frame on and
@@ -133,6 +137,8 @@ public:
 		Input->BindAxis("MoveForward", this, &AHero::MoveForward);
 		Input->BindAxis("Turn", this, &APawn::AddControllerYawInput);
 		Input->BindAxis("LookUp", this, &APawn::AddControllerPitchInput);
+		Input->BindAxis("TurnRate", this, &APawn::AddControllerYawRate);
+		Input->BindAxis("LookUpRate", this, &APawn::AddControllerPitchRate);
 		Input->BindAction("Jump", IE_Pressed, this, &ACharacter::Jump);
 	}
 
@@ -141,10 +147,18 @@ public:
 ```
 
 - The names bound are `Project.json`'s `Input` mappings, which the C++ template writes (MoveForward, MoveRight, Turn,
-  LookUp, Jump): `"Axes": [ { "Name": "Turn", "Key": "MouseX", "Scale": 0.2 } ]`, `"Actions": [ { "Name": "Jump", "Key":
-  "Space" } ]`. Keys are `Platform/Input.h`'s names, `LeftMouseButton` and its sisters, `MouseX`, `MouseY` (up is
+  LookUp, TurnRate, LookUpRate, Jump): `"Axes": [ { "Name": "Turn", "Key": "MouseX", "Scale": 0.2 } ]`, `"Actions": [ {
+  "Name": "Jump", "Key": "Space" } ]`. Keys are `Platform/Input.h`'s names, `LeftMouseButton` and its sisters, `MouseX`, `MouseY` (up is
   positive) and `MouseWheelAxis`; a name the engine does not know is a warning when the game starts. `BindKey(EKey::Escape,
   IE_Pressed, ...)` binds a key directly.
+- Gamepads have Unreal's names (`FKey::FromName` lists them): `Gamepad_FaceButton_Bottom` (A or cross) and its sisters,
+  `Gamepad_LeftShoulder`, `Gamepad_RightTrigger`, `Gamepad_DPad_Up`, `Gamepad_Special_Right` (Menu or Options), and the
+  axes `Gamepad_LeftX`, `Gamepad_LeftY` (up is positive), `Gamepad_RightX`, `Gamepad_RightY`, `Gamepad_RightTriggerAxis`.
+  Moving takes a stick as it takes W: `{ "Name": "MoveForward", "Key": "Gamepad_LeftY" }`. Turning does not take it as it
+  takes the mouse, whose value is how far it moved in the frame: map it to an axis of its own with degrees per second as
+  the scale, `{ "Name": "TurnRate", "Key": "Gamepad_RightX", "Scale": 150 }`, and bind `AddControllerYawRate`, or
+  multiply with `GetWorld()->GetDeltaSeconds()`. Projects made before have none of these mappings: add them. The player
+  controller's `IsUsingGamepad` says which buttons to tell the player of.
 - The pawn the player gets: a pawn of the scene with `AutoPossessPlayer` ticked, else a new `DefaultPawnClass` at the
   first entity with the `PlayerStart` class. The player looks through the first camera at or below the pawn, which turns
   with the controller (put a camera entity below a character as its head); `ADefaultPawn` is its own camera. The C++

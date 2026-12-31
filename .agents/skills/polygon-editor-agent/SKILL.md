@@ -134,6 +134,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   `Step` on, as C#'s `Input` reads them: a key that goes down is "pressed" in exactly one frame. Hold a key for one
   `Step { "Frames": 1 }` and release it with `SetInput { "Keys": [] }` to tap it. `MouseButtons` and
   `MousePosition` work the same way.
+- A gamepad: `SetInput { "GamepadButtons": ["FaceBottom"], "GamepadAxes": { "LeftY": 1 } }`, with the names of C#'s
+  `GamepadButton` and `GamepadAxis`. In a menu one of whose buttons has `"DefaultFocus": true`, `DPadDown` goes to the next
+  button and `FaceBottom` presses it, each held for a `Step` and released for one; call `SetInput {}` once before the
+  first `Step`, so that there is a screen.
 - Clicking a button: `SetInput { "MouseOver": "Menu/Play", "MouseButtons": ["Left"] }`, `Step`, `SetInput {}`, `Step`.
   `MouseOver` puts the cursor on the middle of a widget, for a `ScreenSize` of 800 x 450 unless given (the size of a
   Screenshot). Buttons hear nothing while the game has the mouse captured (a game mode's player controller without

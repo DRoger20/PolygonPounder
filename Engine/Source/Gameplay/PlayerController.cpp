@@ -52,6 +52,16 @@ float APlayerController::GetInputKeyValue(FKey Key) const
 	return GetWorld() != nullptr ? Key.GetValue(GetWorld()->GetInput()) : 0.0f;
 }
 
+bool APlayerController::IsGamepadConnected() const
+{
+	return GetWorld() != nullptr && GetWorld()->GetInput().IsGamepadConnected();
+}
+
+bool APlayerController::IsUsingGamepad() const
+{
+	return GetWorld() != nullptr && GetWorld()->GetInput().IsUsingGamepad();
+}
+
 void APlayerController::TickPlayerInput(bool bGamePaused)
 {
 	UWorld* PlayWorld = GetWorld();

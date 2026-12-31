@@ -528,6 +528,64 @@ TEST_CASE("The default pawn flies where the player looks, through a camera of it
 	CHECK(glm::distance(Pawn->GetActorLocation(), FVector(0.0f, 0.0f, -4.0f)) == doctest::Approx(0.8f));
 }
 
+TEST_CASE("The default pawn flies with a gamepad too, and turns as fast at any frame rate")
+{
+	const auto Fly = [](int32 NumFrames)
+	{
+		FWorldFixture Fixture;
+		Fixture.Desc.GameMode = "GameModeBase";
+		Fixture.Start();
+		Fixture.Tick();
+		APlayerController* Player = Fixture.World->GetFirstPlayerController();
+		REQUIRE(Player != nullptr);
+		CHECK_FALSE(Player->IsGamepadConnected());
+		CHECK_FALSE(Player->IsUsingGamepad());
+
+		// Half a second to the right and up, with the stick half way to the side.
+		Fixture.Input.SetGamepadAxis(EGamepadAxis::RightX, 0.5f);
+		Fixture.Input.SetGamepadAxis(EGamepadAxis::RightY, 1.0f);
+		CHECK(Player->IsGamepadConnected());
+		CHECK(Player->IsUsingGamepad());
+		for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+		{
+			Fixture.Tick(0.5 / NumFrames);
+		}
+		const FRotator Turned = Player->GetControlRotation();
+		CHECK(Turned.Yaw == doctest::Approx(-30.0f));
+		CHECK(Turned.Pitch == doctest::Approx(45.0f));
+
+		// Then at half speed to the left, and up.
+		Player->SetControlRotation(FRotator());
+		Fixture.Input.SetGamepadAxis(EGamepadAxis::RightX, 0.0f);
+		Fixture.Input.SetGamepadAxis(EGamepadAxis::RightY, 0.0f);
+		Fixture.Input.SetGamepadAxis(EGamepadAxis::LeftX, -0.5f);
+		Fixture.Tick(0.5);
+		CheckNear(Fixture.World->GetPlayerPawn()->GetActorLocation(), FVector(-2.0f, 0.0f, 0.0f));
+		Fixture.Input.SetGamepadAxis(EGamepadAxis::LeftX, 0.0f);
+		Fixture.Input.SetGamepadButton(EGamepadButton::FaceBottom, true);
+		Fixture.Tick(0.5);
+		CheckNear(Fixture.World->GetPlayerPawn()->GetActorLocation(), FVector(-2.0f, 4.0f, 0.0f));
+	};
+	Fly(5);
+	Fly(60);
+}
+
+TEST_CASE("A pawn without a player turns nothing at any rate")
+{
+	FWorldFixture Fixture;
+	const FEntity Entity = Fixture.AddEntity("Pawn", {{"TestPawn", {}}});
+	Fixture.Start();
+	Fixture.Tick();
+	APawn* Pawn = Cast<APawn>(Fixture.World->GetActor(Entity));
+	REQUIRE(Pawn != nullptr);
+	const FRotator Before = Pawn->GetControlRotation();
+	Pawn->AddControllerYawRate(100.0f);
+	Pawn->AddControllerPitchRate(100.0f);
+	Fixture.Tick();
+	CHECK(Pawn->GetControlRotation().Yaw == Before.Yaw);
+	CHECK(Pawn->GetControlRotation().Pitch == Before.Pitch);
+}
+
 TEST_CASE("The project's mappings come before the default pawn's, and keys that do not exist are said")
 {
 	FWorldFixture Fixture;

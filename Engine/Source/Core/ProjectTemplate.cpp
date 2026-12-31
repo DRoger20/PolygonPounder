@@ -339,14 +339,18 @@ CreateProjectFromTemplate(const std::filesystem::path& Root, std::string_view Na
 		Project.GameModule = Project.Name;
 		Project.GameMode = Project.Name + "GameModeBase";
 		// Unreal's usual names, for a pawn's SetupPlayerInputComponent. Up is positive for LookUp, as for the mouse,
-		// where Unreal's pitch input looks down.
-		Project.Input.Actions = {{"Jump", "Space"}};
+		// where Unreal's pitch input looks down. The rates are a gamepad's: degrees per second.
+		Project.Input.Actions = {{"Jump", "Space"}, {"Jump", "Gamepad_FaceButton_Bottom"}};
 		Project.Input.Axes = {{"MoveForward", "W", 1.0f},
 							  {"MoveForward", "S", -1.0f},
+							  {"MoveForward", "Gamepad_LeftY", 1.0f},
 							  {"MoveRight", "D", 1.0f},
 							  {"MoveRight", "A", -1.0f},
+							  {"MoveRight", "Gamepad_LeftX", 1.0f},
 							  {"Turn", "MouseX", 0.2f},
-							  {"LookUp", "MouseY", -0.2f}};
+							  {"LookUp", "MouseY", -0.2f},
+							  {"TurnRate", "Gamepad_RightX", 150.0f},
+							  {"LookUpRate", "Gamepad_RightY", -100.0f}};
 		Files.emplace_back(GameCMakeFile, Expand(GameCMakeText, Name));
 		const std::string GameMode = std::string(GameSourceFolder) + "/" + Project.GameMode;
 		Files.emplace_back(GameMode + ".h", Expand(GameModeHeaderText, Name));

@@ -138,9 +138,9 @@ public:
 	void SetSaveGames(const FSaveGameStore* SaveGames);
 
 	/**
-	 * The loop the scripts run in, which Application.Quit asks to quit, Application.IsPaused pauses, and Scene.Load
-	 * asks to play another scene. With none (the default), they only log a warning. Must outlive the host, or be taken
-	 * away again.
+	 * The loop the scripts run in, which Application.Quit asks to quit, Application.IsPaused pauses, Scene.Load asks
+	 * to play another scene, and Input.IsMouseCaptured asks for the mouse. With none (the default), they only log a
+	 * warning. Must outlive the host, or be taken away again.
 	 */
 	void SetLoop(FEngineLoop* Loop);
 

@@ -336,7 +336,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	Registry.AddComponent<FAnimationPlayerComponent>(Feet);
 	Scene.CreateEntity("Target");
 	const FEntity Config = Scene.CreateEntity("Config");
-	Registry.GetComponent<FTransformComponent>(Config).Scale.x = static_cast<float>(EKey::Count);
+	Registry.GetComponent<FTransformComponent>(Config).Scale = glm::vec3(static_cast<float>(EKey::Count),
+																		 static_cast<float>(EGamepadButton::Count),
+																		 static_cast<float>(EGamepadAxis::Count));
 #if defined(PP_TEST_WITH_PHYSICS)
 	Registry.AddComponent<FColliderComponent>(Entity);
 	// Clear of the ground, so the first step does not push or turn it (the hierarchy checks expect no rotation).
@@ -379,6 +381,11 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	Input.SetMouseButton(EMouseButton::Left, true);
 	Input.SetCursorPosition(glm::dvec2(100.0, 50.0));
 	Input.AddScroll(glm::dvec2(0.0, 1.0));
+	Input.SetGamepadButton(EGamepadButton::DPadLeft, true);
+	Input.SetGamepadAxis(EGamepadAxis::LeftX, 0.5f);
+	Input.SetGamepadAxis(EGamepadAxis::LeftY, -0.25f);
+	Input.SetGamepadAxis(EGamepadAxis::RightX, -1.0f);
+	Input.SetGamepadAxis(EGamepadAxis::RightTrigger, 0.75f);
 
 	Update(0.25);
 	for (const FLogLine& Line : Log)
@@ -394,6 +401,7 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	CHECK(CountLog(ELogVerbosity::Error, "API coverage error") == 1);
 	CHECK(Loop.IsQuitRequested());
 	CHECK_FALSE(Loop.IsPaused());
+	CHECK(Loop.WantsMouseCapture());
 	CHECK(Loop.TakeRequestedScene() == std::optional<std::string>("Prefabs/Crate.prefab.json"));
 	Host->SetLoop(nullptr);
 	Host->SetSaveGames(nullptr);
@@ -480,6 +488,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "Without input every key and button reads as r
 	Update(0.25);
 	CHECK(CountLog(ELogVerbosity::Error, "API coverage FAIL: key A") == 1);
 	CHECK(CountLog(ELogVerbosity::Error, "API coverage FAIL: MousePosition") == 1);
+	CHECK(CountLog(ELogVerbosity::Error, "API coverage FAIL: a gamepad is in use") == 1);
+	CHECK(CountLog(ELogVerbosity::Error, "API coverage FAIL: DPadLeft") == 1);
+	CHECK(CountLog(ELogVerbosity::Error, "API coverage FAIL: sticks") == 1);
 	CHECK(Host->HasScript(Entity));
 }
 
@@ -941,6 +952,75 @@ TEST_CASE_FIXTURE(FScriptFixture, "Application.IsPaused pauses the session's loo
 	Update();
 	CHECK(NameOf(Scene, Pauser) == "Nobody to pause");
 	CHECK(CountLog(ELogVerbosity::Warning, "Application.IsPaused was set, but nothing runs this session") == 1);
+}
+
+TEST_CASE_FIXTURE(FScriptFixture, "Scripts capture the mouse and let it go, whatever else asks for it")
+{
+	/** Asks for the mouse, or not, every frame, as the world of a game's C++ code does. */
+	class FAskingSystem final : public FSystem
+	{
+	public:
+		explicit FAskingSystem(FEngineLoop& InLoop) : Loop(InLoop) {}
+		void OnUpdate(FScene&, double) override { Loop.SetWantsMouseCapture(bAsks); }
+
+		FEngineLoop& Loop;
+		bool bAsks = false;
+	};
+	const FEntity Capturer = AddScripted("Capturer", "TestScripts.MouseCapturer");
+	{
+		FEngineLoop Loop;
+		auto Asking = std::make_unique<FAskingSystem>(Loop);
+		FAskingSystem& World = *Asking;
+		Loop.AddSystem(std::move(Asking));
+		FScriptSessionDesc Session;
+		Session.Loop = &Loop;
+		Session.Input = &Input;
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, Session));
+
+		// Until a script says something, it is the world's to say.
+		World.bAsks = true;
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK(Loop.WantsMouseCapture());
+		CHECK(NameOf(Scene, Capturer) == "Captured");
+		World.bAsks = false;
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK_FALSE(Loop.WantsMouseCapture());
+		CHECK(NameOf(Scene, Capturer) == "Free");
+
+		Input.SetKey(EKey::C, true);
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK(Loop.WantsMouseCapture());
+		Input.BeginFrame();
+		Input.SetKey(EKey::C, false);
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK(Loop.WantsMouseCapture());
+		CHECK(NameOf(Scene, Capturer) == "Captured");
+		World.bAsks = true;
+		Input.SetKey(EKey::F, true);
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK_FALSE(Loop.WantsMouseCapture());
+		Input.BeginFrame();
+	}
+	CHECK(CountLog(ELogVerbosity::Warning, "Input.IsMouseCaptured") == 0);
+
+	// The next session starts over, and without one there is nothing to capture it.
+	{
+		FEngineLoop Loop;
+		FScriptSessionDesc Session;
+		Session.Loop = &Loop;
+		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Host, Scene, Session));
+		Loop.SetWantsMouseCapture(true);
+		Loop.Tick(Scene, 1.0 / 60.0);
+		CHECK(Loop.WantsMouseCapture());
+	}
+	Input.SetKey(EKey::C, true);
+	Input.BeginFrame();
+	Input.SetKey(EKey::C, false);
+	Input.SetKey(EKey::C, true);
+	Host->SetInput(&Input);
+	Update();
+	CHECK(NameOf(Scene, Capturer) == "Free");
+	CHECK(CountLog(ELogVerbosity::Warning, "Input.IsMouseCaptured was set, but nothing runs this session") == 1);
 }
 
 TEST_CASE_FIXTURE(FScriptFixture, "Scripts of a button and of what is above it hear what the mouse does to it")

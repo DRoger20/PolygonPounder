@@ -698,21 +698,23 @@ struct FProgressBarComponent
 	glm::vec2 BorderPadding{0.0f};
 };
 
-/** What the mouse does to a button. */
+/** What the player does to a button. */
 enum class EButtonState : uint8
 {
 	Normal,
-	/** The cursor is on it. */
+	/** The cursor is on it, or it is the one chosen with a gamepad or the keys. */
 	Hovered,
-	/** The left mouse button holds it down, with the cursor on it. */
+	/** The left mouse button holds it down, with the cursor on it, or the button or key that presses the chosen one. */
 	Pressed,
 };
 
 /**
  * Makes the entity's widget (FWidgetComponent) a button, after Unreal's, with the widgets below it, such as its text.
  * The game's code hears of clicks: C++ from the actor's OnClicked, C# in OnButtonClicked of the scripts on it or above
- * it. Its Image shows what the mouse does to it: these colours take the place of the Image's own, which is the one it
+ * it. Its Image shows what the player does to it: these colours take the place of the Image's own, which is the one it
  * has when nothing happens.
+ *
+ * The mouse reaches every button. For a gamepad and the arrow keys, a menu has one with bDefaultFocus.
  */
 struct FButtonComponent
 {
@@ -721,6 +723,13 @@ struct FButtonComponent
 	glm::vec4 HoveredColor{0.85f, 0.85f, 0.85f, 1.0f};
 	glm::vec4 PressedColor{0.65f, 0.65f, 0.65f, 1.0f};
 	glm::vec4 DisabledColor{1.0f, 1.0f, 1.0f, 0.4f};
+	/**
+	 * While it is on the screen, its buttons can be chosen without a mouse, beginning with this one: a gamepad's
+	 * directional pad or left stick and the arrow keys go to the next in their direction, and its bottom face button,
+	 * Enter and Space press it. The game's code has none of these then (FWidgetInput). Without such a button on the
+	 * screen they are all the game's.
+	 */
+	bool bDefaultFocus = false;
 	/** Kept up to date while the game plays (FWidgetInput). */
 	EButtonState State = EButtonState::Normal;
 };

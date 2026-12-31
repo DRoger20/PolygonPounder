@@ -10,6 +10,7 @@
 #include "Editor/Editor.h"
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <exception>
 #include <fstream>
@@ -1229,8 +1230,8 @@ void FAgentApi::AddFileAndPlayCommands()
 		});
 
 	Add("SetInput",
-		"Sets the keyboard and mouse the game reads from the next Step on: the keys and buttons listed are held, all "
-		"others are released. A key that goes down reads as pressed in one frame, then as held",
+		"Sets the keyboard, mouse and gamepad the game reads from the next Step on: the keys and buttons listed are "
+		"held, all others are released. A key that goes down reads as pressed in one frame, then as held",
 		Arguments(
 			{{"Keys",
 			  FJson{
@@ -1249,6 +1250,23 @@ void FAgentApi::AddFileAndPlayCommands()
 					{"items", {{"type", "number"}}},
 					{"description",
 					 "The cursor position [x, y] in pixels from the top left of the screen (default: unchanged)"}}},
+			 {"GamepadButtons",
+			  FJson{
+				  {"type", "array"},
+				  {"items", {{"type", "string"}}},
+				  {"description",
+				   "The gamepad buttons to hold, named as the C# GamepadButton enum names them: FaceBottom (A or "
+				   "cross), "
+				   "FaceRight, FaceLeft, FaceTop, LeftShoulder, RightShoulder, LeftTrigger, RightTrigger, SpecialLeft, "
+				   "SpecialRight (Menu or Options), LeftThumbstick, RightThumbstick, DPadUp, DPadDown, DPadLeft, "
+				   "DPadRight. A gamepad is connected once anything on it was used"}}},
+			 {"GamepadAxes",
+			  FJson{
+				  {"type", "object"},
+				  {"additionalProperties", {{"type", "number"}}},
+				  {"description",
+				   "Where its sticks and triggers are held, 0 for those left out: LeftX, LeftY, RightX and RightY from "
+				   "-1 to 1, right and up being positive, LeftTrigger and RightTrigger from 0 to 1"}}},
 			 {"MouseOver",
 			  EntityProperty("Instead of MousePosition: a widget, such as a button, whose middle the cursor goes to")},
 			 {"ScreenSize",
@@ -1285,9 +1303,29 @@ void FAgentApi::AddFileAndPlayCommands()
 			};
 			std::vector<EKey> Keys;
 			std::vector<EMouseButton> Buttons;
-			if (!ReadNames("Keys", Keys) || !ReadNames("MouseButtons", Buttons))
+			std::vector<EGamepadButton> GamepadButtons;
+			if (!ReadNames("Keys", Keys) || !ReadNames("MouseButtons", Buttons) ||
+				!ReadNames("GamepadButtons", GamepadButtons))
 			{
 				return false;
+			}
+			std::array<float, static_cast<size_t>(EGamepadAxis::Count)> GamepadAxes{};
+			if (const FJson* Value = FindArgument(Call.Args, "GamepadAxes"))
+			{
+				if (!Value->is_object())
+				{
+					return Call.Fail("\"GamepadAxes\" must be an object of numbers, such as { \"LeftX\": 1 }");
+				}
+				for (const auto& [Name, Position] : Value->items())
+				{
+					EGamepadAxis Axis = EGamepadAxis::Count;
+					if (!LexFromString(Name, Axis) || !Position.is_number())
+					{
+						return Call.Fail("\"GamepadAxes\": \"" + Name +
+										 "\" must be one of the names the description lists, and its value a number");
+					}
+					GamepadAxes[static_cast<size_t>(Axis)] = Position.get<float>();
+				}
 			}
 			const auto ReadPair = [&Call](const char* Name, std::optional<glm::dvec2>& OutPair) -> bool
 			{
@@ -1356,6 +1394,27 @@ void FAgentApi::AddFileAndPlayCommands()
 			if (Position)
 			{
 				Input.SetCursorPosition(*Position);
+			}
+			for (uint8 Index = 0; Index < static_cast<uint8>(EGamepadButton::Count); ++Index)
+			{
+				const EGamepadButton Button = static_cast<EGamepadButton>(Index);
+				const bool bDown =
+					std::find(GamepadButtons.begin(), GamepadButtons.end(), Button) != GamepadButtons.end();
+				// The triggers are where their axes say, which is all the way when they are held as buttons.
+				if (Button != EGamepadButton::LeftTrigger && Button != EGamepadButton::RightTrigger)
+				{
+					Input.SetGamepadButton(Button, bDown);
+				}
+				else if (bDown)
+				{
+					const bool bLeft = Button == EGamepadButton::LeftTrigger;
+					GamepadAxes[static_cast<size_t>(bLeft ? EGamepadAxis::LeftTrigger : EGamepadAxis::RightTrigger)] =
+						1.0f;
+				}
+			}
+			for (uint8 Index = 0; Index < static_cast<uint8>(EGamepadAxis::Count); ++Index)
+			{
+				Input.SetGamepadAxis(static_cast<EGamepadAxis>(Index), GamepadAxes[Index]);
 			}
 			Call.Result["Keys"] = std::move(Held);
 			Call.Result["MousePosition"] = FJson::array({Input.GetCursorPosition().x, Input.GetCursorPosition().y});

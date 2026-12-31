@@ -67,17 +67,18 @@ public:
 	virtual void NotifyActorBeginOverlap(AActor* Other) { (void)Other; }
 	virtual void NotifyActorEndOverlap(AActor* Other) { (void)Other; }
 
-	// ---- The mouse on its button, after Unreal's UButton ----
+	// ---- The player on its button, after Unreal's UButton ----
 
 	/**
-	 * For an entity of the user interface with a Button component: the left mouse button went down on it and up again.
+	 * For an entity of the user interface with a Button component: the left mouse button went down on it and up again,
+	 * or it was pressed with a gamepad or the keys (FButtonComponent::bDefaultFocus).
 	 * To hear of it: FindActor("Play")->OnClicked.AddDynamic(this, &AMenu::StartGame), in BeginPlay.
 	 */
 	TMulticastDelegate<> OnClicked;
 	/** It went down on it, and then up, wherever the cursor is by then. */
 	TMulticastDelegate<> OnPressed;
 	TMulticastDelegate<> OnReleased;
-	/** The cursor came onto it, or left it. */
+	/** The cursor came onto it, or left it; or it is the one that a gamepad or the keys choose, or no longer. */
 	TMulticastDelegate<> OnHovered;
 	TMulticastDelegate<> OnUnhovered;
 

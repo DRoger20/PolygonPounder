@@ -110,7 +110,8 @@ public abstract class Script
 	}
 
 	/// <summary>
-	/// Called when a button of the user interface is clicked: the left mouse button went down on it and up again.
+	/// Called when a button of the user interface is clicked: the left mouse button went down on it and up again, or it
+	/// was pressed with a gamepad or the keys (<see cref="Button.DefaultFocus"/>).
 	/// A button's events go to the scripts of its own entity and then to those of the entities above it, so one script
 	/// on a menu hears of every button in it. They run in the frame they happen in, before <see cref="OnUpdate"/>.
 	/// </summary>
@@ -119,7 +120,7 @@ public abstract class Script
 	{
 	}
 
-	/// <summary>Called when the left mouse button goes down on a button, here or below this entity.</summary>
+	/// <summary>Called when a button, here or below this entity, goes down, as <see cref="OnButtonClicked"/> says.</summary>
 	/// <param name="button">The entity with the <see cref="Button"/> component.</param>
 	protected internal virtual void OnButtonPressed(Entity button)
 	{
@@ -134,7 +135,9 @@ public abstract class Script
 	{
 	}
 
-	/// <summary>Called when the cursor comes onto a button, here or below this entity.</summary>
+	/// <summary>
+	/// Called when the cursor comes onto a button, here or below this entity, or a gamepad or the keys choose it.
+	/// </summary>
 	/// <param name="button">The entity with the <see cref="Button"/> component.</param>
 	protected internal virtual void OnButtonHovered(Entity button)
 	{

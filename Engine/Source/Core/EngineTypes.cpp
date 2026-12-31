@@ -352,8 +352,12 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 			"PressedColor", "Its Image's colour while it is held down", EPropertyFlags::Color)
 		.Property<&FButtonComponent::DisabledColor>(
 			"DisabledColor", "Its Image's colour while it is not enabled", EPropertyFlags::Color)
+		.Property<&FButtonComponent::bDefaultFocus>("DefaultFocus",
+													"Where choosing buttons with a gamepad or the arrow keys begins, "
+													"which a menu needs one for: those keys are "
+													"the menu's while it is on the screen")
 		.Property<&FButtonComponent::State>(
-			"State", "What the mouse does to it while the game plays", EPropertyFlags::Transient);
+			"State", "What the player does to it while the game plays", EPropertyFlags::Transient);
 
 	Types.RegisterComponent<FScriptComponent>("Script", "Runs C# script classes on the entity")
 		.Property<&FScriptComponent::Scripts>(
