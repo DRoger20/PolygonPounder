@@ -3,6 +3,7 @@
 #include "Core/Log.h"
 #include "Core/Scene.h"
 #include "Graphics/BufferCapacity.h"
+#include "Graphics/ClearTexture.h"
 
 #include <algorithm>
 #include <array>
@@ -240,7 +241,7 @@ void FLocalLighting::Upload(nvrhi::ICommandList& CommandList) const
 	}
 	if (!Shadows.Faces.empty())
 	{
-		CommandList.clearDepthStencilTexture(ShadowAtlas, nvrhi::AllSubresources, true, 1.0f, false, 0);
+		ClearDepthTexture(CommandList, ShadowAtlas);
 	}
 }
 

@@ -6,6 +6,7 @@
 #include "Core/WidgetLayout.h"
 #include "Graphics/BindingConventions.h"
 #include "Graphics/BufferCapacity.h"
+#include "Graphics/ClearTexture.h"
 #include "Graphics/LocalLighting.h"
 #include "Graphics/MeshSkinner.h"
 #include "Graphics/OverlayRenderer.h"
@@ -1344,7 +1345,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	if (!CameraView)
 	{
 		CommandList->open();
-		CommandList->clearTextureFloat(ColorTarget, nvrhi::AllSubresources, nvrhi::Color(0.05f, 0.06f, 0.08f, 1.0f));
+		ClearColorTexture(*CommandList, ColorTarget, nvrhi::Color(0.05f, 0.06f, 0.08f, 1.0f));
 		DrawWidgets(Scene, *ColorTarget, nullptr, nullptr);
 		CommandList->close();
 		NvDevice->executeCommandList(CommandList);
@@ -1720,16 +1721,15 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	{
 		ParticleRenderer->Upload(*CommandList);
 	}
-	CommandList->clearTextureFloat(
-		HdrTexture,
-		nvrhi::AllSubresources,
-		nvrhi::Color(Camera.ClearColor.r, Camera.ClearColor.g, Camera.ClearColor.b, Camera.ClearColor.a));
-	CommandList->clearDepthStencilTexture(DepthTexture, nvrhi::AllSubresources, true, 1.0f, false, 0);
+	ClearColorTexture(*CommandList,
+					  HdrTexture,
+					  nvrhi::Color(Camera.ClearColor.r, Camera.ClearColor.g, Camera.ClearColor.b, Camera.ClearColor.a));
+	ClearDepthTexture(*CommandList, DepthTexture);
 
 	for (size_t Index = 0; Index < Shadows.Cascades.size(); ++Index)
 	{
 		const nvrhi::TextureSubresourceSet Layer(0, 1, static_cast<uint32>(Index), 1);
-		CommandList->clearDepthStencilTexture(ShadowMap, Layer, true, 1.0f, false, 0);
+		ClearDepthTexture(*CommandList, ShadowMap, 1.0f, Layer);
 		nvrhi::GraphicsState ShadowState;
 		ShadowState.framebuffer = ShadowFramebuffers[Index];
 		ShadowState.viewport.addViewportAndScissorRect(
@@ -2030,7 +2030,7 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 	{
 		CommandList->open();
 		CommandList->clearTextureUInt(PickTarget, nvrhi::AllSubresources, 0);
-		CommandList->clearDepthStencilTexture(PickDepth, nvrhi::AllSubresources, true, Depth, false, 0);
+		ClearDepthTexture(*CommandList, PickDepth, Depth);
 		nvrhi::GraphicsState State;
 		State.framebuffer = PickFramebuffer;
 		State.viewport.addViewportAndScissorRect(nvrhi::Viewport(1.0f, 1.0f));
@@ -2182,7 +2182,7 @@ void FRenderer::DrawOutline(const FRenderView& View,
 {
 	const nvrhi::Viewport Viewport(static_cast<float>(OutlineMask->getDesc().width),
 								   static_cast<float>(OutlineMask->getDesc().height));
-	CommandList->clearTextureFloat(OutlineMask, nvrhi::AllSubresources, nvrhi::Color(0.0f));
+	ClearColorTexture(*CommandList, OutlineMask, nvrhi::Color(0.0f));
 	nvrhi::GraphicsState MaskState;
 	MaskState.framebuffer = OutlineMaskFramebuffer;
 	MaskState.viewport.addViewportAndScissorRect(Viewport);

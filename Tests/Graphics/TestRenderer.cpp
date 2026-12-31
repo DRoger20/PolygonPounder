@@ -134,6 +134,29 @@ TEST_CASE("A scene without a camera clears the target and reports failure")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("Images that are only cleared are kept until that is done, also when they are replaced at once")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const auto RenderToNewImage = [&Fixture](uint32 Width)
+	{
+		const nvrhi::TextureHandle Image =
+			Fixture.Device->CreateRenderTarget(Width, Width, nvrhi::Format::RGBA8_UNORM, "Short Lived");
+		REQUIRE(Image != nullptr);
+		return Fixture.Renderer->Render(Fixture.Scene, Image);
+	};
+	// Without a camera nothing is drawn. Nobody but the GPU has the image after this, and it was only just asked.
+	CHECK_FALSE(RenderToNewImage(32));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+
+	// With one but nothing to see, the renderer clears a depth of its own, which it replaces when the size changes.
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 5.0f));
+	for (const uint32 Width : {48u, 32u, 64u})
+	{
+		CHECK(RenderToNewImage(Width));
+	}
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("Renderer rejects invalid meshes and targets")
 {
 	REQUIRE_RENDER_FIXTURE(Fixture);

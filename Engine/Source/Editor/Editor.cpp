@@ -12,6 +12,7 @@
 #include "Editor/EditorStyle.h"
 #include "Editor/ParticlePreview.h"
 #include "Gameplay/GameModule.h"
+#include "Graphics/ClearTexture.h"
 #include "Graphics/RendererAssets.h"
 
 #include <imgui.h>
@@ -345,7 +346,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
 	nvrhi::CommandListHandle CommandList = NvDevice->createCommandList();
 	CommandList->open();
-	CommandList->clearTextureFloat(Target, nvrhi::AllSubresources, nvrhi::Color(0.08f, 0.08f, 0.09f, 1.0f));
+	ClearColorTexture(*CommandList, Target, nvrhi::Color(0.08f, 0.08f, 0.09f, 1.0f));
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
 	Ui->Render(Target);

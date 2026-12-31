@@ -261,6 +261,8 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 - Frames rendered offscreen (tests, screenshots) end with `FRenderDevice::EndOffscreenFrame`, as swapchain frames
   end with `Present`: it limits frames in flight and runs NVRHI's garbage collection. Without it, more than 16
   frames in a row exhaust the versions of volatile constant buffers (the renderer's view constants).
+- Clear textures with `ClearColorTexture` and `ClearDepthTexture` (`Graphics/ClearTexture.h`): NVRHI does not keep a
+  texture alive that is only cleared, so one that is replaced in the next frame would be destroyed too early.
 - Commit early and often. A sandbox reset loses uncommitted work; only committed, packaged state survives.
 
 ## Review checklist (before every commit)
