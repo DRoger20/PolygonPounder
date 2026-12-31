@@ -70,10 +70,24 @@ struct FTonemapSettings
 	float Exposure = 1.0f;
 };
 
-/** The constants of one mesh draw (defined in Renderer.cpp). */
-struct FObjectConstants;
+/** What the last image took to draw: how much of the scene is in it, and how much work that was. */
+struct FRenderStats
+{
+	/** The scene's meshes. */
+	uint32 NumMeshes = 0;
+	/** Those that can be seen; the others are outside the image. They may still cast shadows into it. */
+	uint32 NumVisibleMeshes = 0;
+	/** Calls that draw meshes, in all passes together. One draws all copies of a mesh that have the same textures. */
+	uint32 NumDrawCalls = 0;
+	/** The triangles of the meshes those calls draw. */
+	uint64 NumTriangles = 0;
+};
+
+// Defined in Renderer.cpp.
+struct FMeshBatch;
+struct FMeshDraw;
+struct FObjectData;
 class FMeshSkinner;
-struct FPosedMesh;
 class FWidgetRenderer;
 
 /**
@@ -86,6 +100,9 @@ class FWidgetRenderer;
  *
  * Skinned meshes are drawn in the pose of the closest FAnimationPlayerComponent above them, or on their own entity
  * (FMeshSkinner), and as they are in their file without one.
+ *
+ * Only what is in the image is drawn into it, and only what can cast a shadow into it is drawn for shadows. Copies of a
+ * mesh whose materials have the same textures are drawn together, whatever their colours and other values.
  */
 class FRenderer
 {
@@ -181,6 +198,9 @@ public:
 	void SetAmbientOcclusionSettings(const FAmbientOcclusionSettings& NewSettings) { AmbientOcclusion = NewSettings; }
 	const FAmbientOcclusionSettings& GetAmbientOcclusionSettings() const { return AmbientOcclusion; }
 
+	/** Of the last call of Render that had a camera. */
+	const FRenderStats& GetStats() const { return Stats; }
+
 private:
 	explicit FRenderer(FRenderDevice& InDevice);
 
@@ -209,6 +229,13 @@ private:
 		OutlineMask,
 	};
 
+	struct FMaterialSet
+	{
+		nvrhi::BindingSetHandle Set;
+		/** Different for each set of textures, for sorting. */
+		uint32 Index = 0;
+	};
+
 	struct FGpuEnvironment
 	{
 		nvrhi::TextureHandle Texture;
@@ -230,26 +257,55 @@ private:
 	void RebuildBindingSets(nvrhi::ITexture* Environment);
 	/**
 	 * Binding set 1 of the mesh passes that read materials, made on first use for each set of textures. Colour textures
-	 * (base colour, emissive) are read in their own format, the others as linear data (an RGBA8_UNORM view).
+	 * (base colour, emissive) are read in their own format, the others as linear data (an RGBA8_UNORM view). Null if it
+	 * cannot be made.
 	 */
-	nvrhi::IBindingSet* GetMaterialBindingSet(const FMeshRendererComponent& Material);
+	const FMaterialSet* GetMaterialSet(const FMeshRendererComponent& Material);
 	nvrhi::IGraphicsPipeline* GetSkyPipeline(nvrhi::IFramebuffer* Framebuffer);
 	/** Textures are typeless, so that a material can view an sRGB texture as linear data. */
 	nvrhi::TextureHandle UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName);
+	// The bits of a mesh pipeline's key: the lowest are the pass (EMeshPass).
+	static constexpr uint32 PassKeyMask = 0xFFu;
+	static constexpr uint32 ClockwiseKey = 1u << 8;
+	static constexpr uint32 BothSidesKey = 1u << 9;
+	static constexpr uint32 AlphaTestKey = 1u << 10;
+	static constexpr uint32 BlendedKey = 1u << 11;
+
 	/**
-	 * The pipeline that draws a mesh with this material in a pass, made on first use. Mirrored draws (a world matrix
-	 * with a negative determinant, from a negative scale) turn their triangles clockwise on screen, so their pipeline
-	 * takes clockwise faces as the front. Framebuffer is the pass's; each pass always has the same formats.
+	 * The key of the pipeline that draws a mesh with this material in a pass. Mirrored draws (a world matrix with a
+	 * negative determinant, from a negative scale) turn their triangles clockwise on screen, so their pipeline takes
+	 * clockwise faces as the front.
 	 */
-	nvrhi::IGraphicsPipeline* GetMeshPipeline(EMeshPass Pass,
-											  const FMeshRendererComponent& Material,
-											  bool bMirrored,
-											  nvrhi::IFramebuffer* Framebuffer);
+	static uint32 GetMeshPipelineKey(EMeshPass Pass, const FMeshRendererComponent& Material, bool bMirrored);
+	/** False for pipelines without a pixel shader: they write the depth of solid surfaces, whatever they are made of.
+	 */
+	static bool ReadsMaterial(uint32 PipelineKey);
+	/** Makes the pipeline on first use. Framebuffer is the pass's; each pass always has the same formats. */
+	nvrhi::IGraphicsPipeline* GetMeshPipeline(uint32 Key, nvrhi::IFramebuffer* Framebuffer);
 	/**
-	 * Records a mesh with State's pipeline and bindings into the open CommandList, in its pose if it has one
-	 * (FMeshSkinner::Find).
+	 * Finds the scene's meshes for the passes of one image: fills Draws, and DrawOrder with them sorted so that those
+	 * that can be drawn together are next to each other. False if a material's binding set cannot be made.
 	 */
-	void DrawMesh(nvrhi::GraphicsState& State, FMeshId MeshId, const FPosedMesh* Posed, const FObjectConstants& Object);
+	bool GatherDraws(const FScene& Scene);
+	/**
+	 * Puts what a pass draws, as indices in Draws, into batches in that order, and adds what the shaders read of it to
+	 * Objects and Instances. False if a pipeline cannot be made.
+	 */
+	bool AddBatches(EMeshPass Pass,
+					std::span<const uint32> DrawIndices,
+					nvrhi::IFramebuffer* Framebuffer,
+					std::vector<FMeshBatch>& OutBatches);
+	/** Makes the buffers large enough for Objects and Instances, before recording. False if they cannot be created. */
+	bool EnsureObjectBuffers();
+	/** Records the upload of Objects and Instances into the open CommandList. */
+	void UploadObjects();
+	/**
+	 * Records batches into the open CommandList. State has the framebuffer and the viewport. ViewProjection is for the
+	 * passes that draw shapes alone; null for those that have the view in binding set 0.
+	 */
+	void DrawBatches(nvrhi::GraphicsState& State,
+					 const std::vector<FMeshBatch>& Batches,
+					 const glm::mat4* ViewProjection = nullptr);
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
 	bool EnsureHdrTexture(uint32 Width, uint32 Height);
 	nvrhi::IGraphicsPipeline* GetTonemapPipeline(nvrhi::IFramebuffer* Framebuffer);
@@ -258,9 +314,9 @@ private:
 	/** Creates the outline passes on first use and sizes the mask to the target. */
 	bool EnsureOutlineResources(uint32 Width, uint32 Height);
 	nvrhi::IGraphicsPipeline* GetOutlinePipeline(nvrhi::IFramebuffer* Framebuffer);
-	/** Records View's outline over the target into the open CommandList (after EnsureOutlineResources). */
-	void DrawOutline(const FScene& Scene,
-					 const FRenderView& View,
+	/** Records View's outline over the target into the open CommandList: around Batches, its outlined meshes. */
+	void DrawOutline(const FRenderView& View,
+					 const std::vector<FMeshBatch>& Batches,
 					 const glm::mat4& ViewProjection,
 					 nvrhi::IFramebuffer* TargetFramebuffer,
 					 nvrhi::IGraphicsPipeline* Pipeline,
@@ -278,7 +334,8 @@ private:
 	/** Leaves out the holes of cutout surfaces in passes that write only depth. */
 	nvrhi::ShaderHandle AlphaTestPixelShader;
 	nvrhi::InputLayoutHandle InputLayout;
-	// Shadows, picking and the outline mask draw shapes alone: their set 0 is just the draw's constants.
+	// Shadows, picking and the outline mask draw shapes alone: their set 0 is where they are seen from, and the
+	// objects.
 	nvrhi::ShaderHandle SilhouetteVertexShader;
 	nvrhi::InputLayoutHandle SilhouetteInputLayout;
 	nvrhi::BindingLayoutHandle SilhouetteBindingLayout;
@@ -289,13 +346,17 @@ private:
 	nvrhi::BindingLayoutHandle ViewBindingLayout;
 	nvrhi::BindingLayoutHandle MaterialBindingLayout;
 	nvrhi::BindingSetHandle ViewBindingSet;
-	std::map<FMaterialTextures, nvrhi::BindingSetHandle> MaterialBindingSets;
+	std::map<FMaterialTextures, FMaterialSet> MaterialSets;
 	nvrhi::SamplerHandle Sampler;
 	nvrhi::TextureHandle WhiteTexture;
 	/** (0.5, 0.5, 1): the default normal map; bound but not read, since draws without a normal map skip it. */
 	nvrhi::TextureHandle FlatNormalTexture;
 	std::vector<nvrhi::TextureHandle> Textures;
 	nvrhi::BufferHandle ViewConstants;
+	/** What the shaders read of each mesh (FObjectData). */
+	nvrhi::BufferHandle ObjectBuffer;
+	/** For each copy of a mesh that a batch draws, its index in ObjectBuffer. */
+	nvrhi::BufferHandle InstanceBuffer;
 	nvrhi::CommandListHandle CommandList;
 	nvrhi::TextureHandle DepthTexture;
 	nvrhi::TextureHandle HdrTexture;
@@ -333,7 +394,7 @@ private:
 	nvrhi::ITexture* OcclusionDepthSource = nullptr;
 	std::vector<FGpuMesh> Meshes;
 	glm::vec3 AmbientColor{0.08f};
-	// Picking: one pixel of draw ids (index into the pick's draw list plus one; 0 is nothing) with its own depth.
+	// Picking: one pixel of ids (index in Objects plus one; 0 is nothing) with its own depth.
 	nvrhi::ShaderHandle PickPixelShader;
 	nvrhi::TextureHandle PickTarget;
 	nvrhi::TextureHandle PickDepth;
@@ -346,6 +407,13 @@ private:
 	nvrhi::BindingLayoutHandle OutlineBindingLayout;
 	nvrhi::BindingSetHandle OutlineBindingSet;
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> OutlinePipelines;
+	// The meshes of the image that is being drawn, kept for their memory.
+	std::vector<FMeshDraw> Draws;
+	std::vector<uint32> DrawOrder;
+	std::vector<FObjectData> Objects;
+	std::vector<uint32> Instances;
+	bool bLoggedTooManyObjects = false;
+	FRenderStats Stats;
 	std::unique_ptr<FMeshSkinner> Skinner;
 	std::unique_ptr<FWidgetRenderer> WidgetRenderer;
 };

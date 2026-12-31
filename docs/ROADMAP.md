@@ -18,7 +18,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Window and input via GLFW (`FWindow`, `FInputState`, `FApplication`); headless Null platform option for CI/containers
 - [x] NVRHI + Vulkan device (`FVulkanContext`, `FRenderDevice`), validation layer integration, offscreen render + readback, tested on lavapipe
 - [x] Swapchain with resize handling and frames in flight (tested under Xvfb)
-- [x] Forward renderer (`FRenderer`) + `FRenderSystem`: camera, directional light, depth testing, meshes, per-object push constants
+- [x] Forward renderer (`FRenderer`) + `FRenderSystem`: camera, directional light, depth testing, meshes
 - [x] Procedural meshes (box, plane, sphere), `Samples/Showcase`
 - [ ] Frame graph / multiple render passes
 - [x] GLSL to embedded SPIR-V at build time (`PP_CompileShaders`)

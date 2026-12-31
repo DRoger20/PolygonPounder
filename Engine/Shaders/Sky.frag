@@ -1,20 +1,7 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-layout(set = 0, binding = 0) uniform FView
-{
-	mat4 ViewProjection;
-	vec4 LightDirection;
-	vec4 LightColor;
-	vec4 AmbientColor;
-	vec4 CameraPosition;
-	mat4 InverseViewProjection;
-	vec4 EnvironmentParams; // x: intensity, y: highest mip level, z: 1 when an environment is bound
-	vec4 SH[9];
-	mat4 LightViewProjection;
-	vec4 ShadowParams;  // x: 1 when shadows are active, y: depth bias (0..1 depth units), z: normal offset in texels, w: tan(source angle)
-	vec4 ShadowParams2; // x: 1 / shadow map size, y: light depth range in world units
-	vec4 ScreenParams;  // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
-} View;
+#include "View.glsl"
 
 layout(set = 0, binding = 17) uniform texture2D EnvironmentTexture;
 layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;

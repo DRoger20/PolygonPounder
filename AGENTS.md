@@ -146,11 +146,20 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 - Because of that viewport flip, any screen or texture space UV derived from clip space has v = 0.5 - 0.5 * y
   (see the shadow lookup in `Mesh.frag` and `Fullscreen.vert`). Texture rows are stored top row first.
 - Mirrored draws (a world matrix with a negative determinant, from an odd number of negative scales) turn their
-  triangles clockwise on screen, so their pipelines take clockwise faces as the front. Every pass that draws the
-  scene's meshes (colour, depth pre-pass, shadow, pick, outline mask) gets its pipeline per draw from
-  `FRenderer::GetMeshPipeline(Pass, Material, bMirrored, Framebuffer)`, the only place that knows how passes, mirroring
-  and materials differ, and records it with `DrawMesh`. They all share one push constant block, `FObject`
-  (`FObjectConstants`, 128 bytes, full): change it in every shader that declares it.
+  triangles clockwise on screen, so their pipelines take clockwise faces as the front.
+  `FRenderer::GetMeshPipelineKey(Pass, Material, bMirrored)` and `GetMeshPipeline` are the only places that know how
+  passes, mirroring and materials differ.
+- How meshes are drawn: every pass that draws the scene's meshes (colour, depth pre-pass, shadow, pick, outline mask)
+  goes the same way. `GatherDraws` lists them once per image (`Draws`) and sorts them so that those that can be drawn
+  together are next to each other (`DrawOrder`); the pass picks out what it needs, with an `FFrustum` (`Core/Frustum.h`)
+  of what it sees; `AddBatches` puts copies of a mesh with the same pipeline and textures into one `FMeshBatch`; and
+  `DrawBatches` records one instanced call for each. What shaders read of a mesh (matrix, colours, values, flags) is one
+  entry of a storage buffer, `FObjectData` in C++ and `FObject` in `Object.glsl`, found through a vertex attribute per
+  instance (`InObject`), so that meshes that differ only in those are still copies. Blended ones keep their order. Bounds
+  decide what is left out: a mesh drawn outside its bounds vanishes at the edges of the image. `GetStats` counts meshes,
+  calls and triangles, which is how tests see what was left out or drawn together (`Tests/Graphics/TestLargeScenes.cpp`).
+- Shaders share blocks through includes in `Engine/Shaders` (`View.glsl`, `Object.glsl`, `Alpha.glsl`), listed under
+  `INCLUDES` of `PP_CompileShaders` so that a change compiles every shader again.
 - Every draw that uses a binding layout containing push constants must call `setPushConstants` after
   `setGraphicsState`, even if the shader ignores them (NVRHI validation reports it otherwise).
 - Alpha (`EAlphaMode`): alpha is `BaseColor`'s times the base colour texture's. Cutout surfaces are absent below
@@ -158,14 +167,14 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   ones. Blended ones are drawn last, sorted by how far in front of the camera their bounds' middle is, without writing
   depth; they are not in the pre-pass, so SSAO neither sees nor darkens them, and cast shadows where alpha reaches the
   cutoff. `Mesh.frag` discards last: its texture reads need derivatives. Clicks and outlines skip invisible parts
-  (`GetVisibleCutoff`). `bDoubleSided` turns culling off and flips the normal, bumps included, on back faces.
+  (`GetVisibleCutoff` in `Alpha.glsl`). `bDoubleSided` turns culling off and flips the normal, bumps included, on back faces.
 - Binding slots: the mesh colour pass has two binding sets, each in its own descriptor set
   (`setRegisterSpaceAndDescriptorSet`), because NVRHI rejects slots repeated across a pipeline's layouts. Set 0 is the
-  view: constants 0, push constants 1, environment 1, shadow map 2, ambient occlusion 3 (GLSL bindings 17/18/19 for
-  textures, 33/34 for samplers). Set 1 is the material: base colour, normal, metallic, roughness, occlusion and
+  view: constants 0, environment 1, shadow map 2, ambient occlusion 3 (GLSL bindings 17/18/19 for textures, 33/34 for
+  samplers), the objects 4 (binding 20). Set 1 is the material: base colour, normal, metallic, roughness, occlusion and
   emissive textures 0-5 (bindings 16-21) with one sampler 0 (binding 32), cached per combination of texture ids.
   The other mesh passes that read alpha bind the same set 1; shadows, picking and the outline mask (`Silhouette.vert`)
-  have only the push constants in set 0.
+  have the objects in set 0, in the same place, and the matrix they are seen with in push constants.
 - Materials (`FMeshRendererComponent`): each map multiplies its value (`Metallic`, `Roughness`, `EmissiveColor` times
   `EmissiveIntensity`; the emissive map is a colour); occlusion multiplies SSAO. Metallic, roughness and occlusion are
   each read from one channel (`MetallicChannel` and so on, `ETextureChannel`), red by default, so one packed image can
@@ -181,7 +190,7 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 - Shadows: one orthographic shadow map fitted to the bounding sphere of everything drawn, PCSS filtering in the mesh
   fragment shader with a receiver plane depth bias. Cascades are not implemented yet.
 - Skinned meshes (`FMeshSkinner`): `Skinning.comp` writes the vertices of every posed mesh into one buffer at the
-  start of a frame (and of `Pick` and `GetWorldBounds`, which needs no GPU), and `DrawMesh` draws from that, so no
+  start of a frame (and of `Pick` and `GetWorldBounds`, which needs no GPU), and `DrawBatches` draws from that, so no
   pass and no shader but that one knows of bones. A mesh without a pose, such as one without an AnimationPlayer above
   it, is drawn from its own buffer as it is in its file. Mesh and skeleton find each other by the names of bones.
   Bounds are the boxes of what each bone moves, so they can be larger than the mesh, never smaller. Vertex buffers of

@@ -1,28 +1,17 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-// Writes the id of the mesh at the picked pixel (after Silhouette.vert), except where it is absent.
-layout(push_constant) uniform FObject
-{
-	mat4 Model;
-	vec4 BaseColor;
-	vec2 UVScale;
-	uint Flags;
-	uint Id;
-	vec4 Material;
-	vec4 Emissive; // w: alpha cutoff
-} Object;
+// Writes which mesh is at the picked pixel (after Silhouette.vert), except where it is absent: its index in Objects plus
+// one, since 0 is nothing.
+#include "Alpha.glsl"
 
-layout(set = 1, binding = 16) uniform texture2D BaseColorTexture;
-layout(set = 1, binding = 32) uniform sampler MaterialSampler;
-
-layout(location = 1) in vec2 InUV;
 layout(location = 0) out uint OutId;
 
 void main()
 {
-	if (Object.BaseColor.a * texture(sampler2D(BaseColorTexture, MaterialSampler), InUV).a < Object.Emissive.w)
+	if (GetAlpha() < GetVisibleCutoff())
 	{
 		discard;
 	}
-	OutId = Object.Id;
+	OutId = InObject + 1u;
 }

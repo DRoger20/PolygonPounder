@@ -1,8 +1,10 @@
 #include "Graphics/Renderer.h"
 
+#include "Core/Frustum.h"
 #include "Core/Log.h"
 #include "Core/WidgetLayout.h"
 #include "Graphics/BindingConventions.h"
+#include "Graphics/BufferCapacity.h"
 #include "Graphics/MeshSkinner.h"
 #include "Graphics/WidgetRenderer.h"
 
@@ -24,28 +26,66 @@
 #include <nvrhi/utils.h>
 
 #include <algorithm>
-
 #include <cmath>
+#include <compare>
 #include <cstddef>
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <unordered_set>
 
-// Must match the FObject push constant block, which every shader that draws meshes shares.
-struct FObjectConstants
+/** What the shaders read of a mesh. Must match FObject in Object.glsl (std430). */
+struct FObjectData
 {
-	glm::mat4 Model;
+	glm::mat4 World;
 	glm::vec4 BaseColor;
 	glm::vec2 UVScale;
-	uint32 Flags;		// PackMapChannels and BlendedFlag
-	uint32 Id;			// picking only
+	uint32 Flags; // PackMapChannels and BlendedFlag
+	float AlphaCutoff;
 	glm::vec4 Material; // x: metallic, y: roughness, z: 1 when receiving shadows, w: normal scale (0: no normal map)
-	glm::vec4 Emissive; // rgb: emitted light (colour * intensity), w: the alpha below which the surface is absent
+	glm::vec3 Emissive; // emitted light (colour * intensity)
+	uint32 Padding;
+};
+
+/** A mesh of the scene, for the passes of one image. */
+struct FMeshDraw
+{
+	FEntity Entity;
+	const FMeshRendererComponent* Material = nullptr;
+	/** Null for a mesh that is drawn as it is in its file. */
+	const FPosedMesh* Posed = nullptr;
+	/** Around the mesh, in the entity's space. */
+	FBounds Bounds;
+	glm::mat4 World{1.0f};
+	bool bMirrored = false;
+	/** Binding set 1 of every pass that reads the material. */
+	nvrhi::IBindingSet* MaterialSet = nullptr;
+	/** Its index in FRenderer::Objects, once a pass draws it. */
+	uint32 Object = NoObject;
+
+	static constexpr uint32 NoObject = 0xFFFFFFFFu;
+
+	bool IsBlended() const { return Material->AlphaMode == EAlphaMode::Blend; }
+};
+
+/** Copies of a mesh that one call draws. */
+struct FMeshBatch
+{
+	/** The pipeline's key (GetMeshPipelineKey). */
+	uint32 PipelineKey = 0;
+	nvrhi::IGraphicsPipeline* Pipeline = nullptr;
+	/** Null if the pass does not read the material. */
+	nvrhi::IBindingSet* MaterialSet = nullptr;
+	FMeshId MeshId = InvalidMeshId;
+	const FPosedMesh* Posed = nullptr;
+	/** Which of FRenderer::Instances are its copies. */
+	uint32 FirstInstance = 0;
+	uint32 NumInstances = 0;
 };
 
 namespace
 {
-// Must match the FView uniform block in Mesh.vert / Mesh.frag (std140).
+// Must match the FView uniform block in View.glsl (std140).
 struct FViewConstants
 {
 	glm::mat4 ViewProjection;
@@ -62,12 +102,17 @@ struct FViewConstants
 	glm::vec4 ScreenParams;	 // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
 };
 
-/** FObjectConstants::Flags: the surface is blended. The bits below are the map channels (see PackMapChannels). */
+/** FObjectData::Flags: the surface is blended. The bits below are the map channels (see PackMapChannels). */
 constexpr uint32 BlendedFlag = 1u << 6;
 
 static_assert(sizeof(FViewConstants) == 464, "FViewConstants must match the std140 layout in the shaders");
-static_assert(sizeof(FObjectConstants) == 128, "FObjectConstants must match the push constant block");
-static_assert(sizeof(FObjectConstants) <= 128, "Push constants beyond 128 bytes are not guaranteed to exist");
+static_assert(sizeof(FObjectData) == 128, "FObjectData must match the std430 layout in the shaders");
+
+/** Every Vulkan device can read a buffer of 128 MB. */
+constexpr uint32 MaxObjects = (1u << 27) / static_cast<uint32>(sizeof(FObjectData));
+
+// The FSilhouette push constant block in Silhouette.vert is a matrix from the world to clip space.
+constexpr uint32 SilhouetteConstantsSize = static_cast<uint32>(sizeof(glm::mat4));
 
 constexpr nvrhi::Format DepthFormat = nvrhi::Format::D32;
 constexpr nvrhi::Format HdrFormat = nvrhi::Format::RGBA16_FLOAT;
@@ -145,56 +190,23 @@ uint32 PackMapChannels(const FMeshRendererComponent& Material)
 		   (static_cast<uint32>(Material.OcclusionChannel) & 3u) << 4;
 }
 
-/** The alpha below which a click on a blended surface goes through it: only where it is as good as invisible. */
-constexpr float InvisibleAlpha = 0.5f / 255.0f;
-
-/** What the passes that only need a mesh's shape are given: a transform, and the parts its alpha makes absent. */
-FObjectConstants MakeShapeConstants(const glm::mat4& Model, const FMeshRendererComponent& Material, float AlphaCutoff)
+FObjectData MakeObjectData(const FMeshDraw& Draw, bool bHasNormalMap)
 {
-	FObjectConstants Object{};
-	Object.Model = Model;
+	const FMeshRendererComponent& Material = *Draw.Material;
+	FObjectData Object{};
+	Object.World = Draw.World;
 	// Not negative, so that a cutoff of 0 leaves out nothing.
 	Object.BaseColor = glm::vec4(glm::vec3(Material.BaseColor), std::max(Material.BaseColor.a, 0.0f));
 	Object.UVScale = Material.UVScale;
-	Object.Emissive.w = AlphaCutoff;
+	Object.Flags = PackMapChannels(Material) | (Draw.IsBlended() ? BlendedFlag : 0u);
+	Object.AlphaCutoff = Material.AlphaMode == EAlphaMode::Opaque ? 0.0f : Material.AlphaCutoff;
+	// A normal scale of 0 tells the shader to skip the normal map, so meshes without one shade as if there were none.
+	const float NormalScale = bHasNormalMap ? std::max(Material.NormalScale, 0.0f) : 0.0f;
+	Object.Material =
+		glm::vec4(Material.Metallic, Material.Roughness, Material.bReceiveShadows ? 1.0f : 0.0f, NormalScale);
+	Object.Emissive = glm::max(Material.EmissiveColor, glm::vec3(0.0f)) * std::max(Material.EmissiveIntensity, 0.0f);
 	return Object;
 }
-
-/** The cutoff for picking and outlining, which take in every part of a surface that can be seen. */
-float GetVisibleCutoff(const FMeshRendererComponent& Material)
-{
-	switch (Material.AlphaMode)
-	{
-		case EAlphaMode::Opaque:
-			return 0.0f;
-		case EAlphaMode::Cutout:
-			return Material.AlphaCutoff;
-		case EAlphaMode::Blend:
-			return InvisibleAlpha;
-	}
-	return 0.0f;
-}
-
-struct FDrawItem
-{
-	FMeshId MeshId = InvalidMeshId;
-	const FMeshRendererComponent* MeshRenderer = nullptr;
-	/** Null for a mesh that is drawn as it is in its file. */
-	const FPosedMesh* Posed = nullptr;
-	/** Around the mesh, in the entity's space. */
-	FBounds Bounds;
-	glm::mat4 World{1.0f};
-	/** How far in front of the camera the mesh's middle is. */
-	float Depth = 0.0f;
-	/** Binding set 1 of every pass that reads the material. */
-	nvrhi::IBindingSet* MaterialSet = nullptr;
-	nvrhi::IGraphicsPipeline* ColorPipeline = nullptr;
-	/** Null when the mesh is not in the pass. */
-	nvrhi::IGraphicsPipeline* PrepassPipeline = nullptr;
-	nvrhi::IGraphicsPipeline* ShadowPipeline = nullptr;
-
-	bool IsBlended() const { return MeshRenderer->AlphaMode == EAlphaMode::Blend; }
-};
 } // namespace
 
 FRenderer::FRenderer(FRenderDevice& InDevice) : Device(InDevice) {}
@@ -254,20 +266,26 @@ bool FRenderer::Initialize()
 			.setFormat(nvrhi::Format::RGBA32_FLOAT)
 			.setOffset(offsetof(FVertex, Tangent))
 			.setElementStride(sizeof(FVertex)),
+		nvrhi::VertexAttributeDesc()
+			.setName("OBJECT")
+			.setFormat(nvrhi::Format::R32_UINT)
+			.setBufferIndex(1)
+			.setElementStride(sizeof(uint32))
+			.setIsInstanced(true),
 	};
 	InputLayout = NvDevice->createInputLayout(Attributes, static_cast<uint32>(std::size(Attributes)), VertexShader);
-	const nvrhi::VertexAttributeDesc SilhouetteAttributes[] = {Attributes[0], Attributes[2]};
+	const nvrhi::VertexAttributeDesc SilhouetteAttributes[] = {Attributes[0], Attributes[2], Attributes[4]};
 	SilhouetteInputLayout = NvDevice->createInputLayout(
 		SilhouetteAttributes, static_cast<uint32>(std::size(SilhouetteAttributes)), SilhouetteVertexShader);
 
 	nvrhi::BindingLayoutDesc LayoutDesc = MakeBindingLayoutDesc(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::VolatileConstantBuffer(0));
-	LayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(1, sizeof(FObjectConstants)));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(1));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(1));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(2));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(2));
 	LayoutDesc.addItem(nvrhi::BindingLayoutItem::Texture_SRV(3));
+	LayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(4));
 	// Each layout is its own register space and descriptor set, so their slots can repeat.
 	LayoutDesc.setRegisterSpaceAndDescriptorSet(0);
 	ViewBindingLayout = NvDevice->createBindingLayout(LayoutDesc);
@@ -279,16 +297,12 @@ bool FRenderer::Initialize()
 	}
 	MaterialLayoutDesc.addItem(nvrhi::BindingLayoutItem::Sampler(0));
 	MaterialBindingLayout = NvDevice->createBindingLayout(MaterialLayoutDesc);
-	// Passes that transform straight to clip space have nothing but the draw's constants in set 0.
 	nvrhi::BindingLayoutDesc SilhouetteLayoutDesc =
 		MakeBindingLayoutDesc(nvrhi::ShaderType::Vertex | nvrhi::ShaderType::Pixel);
-	SilhouetteLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, sizeof(FObjectConstants)));
+	SilhouetteLayoutDesc.addItem(nvrhi::BindingLayoutItem::PushConstants(0, SilhouetteConstantsSize));
+	SilhouetteLayoutDesc.addItem(nvrhi::BindingLayoutItem::StructuredBuffer_SRV(4));
 	SilhouetteLayoutDesc.setRegisterSpaceAndDescriptorSet(0);
 	SilhouetteBindingLayout = NvDevice->createBindingLayout(SilhouetteLayoutDesc);
-	nvrhi::BindingSetDesc SilhouetteSetDesc;
-	SilhouetteSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, sizeof(FObjectConstants)));
-	SilhouetteBindingSet =
-		SilhouetteBindingLayout ? NvDevice->createBindingSet(SilhouetteSetDesc, SilhouetteBindingLayout) : nullptr;
 
 	ViewConstants = NvDevice->createBuffer(nvrhi::utils::CreateVolatileConstantBufferDesc(
 		static_cast<uint32_t>(sizeof(FViewConstants)), "View Constants", 16));
@@ -341,9 +355,10 @@ bool FRenderer::Initialize()
 
 	CommandList = NvDevice->createCommandList();
 	if (!SSAOPixelShader || !SSAOBlurPixelShader || !SSAOBindingLayout || !SSAOBlurBindingLayout ||
-		!CreateAmbientOcclusionTextures(1, 1) || !ShadowSampler || !SilhouetteInputLayout || !SilhouetteBindingSet ||
+		!CreateAmbientOcclusionTextures(1, 1) || !ShadowSampler || !SilhouetteInputLayout || !SilhouetteBindingLayout ||
 		!CreateShadowResources(ShadowMapSize) || !EnvironmentSampler || !SkyPixelShader || !InputLayout ||
-		!ViewBindingLayout || !MaterialBindingLayout || !ViewConstants || !Sampler || !CommandList)
+		!ViewBindingLayout || !MaterialBindingLayout || !ViewConstants || !Sampler || !CommandList ||
+		!EnsureObjectBuffers())
 	{
 		return false;
 	}
@@ -402,7 +417,7 @@ FRenderer::UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB
 	return Texture;
 }
 
-nvrhi::IBindingSet* FRenderer::GetMaterialBindingSet(const FMeshRendererComponent& Material)
+const FRenderer::FMaterialSet* FRenderer::GetMaterialSet(const FMeshRendererComponent& Material)
 {
 	FMaterialTextures Ids;
 	Ids[BaseColorSlot] = Material.TextureId;
@@ -415,10 +430,10 @@ nvrhi::IBindingSet* FRenderer::GetMaterialBindingSet(const FMeshRendererComponen
 	{
 		Id = IsValidTexture(Id) ? Id : InvalidTextureId;
 	}
-	const auto Found = MaterialBindingSets.find(Ids);
-	if (Found != MaterialBindingSets.end())
+	const auto Found = MaterialSets.find(Ids);
+	if (Found != MaterialSets.end())
 	{
-		return Found->second;
+		return &Found->second;
 	}
 	nvrhi::BindingSetDesc SetDesc;
 	for (uint32 Slot = 0; Slot < NumMaterialTextures; ++Slot)
@@ -438,7 +453,8 @@ nvrhi::IBindingSet* FRenderer::GetMaterialBindingSet(const FMeshRendererComponen
 		PP_LOG(Renderer, Error, "Failed to create a material binding set");
 		return nullptr;
 	}
-	return MaterialBindingSets.emplace(Ids, std::move(Set)).first->second;
+	const uint32 Index = static_cast<uint32>(MaterialSets.size());
+	return &MaterialSets.emplace(Ids, FMaterialSet{std::move(Set), Index}).first->second;
 }
 
 bool FRenderer::CreateAmbientOcclusionTextures(uint32 Width, uint32 Height)
@@ -565,12 +581,12 @@ void FRenderer::RebuildBindingSets(nvrhi::ITexture* Environment)
 	BoundEnvironment = Environment;
 	nvrhi::BindingSetDesc SetDesc;
 	SetDesc.addItem(nvrhi::BindingSetItem::ConstantBuffer(0, ViewConstants));
-	SetDesc.addItem(nvrhi::BindingSetItem::PushConstants(1, sizeof(FObjectConstants)));
 	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(1, Environment));
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(1, EnvironmentSampler));
 	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(2, ShadowMap));
 	SetDesc.addItem(nvrhi::BindingSetItem::Sampler(2, ShadowSampler));
 	SetDesc.addItem(nvrhi::BindingSetItem::Texture_SRV(3, OcclusionTexture));
+	SetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(4, ObjectBuffer));
 	ViewBindingSet = Device.GetDevice()->createBindingSet(SetDesc, ViewBindingLayout);
 }
 
@@ -862,24 +878,29 @@ nvrhi::IGraphicsPipeline* FRenderer::GetSkyPipeline(nvrhi::IFramebuffer* Framebu
 	return SkyPipelines.emplace(Key, std::move(Pipeline)).first->second;
 }
 
-nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(EMeshPass Pass,
-													 const FMeshRendererComponent& Material,
-													 bool bMirrored,
-													 nvrhi::IFramebuffer* Framebuffer)
+uint32 FRenderer::GetMeshPipelineKey(EMeshPass Pass, const FMeshRendererComponent& Material, bool bMirrored)
 {
 	const bool bAlphaTest =
 		(Pass == EMeshPass::Prepass || Pass == EMeshPass::Shadow) && Material.AlphaMode != EAlphaMode::Opaque;
 	const bool bBlended = Pass == EMeshPass::Color && Material.AlphaMode == EAlphaMode::Blend;
 	// Single sided planes must be able to cast shadows too, so nothing is culled in the shadow map.
 	const bool bBothSides = Material.bDoubleSided || Pass == EMeshPass::Shadow;
-	const uint32 Key = static_cast<uint32>(Pass) | (bMirrored ? 1u << 8 : 0u) | (bBothSides ? 1u << 9 : 0u) |
-					   (bAlphaTest ? 1u << 10 : 0u) | (bBlended ? 1u << 11 : 0u);
+	// Where both sides are drawn, only the colour pass asks which one it is.
+	const bool bClockwise = bMirrored && (!bBothSides || Pass == EMeshPass::Color);
+	return static_cast<uint32>(Pass) | (bClockwise ? ClockwiseKey : 0u) | (bBothSides ? BothSidesKey : 0u) |
+		   (bAlphaTest ? AlphaTestKey : 0u) | (bBlended ? BlendedKey : 0u);
+}
+
+nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(uint32 Key, nvrhi::IFramebuffer* Framebuffer)
+{
 	const auto Found = MeshPipelines.find(Key);
 	if (Found != MeshPipelines.end())
 	{
 		return Found->second;
 	}
 
+	const EMeshPass Pass = static_cast<EMeshPass>(Key & PassKeyMask);
+	const bool bBlended = (Key & BlendedKey) != 0;
 	nvrhi::GraphicsPipelineDesc Desc;
 	Desc.primType = nvrhi::PrimitiveType::TriangleList;
 	if (Pass == EMeshPass::Color || Pass == EMeshPass::Prepass)
@@ -902,7 +923,7 @@ nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(EMeshPass Pass,
 		case EMeshPass::Prepass:
 		case EMeshPass::Shadow:
 			// Solid surfaces need no pixel shader to write depth. Those with holes do, to leave the holes out.
-			Desc.PS = bAlphaTest ? AlphaTestPixelShader : nullptr;
+			Desc.PS = (Key & AlphaTestKey) != 0 ? AlphaTestPixelShader : nullptr;
 			break;
 		case EMeshPass::Pick:
 			Desc.PS = PickPixelShader;
@@ -911,14 +932,13 @@ nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(EMeshPass Pass,
 			Desc.PS = OutlineMaskPixelShader;
 			break;
 	}
-	if (Desc.PS)
+	if (ReadsMaterial(Key))
 	{
-		// Every one of them reads the material, if only for its alpha.
 		Desc.bindingLayouts.push_back(MaterialBindingLayout);
 	}
 	nvrhi::RasterState& Raster = Desc.renderState.rasterState;
-	Raster.cullMode = bBothSides ? nvrhi::RasterCullMode::None : nvrhi::RasterCullMode::Back;
-	Raster.frontCounterClockwise = !bMirrored;
+	Raster.cullMode = (Key & BothSidesKey) != 0 ? nvrhi::RasterCullMode::None : nvrhi::RasterCullMode::Back;
+	Raster.frontCounterClockwise = (Key & ClockwiseKey) == 0;
 	nvrhi::DepthStencilState& Depth = Desc.renderState.depthStencilState;
 	// The outline shows the whole silhouette, hidden parts too.
 	Depth.depthTestEnable = Pass != EMeshPass::OutlineMask;
@@ -945,21 +965,200 @@ nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(EMeshPass Pass,
 	return MeshPipelines.emplace(Key, std::move(Pipeline)).first->second;
 }
 
-void FRenderer::DrawMesh(nvrhi::GraphicsState& State,
-						 FMeshId MeshId,
-						 const FPosedMesh* Posed,
-						 const FObjectConstants& Object)
+bool FRenderer::ReadsMaterial(uint32 PipelineKey)
 {
-	const FGpuMesh& Mesh = Meshes[MeshId];
-	nvrhi::IBuffer* const Vertices = Posed != nullptr ? Skinner->GetVertexBuffer() : Mesh.VertexBuffer.Get();
-	State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Vertices).setSlot(0).setOffset(0)};
-	State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
-	CommandList->setGraphicsState(State);
-	CommandList->setPushConstants(&Object, sizeof(Object));
-	nvrhi::DrawArguments Args;
-	Args.vertexCount = Mesh.IndexCount;
-	Args.startVertexLocation = Posed != nullptr ? Posed->FirstVertex : 0;
-	CommandList->drawIndexed(Args);
+	const EMeshPass Pass = static_cast<EMeshPass>(PipelineKey & PassKeyMask);
+	// Every pixel shader does, if only for the alpha.
+	return (Pass != EMeshPass::Prepass && Pass != EMeshPass::Shadow) || (PipelineKey & AlphaTestKey) != 0;
+}
+
+bool FRenderer::GatherDraws(const FScene& Scene)
+{
+	Draws.clear();
+	DrawOrder.clear();
+	Objects.clear();
+	Instances.clear();
+	if (!Skinner->Prepare(Scene))
+	{
+		return false;
+	}
+
+	/** In every pass, the meshes that can be drawn together have the same key but for the index, or for the material.
+	 */
+	struct FSortKey
+	{
+		uint32 Kind;
+		FMeshId MeshId;
+		uint32 Pose;
+		uint32 Material;
+		uint32 Index;
+
+		std::strong_ordering operator<=>(const FSortKey&) const = default;
+	};
+	std::vector<FSortKey> Keys;
+	bool bComplete = true;
+	Scene.GetRegistry().ForEach<FMeshRendererComponent>(
+		[&](FEntity Entity, const FMeshRendererComponent& Material)
+		{
+			if (!IsValidMesh(Material.MeshId))
+			{
+				return;
+			}
+			const FMaterialSet* MaterialSet = GetMaterialSet(Material);
+			if (MaterialSet == nullptr)
+			{
+				bComplete = false;
+				return;
+			}
+			const uint32 Index = static_cast<uint32>(Draws.size());
+			FMeshDraw& Draw = Draws.emplace_back();
+			Draw.Entity = Entity;
+			Draw.Material = &Material;
+			Draw.Posed = Skinner->Find(Entity);
+			Draw.Bounds = Draw.Posed != nullptr ? Draw.Posed->Bounds : Meshes[Material.MeshId].Bounds;
+			Draw.World = Scene.GetWorldMatrix(Entity);
+			Draw.bMirrored = IsMirrored(Draw.World);
+			Draw.MaterialSet = MaterialSet->Set;
+			const uint32 Kind = static_cast<uint32>(Material.AlphaMode) << 2 | (Material.bDoubleSided ? 2u : 0u) |
+								(Draw.bMirrored ? 1u : 0u);
+			const uint32 Pose = Draw.Posed != nullptr ? Draw.Posed->FirstVertex + 1 : 0u;
+			Keys.push_back({Kind, Material.MeshId, Pose, MaterialSet->Index, Index});
+		});
+	std::sort(Keys.begin(), Keys.end());
+	DrawOrder.reserve(Keys.size());
+	for (const FSortKey& Key : Keys)
+	{
+		DrawOrder.push_back(Key.Index);
+	}
+	return bComplete;
+}
+
+bool FRenderer::AddBatches(EMeshPass Pass,
+						   std::span<const uint32> DrawIndices,
+						   nvrhi::IFramebuffer* Framebuffer,
+						   std::vector<FMeshBatch>& OutBatches)
+{
+	for (const uint32 Index : DrawIndices)
+	{
+		FMeshDraw& Draw = Draws[Index];
+		if (Draw.Object == FMeshDraw::NoObject)
+		{
+			if (Objects.size() >= MaxObjects)
+			{
+				if (!bLoggedTooManyObjects)
+				{
+					bLoggedTooManyObjects = true;
+					PP_LOG(Renderer, Warning, "More than %u meshes at once: the others are not drawn", MaxObjects);
+				}
+				continue;
+			}
+			Draw.Object = static_cast<uint32>(Objects.size());
+			Objects.push_back(MakeObjectData(Draw, IsValidTexture(Draw.Material->NormalTextureId)));
+		}
+
+		const uint32 PipelineKey = GetMeshPipelineKey(Pass, *Draw.Material, Draw.bMirrored);
+		nvrhi::IBindingSet* const MaterialSet = ReadsMaterial(PipelineKey) ? Draw.MaterialSet : nullptr;
+		const FMeshId MeshId = Draw.Material->MeshId;
+		const FMeshBatch* const Last = OutBatches.empty() ? nullptr : &OutBatches.back();
+		if (Last == nullptr || Last->PipelineKey != PipelineKey || Last->MaterialSet != MaterialSet ||
+			Last->MeshId != MeshId || Last->Posed != Draw.Posed)
+		{
+			FMeshBatch Batch;
+			Batch.PipelineKey = PipelineKey;
+			Batch.Pipeline = GetMeshPipeline(PipelineKey, Framebuffer);
+			Batch.MaterialSet = MaterialSet;
+			Batch.MeshId = MeshId;
+			Batch.Posed = Draw.Posed;
+			Batch.FirstInstance = static_cast<uint32>(Instances.size());
+			if (Batch.Pipeline == nullptr)
+			{
+				return false;
+			}
+			OutBatches.push_back(Batch);
+		}
+		Instances.push_back(Draw.Object);
+		++OutBatches.back().NumInstances;
+	}
+	return true;
+}
+
+bool FRenderer::EnsureObjectBuffers()
+{
+	nvrhi::IDevice* NvDevice = Device.GetDevice();
+	if (!ObjectBuffer || ObjectBuffer->getDesc().byteSize < Objects.size() * sizeof(FObjectData))
+	{
+		nvrhi::BufferDesc Desc;
+		Desc.byteSize = GetBufferCapacity(static_cast<uint32>(Objects.size()), MaxObjects) * sizeof(FObjectData);
+		Desc.structStride = sizeof(FObjectData);
+		Desc.debugName = "Objects";
+		Desc.initialState = nvrhi::ResourceStates::ShaderResource;
+		Desc.keepInitialState = true;
+		ObjectBuffer = NvDevice->createBuffer(Desc);
+		if (!ObjectBuffer)
+		{
+			PP_LOG(Renderer, Error, "Failed to create the buffer for the scene's meshes");
+			return false;
+		}
+		nvrhi::BindingSetDesc SilhouetteSetDesc;
+		SilhouetteSetDesc.addItem(nvrhi::BindingSetItem::PushConstants(0, SilhouetteConstantsSize));
+		SilhouetteSetDesc.addItem(nvrhi::BindingSetItem::StructuredBuffer_SRV(4, ObjectBuffer));
+		SilhouetteBindingSet = NvDevice->createBindingSet(SilhouetteSetDesc, SilhouetteBindingLayout);
+		if (BoundEnvironment != nullptr)
+		{
+			RebuildBindingSets(BoundEnvironment);
+		}
+	}
+	if (!InstanceBuffer || InstanceBuffer->getDesc().byteSize < Instances.size() * sizeof(uint32))
+	{
+		nvrhi::BufferDesc Desc;
+		Desc.byteSize = GetBufferCapacity(static_cast<uint32>(Instances.size()), 1u << 31) * sizeof(uint32);
+		Desc.isVertexBuffer = true;
+		Desc.debugName = "Mesh Instances";
+		Desc.initialState = nvrhi::ResourceStates::VertexBuffer;
+		Desc.keepInitialState = true;
+		InstanceBuffer = NvDevice->createBuffer(Desc);
+	}
+	return SilhouetteBindingSet && InstanceBuffer;
+}
+
+void FRenderer::UploadObjects()
+{
+	if (!Objects.empty())
+	{
+		CommandList->writeBuffer(ObjectBuffer, Objects.data(), Objects.size() * sizeof(FObjectData));
+		CommandList->writeBuffer(InstanceBuffer, Instances.data(), Instances.size() * sizeof(uint32));
+	}
+}
+
+void FRenderer::DrawBatches(nvrhi::GraphicsState& State,
+							const std::vector<FMeshBatch>& Batches,
+							const glm::mat4* ViewProjection)
+{
+	for (const FMeshBatch& Batch : Batches)
+	{
+		const FGpuMesh& Mesh = Meshes[Batch.MeshId];
+		nvrhi::IBuffer* const Vertices = Batch.Posed != nullptr ? Skinner->GetVertexBuffer() : Mesh.VertexBuffer.Get();
+		State.pipeline = Batch.Pipeline;
+		State.bindings = {ViewProjection != nullptr ? SilhouetteBindingSet.Get() : ViewBindingSet.Get()};
+		if (Batch.MaterialSet != nullptr)
+		{
+			State.bindings.push_back(Batch.MaterialSet);
+		}
+		State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Vertices).setSlot(0).setOffset(0),
+							   nvrhi::VertexBufferBinding().setBuffer(InstanceBuffer).setSlot(1).setOffset(0)};
+		State.indexBuffer = nvrhi::IndexBufferBinding().setBuffer(Mesh.IndexBuffer).setFormat(nvrhi::Format::R32_UINT);
+		CommandList->setGraphicsState(State);
+		if (ViewProjection != nullptr)
+		{
+			CommandList->setPushConstants(ViewProjection, SilhouetteConstantsSize);
+		}
+		nvrhi::DrawArguments Args;
+		Args.vertexCount = Mesh.IndexCount;
+		Args.instanceCount = Batch.NumInstances;
+		Args.startVertexLocation = Batch.Posed != nullptr ? Batch.Posed->FirstVertex : 0;
+		Args.startInstanceLocation = Batch.FirstInstance;
+		CommandList->drawIndexed(Args);
+	}
 }
 
 bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const FRenderView* ViewOverride)
@@ -1102,40 +1301,44 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			}
 		});
 
-	if (!Skinner->Prepare(Scene))
+	// ---- What there is to draw ----
+	if (!GatherDraws(Scene))
 	{
 		return false;
 	}
-	std::vector<FDrawItem> Draws;
-	Registry.ForEach<FMeshRendererComponent>(
-		[&](FEntity Entity, const FMeshRendererComponent& MeshRenderer)
+	std::vector<uint32> Solid;
+	std::vector<std::pair<float, uint32>> BlendedByDepth;
+	const FFrustum Frustum(ViewData.ViewProjection);
+	for (const uint32 Index : DrawOrder)
+	{
+		const FMeshDraw& Draw = Draws[Index];
+		if (!Frustum.Intersects(Draw.Bounds, Draw.World))
 		{
-			if (IsValidMesh(MeshRenderer.MeshId))
-			{
-				FDrawItem& Draw = Draws.emplace_back();
-				Draw.MeshId = MeshRenderer.MeshId;
-				Draw.MeshRenderer = &MeshRenderer;
-				Draw.Posed = Skinner->Find(Entity);
-				Draw.Bounds = Draw.Posed != nullptr ? Draw.Posed->Bounds : Meshes[MeshRenderer.MeshId].Bounds;
-				Draw.World = Scene.GetWorldMatrix(Entity);
-				const float Depth = -(View * Draw.World * glm::vec4(Draw.Bounds.GetCenter(), 1.0f)).z;
-				// Sorting needs comparable numbers, whatever a game did to its transforms.
-				Draw.Depth = std::isfinite(Depth) ? Depth : 0.0f;
-			}
-		});
-	// Blended meshes come last and the farthest of them first, so that each mixes with what is behind it.
-	std::stable_sort(Draws.begin(),
-					 Draws.end(),
-					 [](const FDrawItem& A, const FDrawItem& B)
-					 {
-						 if (A.IsBlended() != B.IsBlended())
-						 {
-							 return B.IsBlended();
-						 }
-						 return A.IsBlended() && A.Depth > B.Depth;
-					 });
+			continue;
+		}
+		if (!Draw.IsBlended())
+		{
+			Solid.push_back(Index);
+			continue;
+		}
+		// How far in front of the camera the mesh's middle is. Sorting needs comparable numbers, whatever a game did to
+		// its transforms.
+		const float Depth = -(View * Draw.World * glm::vec4(Draw.Bounds.GetCenter(), 1.0f)).z;
+		BlendedByDepth.emplace_back(std::isfinite(Depth) ? Depth : 0.0f, Index);
+	}
+	// The farthest first, so that each mixes with what is behind it.
+	std::sort(BlendedByDepth.begin(),
+			  BlendedByDepth.end(),
+			  [](const std::pair<float, uint32>& A, const std::pair<float, uint32>& B)
+			  { return A.first != B.first ? A.first > B.first : A.second < B.second; });
+	std::vector<uint32> Blended;
+	for (const std::pair<float, uint32>& Draw : BlendedByDepth)
+	{
+		Blended.push_back(Draw.second);
+	}
 
-	const bool bUseAmbientOcclusion = DepthOnlyFramebuffer != nullptr && !Draws.empty();
+	// Blended surfaces hide nothing, so they are not in the depth the occlusion is worked out from.
+	const bool bUseAmbientOcclusion = DepthOnlyFramebuffer != nullptr && !Solid.empty();
 	ViewData.ScreenParams = glm::vec4(1.0f / static_cast<float>(TargetDesc.width),
 									  1.0f / static_cast<float>(TargetDesc.height),
 									  bUseAmbientOcclusion ? 1.0f : 0.0f,
@@ -1144,17 +1347,21 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	// ---- Shadow setup: fit an orthographic light frustum around the bounding sphere of everything drawn ----
 	glm::mat4 LightViewProjection(1.0f);
 	bool bRenderShadows = false;
+	std::vector<uint32> Casters;
 	if (bFoundLight && LightSettings.bCastShadows && ShadowMapSize > 0)
 	{
 		glm::vec3 BoundsMin(std::numeric_limits<float>::max());
 		glm::vec3 BoundsMax(std::numeric_limits<float>::lowest());
-		bool bAnyCaster = false;
-		for (const FDrawItem& Draw : Draws)
+		for (const uint32 Index : DrawOrder)
 		{
+			const FMeshDraw& Draw = Draws[Index];
 			AddTransformedBounds(Draw.Bounds, Draw.World, BoundsMin, BoundsMax);
-			bAnyCaster = bAnyCaster || Draw.MeshRenderer->bCastShadows;
+			if (Draw.Material->bCastShadows)
+			{
+				Casters.push_back(Index);
+			}
 		}
-		if (bAnyCaster)
+		if (!Casters.empty())
 		{
 			const glm::vec3 Center = (BoundsMin + BoundsMax) * 0.5f;
 			const float Radius = std::max(glm::length(BoundsMax - BoundsMin) * 0.5f, 0.5f);
@@ -1189,34 +1396,56 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		}
 	}
 
-	// ---- Binding sets and pipelines, made before recording so that a failure leaves nothing open ----
-	for (FDrawItem& Draw : Draws)
+	// ---- Batches, buffers and pipelines, made before recording so that a failure leaves nothing open ----
+	std::vector<FMeshBatch> ShadowBatches;
+	std::vector<FMeshBatch> PrepassBatches;
+	std::vector<FMeshBatch> ColorBatches;
+	std::vector<FMeshBatch> OutlineBatches;
+	if ((bRenderShadows && !AddBatches(EMeshPass::Shadow, Casters, ShadowFramebuffer, ShadowBatches)) ||
+		(bUseAmbientOcclusion && !AddBatches(EMeshPass::Prepass, Solid, DepthOnlyFramebuffer, PrepassBatches)) ||
+		!AddBatches(EMeshPass::Color, Solid, Framebuffer, ColorBatches) ||
+		!AddBatches(EMeshPass::Color, Blended, Framebuffer, ColorBatches))
 	{
-		const FMeshRendererComponent& Material = *Draw.MeshRenderer;
-		const bool bMirrored = IsMirrored(Draw.World);
-		// Blended surfaces hide nothing, so they are not in the depth the occlusion is worked out from.
-		const bool bInPrepass = bUseAmbientOcclusion && !Draw.IsBlended();
-		const bool bInShadowMap = bRenderShadows && Material.bCastShadows;
-		Draw.MaterialSet = GetMaterialBindingSet(Material);
-		Draw.ColorPipeline = GetMeshPipeline(EMeshPass::Color, Material, bMirrored, Framebuffer);
-		if (bInPrepass)
+		return false;
+	}
+	if (bDrawOutline)
+	{
+		const std::unordered_set<FEntity> Outlined(ViewOverride->Outlined.begin(), ViewOverride->Outlined.end());
+		std::vector<uint32> OutlinedDraws;
+		for (const std::vector<uint32>* const Visible : {&Solid, &Blended})
 		{
-			Draw.PrepassPipeline = GetMeshPipeline(EMeshPass::Prepass, Material, bMirrored, DepthOnlyFramebuffer);
+			std::copy_if(Visible->begin(),
+						 Visible->end(),
+						 std::back_inserter(OutlinedDraws),
+						 [&](uint32 Index) { return Outlined.contains(Draws[Index].Entity); });
 		}
-		if (bInShadowMap)
-		{
-			Draw.ShadowPipeline = GetMeshPipeline(EMeshPass::Shadow, Material, bMirrored, ShadowFramebuffer);
-		}
-		if (Draw.MaterialSet == nullptr || Draw.ColorPipeline == nullptr ||
-			(bInPrepass && Draw.PrepassPipeline == nullptr) || (bInShadowMap && Draw.ShadowPipeline == nullptr))
+		if (!AddBatches(EMeshPass::OutlineMask, OutlinedDraws, OutlineMaskFramebuffer, OutlineBatches))
 		{
 			return false;
+		}
+	}
+	if (!EnsureObjectBuffers())
+	{
+		return false;
+	}
+
+	Stats = FRenderStats{};
+	Stats.NumMeshes = static_cast<uint32>(Draws.size());
+	Stats.NumVisibleMeshes = static_cast<uint32>(Solid.size() + Blended.size());
+	for (const std::vector<FMeshBatch>* const Batches :
+		 {&ShadowBatches, &PrepassBatches, &ColorBatches, &OutlineBatches})
+	{
+		Stats.NumDrawCalls += static_cast<uint32>(Batches->size());
+		for (const FMeshBatch& Batch : *Batches)
+		{
+			Stats.NumTriangles += static_cast<uint64>(Meshes[Batch.MeshId].IndexCount / 3) * Batch.NumInstances;
 		}
 	}
 
 	// ---- Record ----
 	CommandList->open();
 	CommandList->writeBuffer(ViewConstants, &ViewData, sizeof(ViewData));
+	UploadObjects();
 	Skinner->Dispatch(*CommandList);
 	CommandList->clearTextureFloat(
 		HdrTexture,
@@ -1231,24 +1460,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		ShadowState.framebuffer = ShadowFramebuffer;
 		ShadowState.viewport.addViewportAndScissorRect(
 			nvrhi::Viewport(static_cast<float>(ShadowMapSize), static_cast<float>(ShadowMapSize)));
-		for (const FDrawItem& Draw : Draws)
-		{
-			if (Draw.ShadowPipeline == nullptr)
-			{
-				continue;
-			}
-			const FMeshRendererComponent& Material = *Draw.MeshRenderer;
-			ShadowState.pipeline = Draw.ShadowPipeline;
-			ShadowState.bindings = {SilhouetteBindingSet};
-			if (Material.AlphaMode != EAlphaMode::Opaque)
-			{
-				ShadowState.bindings.push_back(Draw.MaterialSet);
-			}
-			DrawMesh(ShadowState,
-					 Draw.MeshId,
-					 Draw.Posed,
-					 MakeShapeConstants(LightViewProjection * Draw.World, Material, Material.AlphaCutoff));
-		}
+		DrawBatches(ShadowState, ShadowBatches, &LightViewProjection);
 	}
 
 	if (bUseAmbientOcclusion)
@@ -1258,22 +1470,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		PrepassState.framebuffer = DepthOnlyFramebuffer;
 		PrepassState.viewport.addViewportAndScissorRect(
 			nvrhi::Viewport(static_cast<float>(TargetDesc.width), static_cast<float>(TargetDesc.height)));
-		for (const FDrawItem& Draw : Draws)
-		{
-			if (Draw.PrepassPipeline == nullptr)
-			{
-				continue;
-			}
-			const FMeshRendererComponent& Material = *Draw.MeshRenderer;
-			PrepassState.pipeline = Draw.PrepassPipeline;
-			PrepassState.bindings = {ViewBindingSet};
-			if (Material.AlphaMode != EAlphaMode::Opaque)
-			{
-				PrepassState.bindings.push_back(Draw.MaterialSet);
-			}
-			DrawMesh(
-				PrepassState, Draw.MeshId, Draw.Posed, MakeShapeConstants(Draw.World, Material, Material.AlphaCutoff));
-		}
+		DrawBatches(PrepassState, PrepassBatches);
 
 		const glm::mat4 Projection = Camera.GetProjectionMatrix(Aspect);
 		const float Radius = std::max(AmbientOcclusion.Radius, 0.01f);
@@ -1336,33 +1533,12 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		SkyState.pipeline = SkyPipeline;
 		SkyState.bindings = {ViewBindingSet};
 		CommandList->setGraphicsState(SkyState);
-		// The shared binding layout declares push constants, which NVRHI insists are set even though the sky ignores
-		// them.
-		const FObjectConstants UnusedObject{};
-		CommandList->setPushConstants(&UnusedObject, sizeof(UnusedObject));
 		nvrhi::DrawArguments SkyArgs;
 		SkyArgs.vertexCount = 3;
 		CommandList->draw(SkyArgs);
 	}
 
-	for (const FDrawItem& Draw : Draws)
-	{
-		const FMeshRendererComponent& Material = *Draw.MeshRenderer;
-		State.pipeline = Draw.ColorPipeline;
-		State.bindings = {ViewBindingSet, Draw.MaterialSet};
-		FObjectConstants Object = MakeShapeConstants(
-			Draw.World, Material, Material.AlphaMode == EAlphaMode::Cutout ? Material.AlphaCutoff : 0.0f);
-		Object.Flags = PackMapChannels(Material) | (Draw.IsBlended() ? BlendedFlag : 0u);
-		// A normal scale of 0 tells the shader to skip the normal map, so meshes without one shade exactly as before.
-		const float NormalScale =
-			IsValidTexture(Material.NormalTextureId) ? std::max(Material.NormalScale, 0.0f) : 0.0f;
-		Object.Material =
-			glm::vec4(Material.Metallic, Material.Roughness, Material.bReceiveShadows ? 1.0f : 0.0f, NormalScale);
-		Object.Emissive =
-			glm::vec4(glm::max(Material.EmissiveColor, glm::vec3(0.0f)) * std::max(Material.EmissiveIntensity, 0.0f),
-					  Object.Emissive.w);
-		DrawMesh(State, Draw.MeshId, Draw.Posed, Object);
-	}
+	DrawBatches(State, ColorBatches);
 
 	// ---- Tone map the HDR scene colour into the caller's target ----
 	nvrhi::GraphicsState TonemapState;
@@ -1385,8 +1561,12 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 
 	if (bDrawOutline)
 	{
-		DrawOutline(
-			Scene, *ViewOverride, ViewData.ViewProjection, TargetFramebuffer, OutlineGraphicsPipeline, bSRGBTarget);
+		DrawOutline(*ViewOverride,
+					OutlineBatches,
+					ViewData.ViewProjection,
+					TargetFramebuffer,
+					OutlineGraphicsPipeline,
+					bSRGBTarget);
 	}
 	DrawWidgets(Scene, *ColorTarget, DepthTexture, ViewOverride);
 
@@ -1501,45 +1681,39 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 		return NullEntity;
 	}
 
-	// Pipelines and binding sets are made before recording, so that a failure leaves nothing open.
-	struct FPickDraw
+	const float Aspect = static_cast<float>(ViewSize.x) / static_cast<float>(ViewSize.y);
+	const glm::mat4 ViewProjection = MakePickMatrix(ViewSize, glm::uvec2(Pixel)) * View.GetViewProjectionMatrix(Aspect);
+
+	// The same culling and depth test as the colour pass: only what is visible can be picked.
+	bool bComplete = GatherDraws(Scene);
+	const FFrustum Frustum(ViewProjection);
+	std::vector<uint32> Solid;
+	std::vector<uint32> Visible;
+	for (const uint32 Index : DrawOrder)
 	{
-		FEntity Entity;
-		const FMeshRendererComponent* MeshRenderer;
-		const FPosedMesh* Posed;
-		glm::mat4 World;
-		nvrhi::IGraphicsPipeline* Pipeline;
-		nvrhi::IBindingSet* MaterialSet;
-	};
-	std::vector<FPickDraw> Draws;
-	bool bComplete = Skinner->Prepare(Scene);
-	Scene.GetRegistry().ForEach<FMeshRendererComponent>(
-		[&](FEntity Entity, const FMeshRendererComponent& MeshRenderer)
+		if (Frustum.Intersects(Draws[Index].Bounds, Draws[Index].World))
 		{
-			if (!IsValidMesh(MeshRenderer.MeshId))
+			Visible.push_back(Index);
+			if (!Draws[Index].IsBlended())
 			{
-				return;
+				Solid.push_back(Index);
 			}
-			const glm::mat4 World = Scene.GetWorldMatrix(Entity);
-			// The same culling and depth test as the colour pass: only what is visible can be picked.
-			nvrhi::IGraphicsPipeline* Pipeline =
-				GetMeshPipeline(EMeshPass::Pick, MeshRenderer, IsMirrored(World), PickFramebuffer);
-			nvrhi::IBindingSet* MaterialSet = GetMaterialBindingSet(MeshRenderer);
-			bComplete = bComplete && Pipeline != nullptr && MaterialSet != nullptr;
-			Draws.push_back({Entity, &MeshRenderer, Skinner->Find(Entity), World, Pipeline, MaterialSet});
-		});
+		}
+	}
+	std::vector<FMeshBatch> SolidBatches;
+	std::vector<FMeshBatch> Batches;
+	bComplete = bComplete && AddBatches(EMeshPass::Pick, Solid, PickFramebuffer, SolidBatches) &&
+				AddBatches(EMeshPass::Pick, Visible, PickFramebuffer, Batches) && EnsureObjectBuffers();
 	if (!bComplete)
 	{
 		return NullEntity;
 	}
 
 	CommandList->open();
+	UploadObjects();
 	Skinner->Dispatch(*CommandList);
 	CommandList->close();
 	Device.GetDevice()->executeCommandList(CommandList);
-
-	const float Aspect = static_cast<float>(ViewSize.x) / static_cast<float>(ViewSize.y);
-	const glm::mat4 ViewProjection = MakePickMatrix(ViewSize, glm::uvec2(Pixel)) * View.GetViewProjectionMatrix(Aspect);
 
 	// The entity of the nearest mesh at the pixel, of those nearer than a depth.
 	const auto FindMesh = [&](float Depth, bool bWithBlended)
@@ -1550,20 +1724,7 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 		nvrhi::GraphicsState State;
 		State.framebuffer = PickFramebuffer;
 		State.viewport.addViewportAndScissorRect(nvrhi::Viewport(1.0f, 1.0f));
-		for (size_t Index = 0; Index < Draws.size(); ++Index)
-		{
-			const FPickDraw& Draw = Draws[Index];
-			if (!bWithBlended && Draw.MeshRenderer->AlphaMode == EAlphaMode::Blend)
-			{
-				continue;
-			}
-			State.pipeline = Draw.Pipeline;
-			State.bindings = {SilhouetteBindingSet, Draw.MaterialSet};
-			FObjectConstants Object = MakeShapeConstants(
-				ViewProjection * Draw.World, *Draw.MeshRenderer, GetVisibleCutoff(*Draw.MeshRenderer));
-			Object.Id = static_cast<uint32>(Index) + 1;
-			DrawMesh(State, Draw.MeshRenderer->MeshId, Draw.Posed, Object);
-		}
+		DrawBatches(State, bWithBlended ? Batches : SolidBatches, &ViewProjection);
 		CommandList->close();
 		Device.GetDevice()->executeCommandList(CommandList);
 
@@ -1574,7 +1735,9 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 			return NullEntity;
 		}
 		std::memcpy(&Id, Pixels.data(), sizeof(Id));
-		return Id == 0 || Id > Draws.size() ? NullEntity : Draws[Id - 1].Entity;
+		const auto Found =
+			std::find_if(Draws.begin(), Draws.end(), [Id](const FMeshDraw& Draw) { return Draw.Object == Id - 1; });
+		return Id == 0 || Found == Draws.end() ? NullEntity : Found->Entity;
 	};
 	// Widgets are drawn over blended surfaces, which leave no depth to hide them with.
 	if (!Widget.IsNull() && FindMesh(WidgetDepth, false).IsNull())
@@ -1696,8 +1859,8 @@ nvrhi::IGraphicsPipeline* FRenderer::GetOutlinePipeline(nvrhi::IFramebuffer* Fra
 	return OutlinePipelines.emplace(Key, std::move(Pipeline)).first->second;
 }
 
-void FRenderer::DrawOutline(const FScene& Scene,
-							const FRenderView& View,
+void FRenderer::DrawOutline(const FRenderView& View,
+							const std::vector<FMeshBatch>& Batches,
 							const glm::mat4& ViewProjection,
 							nvrhi::IFramebuffer* TargetFramebuffer,
 							nvrhi::IGraphicsPipeline* Pipeline,
@@ -1709,29 +1872,7 @@ void FRenderer::DrawOutline(const FScene& Scene,
 	nvrhi::GraphicsState MaskState;
 	MaskState.framebuffer = OutlineMaskFramebuffer;
 	MaskState.viewport.addViewportAndScissorRect(Viewport);
-	const FRegistry& Registry = Scene.GetRegistry();
-	for (FEntity Entity : View.Outlined)
-	{
-		const FMeshRendererComponent* MeshRenderer =
-			Registry.IsValid(Entity) ? Registry.FindComponent<FMeshRendererComponent>(Entity) : nullptr;
-		if (MeshRenderer == nullptr || !IsValidMesh(MeshRenderer->MeshId))
-		{
-			continue;
-		}
-		const glm::mat4 World = Scene.GetWorldMatrix(Entity);
-		MaskState.pipeline =
-			GetMeshPipeline(EMeshPass::OutlineMask, *MeshRenderer, IsMirrored(World), OutlineMaskFramebuffer);
-		nvrhi::IBindingSet* MaterialSet = GetMaterialBindingSet(*MeshRenderer);
-		if (MaskState.pipeline == nullptr || MaterialSet == nullptr)
-		{
-			continue; // logged where it failed; the entity is drawn without its outline
-		}
-		MaskState.bindings = {SilhouetteBindingSet, MaterialSet};
-		DrawMesh(MaskState,
-				 MeshRenderer->MeshId,
-				 Skinner->Find(Entity),
-				 MakeShapeConstants(ViewProjection * World, *MeshRenderer, GetVisibleCutoff(*MeshRenderer)));
-	}
+	DrawBatches(MaskState, Batches, &ViewProjection);
 
 	nvrhi::GraphicsState OutlineState;
 	OutlineState.pipeline = Pipeline;

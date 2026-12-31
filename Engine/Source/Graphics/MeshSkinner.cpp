@@ -3,6 +3,7 @@
 #include "Core/Log.h"
 #include "Core/Scene.h"
 #include "Graphics/BindingConventions.h"
+#include "Graphics/BufferCapacity.h"
 
 #include "Skinning_comp.spv.h"
 
@@ -32,18 +33,6 @@ constexpr uint32 VerticesPerGroup = 64;
 constexpr uint32 MaxGroups = 65535;
 constexpr uint32 MaxBufferSize = 1u << 27;
 constexpr uint32 MaxPosedVertices = MaxBufferSize / sizeof(FVertex);
-
-/** How many things a buffer is made for that has to hold NumNeeded: some more, so that it is not made anew each frame
- * while a scene fills. */
-uint32 GetCapacity(uint32 NumNeeded, uint32 Max)
-{
-	uint32 Capacity = 256;
-	while (Capacity < NumNeeded && Capacity < Max)
-	{
-		Capacity *= 2;
-	}
-	return std::min(Capacity, Max);
-}
 } // namespace
 
 std::unique_ptr<FMeshSkinner> FMeshSkinner::Create(FRenderDevice& Device)
@@ -240,8 +229,8 @@ bool FMeshSkinner::EnsureBuffers()
 	if (!BoneBuffer || BoneBuffer->getDesc().byteSize < BonesSize)
 	{
 		nvrhi::BufferDesc Desc;
-		Desc.byteSize = GetCapacity(static_cast<uint32>(BoneMatrices.size()),
-									MaxBufferSize / static_cast<uint32>(sizeof(glm::mat4))) *
+		Desc.byteSize = GetBufferCapacity(static_cast<uint32>(BoneMatrices.size()),
+										  MaxBufferSize / static_cast<uint32>(sizeof(glm::mat4))) *
 						sizeof(glm::mat4);
 		Desc.canHaveRawViews = true;
 		Desc.debugName = "Bone Matrices";
@@ -253,7 +242,7 @@ bool FMeshSkinner::EnsureBuffers()
 	if (!PosedVertices || PosedVertices->getDesc().byteSize < NumPosedVertices * sizeof(FVertex))
 	{
 		nvrhi::BufferDesc Desc;
-		Desc.byteSize = GetCapacity(NumPosedVertices, MaxPosedVertices) * sizeof(FVertex);
+		Desc.byteSize = GetBufferCapacity(NumPosedVertices, MaxPosedVertices) * sizeof(FVertex);
 		Desc.canHaveUAVs = true;
 		Desc.canHaveRawViews = true;
 		Desc.isVertexBuffer = true;

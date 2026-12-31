@@ -261,6 +261,28 @@ TEST_CASE("A skinned mesh casts the shadow of its pose")
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("A skinned mesh is left out of the image by where its pose is, not by where it is in its file")
+{
+	REQUIRE_SKIN_FIXTURE(Fixture);
+	Fixture.AddPole(Fixture.Bend, 1.0f);
+	// So near at the end of the bent pole that the straight one would be beside the image.
+	const glm::vec3 Eye(OnBent.x, OnBent.y, 6.0f);
+	Fixture.View.CameraToWorld = glm::translate(glm::mat4(1.0f), Eye);
+	Fixture.View.Camera.FovYDegrees = 4.0f;
+	Fixture.Render();
+	CHECK(Fixture.Renderer->GetStats().NumMeshes == 1);
+	CHECK(Fixture.Renderer->GetStats().NumVisibleMeshes == 0);
+	CHECK(Fixture.IsBlack(OnBent));
+	CHECK(Fixture.Pick(OnBent) == NullEntity);
+
+	Fixture.Library.UpdatePoses(Fixture.Scene);
+	Fixture.Render();
+	CHECK(Fixture.Renderer->GetStats().NumVisibleMeshes == 1);
+	CHECK(Fixture.IsWhite(OnBent));
+	CHECK(Fixture.Pick(OnBent) != NullEntity);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("The normals of a skinned mesh turn with its bones")
 {
 	REQUIRE_SKIN_FIXTURE(Fixture);

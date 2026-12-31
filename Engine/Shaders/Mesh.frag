@@ -1,31 +1,8 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-layout(set = 0, binding = 0) uniform FView
-{
-	mat4 ViewProjection;
-	vec4 LightDirection;
-	vec4 LightColor;
-	vec4 AmbientColor;
-	vec4 CameraPosition;
-	mat4 InverseViewProjection;
-	vec4 EnvironmentParams; // x: intensity, y: highest mip level, z: 1 when an environment is bound
-	vec4 SH[9];             // cosine convolved radiance, already divided by pi
-	mat4 LightViewProjection;
-	vec4 ShadowParams;  // x: 1 when shadows are active, y: depth bias (0..1 depth units), z: normal offset in texels, w: tan(source angle)
-	vec4 ShadowParams2; // x: 1 / shadow map size, y: light depth range in world units
-	vec4 ScreenParams;  // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
-} View;
-
-layout(push_constant) uniform FObject
-{
-	mat4 Model;
-	vec4 BaseColor;
-	vec2 UVScale;
-	uint Flags;       // bits 0-5: the channels of the metallic, roughness and occlusion maps, 2 bits each; bit 6: blended
-	uint Id;          // picking only (see Pick.frag)
-	vec4 Material;    // x: metallic, y: roughness, z: 1 when the surface receives shadows, w: normal scale (0: no normal map)
-	vec4 Emissive;    // rgb: emitted light (colour * intensity), w: the alpha below which the surface is absent
-} Object;
+#include "Object.glsl"
+#include "View.glsl"
 
 // Set 1 is the material: texture slots 0-5 -> bindings 16-21, sampler slot 0 -> binding 32 (see
 // Graphics/BindingConventions.h). Base colour and emissive are sRGB colours; the others are read as linear data.
@@ -49,6 +26,7 @@ layout(location = 0) in vec3 InWorldNormal;
 layout(location = 1) in vec2 InUV;
 layout(location = 2) in vec3 InWorldPosition;
 layout(location = 3) in vec4 InWorldTangent;
+layout(location = 4) flat in uint InObject;
 layout(location = 0) out vec4 OutColor;
 
 const float PI = 3.14159265359;
@@ -111,7 +89,7 @@ float InterleavedGradientNoise(vec2 Position)
 // receiver and its occluders, then a PCF kernel of that width filters the shadow map.
 float ComputeShadow(vec3 WorldPosition, vec3 N, vec3 L)
 {
-	if (View.ShadowParams.x < 0.5 || Object.Material.z < 0.5)
+	if (View.ShadowParams.x < 0.5 || Objects[InObject].Material.z < 0.5)
 	{
 		return 1.0;
 	}
@@ -193,7 +171,7 @@ float ComputeShadow(vec3 WorldPosition, vec3 N, vec3 L)
 // The shading normal: the surface's, bent by the normal map (tangent space, green up the texture) when there is one.
 vec3 GetShadingNormal(vec3 SurfaceNormal)
 {
-	const float NormalScale = Object.Material.w;
+	const float NormalScale = Objects[InObject].Material.w;
 	if (NormalScale <= 0.0)
 	{
 		return SurfaceNormal;
@@ -211,10 +189,10 @@ vec3 GetShadingNormal(vec3 SurfaceNormal)
 	return dot(Bent, Bent) > 1e-12 ? normalize(Bent) : SurfaceNormal;
 }
 
-// The channel a map's value is in (see Object.Flags).
+// The channel a map's value is in (see FObject::Flags).
 float GetMapValue(vec4 Texel, uint Shift)
 {
-	return Texel[(Object.Flags >> Shift) & 3u];
+	return Texel[(Objects[InObject].Flags >> Shift) & 3u];
 }
 
 void main()
@@ -230,9 +208,9 @@ void main()
 	const vec3 H = normalize(V + L);
 
 	const float MetallicMap = GetMapValue(texture(sampler2D(MetallicTexture, MaterialSampler), InUV), 0u);
-	const float Metallic = clamp(Object.Material.x * MetallicMap, 0.0, 1.0);
+	const float Metallic = clamp(Objects[InObject].Material.x * MetallicMap, 0.0, 1.0);
 	const float RoughnessMap = GetMapValue(texture(sampler2D(RoughnessTexture, MaterialSampler), InUV), 2u);
-	const float Roughness = clamp(Object.Material.y * RoughnessMap, 0.04, 1.0);
+	const float Roughness = clamp(Objects[InObject].Material.y * RoughnessMap, 0.04, 1.0);
 	const float Alpha = Roughness * Roughness;
 
 	const float NdotL = max(dot(N, L), 0.0);
@@ -240,7 +218,7 @@ void main()
 	const float NdotH = max(dot(N, H), 0.0);
 	const float VdotH = max(dot(V, H), 0.0);
 
-	const vec4 Albedo = Object.BaseColor * texture(sampler2D(BaseColorTexture, MaterialSampler), InUV);
+	const vec4 Albedo = Objects[InObject].BaseColor * texture(sampler2D(BaseColorTexture, MaterialSampler), InUV);
 	const vec3 F0 = mix(vec3(0.04), Albedo.rgb, Metallic);
 	const vec3 F = F0 + (1.0 - F0) * pow(1.0 - VdotH, 5.0);
 
@@ -255,7 +233,7 @@ void main()
 	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL * Shadow;
 	float Occlusion = GetMapValue(texture(sampler2D(MaterialOcclusionTexture, MaterialSampler), InUV), 4u);
 	// Screen space occlusion is that of the solid surfaces, which are behind a blended one.
-	const bool bBlended = (Object.Flags & 64u) != 0u;
+	const bool bBlended = (Objects[InObject].Flags & BlendedFlag) != 0u;
 	if (View.ScreenParams.z > 0.5 && !bBlended)
 	{
 		Occlusion *= texture(sampler2D(OcclusionTexture, ShadowSampler), gl_FragCoord.xy * View.ScreenParams.xy).r;
@@ -283,10 +261,10 @@ void main()
 		const float SpecularOcclusion = clamp(pow(NdotV + Occlusion, exp2(-16.0 * Roughness - 1.0)) - 1.0 + Occlusion, 0.0, 1.0);
 		Ambient += DiffuseColor * Irradiance * DiffuseOcclusion + Prefiltered * (F0 * Brdf.x + Brdf.y) * SpecularOcclusion;
 	}
-	const vec3 Emitted = Object.Emissive.rgb * texture(sampler2D(EmissiveTexture, MaterialSampler), InUV).rgb;
+	const vec3 Emitted = Objects[InObject].Emissive * texture(sampler2D(EmissiveTexture, MaterialSampler), InUV).rgb;
 	OutColor = vec4(Ambient + Direct + Emitted, bBlended ? clamp(Albedo.a, 0.0, 1.0) : 1.0);
 	// Last, because the texture reads above need their neighbouring pixels' coordinates.
-	if (Albedo.a < Object.Emissive.w)
+	if (!bBlended && Albedo.a < Objects[InObject].AlphaCutoff)
 	{
 		discard;
 	}

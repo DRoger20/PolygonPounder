@@ -1,14 +1,15 @@
 # Compiles GLSL shaders to SPIR-V and embeds them as C arrays so no shader files need to be shipped or located
 # at run time.
 #
-#   PP_CompileShaders(<target> OUTPUT_DIR <dir> SOURCES <a.vert> <b.frag> ...)
+#   PP_CompileShaders(<target> OUTPUT_DIR <dir> SOURCES <a.vert> <b.frag> ... [INCLUDES <c.glsl> ...])
 #
+# INCLUDES are the files the sources #include: every shader is compiled again when one of them changes.
 # For Foo.vert this generates <dir>/Foo_vert.spv.h defining `const uint32_t Foo_vert_spv[]`. The generated
 # directory is added to the target's include path; reference the headers as "Foo_vert.spv.h".
 find_program(PP_GLSLANG_VALIDATOR glslangValidator HINTS $ENV{VULKAN_SDK}/bin $ENV{VULKAN_SDK}/Bin)
 
 function(PP_CompileShaders Target)
-	cmake_parse_arguments(ARG "" "OUTPUT_DIR" "SOURCES" ${ARGN})
+	cmake_parse_arguments(ARG "" "OUTPUT_DIR" "SOURCES;INCLUDES" ${ARGN})
 	if (NOT PP_GLSLANG_VALIDATOR)
 		message(FATAL_ERROR "glslangValidator not found. Install the Vulkan SDK or glslang-tools.")
 	endif()
@@ -22,7 +23,7 @@ function(PP_CompileShaders Target)
 			OUTPUT ${Output}
 			COMMAND ${CMAKE_COMMAND} -E make_directory ${ARG_OUTPUT_DIR}
 			COMMAND ${PP_GLSLANG_VALIDATOR} -V --target-env vulkan1.2 --vn ${Variable}_spv -o ${Output} ${Source}
-			DEPENDS ${Source}
+			DEPENDS ${Source} ${ARG_INCLUDES}
 			WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
 			COMMENT "Compiling shader ${Name}"
 			VERBATIM)

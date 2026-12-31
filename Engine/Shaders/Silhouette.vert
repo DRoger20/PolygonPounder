@@ -1,26 +1,25 @@
 #version 450
+#extension GL_GOOGLE_include_directive : require
 
-// Draws a mesh's shape alone, for shadows, picking and the outline mask: Object.Model goes straight to clip space.
+// Draws a mesh's shape alone, for shadows, picking and the outline mask.
+#include "Object.glsl"
+
 layout(location = 0) in vec3 InPosition;
 layout(location = 1) in vec2 InUV;
+layout(location = 2) in uint InObject; // per instance: which of Objects this is
 
-// Must match the FObject block in Mesh.vert.
-layout(push_constant) uniform FObject
+layout(push_constant) uniform FSilhouette
 {
-	mat4 Model;
-	vec4 BaseColor;
-	vec2 UVScale;
-	uint Flags;
-	uint Id;
-	vec4 Material;
-	vec4 Emissive;
-} Object;
+	mat4 ViewProjection;
+} Silhouette;
 
-// The location Mesh.vert has it at, because AlphaTest.frag follows either.
+// At the locations Mesh.vert has them at, because AlphaTest.frag follows either.
 layout(location = 1) out vec2 OutUV;
+layout(location = 4) flat out uint OutObject;
 
 void main()
 {
-	gl_Position = Object.Model * vec4(InPosition, 1.0);
-	OutUV = InUV * Object.UVScale;
+	gl_Position = Silhouette.ViewProjection * (Objects[InObject].World * vec4(InPosition, 1.0));
+	OutUV = InUV * Objects[InObject].UVScale;
+	OutObject = InObject;
 }
