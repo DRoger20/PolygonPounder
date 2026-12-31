@@ -1,6 +1,7 @@
 #include <doctest/doctest.h>
 
 #include "Core/Log.h"
+#include "Core/ProjectIcon.h"
 #include "LogCapture.h"
 #include "Platform/Application.h"
 #include "Platform/ExecutablePath.h"
@@ -58,6 +59,25 @@ TEST_CASE("Window opens, reports its size and closes on request")
 	CHECK(Window->ShouldClose());
 	Window->CancelClose();
 	CHECK_FALSE(Window->ShouldClose());
+}
+
+TEST_CASE("A window takes an icon, in several sizes or none")
+{
+	FWindowDesc Desc;
+	Desc.bVisible = false;
+	Desc.Icon = MakeIconImages(FImageData::CreateSolid(64, 64, FColor8{255, 128, 0, 255}));
+	const FScopedLogCapture Capture;
+	const std::unique_ptr<FWindow> Window = FWindow::Create(Desc);
+	if (!Window)
+	{
+		MESSAGE("No windowing system available - skipped");
+		return;
+	}
+	// Images that are none are left out, and an empty list is the system's icon again.
+	Window->SetIcon({FImageData{}, FImageData::CreateSolid(16, 16, FColor8{})});
+	Window->SetIcon({});
+	// GLFW logs what it cannot do.
+	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
 }
 
 TEST_CASE("A window fills the monitor when fullscreen, and goes back to its size afterwards")

@@ -6,6 +6,8 @@
 #include "Core/Log.h"
 #include "Core/Particles.h"
 #include "Core/PathUtf8.h"
+#include "Core/Project.h"
+#include "Core/ProjectIcon.h"
 #include "Core/ProjectScene.h"
 #include "Core/ProjectTemplate.h"
 #include "Core/WidgetLayout.h"
@@ -14,6 +16,7 @@
 #include "Gameplay/GameModule.h"
 #include "Graphics/ClearTexture.h"
 #include "Graphics/RendererAssets.h"
+#include "Platform/ExecutableIcon.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -90,11 +93,25 @@ bool ToolbarIconButton(const char* Id, EToolbarIcon Icon, const char* Tooltip, b
 	}
 	return bClicked;
 }
+
+/** Puts the project's icon, if it has one, on its exported game; the problem if that cannot be done. */
+std::string GiveGameIcon(const std::filesystem::path& ProjectRoot, const std::filesystem::path& Executable)
+{
+	const FProjectLoadResult Project = LoadProjectFile(ProjectRoot / FProject::FileName);
+	std::string Problem;
+	const std::optional<FImageData> Icon = LoadProjectIcon(ProjectRoot, Project.Project, Problem);
+	if (Icon)
+	{
+		SetExecutableIcon(Executable, MakeIconImages(*Icon), Problem);
+	}
+	return Problem;
+}
 } // namespace
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
 	: Device(InDevice), Assets(Desc.ProjectRoot), GameBuild(Desc.GameBuild), Viewport(Desc.TargetFormat),
-	  ContentBrowser(Desc.ProjectRoot), PlaySystems(Desc.PlaySystems), PlayerExecutable(Desc.PlayerExecutable)
+	  ContentBrowser(Desc.ProjectRoot), PlaySystems(Desc.PlaySystems), PlayerExecutable(Desc.PlayerExecutable),
+	  DotNetRoot(Desc.DotNetRoot)
 {
 }
 
@@ -1330,7 +1347,15 @@ FGameExportResult FEditor::ExportGame(const std::filesystem::path& Folder)
 		Desc.OutputFolder = Output;
 		Desc.PlayerExecutable = PlayerExecutable;
 		Desc.GameModule = GameModuleFile;
+		Desc.DotNetRoot = DotNetRoot;
 		Result = ::ExportGame(Desc);
+	}
+	if (Result.bSuccess)
+	{
+		if (const std::string Problem = GiveGameIcon(Assets.GetProjectRoot(), Result.Executable); !Problem.empty())
+		{
+			Result.Warnings.push_back(Problem);
+		}
 	}
 	if (Result.bSuccess && Session->IsModified())
 	{

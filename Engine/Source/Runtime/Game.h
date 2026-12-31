@@ -20,6 +20,8 @@ struct FGameDesc
 	/** The folder of the engine's managed assembly (PolygonPounder.Scripting.dll); the player's is Managed next to it.
 	 */
 	std::filesystem::path EngineAssemblyDirectory;
+	/** The .NET that the game brings for its C# scripts; empty for the one installed on the machine. */
+	std::filesystem::path DotNetRoot;
 	/** The keyboard and mouse the game reads (the window's, for a player); it must outlive the game. Null: no input. */
 	const FInputState* Input = nullptr;
 	/**

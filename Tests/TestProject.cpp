@@ -178,6 +178,33 @@ TEST_CASE("A project file says how much is done for the image, and wrong setting
 	CHECK(HasWarningContaining(Load("4"), "Rendering must be an object"));
 }
 
+TEST_CASE("A project file names the game's icon and what exports leave out")
+{
+	const FProjectLoadResult Result = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Icon": "Textures\\Ball.png", "ExportIgnore": ["*.psd", "Textures\\Drafts", "Notes/"] })"));
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings.empty());
+	CHECK(Result.Project.Icon == "Textures/Ball.png");
+	CHECK(Result.Project.ExportIgnore == std::vector<std::string>{"*.psd", "Textures/Drafts", "Notes"});
+	CHECK(LoadProject(SaveProject(Result.Project)).Project == Result.Project);
+	CHECK_FALSE(SaveProject(FProject{}).contains("Icon"));
+	CHECK_FALSE(SaveProject(FProject{}).contains("ExportIgnore"));
+
+	const FProjectLoadResult Wrong = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"Icon": "../Ball.png", "ExportIgnore": ["Good", 7, "", "/"] })"));
+	REQUIRE(Wrong.bSuccess);
+	CHECK(Wrong.Project.Icon.empty());
+	CHECK(Wrong.Project.ExportIgnore == std::vector<std::string>{"Good"});
+	CHECK(Wrong.Warnings.size() == 4);
+	CHECK(HasWarningContaining(Wrong, "Icon '../Ball.png' is not a path inside the project"));
+	CHECK(HasWarningContaining(Wrong, "ExportIgnore[1]"));
+	CHECK(HasWarningContaining(Wrong, "ExportIgnore[3]"));
+
+	const FProjectLoadResult NotAList =
+		LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1, "ExportIgnore": "*.psd" })"));
+	CHECK(HasWarningContaining(NotAList, "ExportIgnore must be a list"));
+}
+
 TEST_CASE("A project file names the game mode and the input mappings, and wrong ones are left out")
 {
 	const FProjectLoadResult Result = LoadProject(Parse(R"({ "Format": "PolygonPounderProject", "Version": 1,

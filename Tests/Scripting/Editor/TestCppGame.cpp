@@ -1,6 +1,7 @@
 #include "AgentGame.h"
 
 #include "Core/BuildConfiguration.h"
+#include "Core/ImageIO.h"
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
 #include "Core/ProjectTemplate.h"
@@ -401,7 +402,9 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	}
 	CHECK(std::filesystem::exists(Game.Root / "Saved/SaveGames/Slot 1.save.json"));
 
-	// 7. The exported game has the compiled code but not its source, and runs without any part of .NET.
+	// 7. The exported game has the compiled code but not its source, and runs without any part of .NET. On Windows its
+	// executable is the player with the project's icon in it.
+	REQUIRE(SavePng((Game.Root / "Icon.png").string(), FImageData::CreateSolid(64, 64, FColor8{255, 128, 0, 255})));
 	const FJson Response = Game.Api->Execute(FJson{{"Command", "ExportGame"}, {"Args", {{"Path", "Export"}}}});
 	REQUIRE_MESSAGE(Response["Ok"] == true, WriteJson(Response));
 	// All there is to warn of is that games of a debug build are not for others.
@@ -427,6 +430,12 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	}
 #endif
 	const std::filesystem::path Export = Game.Root / "Export";
+#if defined(_WIN32)
+	CHECK(std::filesystem::file_size(PathFromUtf8(Exported["Executable"].get<std::string>())) >
+		  std::filesystem::file_size(PP_PLAYER_EXECUTABLE));
+#endif
+	CHECK(std::filesystem::exists(Export / "Icon.png"));
+	CHECK_FALSE(std::filesystem::exists(Export / "DotNet"));
 	std::filesystem::remove_all(Export / "Managed");
 	Game.CloseEditor();
 	FProcessDesc Player;

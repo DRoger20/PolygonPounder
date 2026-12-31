@@ -153,6 +153,7 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 #if PP_RUNTIME_WITH_SCRIPTING
 		FScriptHostDesc ScriptDesc;
 		ScriptDesc.EngineAssemblyDirectory = Desc.EngineAssemblyDirectory;
+		ScriptDesc.DotNetRoot = Desc.DotNetRoot;
 		ScriptDesc.Types = &State.Types;
 		ScriptDesc.Assets = State.Assets.get();
 		State.Scripts = FScriptHost::Create(ScriptDesc);

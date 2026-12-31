@@ -82,6 +82,10 @@ std::unique_ptr<FWindow> FWindow::Create(const FWindowDesc& Desc)
 	glfwSetCursorPosCallback(Native, &FWindow::OnCursorPosition);
 	glfwSetScrollCallback(Native, &FWindow::OnScroll);
 	glfwSetWindowFocusCallback(Native, &FWindow::OnFocus);
+	if (!Desc.Icon.empty())
+	{
+		Window->SetIcon(Desc.Icon);
+	}
 	if (Desc.bFullscreen)
 	{
 		Window->SetFullscreen(true);
@@ -91,6 +95,28 @@ std::unique_ptr<FWindow> FWindow::Create(const FWindowDesc& Desc)
 		glfwShowWindow(Native);
 	}
 	return Window;
+}
+
+void FWindow::SetIcon(const std::vector<FImageData>& Images)
+{
+	// GLFW calls it an error to give an icon to windows that cannot have one.
+	const int Platform = glfwGetPlatform();
+	if (Platform == GLFW_PLATFORM_COCOA || Platform == GLFW_PLATFORM_WAYLAND)
+	{
+		return;
+	}
+	std::vector<GLFWimage> Icons;
+	for (const FImageData& Image : Images)
+	{
+		if (Image.IsValid())
+		{
+			// GLFW copies the pixels, which it takes as not const.
+			Icons.push_back(GLFWimage{static_cast<int>(Image.Width),
+									  static_cast<int>(Image.Height),
+									  const_cast<unsigned char*>(Image.Pixels.data())});
+		}
+	}
+	glfwSetWindowIcon(Handle, static_cast<int>(Icons.size()), Icons.empty() ? nullptr : Icons.data());
 }
 
 bool FWindow::SetFullscreen(bool bFullscreen)

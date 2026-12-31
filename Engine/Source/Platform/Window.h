@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/CoreTypes.h"
+#include "Core/ImageData.h"
 #include "Platform/Input.h"
 
 #include <glm/glm.hpp>
@@ -8,6 +9,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 struct GLFWwindow;
 
@@ -20,6 +22,11 @@ struct FWindowDesc
 	bool bVisible = true;
 	/** Fills the primary monitor at its current resolution (Width and Height are then the size to leave it at). */
 	bool bFullscreen = false;
+	/**
+	 * The window's icon in several sizes (MakeIconImages), of which the system takes those that fit. Empty for the
+	 * system's own. Windows on macOS and Wayland have none.
+	 */
+	std::vector<FImageData> Icon;
 };
 
 /**
@@ -36,6 +43,9 @@ public:
 
 	FWindow(const FWindow&) = delete;
 	FWindow& operator=(const FWindow&) = delete;
+
+	/** Changes the window's icon, as FWindowDesc::Icon says. */
+	void SetIcon(const std::vector<FImageData>& Images);
 
 	/** Starts a new input frame, pumps the OS event queue, and reads the gamepads while the window is focused. */
 	void PollEvents();

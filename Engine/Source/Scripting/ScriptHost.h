@@ -24,6 +24,8 @@ struct FScriptHostDesc
 {
 	/** Folder holding PolygonPounder.Scripting.dll and its .runtimeconfig.json (the engine's managed build output). */
 	std::filesystem::path EngineAssemblyDirectory;
+	/** The folder of the .NET to run, laid out as an installed one is; empty for the one installed on the machine. */
+	std::filesystem::path DotNetRoot;
 	/** Reflected component types scripts can use. Must outlive the host. */
 	const FTypeRegistry* Types = nullptr;
 	/** Resolves Assets.Load and the prefabs of Scene.Instantiate. Optional; must outlive the host. */
@@ -37,6 +39,9 @@ struct FScriptHostDesc
 	/** The audio engine the Audio class plays through. Optional. */
 	IAudioEngine* Audio = nullptr;
 };
+
+/** The folder of the .NET installed on this machine, or an empty path without one. Starts nothing. */
+std::filesystem::path FindDotNetRoot();
 
 /**
  * Runs C# scripts. It starts the .NET runtime (through hostfxr), loads the engine's managed assembly and game script

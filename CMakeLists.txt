@@ -102,6 +102,9 @@ if (PP_WITH_GRAPHICS)
 	set(NVRHI_BUILD_TESTS OFF CACHE BOOL "" FORCE)
 	FetchContent_MakeAvailable(nvrhi)
 	find_package(Vulkan REQUIRED)
+	if (APPLE)
+		include(cmake/PPMacVulkan.cmake)
+	endif()
 endif()
 
 # Jolt Physics: rigid bodies and collision. Pinned to a release tag; its CMake project lives in the Build folder.
@@ -276,6 +279,7 @@ function(PP_AddSanitizerDefaults Target)
 	endif()
 endfunction()
 
+include(cmake/PPLicenses.cmake)
 include(cmake/PPGameModule.cmake)
 include(cmake/PPEmbedFile.cmake)
 add_subdirectory(Engine)

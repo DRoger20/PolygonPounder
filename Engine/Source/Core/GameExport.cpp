@@ -7,8 +7,11 @@
 #include "Core/SaveGameStore.h"
 
 #include <algorithm>
+#include <array>
+#include <charconv>
 #include <map>
 #include <optional>
+#include <string_view>
 #include <system_error>
 #include <utility>
 
@@ -17,6 +20,10 @@ namespace
 constexpr const char* ManifestFormat = "PolygonPounderExport";
 constexpr int32 ManifestVersion = 1;
 constexpr const char* EditorLayoutName = "Editor.ini";
+/** Says which .NET the engine's assembly was made for; in the player's folder. */
+constexpr const char* RuntimeConfigName = "Managed/PolygonPounder.Scripting.runtimeconfig.json";
+constexpr const char* DotNetFrameworkFolder = "shared/Microsoft.NETCore.App";
+constexpr const char* DotNetHostFolder = "host/fxr";
 
 /** Destination (relative to the output folder, generic UTF-8) to source file, sorted by destination. */
 using FCopyPlan = std::map<std::string, std::filesystem::path>;
@@ -47,6 +54,83 @@ bool HasExtension(const std::filesystem::path& Path, std::initializer_list<const
 	const std::string Extension = PathToUtf8(Path.extension());
 	return std::any_of(
 		Extensions.begin(), Extensions.end(), [&Extension](const char* Candidate) { return Extension == Candidate; });
+}
+
+char ToLower(char Character)
+{
+	return Character >= 'A' && Character <= 'Z' ? static_cast<char>(Character - 'A' + 'a') : Character;
+}
+
+/** '*' is any number of characters but slashes, and '?' any one of them. */
+bool MatchesPattern(std::string_view Text, std::string_view Pattern)
+{
+	size_t TextAt = 0;
+	size_t PatternAt = 0;
+	// Where the last '*' is, and how much of the text it stands for so far.
+	size_t Star = std::string_view::npos;
+	size_t StarText = 0;
+	while (TextAt < Text.size())
+	{
+		if (PatternAt < Pattern.size() && Pattern[PatternAt] == '*')
+		{
+			Star = PatternAt++;
+			StarText = TextAt;
+		}
+		else if (PatternAt < Pattern.size() &&
+				 (Pattern[PatternAt] == '?' ? Text[TextAt] != '/'
+											: ToLower(Pattern[PatternAt]) == ToLower(Text[TextAt])))
+		{
+			++PatternAt;
+			++TextAt;
+		}
+		else if (Star != std::string_view::npos && Text[StarText] != '/')
+		{
+			PatternAt = Star + 1;
+			TextAt = ++StarText;
+		}
+		else
+		{
+			return false;
+		}
+	}
+	return Pattern.find_first_not_of('*', PatternAt) == std::string_view::npos;
+}
+
+/** The numbers of a version such as "10.0.16"; nothing for anything else, previews such as "11.0.0-rc.1" included. */
+std::optional<std::array<int32, 3>> ParseVersion(const std::string& Text)
+{
+	std::array<int32, 3> Numbers{};
+	const char* At = Text.data();
+	const char* const End = At + Text.size();
+	for (size_t Index = 0; Index < Numbers.size(); ++Index)
+	{
+		const std::from_chars_result Read = std::from_chars(At, End, Numbers[Index]);
+		const bool bLast = Index + 1 == Numbers.size();
+		if (Read.ec != std::errc() || Numbers[Index] < 0 || (Read.ptr == End) != bLast || (!bLast && *Read.ptr != '.'))
+		{
+			return std::nullopt;
+		}
+		At = Read.ptr + (bLast ? 0 : 1);
+	}
+	return Numbers;
+}
+
+/** The names of the folders in a folder. */
+std::vector<std::string> ListFolders(const std::filesystem::path& Folder)
+{
+	std::vector<std::string> Names;
+	std::error_code Error;
+	for (auto It = std::filesystem::directory_iterator(Folder, Error);
+		 !Error && It != std::filesystem::directory_iterator();
+		 It.increment(Error))
+	{
+		std::error_code TypeError;
+		if (It->is_directory(TypeError))
+		{
+			Names.push_back(PathToUtf8(It->path().filename()));
+		}
+	}
+	return Names;
 }
 
 /** Adds a file to the plan; false, with the reason, if a different file already goes to the same place. */
@@ -98,9 +182,95 @@ bool PlanPlayer(FCopyPlan& Plan,
 	return true;
 }
 
+/** The version of .NET that the engine's assembly in the player's folder was made for, or an empty text. */
+std::string ReadWantedDotNetVersion(const std::filesystem::path& PlayerFolder)
+{
+	const std::optional<FJson> Config = LoadJsonFile(PlayerFolder / RuntimeConfigName);
+	const FJson* Value = Config ? &*Config : nullptr;
+	for (const char* Name : {"runtimeOptions", "framework", "version"})
+	{
+		const auto Found = Value != nullptr && Value->is_object() ? Value->find(Name) : FJson::const_iterator();
+		if (Value == nullptr || !Value->is_object() || Found == Value->end())
+		{
+			return std::string();
+		}
+		Value = &*Found;
+	}
+	return Value->is_string() ? Value->get<std::string>() : std::string();
+}
+
+/**
+ * The .NET runtime for the game's scripts: the framework, the library that starts it (the newest, which starts older
+ * ones too, as the dotnet command does), and the licences. A warning instead if there is none to take.
+ */
+bool PlanDotNet(FCopyPlan& Plan,
+				const std::filesystem::path& DotNetRoot,
+				const std::filesystem::path& PlayerFolder,
+				std::vector<std::string>& OutWarnings,
+				std::string& OutError)
+{
+	const std::string Wanted = ReadWantedDotNetVersion(PlayerFolder);
+	const std::optional<std::string> Framework =
+		DotNetRoot.empty() ? std::nullopt
+						   : ChooseDotNetVersion(ListFolders(DotNetRoot / DotNetFrameworkFolder), Wanted);
+	std::vector<std::string> Hosts;
+	if (!DotNetRoot.empty())
+	{
+		Hosts = ListFolders(DotNetRoot / DotNetHostFolder);
+	}
+	std::erase_if(Hosts, [](const std::string& Version) { return !ParseVersion(Version); });
+	if (!Framework || Hosts.empty())
+	{
+		OutWarnings.push_back("The game has C# scripts, but no .NET was found to put into it: players have to install "
+							  ".NET " +
+							  (Wanted.empty() ? std::string("10") : Wanted) + " or newer themselves");
+		return true;
+	}
+	const std::string Host = *std::max_element(Hosts.begin(),
+											   Hosts.end(),
+											   [](const std::string& Left, const std::string& Right)
+											   { return ParseVersion(Left) < ParseVersion(Right); });
+	for (const std::string& Folder :
+		 {std::string(DotNetFrameworkFolder) + "/" + *Framework, std::string(DotNetHostFolder) + "/" + Host})
+	{
+		const std::filesystem::path Source = DotNetRoot / PathFromUtf8(Folder);
+		std::error_code Error;
+		for (auto It = std::filesystem::recursive_directory_iterator(Source, Error);
+			 !Error && It != std::filesystem::recursive_directory_iterator();
+			 It.increment(Error))
+		{
+			const std::string Destination = std::string(GameDotNetFolderName) + "/" + Folder + "/" +
+											PathToUtf8(It->path().lexically_relative(Source));
+			if (IsFile(It->path()) && !AddToPlan(Plan, Destination, It->path(), OutError))
+			{
+				return false;
+			}
+		}
+		if (Error)
+		{
+			OutError = "Cannot read " + PathToUtf8(Source) + ": " + Error.message();
+			return false;
+		}
+	}
+	for (const char* License : {"LICENSE.txt", "ThirdPartyNotices.txt"})
+	{
+		if (!IsFile(DotNetRoot / License))
+		{
+			OutWarnings.push_back("The .NET in " + PathToUtf8(DotNetRoot) + " has no " + License +
+								  ", which belongs to the copy of it in the game");
+		}
+		else if (!AddToPlan(Plan, std::string(GameDotNetFolderName) + "/" + License, DotNetRoot / License, OutError))
+		{
+			return false;
+		}
+	}
+	return true;
+}
+
 /** The project's content, as ExportGame documents it. */
 bool PlanContent(FCopyPlan& Plan,
 				 const std::filesystem::path& Root,
+				 const std::vector<std::string>& Ignored,
 				 const std::optional<std::filesystem::path>& ScriptFolder,
 				 bool bHasGameModule,
 				 const std::filesystem::path& Output,
@@ -116,6 +286,8 @@ bool PlanContent(FCopyPlan& Plan,
 		const std::filesystem::path Name = Path.filename();
 		const bool bHidden = PathToUtf8(Name).starts_with('.');
 		const bool bAtRoot = Path.parent_path() == Root;
+		const std::string Relative = PathToUtf8(Path.lexically_relative(Root));
+		const bool bIgnored = IsIgnoredByExport(Relative, Ignored);
 		std::error_code TypeError;
 		if (std::filesystem::is_directory(Path, TypeError))
 		{
@@ -125,7 +297,7 @@ bool PlanContent(FCopyPlan& Plan,
 				bHasGameModule && bAtRoot && (Name == GameSourceFolder || Name == "Intermediate" || Name == "Binaries");
 			const bool bExport = Path == Output || IsFile(Path / GameExportManifestName);
 			const bool bSaved = bAtRoot && Name == SavedFolderName;
-			if (bHidden || bBuildFolder || bCppFolder || bSaved || bExport || Path == PlayerFolder)
+			if (bHidden || bIgnored || bBuildFolder || bCppFolder || bSaved || bExport || Path == PlayerFolder)
 			{
 				It.disable_recursion_pending();
 			}
@@ -135,11 +307,11 @@ bool PlanContent(FCopyPlan& Plan,
 											  (bHasGameModule && Name == "CMakeLists.txt"));
 		const bool bScriptSource =
 			ScriptFolder && IsInside(Path, *ScriptFolder) && HasExtension(Path, {".cs", ".csproj", ".sln"});
-		if (bHidden || bProjectFile || bScriptSource || !IsFile(Path))
+		if (bHidden || bIgnored || bProjectFile || bScriptSource || !IsFile(Path))
 		{
 			continue;
 		}
-		if (!AddToPlan(Plan, PathToUtf8(Path.lexically_relative(Root)), Path, OutError))
+		if (!AddToPlan(Plan, Relative, Path, OutError))
 		{
 			return false;
 		}
@@ -246,6 +418,57 @@ bool CopyPlan(const FCopyPlan& Plan,
 }
 } // namespace
 
+std::optional<std::string> ChooseDotNetVersion(const std::vector<std::string>& Installed, const std::string& Wanted)
+{
+	const std::optional<std::array<int32, 3>> WantedNumbers = ParseVersion(Wanted);
+	std::optional<std::string> Best;
+	std::array<int32, 3> BestNumbers{};
+	for (const std::string& Version : Installed)
+	{
+		const std::optional<std::array<int32, 3>> Numbers = ParseVersion(Version);
+		if (!WantedNumbers || !Numbers || *Numbers < *WantedNumbers)
+		{
+			continue;
+		}
+		const auto Release = std::pair((*Numbers)[0], (*Numbers)[1]);
+		const auto BestRelease = std::pair(BestNumbers[0], BestNumbers[1]);
+		if (!Best || Release < BestRelease || (Release == BestRelease && (*Numbers)[2] > BestNumbers[2]))
+		{
+			Best = Version;
+			BestNumbers = *Numbers;
+		}
+	}
+	return Best;
+}
+
+bool IsIgnoredByExport(const std::string& Path, const std::vector<std::string>& Patterns)
+{
+	return std::any_of(Patterns.begin(),
+					   Patterns.end(),
+					   [&Path](const std::string& Entry)
+					   {
+						   const bool bIsPath = Entry.find('/') != std::string::npos;
+						   const std::string_view Pattern =
+							   std::string_view(Entry).substr(Entry.starts_with('/') ? 1 : 0);
+						   // The file itself and every folder it is in.
+						   size_t NameStart = 0;
+						   while (true)
+						   {
+							   const size_t End = std::min(Path.find('/', NameStart), Path.size());
+							   const size_t Start = bIsPath ? 0 : NameStart;
+							   if (MatchesPattern(std::string_view(Path).substr(Start, End - Start), Pattern))
+							   {
+								   return true;
+							   }
+							   if (End == Path.size())
+							   {
+								   return false;
+							   }
+							   NameStart = End + 1;
+						   }
+					   });
+}
+
 FGameExportResult ExportGame(const FGameExportDesc& Desc)
 {
 	FGameExportResult Result;
@@ -274,6 +497,11 @@ FGameExportResult ExportGame(const FGameExportDesc& Desc)
 	if (!IsFile(Root / PathFromUtf8(Project.StartScene)))
 	{
 		Result.Error = "The start scene " + Project.StartScene + " does not exist";
+		return Result;
+	}
+	if (IsIgnoredByExport(Project.StartScene, Project.ExportIgnore))
+	{
+		Result.Error = "Project.json's ExportIgnore leaves out the start scene " + Project.StartScene;
 		return Result;
 	}
 	std::string Missing;
@@ -322,8 +550,12 @@ FGameExportResult ExportGame(const FGameExportDesc& Desc)
 		ScriptFolder = (Root / PathFromUtf8(Project.ScriptProject)).parent_path();
 	}
 	if (!PlanPlayer(Plan, Player, ExecutableName, Result.Error) ||
-		!PlanContent(Plan, Root, ScriptFolder, bHasGameModule, Output, PlayerFolder, Result.Error) ||
-		(bHasGameModule && !AddToPlan(Plan, PathToUtf8(GameModule.lexically_relative(Root)), GameModule, Result.Error)))
+		!PlanContent(
+			Plan, Root, Project.ExportIgnore, ScriptFolder, bHasGameModule, Output, PlayerFolder, Result.Error) ||
+		(bHasGameModule &&
+		 !AddToPlan(Plan, PathToUtf8(GameModule.lexically_relative(Root)), GameModule, Result.Error)) ||
+		(!Project.ScriptAssemblies.empty() &&
+		 !PlanDotNet(Plan, Desc.DotNetRoot, PlayerFolder, Result.Warnings, Result.Error)))
 	{
 		return Result;
 	}
@@ -345,8 +577,13 @@ FGameExportResult ExportGame(const FGameExportDesc& Desc)
 	const bool bCopied = CopyPlan(Plan, Output, Result.Files, Result.Error);
 	if (bCopied)
 	{
-		// The game's project: the sources of its scripts did not come along.
+		// The game's project: the sources of its scripts did not come along, nor what it says about exports.
 		Project.ScriptProject.clear();
+		Project.ExportIgnore.clear();
+		if (!Plan.contains(Project.Icon))
+		{
+			Project.Icon.clear();
+		}
 		if (SaveJsonFile(Output / FProject::FileName, SaveProject(Project)))
 		{
 			Result.Files.push_back(FProject::FileName);

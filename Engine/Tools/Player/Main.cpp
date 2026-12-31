@@ -9,21 +9,25 @@
 //                                   a window, and saves the last one
 //
 // The window is set up as Project.json's "Window" says (Core/Project.h): its title (the project's name by default),
-// size, fullscreen and whether it can be resized. The game opens its start scene and runs physics, audio and C#
-// scripts, as far as the build has those modules (Runtime/Game.h); scripting finds the engine's managed assembly in
-// the Managed folder next to the executable. Scripts read the window's keyboard and mouse, and the game ends when the
-// window is closed or a script calls Application.Quit. On Windows it opens no console window; started from a
-// terminal, it writes its log there.
+// size, fullscreen and whether it can be resized; its icon is the project's (Core/ProjectIcon.h). The game opens its
+// start scene and runs physics, audio and C# scripts, as far as the build has those modules (Runtime/Game.h); scripting
+// finds the engine's managed assembly in the Managed folder next to the executable, and runs the .NET in the DotNet
+// folder there, which exports put there, or without one the installed .NET. Scripts read the window's keyboard and
+// mouse, and the game ends when the window is closed or a script calls Application.Quit. On Windows it opens no console
+// window; started from a terminal, it writes its log there.
 
 #include "Core/CommandLine.h"
+#include "Core/GameExport.h"
 #include "Core/ImageIO.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
+#include "Core/ProjectIcon.h"
 #include "Graphics/RenderDevice.h"
 #include "Platform/Console.h"
 #include "Platform/ExecutablePath.h"
 #include "Platform/Input.h"
+#include "Platform/VulkanDriver.h"
 #include "Platform/Window.h"
 #include "Runtime/Game.h"
 
@@ -32,7 +36,9 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <string>
+#include <system_error>
 
 namespace
 {
@@ -102,6 +108,15 @@ FWindowDesc MakeWindowDesc(const FArguments& Arguments)
 	const FProjectLoadResult Loaded = LoadProjectFile(Arguments.Project / FProject::FileName);
 	const FProjectWindow Settings = Loaded.bSuccess ? Loaded.Project.Window : FProjectWindow{};
 	FWindowDesc Desc;
+	std::string IconProblem;
+	if (const std::optional<FImageData> Icon = LoadProjectIcon(Arguments.Project, Loaded.Project, IconProblem))
+	{
+		Desc.Icon = MakeIconImages(*Icon);
+	}
+	if (!IconProblem.empty())
+	{
+		PP_LOG(Player, Warning, "%s", IconProblem.c_str());
+	}
 	if (!Settings.Title.empty())
 	{
 		Desc.Title = Settings.Title;
@@ -121,7 +136,13 @@ FGameDesc MakeGameDesc(const FArguments& Arguments, const FInputState& Input)
 {
 	FGameDesc Desc;
 	Desc.ProjectRoot = Arguments.Project;
-	Desc.EngineAssemblyDirectory = GetExecutablePath().parent_path() / "Managed";
+	const std::filesystem::path Folder = GetExecutablePath().parent_path();
+	Desc.EngineAssemblyDirectory = Folder / "Managed";
+	std::error_code Error;
+	if (std::filesystem::is_directory(Folder / GameDotNetFolderName, Error))
+	{
+		Desc.DotNetRoot = Folder / GameDotNetFolderName;
+	}
 	Desc.Input = &Input;
 	return Desc;
 }
@@ -217,6 +238,7 @@ int RunWindowed(const FArguments& Arguments)
 int main(int Argc, char** Argv)
 {
 	AttachParentConsole();
+	UseOwnVulkanDriver(GetExecutablePath().parent_path());
 	FArguments Arguments;
 	if (!ParseArguments(Argc, Argv, Arguments))
 	{

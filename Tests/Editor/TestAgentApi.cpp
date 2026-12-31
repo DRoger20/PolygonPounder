@@ -699,6 +699,21 @@ TEST_CASE("Agents export the game once the project is ready, and hear when the s
 		CHECK(Contains(Clean["Warnings"][0].get<std::string>(), "debug build"));
 	}
 
+	// An icon that cannot be used is worth a warning, as is, on Windows, a player that cannot have one.
+	std::ofstream(Fixture.Project / "Icon.png") << "no image";
+	const FJson NoImage = Fixture.Run("ExportGame", FJson{{"Path", "Export"}});
+	CHECK(NoImage["Ok"] == true);
+	CHECK(Contains(NoImage["Warnings"][0].get<std::string>(), "The icon Icon.png is no image"));
+	REQUIRE(SavePng((Fixture.Project / "Icon.png").string(), FImageData::CreateSolid(16, 16, FColor8{})));
+#if defined(_WIN32)
+	const FJson NoProgram = Fixture.Run("ExportGame", FJson{{"Path", "Export"}});
+	CHECK(NoProgram["Ok"] == true);
+	CHECK(Contains(NoProgram["Warnings"][0].get<std::string>(), "Cannot put the icon into"));
+#else
+	Fixture.Ok("ExportGame", FJson{{"Path", "Export"}});
+#endif
+	std::filesystem::remove(Fixture.Project / "Icon.png");
+
 	// The game gets the files on disk, so an agent hears about changes it has not saved.
 	Fixture.Ok("CreateEntity", FJson{{"Name", "Unsaved"}});
 	const FJson Response = Fixture.Run("ExportGame", FJson{{"Path", "Export"}});

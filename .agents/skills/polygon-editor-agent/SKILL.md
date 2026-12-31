@@ -172,7 +172,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   are not for others: export with that of a Release build. Project.json's `"Window": { "Title", "Width", "Height",
   "Fullscreen", "Resizable" }` sets up the game's window (edit the file with file tools), and `"Rendering": {
   "AntiAliasing": 4, "ShadowMapSize": 2048 }` how much is done for its looks: 1 and 1024 are for slow computers.
-  (Point and spot lights share a map of twice that size.)
+  (Point and spot lights share a map of twice that size.) `Icon.png` in the project, best 256 pixels wide with nothing
+  around the picture, or the image that `"Icon"` names, is the game's icon. `"ExportIgnore": [ "*.psd",
+  "Textures/Drafts" ]` leaves out what the game does not need. Players need to install nothing: a game with C# scripts
+  has .NET in its `DotNet` folder. Look at the export's `Warnings` for what it could not bring.
 - Meshes beyond the built-in ones are model files in the project: write an .obj with file tools (metres, +Y up,
   counter-clockwise faces) and set `"MeshRenderer": { "Mesh": "Models/Rock.obj" }`. If it cannot load, `GetLog`
   says why.

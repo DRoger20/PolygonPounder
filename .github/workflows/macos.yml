@@ -69,6 +69,42 @@ jobs:
           export DYLD_FALLBACK_LIBRARY_PATH="$(brew --prefix)/lib:/usr/local/lib:/usr/lib"
           ctest --test-dir build --output-on-failure --timeout 600
 
+      # What players have who only have the game: no Vulkan from Homebrew, no .NET, and nothing of the engine's build, all
+      # of which come back afterwards. From the Release build, which games are made with.
+      - name: Export a game and run it without what it needs to be made
+        if: matrix.config == 'Release'
+        run: |
+          build/Engine/Editor --project Samples/FallingBlocks --export "$RUNNER_TEMP/Game"
+          ls -R "$RUNNER_TEMP/Game" | head -60
+          otool -L "$RUNNER_TEMP/Game/FallingBlocks"
+          otool -l "$RUNNER_TEMP/Game/FallingBlocks" | grep -A 2 LC_RPATH
+          if otool -L "$RUNNER_TEMP/Game/FallingBlocks" | grep -Eq "homebrew|/usr/local"; then
+            echo "::error::The exported game needs a library that only this machine has"
+            exit 1
+          fi
+          mkdir "$RUNNER_TEMP/NoDotNet"
+          brew unlink vulkan-loader molten-vk
+          mv "$(brew --cellar)/vulkan-loader" "$(brew --cellar)/molten-vk" "$RUNNER_TEMP"
+          mv build "$RUNNER_TEMP/build"
+          Failed=0
+          Output=$(DOTNET_ROOT="$RUNNER_TEMP/NoDotNet" "$RUNNER_TEMP/Game/FallingBlocks" \
+            --screenshot "$RUNNER_TEMP/Game.png" --size 320x240 --frames 60 2>&1) || Failed=1
+          echo "$Output"
+          mv "$RUNNER_TEMP/build" build
+          mv "$RUNNER_TEMP/vulkan-loader" "$RUNNER_TEMP/molten-vk" "$(brew --cellar)"
+          brew link vulkan-loader molten-vk
+          if [ $Failed = 1 ] || echo "$Output" | grep -Eq "Error|Warning"; then
+            echo "::error::The exported game does not run by itself"
+            exit 1
+          fi
+
+      - name: Keep the game's picture
+        if: matrix.config == 'Release'
+        uses: actions/upload-artifact@v7
+        with:
+          name: exported-game-macos
+          path: ${{ runner.temp }}/Game.png
+
       # Graphics tests skip themselves when no Vulkan device or window system exists. MoltenVK works on this
       # runner, so a skip means the setup broke and the graphics code went untested.
       - name: Check that the graphics tests ran

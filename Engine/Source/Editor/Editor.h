@@ -79,6 +79,8 @@ struct FEditorDesc
 	std::function<std::unique_ptr<INavigationSystem>(const FRenderer&)> Navigation;
 	/** The Player app a game export copies (Core/GameExport.h); without one, games cannot be exported. */
 	std::filesystem::path PlayerExecutable;
+	/** The installed .NET, whose runtime exports of games with C# scripts get (FGameExportDesc::DotNetRoot). */
+	std::filesystem::path DotNetRoot;
 	/** How to compile the game's C++ code; by default it cannot be compiled, only loaded. */
 	FGameBuildSettings GameBuild;
 };
@@ -426,6 +428,7 @@ private:
 	std::string PromptPath;
 	std::filesystem::path SceneToOpen;
 	std::filesystem::path PlayerExecutable;
+	std::filesystem::path DotNetRoot;
 	/** The folder dialog for an export is shown after this frame. */
 	bool bPendingExportDialog = false;
 	bool bOpenExportPrompt = false;

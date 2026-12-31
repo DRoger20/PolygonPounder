@@ -2,6 +2,7 @@
 
 #include "Core/AssetManager.h"
 
+#include <algorithm>
 #include <optional>
 
 namespace
@@ -200,6 +201,33 @@ void ReadRendering(const FJson& Value, FProjectRendering& Out, std::vector<std::
 		}
 	}
 }
+
+/** Reads the "ExportIgnore" setting into Out, leaving out the entries that are wrong. */
+void ReadExportIgnore(const FJson& Value, std::vector<std::string>& Out, std::vector<std::string>& Warnings)
+{
+	if (!Value.is_array())
+	{
+		Warnings.push_back("ExportIgnore must be a list of names and paths");
+		return;
+	}
+	for (size_t Index = 0; Index < Value.size(); ++Index)
+	{
+		const std::string Setting = "ExportIgnore[" + std::to_string(Index) + "]";
+		std::string Pattern = Value[Index].is_string() ? Value[Index].get<std::string>() : std::string();
+		std::replace(Pattern.begin(), Pattern.end(), '\\', '/');
+		// "Drafts/" is a name too: that of a folder.
+		while (Pattern.ends_with('/'))
+		{
+			Pattern.pop_back();
+		}
+		if (Pattern.empty())
+		{
+			Warnings.push_back(Setting + " must be a name or a path in the project");
+			continue;
+		}
+		Out.push_back(std::move(Pattern));
+	}
+}
 } // namespace
 
 FProjectLoadResult LoadProject(const FJson& Document)
@@ -314,6 +342,17 @@ FProjectLoadResult LoadProject(const FJson& Document)
 		{
 			ReadRendering(Value, Project.Rendering, Result.Warnings);
 		}
+		else if (Key == "Icon")
+		{
+			if (std::optional<std::string> Path = ReadPath(Value, "Icon", Result.Warnings))
+			{
+				Project.Icon = std::move(*Path);
+			}
+		}
+		else if (Key == "ExportIgnore")
+		{
+			ReadExportIgnore(Value, Project.ExportIgnore, Result.Warnings);
+		}
 		else
 		{
 			Result.Warnings.push_back("Unknown setting '" + Key + "'");
@@ -399,6 +438,14 @@ FJson SaveProject(const FProject& Project)
 	{
 		Document["Rendering"] = {{"AntiAliasing", Project.Rendering.AntiAliasing},
 								 {"ShadowMapSize", Project.Rendering.ShadowMapSize}};
+	}
+	if (!Project.Icon.empty())
+	{
+		Document["Icon"] = Project.Icon;
+	}
+	if (!Project.ExportIgnore.empty())
+	{
+		Document["ExportIgnore"] = Project.ExportIgnore;
 	}
 	return Document;
 }

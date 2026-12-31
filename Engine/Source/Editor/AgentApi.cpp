@@ -1760,8 +1760,10 @@ void FAgentApi::AddCodeCommands()
 
 	Add("ExportGame",
 		"Exports the project as a game that runs without the editor into Path, a new or empty folder or one an earlier "
-		"export wrote: the player named after the project, Project.json, the content and the compiled code. It exports "
-		"the files on disk, so save the scene and compile first",
+		"export wrote: the player named after the project, with the project's icon, Project.json, the content and the "
+		"compiled code. Games with C# scripts get the .NET runtime in the DotNet folder, whose files are not listed. "
+		"It "
+		"exports the files on disk, so save the scene and compile first",
 		Arguments({{"Path", Property("string", "The folder, relative to the project folder or absolute")}}, {"Path"}),
 		false,
 		[this](FAgentCall& Call)
@@ -1782,7 +1784,17 @@ void FAgentApi::AddCodeCommands()
 				return Call.Fail(Exported.Error);
 			}
 			Call.Result["Executable"] = PathToUtf8(Exported.Executable);
-			Call.Result["Files"] = Exported.Files;
+			// Hundreds that say nothing about the game.
+			const std::string DotNetFolder = std::string(GameDotNetFolderName) + "/";
+			FJson Files = FJson::array();
+			for (const std::string& File : Exported.Files)
+			{
+				if (!File.starts_with(DotNetFolder))
+				{
+					Files.push_back(File);
+				}
+			}
+			Call.Result["Files"] = std::move(Files);
 			return true;
 		});
 }

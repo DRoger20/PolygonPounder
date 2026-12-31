@@ -96,17 +96,16 @@ void HOSTFXR_CALLTYPE WriteHostError(const char_t* Message)
 	PP_LOG(Script, Error, ".NET host: %s", ToUtf8(std::filesystem::path(Message)).c_str());
 }
 
-bool LoadHostFxr(const std::filesystem::path& EngineAssembly)
+/**
+ * Where hostfxr is, which starts the .NET that it is a part of: in the folder DotNetRoot, or if that is empty in the
+ * installed one (DOTNET_ROOT, the registered install location, or the default install folder). An empty path, with
+ * nethost's error code, if it is not found.
+ */
+std::filesystem::path FindHostFxr(const std::filesystem::path& DotNetRoot, int32& OutResult)
 {
-	if (GRuntime.HostFxr != nullptr)
-	{
-		return true;
-	}
-
-	// Ask nethost where hostfxr is: next to a self-contained app, or in the installed .NET (DOTNET_ROOT, the
-	// registered install location, or the default install folder).
-	const FDotNetString AssemblyPath = EngineAssembly.native();
-	get_hostfxr_parameters Parameters{sizeof(get_hostfxr_parameters), AssemblyPath.c_str(), nullptr};
+	const FDotNetString Root = DotNetRoot.native();
+	const get_hostfxr_parameters Parameters{
+		sizeof(get_hostfxr_parameters), nullptr, Root.empty() ? nullptr : Root.c_str()};
 	std::vector<char_t> Buffer(1024);
 	size_t BufferSize = Buffer.size();
 	int32 Result = get_hostfxr_path(Buffer.data(), &BufferSize, &Parameters);
@@ -115,16 +114,28 @@ bool LoadHostFxr(const std::filesystem::path& EngineAssembly)
 		Buffer.resize(BufferSize);
 		Result = get_hostfxr_path(Buffer.data(), &BufferSize, &Parameters);
 	}
-	if (Result != 0)
+	OutResult = Result;
+	return Result == 0 ? std::filesystem::path(FDotNetString(Buffer.data())) : std::filesystem::path();
+}
+
+bool LoadHostFxr(const std::filesystem::path& DotNetRoot)
+{
+	if (GRuntime.HostFxr != nullptr)
+	{
+		return true;
+	}
+
+	int32 FindResult = 0;
+	const std::filesystem::path HostFxrPath = FindHostFxr(DotNetRoot, FindResult);
+	if (HostFxrPath.empty())
 	{
 		PP_LOG(Script,
 			   Error,
 			   "Cannot find the .NET runtime (hostfxr, error 0x%08x). Install .NET 10 or set DOTNET_ROOT",
-			   static_cast<uint32>(Result));
+			   static_cast<uint32>(FindResult));
 		return false;
 	}
 
-	const std::filesystem::path HostFxrPath(FDotNetString(Buffer.data()));
 	std::string Error;
 	std::unique_ptr<FDynamicLibrary> Library = FDynamicLibrary::Load(HostFxrPath, &Error);
 	if (!Library)
@@ -2005,6 +2016,14 @@ FEntity FScriptHost::FromHandle(uint64 Handle)
 	return FEntity{IndexPlusOne - 1u, static_cast<uint32>(Handle >> 32)};
 }
 
+std::filesystem::path FindDotNetRoot()
+{
+	int32 Result = 0;
+	const std::filesystem::path HostFxr = FindHostFxr(std::filesystem::path(), Result);
+	// <root>/host/fxr/<version>/hostfxr.dll
+	return HostFxr.empty() ? HostFxr : HostFxr.parent_path().parent_path().parent_path().parent_path();
+}
+
 std::unique_ptr<FScriptHost> FScriptHost::Create(const FScriptHostDesc& Desc)
 {
 	PP_CHECKF(Desc.Types != nullptr, "The script host needs the reflected types");
@@ -2022,7 +2041,7 @@ std::unique_ptr<FScriptHost> FScriptHost::Create(const FScriptHostDesc& Desc)
 			   ToUtf8(Desc.EngineAssemblyDirectory).c_str());
 		return nullptr;
 	}
-	if (!LoadHostFxr(EngineAssembly) || !StartRuntime(RuntimeConfig))
+	if (!LoadHostFxr(Desc.DotNetRoot) || !StartRuntime(RuntimeConfig))
 	{
 		return nullptr;
 	}

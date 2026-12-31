@@ -92,7 +92,8 @@ struct FProjectInput
  *                  "Axes": [ { "Name": "MoveUp", "Key": "W", "Scale": 1 }, { "Name": "MoveUp", "Key": "S", "Scale": -1
  * } ] }, "ScriptProject": "Scripts/Pong.Scripts.csproj", "ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll"],
  *       "Window": { "Title": "Pong!", "Width": 1280, "Height": 720, "Fullscreen": false, "Resizable": true },
- *       "Rendering": { "AntiAliasing": 4, "ShadowMapSize": 2048 } }
+ *       "Rendering": { "AntiAliasing": 4, "ShadowMapSize": 2048 },
+ *       "Icon": "Textures/Ball.png", "ExportIgnore": ["*.psd", "Textures/Drafts"] }
  *
  * Paths are relative to the project folder, with forward slashes, and may not lead out of it (see
  * FAssetManager::NormalizeReference); they are stored normalised. Every setting is optional, and so is each of those in
@@ -131,6 +132,14 @@ struct FProject
 	std::vector<std::string> ScriptAssemblies;
 	FProjectWindow Window;
 	FProjectRendering Rendering;
+	/** The image on the game's window and executable; empty for Icon.png, if the project has one (LoadProjectIcon). */
+	std::string Icon;
+	/**
+	 * What exports leave out of the game, such as the files that its textures are made from. An entry without a slash
+	 * is the name of files and folders anywhere in the project, one with a slash a path in it, and a folder stands for
+	 * all that is in it. '*' is any number of characters of a name and '?' any one; capitals do not matter.
+	 */
+	std::vector<std::string> ExportIgnore;
 
 	bool operator==(const FProject&) const = default;
 };

@@ -18,8 +18,8 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), particle systems (`UpdateParticles`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
-| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), particle systems (`UpdateParticles`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`), putting an icon into an executable (`SetExecutableIcon`), the Vulkan driver a program brings along (`UseOwnVulkanDriver`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles (`FParticleRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
@@ -35,11 +35,11 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules it and its play mode use (physics, navigation, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
 | `Engine/Tools/Editor` | The `Editor` app: `Editor [--project DIR [--new-project NAME [--csharp]]] [--scene FILE] [--select NAME] [--play]`; `--screenshot out.png [--size WxH] [--frames N]` renders editor frames offscreen; `--mcp` (an MCP server), `--agent` and `--agent-commands FILE [--agent-output OUT]` serve the agent API without a window; `--export OUT` compiles the code and exports the game without a window. It reads the project's `Project.json` (start scene, C++ module, script assemblies), compiles C++ code that is not compiled for it when it opens a window, and gives play mode the physics, audio and scripting modules the build has; `GameBuild.json` and `PolygonPounder.cmake` next to it say how games compile against this build |
 | `Engine/Tools/BindGen` | `PolygonPounderBindGen`: writes the C# component bindings from `RegisterEngineTypes` at build time (a game's own generator does the same for its types, see Scripting) |
-| `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file) |
+| `Engine/ThirdParty` | Engine-owned build glue for third party code (the miniaudio implementation file), and licences of what no source of ours has with it (`Licenses`) |
 | `Engine/Content` | Files the engine carries, with their licences: its font, Roboto Medium, embedded in Core (`GetDefaultFontData`) |
 | `Engine/Shaders` | GLSL shaders, compiled to embedded SPIR-V at build time |
 | `Samples` | Runnable samples (`Showcase --screenshot out.ppm` renders headless); `Samples/FallingBlocks` is a game project made entirely through the editor's agent API (open it with `Editor --project Samples/FallingBlocks`) |
-| `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers; `PPGameModule.cmake`: `PP_GenerateClasses` and `PP_AddGameModule`, for the engine and for games; `PPGameBuild.cmake`: writes `GameBuild.json` and `PolygonPounder.cmake`; `PPEngineBuildId.cmake`; `PPSanitizers.cmake`; `PPEmbedFile.cmake`: a file's bytes as a C++ array) |
+| `cmake` | CMake helpers (`PPShaders.cmake`: GLSL to embedded SPIR-V headers; `PPGameModule.cmake`: `PP_GenerateClasses` and `PP_AddGameModule`, for the engine and for games; `PPGameBuild.cmake`: writes `GameBuild.json` and `PolygonPounder.cmake`; `PPEngineBuildId.cmake`; `PPSanitizers.cmake`; `PPEmbedFile.cmake`: a file's bytes as a C++ array; `PPLicenses.cmake`: the licences of all that games contain, in one file; `PPMacVulkan.cmake`: the Vulkan loader and MoltenVK for games on macOS) |
 | `Tests` | doctest unit tests, one `Test<Area>.cpp` per area; `PolygonPounderTests --pp-child CODE WORDS...` runs as a stand-in child program (`TestChildProcess.h`, for process and build tests); `EmbeddedFbx.h` writes FBX files with textures inside them; `Tests/Scripting` + `Tests/Scripts` (C#) form the separate scripting test executable, and `Tests/Scripting/Editor` adds games made end to end through the agent API in the editor the app runs; `Tests/ReloadScripts/V1` and `V2` are two versions of one assembly for the hot reload tests; `Tests/Gameplay` tests the C++ gameplay classes (`Tests/Gameplay/Classes` are classes the header tool reads at build time), and `Tests/GameModules` builds two versions of a game module (`CounterV1`, `CounterV2`) and libraries that are no game modules; `Tests/BindGen` is the test game's binding generator |
 | `docs/ROADMAP.md` | Phase plan and current status |
 | `.agents/skills` | Task specific playbooks for agents |
@@ -128,7 +128,11 @@ validation layer manifest and GLFW load their dylibs by bare name, so run the te
 and the skip message says why. ASan on macOS does not forget the instrumented globals of a library that unloads, so a
 game module loaded again is reported as an ODR violation against its earlier copy: sanitizer builds compile without
 instrumented globals there (`PP_SANITIZER_COMPILE_OPTIONS`, `cmake/PPSanitizers.cmake`; tried without, December 2026).
-CI (`.github/workflows/macos.yml`, Debug + ASan/UBSan and Release) runs weekly and on demand only.
+Games bring Vulkan with them, since macOS has none (`cmake/PPMacVulkan.cmake`): the build links with a copy of Homebrew's
+loader that programs find by their rpath, and puts that and MoltenVK into the Player's folder, where
+`UseOwnVulkanDriver` tells the loader of it. Both are as Homebrew built them, for the macOS of the machine and newer ones.
+CI (`.github/workflows/macos.yml`, Debug + ASan/UBSan and Release) runs weekly and on demand only. There and on Linux the
+Release job also exports FallingBlocks and runs it with the engine's build, .NET and Homebrew's Vulkan out of reach.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
 (`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`. Every program that creates a render device or
@@ -288,6 +292,11 @@ with X11 parent windows).
 The .NET 10 SDK is a system dependency of scripting (behind `PP_WITH_SCRIPTING`). ufbx v0.24.0 (FBX and OBJ import of meshes, materials and animations, compiled as C in `PolygonPounderUfbx`).
 Fonts are read with stb_truetype (`Core/Font.cpp` only). The engine's font, also the editor's, is Roboto Medium
 (Apache License 2.0), in `Engine/Content/Fonts` with its licence.
+
+Most licences ask for their text to go wherever the library goes, so what is linked into the Player or lies next to it
+has a line in `cmake/PPLicenses.cmake`, which writes `ThirdPartyLicenses.txt` for the Player's folder and so for every
+exported game. Whoever adds a library or updates one looks after its line; the configuration stops when a licence file
+is not where it was. Libraries of the editor, the tests and the build are not in games.
 
 ## Reflection and JSON
 
@@ -509,7 +518,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   flies from the scene's Player Start), `Source/Spinner.h/.cpp` and a cube that runs it. New classes come from `CreateGameplayClass`
   (Tools > New C++ Class..., the agent API's `CreateClass`), which first prepares a project without C++ code
   (`AddGameModuleToProject`). Exports copy the module, not `Source`, `Intermediate`, `Binaries` or the CMakeLists.txt,
-  and a game without `ScriptAssemblies` needs no .NET where it runs.
+  and a game without `ScriptAssemblies` gets and needs no .NET.
 - Tests: `Tests/Gameplay` (classes in `Tests/Gameplay/Classes`, `WorldFixture.h`; `TestGameFramework.cpp` for game
   modes, controllers, pawns and characters), `Tests/GameModules` (loading,
   replacing and refusing modules), `Tests/Editor/TestEditorGameplay.cpp`, and the end to end
@@ -873,7 +882,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   losing focus free it, and a click in the viewport gives it back.
 - Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene, the game's C++ module and its
   script assemblies, as project relative paths, and how the game's window opens (`Window`: Title, Width, Height, Fullscreen,
-  Resizable; `FProjectWindow`, which the editor ignores); it loads forgivingly, like scene files. Fullscreen covers the
+  Resizable; `FProjectWindow`, which the editor ignores), the game's picture (`Icon`, by default the project's `Icon.png`)
+  and what exports leave out (`ExportIgnore`); it loads forgivingly, like scene files. Fullscreen covers the
   primary monitor at its current resolution (`FWindow::SetFullscreen`); windows are created hidden and shown once set
   up, so a fullscreen window never appears as a window first and test windows stay hidden. The editor app opens the
   start scene when no `--scene` is given, loads the C++ module (`FEditor::SetGameModule`), starts one script host for its
@@ -916,15 +926,25 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - Game export: `ExportGame` (`Core/GameExport.h`) makes a folder that runs the game without the editor: the `Player`
   app's folder (its libraries and Managed folder, not its .pdb; the executable renamed after the project), Project.json
   without `ScriptProject`, the project's content, its compiled C++ module and its built script assemblies. Content is
-  every file but hidden ones, the editor's `Editor.ini` and `Saved` folder, the C# project's sources and bin/obj, and the
-  output folder or any other earlier export. It checks everything first (a usable name, the start scene, built
+  every file but hidden ones, the editor's `Editor.ini` and `Saved` folder, the C# project's sources and bin/obj, the
+  output folder or any other earlier export, and what Project.json's `ExportIgnore` names (`*.psd`, `Textures/Drafts`:
+  names anywhere, or paths, of files and folders). It checks everything first (a usable name, the start scene, built
   assemblies, no clashes with the player's files) and only writes into a new or empty folder or one an earlier export
   wrote: `PolygonPounderExport.json` lists that export's files, which the next one removes, so nothing else in the
   folder is ever deleted. The editor gets the Player's path through `FEditorDesc::PlayerExecutable` (the app:
   `Player/Player` next to it, which the build puts there) and exports from File > Export Game... (a folder dialog, or
   a typed path), the agent API's `ExportGame` and `Editor --export OUT` (which compiles the code first). It exports
-  the files on disk and warns when the scene has unsaved changes. A game with scripts still needs the .NET runtime
-  installed where it runs (only the engine's assembly is in its Managed folder).
+  the files on disk and warns when the scene has unsaved changes.
+- What an exported game brings along, so that players install nothing: the licences (see Dependencies), and, if it has C#
+  scripts, a `DotNet` folder with the runtime of the machine that exports (`FEditorDesc::DotNetRoot`, by default
+  `FindDotNetRoot`), laid out like an installed one, some 77 MB. `ExportGame` copies the framework that
+  `ChooseDotNetVersion` finds for the engine assembly's `.runtimeconfig.json`, the newest hostfxr, and Microsoft's
+  licence and notices, without which it may not be passed on; it warns if there is none. The Player runs that .NET when
+  the folder is there (`FGameDesc::DotNetRoot`). hostfxr looks for frameworks in the folder it is in itself, so nothing
+  else has to be told of it.
+- The game's icon: the Player gives it to its window (`FWindowDesc::Icon`; macOS and Wayland have none on windows), and
+  after an export `FEditor` puts it into the executable (`SetExecutableIcon`, Windows only) under the resource name that
+  GLFW looks for. The Player itself must have no resource of that name in another language, or there would be two.
 - Game input: the game reads an `FInputState` that follows the window (`FEditor::UpdateGameInput`, with the viewport's
   image as the game's screen) only while `FEditor::WantsGameInput()` (playing, viewport focused, the camera not flying, and the game has the mouse unless it shows the cursor); the viewport's own
   keys are off while playing, and ImGui's keyboard navigation in it while the game has the keys, or the arrow keys and

@@ -6,17 +6,21 @@
 #include "Core/GameExport.h"
 #include "Core/ImageIO.h"
 #include "Core/Json.h"
+#include "Core/PathUtf8.h"
 #include "Graphics/Renderer.h"
 #include "Platform/Input.h"
 #include "Platform/Process.h"
 #include "Runtime/Game.h"
+#include "Scripting/ScriptHost.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -72,6 +76,60 @@ struct FTempProject
 		std::filesystem::create_directories((Root / File).parent_path());
 		std::ofstream(Root / File) << Text;
 	}
+};
+
+/** An environment variable that this process, and the programs it starts, have while this exists. */
+class FScopedEnvironmentVariable
+{
+public:
+	FScopedEnvironmentVariable(const char* InName, const std::string& Value) : Name(InName), OldValue(Get(InName))
+	{
+		Set(Value);
+	}
+
+	~FScopedEnvironmentVariable() { Set(OldValue); }
+
+	FScopedEnvironmentVariable(const FScopedEnvironmentVariable&) = delete;
+	FScopedEnvironmentVariable& operator=(const FScopedEnvironmentVariable&) = delete;
+
+private:
+	static std::string Get(const char* Name)
+	{
+#if defined(_WIN32)
+		char* Value = nullptr;
+		size_t Size = 0;
+		std::string Text;
+		if (_dupenv_s(&Value, &Size, Name) == 0 && Value != nullptr)
+		{
+			Text = Value;
+		}
+		std::free(Value);
+		return Text;
+#else
+		const char* Value = std::getenv(Name);
+		return Value != nullptr ? Value : std::string();
+#endif
+	}
+
+	/** An empty value is the same as none. */
+	void Set(const std::string& Value) const
+	{
+#if defined(_WIN32)
+		_putenv_s(Name.c_str(), Value.c_str());
+#else
+		if (Value.empty())
+		{
+			unsetenv(Name.c_str());
+		}
+		else
+		{
+			setenv(Name.c_str(), Value.c_str(), 1);
+		}
+#endif
+	}
+
+	std::string Name;
+	std::string OldValue;
 };
 
 /** Creating a game that must fail, returning the errors it logged. */
@@ -697,6 +755,7 @@ TEST_CASE("The player runs a project's game offscreen and saves what it shows, a
 	Export.ProjectRoot = Sample.Root;
 	Export.OutputFolder = Sample.Root / "Export";
 	Export.PlayerExecutable = PP_PLAYER_EXECUTABLE;
+	Export.DotNetRoot = FindDotNetRoot();
 	const FGameExportResult Exported = ExportGame(Export);
 	REQUIRE_MESSAGE(Exported.bSuccess, Exported.Error);
 	CHECK(Exported.Warnings.empty());
@@ -704,6 +763,7 @@ TEST_CASE("The player runs a project's game offscreen and saves what it shows, a
 	const auto HasFile = [&Exported](const std::string& File)
 	{ return std::find(Exported.Files.begin(), Exported.Files.end(), File) != Exported.Files.end(); };
 	CHECK(HasFile("Managed/PolygonPounder.Scripting.dll"));
+	CHECK(HasFile("DotNet/LICENSE.txt"));
 	CHECK(HasFile(Sample.Project.StartScene));
 	REQUIRE(Sample.Project.ScriptAssemblies.size() == 1);
 	CHECK(HasFile(Sample.Project.ScriptAssemblies[0]));
@@ -713,20 +773,36 @@ TEST_CASE("The player runs a project's game offscreen and saves what it shows, a
 	}
 	const std::u8string ExportedScreenshot = (Sample.Root / "Exported.png").generic_u8string();
 	const std::u8string ExportedGame = Exported.Executable.generic_u8string();
-	CHECK_MESSAGE(Run(std::string(ExportedGame.begin(), ExportedGame.end()),
-					  {"--screenshot",
-					   std::string(ExportedScreenshot.begin(), ExportedScreenshot.end()),
-					   "--size",
-					   "160x120",
-					   "--frames",
-					   "30"},
-					  Output) == 0,
-				  Output);
-	CHECK_FALSE(Contains(Output, "Warning"));
-	CHECK_FALSE(Contains(Output, "Error"));
+	const std::vector<std::string> ExportedArguments = {
+		"--screenshot",
+		std::string(ExportedScreenshot.begin(), ExportedScreenshot.end()),
+		"--size",
+		"160x120",
+		"--frames",
+		"30"};
+	// It brings its own .NET: where the installed one is said to be, there is nothing.
+	const std::filesystem::path NoDotNet = Sample.Root / "NoDotNet";
+	std::filesystem::create_directories(NoDotNet);
+	const FScopedEnvironmentVariable DotNetRoot("DOTNET_ROOT", PathToUtf8(NoDotNet));
+	CHECK_MESSAGE(Run(std::string(ExportedGame.begin(), ExportedGame.end()), ExportedArguments, Output) == 0, Output);
+	CHECK_FALSE_MESSAGE(Contains(Output, "Warning"), Output);
+	CHECK_FALSE_MESSAGE(Contains(Output, "Error"), Output);
 	const std::optional<FImageData> ExportedImage = LoadImageFromFile((Sample.Root / "Exported.png").string());
 	REQUIRE(ExportedImage.has_value());
 	CHECK(ExportedImage->Pixels == Image->Pixels);
+	// Without that, its scripts could not have run there.
+	std::filesystem::remove_all(Export.OutputFolder / "DotNet");
+	Run(std::string(ExportedGame.begin(), ExportedGame.end()), ExportedArguments, Output);
+	CHECK_MESSAGE(Contains(Output, "Cannot find the .NET runtime"), Output);
+
+	// The licences of what is in the game are in it too.
+	CHECK(HasFile("ThirdPartyLicenses.txt"));
+	std::ifstream LicenseFile(Export.OutputFolder / "ThirdPartyLicenses.txt", std::ios::binary);
+	const std::string Licenses((std::istreambuf_iterator<char>(LicenseFile)), std::istreambuf_iterator<char>());
+	for (const char* Part : {"Marcus Geelnard", "Niels Lohmann", "Sean Barrett", "NVIDIA", "Apache License"})
+	{
+		CHECK_MESSAGE(Contains(Licenses, Part), Part);
+	}
 
 	// A folder without a game fails, saying why.
 	const std::filesystem::path Empty = Sample.Root / "Empty";

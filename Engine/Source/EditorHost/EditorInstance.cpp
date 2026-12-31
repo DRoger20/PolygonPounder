@@ -199,6 +199,12 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	EditorDesc.PlaySystems = [&State](FScene& Scene, FEngineLoop& Loop) { State.AddPlaySystems(Scene, Loop); };
 	EditorDesc.Navigation = [](const FRenderer& Renderer) { return MakeNavigationSystem(&Renderer); };
 	EditorDesc.GameBuild.bKeepBuildServers = Desc.bKeepBuildServers;
+#if PP_EDITOR_WITH_SCRIPTING
+	if (EditorDesc.DotNetRoot.empty())
+	{
+		EditorDesc.DotNetRoot = FindDotNetRoot();
+	}
+#endif
 	FWindow* const Window = Desc.Window;
 	State.Editor = FEditor::Create(Device, Window, EditorDesc);
 	if (!State.Editor)

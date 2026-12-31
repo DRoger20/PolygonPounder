@@ -82,6 +82,26 @@ jobs:
       - name: Test
         run: xvfb-run -a ctest --test-dir build -V --timeout 300
 
+      # What players have who only have the game: no .NET, and nothing of the engine's build. From the Release build, which
+      # games are made with.
+      - name: Export a game and run it without what it needs to be made
+        if: matrix.config == 'Release'
+        run: |
+          build/Engine/Editor --project Samples/FallingBlocks --export "$RUNNER_TEMP/Game"
+          ls "$RUNNER_TEMP/Game" "$RUNNER_TEMP/Game/DotNet"
+          ldd "$RUNNER_TEMP/Game/FallingBlocks"
+          mkdir "$RUNNER_TEMP/NoDotNet"
+          mv build "$RUNNER_TEMP/build"
+          Failed=0
+          Output=$(DOTNET_ROOT="$RUNNER_TEMP/NoDotNet" "$RUNNER_TEMP/Game/FallingBlocks" \
+            --screenshot "$RUNNER_TEMP/Game.png" --size 320x240 --frames 60 2>&1) || Failed=1
+          echo "$Output"
+          mv "$RUNNER_TEMP/build" build
+          if [ $Failed = 1 ] || echo "$Output" | grep -Eq "Error|Warning"; then
+            echo "::error::The exported game does not run by itself"
+            exit 1
+          fi
+
       # Graphics tests skip themselves when no Vulkan device exists. lavapipe is installed here, so a skip means the
       # driver setup broke and the graphics code went untested.
       - name: Check that the graphics tests ran

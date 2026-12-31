@@ -5,6 +5,7 @@
 
 #include <doctest/doctest.h>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -31,6 +32,7 @@ struct FExportFixture
 	std::filesystem::path Folder = std::filesystem::temp_directory_path() / "pp_game_export";
 	std::filesystem::path Project = Folder / "Project";
 	std::filesystem::path PlayerFolder = Folder / "Player";
+	std::filesystem::path DotNet = Folder / "dotnet";
 	std::filesystem::path Output = Folder / "Out";
 
 	FExportFixture()
@@ -44,6 +46,18 @@ struct FExportFixture
 		Write(PlayerFolder / "Player.ilk", "linker state");
 		Write(PlayerFolder / "Player.pdb", "player symbols");
 		Write(PlayerFolder / "Managed/PolygonPounder.Scripting.dll", "engine assembly");
+		Write(PlayerFolder / "Managed/PolygonPounder.Scripting.runtimeconfig.json",
+			  R"({ "runtimeOptions": { "framework": { "name": "Microsoft.NETCore.App", "version": "10.0.0" } } })");
+		Write(PlayerFolder / "ThirdPartyLicenses.txt", "licences");
+
+		for (const char* Version : {"8.0.34", "10.0.9", "10.0.16", "11.0.1", "12.0.0-preview.1"})
+		{
+			Write(DotNet / "shared/Microsoft.NETCore.App" / Version / "System.Runtime.dll", Version);
+			Write(DotNet / "host/fxr" / Version / "hostfxr.dll", Version);
+		}
+		Write(DotNet / "LICENSE.txt", ".NET's licence");
+		Write(DotNet / "ThirdPartyNotices.txt", ".NET's notices");
+		Write(DotNet / "sdk/10.0.100/dotnet.dll", "what only developers need");
 
 		WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game",
 			"StartScene": "Scenes/Main.scene.json", "ScriptProject": "Scripts/Game.Scripts.csproj",
@@ -89,14 +103,20 @@ struct FExportFixture
 		Desc.ProjectRoot = Project;
 		Desc.OutputFolder = To;
 		Desc.PlayerExecutable = PlayerFolder / "Player.exe";
+		Desc.DotNetRoot = DotNet;
 		return ExportGame(Desc);
 	}
 
 	FGameExportResult Export() const { return Export(Output); }
 };
 
-const std::vector<std::string> ExportedFiles = {"Game.exe",
+const std::vector<std::string> ExportedFiles = {"DotNet/LICENSE.txt",
+												"DotNet/ThirdPartyNotices.txt",
+												"DotNet/host/fxr/11.0.1/hostfxr.dll",
+												"DotNet/shared/Microsoft.NETCore.App/10.0.16/System.Runtime.dll",
+												"Game.exe",
 												"Managed/PolygonPounder.Scripting.dll",
+												"Managed/PolygonPounder.Scripting.runtimeconfig.json",
 												"Project.json",
 												"Scenes/Main.scene.json",
 												"Scripts/Levels.json",
@@ -104,6 +124,7 @@ const std::vector<std::string> ExportedFiles = {"Game.exe",
 												"Scripts/bin/Game.Scripts.pdb",
 												"Sounds/Hit.wav",
 												"Textures/Grass.png",
+												"ThirdPartyLicenses.txt",
 												"nethost.dll"};
 } // namespace
 
@@ -247,12 +268,14 @@ TEST_CASE("A C++ game exports with its compiled code but without its sources and
 	CHECK(Result.Files == std::vector<std::string>{"Binaries/Game.dll",
 												   "Game.exe",
 												   "Managed/PolygonPounder.Scripting.dll",
+												   "Managed/PolygonPounder.Scripting.runtimeconfig.json",
 												   "Project.json",
 												   "Scenes/Main.scene.json",
 												   "Scripts/Levels.json",
 												   "Sounds/Hit.wav",
 												   "Textures/Grass.png",
 												   "Textures/Source/Grass.psd",
+												   "ThirdPartyLicenses.txt",
 												   "nethost.dll"});
 	CHECK(ReadText(Fixture.Output / "Binaries/Game.dll") == "game code");
 	const FProjectLoadResult Exported = LoadProjectFile(Fixture.Output / FProject::FileName);
@@ -264,4 +287,144 @@ TEST_CASE("A C++ game exports with its compiled code but without its sources and
 	const FGameExportResult Missing = ExportGame(Desc);
 	CHECK_FALSE(Missing.bSuccess);
 	CHECK(Contains(Missing.Error, "Binaries/Missing.dll is missing"));
+}
+
+TEST_CASE("A game with C# scripts says so when there is no .NET to put into it, and one without gets none")
+{
+	FExportFixture Fixture;
+	const auto HasDotNet = [](const FGameExportResult& Result)
+	{
+		return std::any_of(Result.Files.begin(),
+						   Result.Files.end(),
+						   [](const std::string& File) { return File.starts_with("DotNet/"); });
+	};
+	SUBCASE("No scripts")
+	{
+		Fixture.WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game",
+			"StartScene": "Scenes/Main.scene.json" })");
+		const FGameExportResult Result = Fixture.Export();
+		REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
+		CHECK(Result.Warnings.empty());
+		CHECK_FALSE(HasDotNet(Result));
+	}
+	SUBCASE("No .NET of a version that runs them")
+	{
+		for (const char* Version : {"10.0.9", "10.0.16", "11.0.1"})
+		{
+			std::filesystem::remove_all(Fixture.DotNet / "shared/Microsoft.NETCore.App" / Version);
+		}
+	}
+	SUBCASE("No .NET at all")
+	{
+		std::filesystem::remove_all(Fixture.DotNet);
+	}
+	SUBCASE("A player that does not say which")
+	{
+		FExportFixture::Write(Fixture.PlayerFolder / "Managed/PolygonPounder.Scripting.runtimeconfig.json",
+							  R"({ "runtimeOptions": { "framework": 10 } })");
+	}
+	SUBCASE("No .NET known")
+	{
+		Fixture.DotNet.clear();
+	}
+	if (const FGameExportResult Result = Fixture.Export(); !Result.Warnings.empty())
+	{
+		REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
+		REQUIRE(Result.Warnings.size() == 1);
+		CHECK_MESSAGE(Contains(Result.Warnings[0], "players have to install .NET 10"), Result.Warnings[0]);
+		CHECK_FALSE(HasDotNet(Result));
+	}
+	else
+	{
+		CHECK(LoadProjectFile(Fixture.Project / FProject::FileName).Project.ScriptAssemblies.empty());
+	}
+}
+
+TEST_CASE("A copy of .NET without its licence is worth a warning")
+{
+	FExportFixture Fixture;
+	std::filesystem::remove(Fixture.DotNet / "LICENSE.txt");
+	const FGameExportResult Result = Fixture.Export();
+	REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
+	REQUIRE(Result.Warnings.size() == 1);
+	CHECK(Contains(Result.Warnings[0], "has no LICENSE.txt"));
+}
+
+TEST_CASE("The newest patch of the wanted .NET is chosen, else the next release, and never a preview")
+{
+	CHECK(ChooseDotNetVersion({"8.0.34", "10.0.9", "10.0.16", "11.0.1"}, "10.0.0") == "10.0.16");
+	CHECK(ChooseDotNetVersion({"12.0.3", "11.0.1", "11.0.10", "9.0.23"}, "10.0.0") == "11.0.10");
+	CHECK(ChooseDotNetVersion({"10.0.4", "10.1.0"}, "10.0.5") == "10.1.0");
+	CHECK_FALSE(ChooseDotNetVersion({"9.0.23", "11.0.0-rc.1"}, "10.0.0").has_value());
+	CHECK_FALSE(
+		ChooseDotNetVersion({"10", "10.0", "10.0.1.2", "10.0.", ".0.1", "ten", "", "-10.0.1"}, "10.0.0").has_value());
+	CHECK_FALSE(ChooseDotNetVersion({"10.0.1"}, "").has_value());
+	CHECK_FALSE(ChooseDotNetVersion({}, "10.0.0").has_value());
+}
+
+TEST_CASE("Names and paths with wildcards say what an export leaves out")
+{
+	const auto Ignores = [](const char* Pattern, const char* Path) { return IsIgnoredByExport(Path, {Pattern}); };
+	// A name, anywhere: of a file, or of a folder with all that is in it.
+	CHECK(Ignores("*.psd", "Grass.psd"));
+	CHECK(Ignores("*.psd", "Textures/Ground/Grass.PSD"));
+	CHECK_FALSE(Ignores("*.psd", "Textures/Grass.psd.png"));
+	CHECK(Ignores("Drafts", "Drafts"));
+	CHECK(Ignores("drafts", "Textures/Drafts/Old/Grass.png"));
+	CHECK_FALSE(Ignores("Drafts", "Textures/DraftsOfGrass.png"));
+	CHECK(Ignores("Level?.json", "Scenes/Level1.json"));
+	CHECK_FALSE(Ignores("Level?.json", "Scenes/Level12.json"));
+	CHECK(Ignores("*a*b*", "xaxxbx"));
+	CHECK_FALSE(Ignores("*a*b", "xaxxbx"));
+	// A path: only from the project's folder on, and wildcards stay within a name.
+	CHECK(Ignores("Textures/Drafts", "Textures/Drafts/Grass.png"));
+	CHECK_FALSE(Ignores("Textures/Drafts", "Old/Textures/Drafts/Grass.png"));
+	CHECK(Ignores("Models/*.blend", "Models/Ship.blend"));
+	CHECK_FALSE(Ignores("Models/*.blend", "Models/Ships/Ship.blend"));
+	CHECK(Ignores("Models/*/Drafts", "Models/Ships/Drafts/Ship.fbx"));
+	CHECK(Ignores("/Notes.txt", "Notes.txt"));
+	CHECK_FALSE(Ignores("/Notes.txt", "Scenes/Notes.txt"));
+	// Several, or none.
+	CHECK(IsIgnoredByExport("b", {"a", "b"}));
+	CHECK_FALSE(IsIgnoredByExport("c", {"a", "b"}));
+	CHECK_FALSE(IsIgnoredByExport("c", {}));
+}
+
+TEST_CASE("What ExportIgnore names stays behind, but never what the game cannot do without")
+{
+	FExportFixture Fixture;
+	const auto WriteProject = [&Fixture](const std::string& Ignored)
+	{
+		Fixture.WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game",
+			"StartScene": "Scenes/Main.scene.json", "ScriptAssemblies": ["Scripts/bin/Game.Scripts.dll"],
+			"ScriptProject": "Scripts/Game.Scripts.csproj", "Icon": "Textures/Grass.png", "ExportIgnore": )" +
+							 Ignored + " }");
+	};
+	FExportFixture::Write(Fixture.Project / "Sounds/Drafts/Hit.wav", "a first try");
+	WriteProject(R"(["Drafts", "*.png", "*.dll", "Scripts"])");
+	const FGameExportResult Result = Fixture.Export();
+	REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
+	const auto HasFile = [&Result](const std::string& File)
+	{ return std::find(Result.Files.begin(), Result.Files.end(), File) != Result.Files.end(); };
+	CHECK(HasFile("Sounds/Hit.wav"));
+	CHECK_FALSE(HasFile("Sounds/Drafts/Hit.wav"));
+	CHECK_FALSE(HasFile("Textures/Grass.png"));
+	CHECK_FALSE(HasFile("Scripts/Levels.json"));
+	// The game's code and the player's files are no content that could be ignored.
+	CHECK(HasFile("Scripts/bin/Game.Scripts.dll"));
+	CHECK(HasFile("nethost.dll"));
+	// The game's project names nothing that is not there.
+	const FProjectLoadResult Exported = LoadProjectFile(Fixture.Output / FProject::FileName);
+	CHECK(Exported.Project.Icon.empty());
+	CHECK(Exported.Project.ExportIgnore.empty());
+
+	WriteProject(R"(["Main.*"])");
+	const FGameExportResult NoStart = Fixture.Export();
+	CHECK_FALSE(NoStart.bSuccess);
+	CHECK_MESSAGE(Contains(NoStart.Error, "leaves out the start scene"), NoStart.Error);
+
+	// An icon that comes along is still the game's.
+	WriteProject("[]");
+	REQUIRE(Fixture.Export().bSuccess);
+	CHECK(LoadProjectFile(Fixture.Output / FProject::FileName).Project.Icon == "Textures/Grass.png");
 }
