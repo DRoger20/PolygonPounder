@@ -44,6 +44,7 @@ struct FHierarchyAction
 		Duplicate,
 		Destroy,
 		Instantiate,
+		SavePrefab,
 	};
 	EKind Kind = EKind::Create;
 	FEntity Entity = NullEntity;
@@ -116,6 +117,10 @@ void DrawEntityNode(FEditorSession& Session, FEntity Entity, std::vector<FHierar
 		{
 			Actions.push_back({FHierarchyAction::EKind::Duplicate, Entity, NullEntity, {}});
 		}
+		if (ImGui::MenuItem("Save as Prefab...", nullptr, false, !Session.IsPlaying()))
+		{
+			Actions.push_back({FHierarchyAction::EKind::SavePrefab, Entity, NullEntity, {}});
+		}
 		if (ImGui::MenuItem("Delete"))
 		{
 			Actions.push_back({FHierarchyAction::EKind::Destroy, Entity, NullEntity, {}});
@@ -142,10 +147,12 @@ std::filesystem::path MakeProjectPath(const FAssetManager* Assets, const std::st
 	return Assets != nullptr ? Assets->GetProjectRoot() / Relative : Relative;
 }
 
-void ApplyHierarchyActions(FEditorSession& Session,
+/** Returns true if the selection is to be saved as a prefab (DrawOutlinerPanel). */
+bool ApplyHierarchyActions(FEditorSession& Session,
 						   const FAssetManager* Assets,
 						   const std::vector<FHierarchyAction>& Actions)
 {
+	bool bSavePrefab = false;
 	for (const FHierarchyAction& Action : Actions)
 	{
 		switch (Action.Kind)
@@ -164,6 +171,10 @@ void ApplyHierarchyActions(FEditorSession& Session,
 				break;
 			case FHierarchyAction::EKind::Destroy:
 				Session.DestroyEntity(Action.Entity);
+				break;
+			case FHierarchyAction::EKind::SavePrefab:
+				Session.Select(Action.Entity);
+				bSavePrefab = true;
 				break;
 			case FHierarchyAction::EKind::Instantiate:
 			{
@@ -186,6 +197,7 @@ void ApplyHierarchyActions(FEditorSession& Session,
 			}
 		}
 	}
+	return bSavePrefab;
 }
 
 // ---- Log ----
@@ -811,12 +823,12 @@ bool EditorInputBits(const char* Label, uint32& Bits)
 	return Bits != Before;
 }
 
-void DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets)
+bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets)
 {
 	if (!ImGui::Begin(OutlinerPanelName))
 	{
 		ImGui::End();
-		return;
+		return false;
 	}
 	std::vector<FHierarchyAction> Actions;
 	if (ImGui::Button("+ Entity"))
@@ -863,7 +875,7 @@ void DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets)
 		Actions.push_back({FHierarchyAction::EKind::Destroy, Session.GetSelection(), NullEntity, {}});
 	}
 	ImGui::End();
-	ApplyHierarchyActions(Session, Assets, Actions);
+	return ApplyHierarchyActions(Session, Assets, Actions);
 }
 
 bool DrawScriptClassPicker(IEditorScripting& Scripting, std::string& ClassName)
@@ -1341,18 +1353,18 @@ void FViewportPanel::ShowNavMesh(const FScene& Scene, INavigationSystem& Navigat
 		Message);
 }
 
-void FViewportPanel::ShowLights(const FScene& Scene, FEntity Selected, FRenderer& Renderer, FRenderView& View)
+void FViewportPanel::ShowEntityVisuals(const FScene& Scene, FEntity Selected, FRenderer& Renderer, FRenderView& View)
 {
-	for (size_t Index = 0; Index < NumLightIcons; ++Index)
+	for (size_t Index = 0; Index < NumEntityIcons; ++Index)
 	{
-		if (LightIconTextures[Index] == InvalidTextureId)
+		if (IconTextures[Index] == InvalidTextureId)
 		{
-			LightIconTextures[Index] = Renderer.CreateTexture(MakeLightIcon(static_cast<ELightIcon>(Index)));
+			IconTextures[Index] = Renderer.CreateTexture(MakeEntityIcon(static_cast<EEntityIcon>(Index)));
 		}
 	}
-	View.Icons = GetLightIcons(Scene, LightIconTextures);
+	View.Icons = GetEntityIcons(Scene, IconTextures);
 
-	const std::vector<FWorldLine> Lines = GetLightShape(Scene, Selected);
+	const std::vector<FWorldLine> Lines = GetEntityShape(Scene, Selected);
 	const glm::mat4 ViewProjection = View.GetViewProjectionMatrix(ImageSize.x / ImageSize.y);
 	ImDrawList& DrawList = *ImGui::GetWindowDrawList();
 	DrawList.PushClipRect(
@@ -1540,7 +1552,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	FRenderView View = Camera.GetView();
 	if (!bSceneCamera)
 	{
-		ShowLights(Session.GetScene(), Selected, Renderer, View);
+		ShowEntityVisuals(Session.GetScene(), Selected, Renderer, View);
 	}
 
 	ImGui::SetCursorScreenPos(ImVec2(Origin.x + 8.0f, Origin.y + 8.0f));

@@ -30,8 +30,8 @@ FTypeRegistry MakeTypes()
 	return Types;
 }
 
-/** Draws the Details panel headless and chooses from the lists behind its properties' arrows. */
-struct FDetailsDriver
+/** Draws a panel headless and clicks in it, and in the lists behind the arrows of the Details panel's properties. */
+struct FPanelDriver
 {
 	FHeadlessImGui Ui;
 	std::function<void()> DrawPanel;
@@ -47,13 +47,13 @@ struct FDetailsDriver
 			});
 	}
 
-	void Click(const ImVec2& Position)
+	void Click(const ImVec2& Position, ImGuiMouseButton Button = ImGuiMouseButton_Left)
 	{
 		ImGui::GetIO().AddMousePosEvent(Position.x, Position.y);
 		Frame();
-		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+		ImGui::GetIO().AddMouseButtonEvent(Button, true);
 		Frame();
-		ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+		ImGui::GetIO().AddMouseButtonEvent(Button, false);
 		Frame();
 	}
 
@@ -119,6 +119,49 @@ TEST_CASE("The Outliner draws nested entities and deletes the selection with the
 	CHECK(Session.GetScene().GetRegistry().IsValid(Parent));
 	CHECK(Session.GetScene().GetRegistry().IsValid(Other));
 	CHECK(Session.GetSelection().IsNull());
+}
+
+TEST_CASE("An entity's menu in the Outliner asks to save it as a prefab, but not while playing")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Fire = Session.CreateEntity("Fire");
+	Session.CreateEntity("Other");
+	int32 NumAsked = 0;
+	FPanelDriver Panel;
+	Panel.DrawPanel = [&] { NumAsked += DrawOutlinerPanel(Session, nullptr) ? 1 : 0; };
+	Panel.Frame();
+
+	// Its row is where a click selects it, somewhere below the button that creates entities.
+	const ImGuiWindow* Window = ImGui::FindWindowByName(OutlinerPanelName);
+	REQUIRE(Window != nullptr);
+	ImVec2 Row(Window->WorkRect.Min.x + 40.0f, Window->WorkRect.Min.y + ImGui::GetFrameHeight());
+	while (Session.GetSelection() != Fire && Row.y < Window->WorkRect.Max.y)
+	{
+		Row.y += 4.0f;
+		Panel.Click(Row);
+	}
+	REQUIRE(Session.GetSelection() == Fire);
+	Session.Select(NullEntity);
+
+	constexpr int32 SaveAsPrefabRow = 2;
+	Panel.Click(Row, ImGuiMouseButton_Right);
+	Panel.Frame();
+	REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+	CHECK(NumAsked == 0);
+	Panel.ClickRow(SaveAsPrefabRow);
+	CHECK(NumAsked == 1);
+	CHECK(Session.GetSelection() == Fire);
+	// None was made or deleted, as the menu's other items do.
+	CHECK(Session.GetScene().GetRegistry().Num() == 2);
+	CHECK(ImGui::GetCurrentContext()->OpenPopupStack.Size == 0);
+
+	REQUIRE(Session.BeginPlay());
+	Panel.Click(Row, ImGuiMouseButton_Right);
+	Panel.Frame();
+	REQUIRE(ImGui::GetCurrentContext()->OpenPopupStack.Size == 1);
+	Panel.ClickRow(SaveAsPrefabRow);
+	CHECK(NumAsked == 1);
 }
 
 TEST_CASE("The Details panel draws every engine component and every kind of script field")
@@ -191,7 +234,7 @@ TEST_CASE("The Details panel offers the animations of a model's file, and the bo
 	Player.AnimationId = Assets.Load(EAssetType::Animation, "Pole.fbx#Bend");
 	Session.Commit();
 
-	FDetailsDriver Details;
+	FPanelDriver Details;
 	Details.DrawPanel = [&] { DrawDetailsPanel(Session, &Assets); };
 
 	Session.Select(Model);
@@ -239,7 +282,7 @@ TEST_CASE("The Details panel offers the game's modes for a scene's World Setting
 
 	FFakeEditorScripting Gameplay;
 	Gameplay.GameModes = {"GameModeBase", "ShooterGameMode"};
-	FDetailsDriver Details;
+	FPanelDriver Details;
 	Details.DrawPanel = [&] { DrawDetailsPanel(Session, nullptr, nullptr, &Gameplay); };
 	Details.Frame();
 	Details.Frame();

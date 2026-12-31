@@ -95,6 +95,15 @@ public:
 	std::string CopyEntity(FEntity Entity) const;
 
 	/**
+	 * Writes an entity with its descendants to a prefab file, in a new folder if need be, for scenes and games to add
+	 * copies of. The prefab stands at the origin, so that copies are where they are put: at the entity's own height, or
+	 * without any offset if it is below another entity. The scene stays as it is, without a link to the file. False
+	 * with OutError set if there is no such entity, while playing, for the scene's own file, or if it cannot be
+	 * written.
+	 */
+	bool SavePrefab(FEntity Entity, const std::filesystem::path& Path, std::string& OutError) const;
+
+	/**
 	 * Adds the entities of prefab text (from CopyEntity, or written by hand) under Parent (NullEntity: at the root) and
 	 * selects its first root, as one undo step. Returns NullEntity with OutError set, changing nothing, for text that
 	 * is not a scene document; warnings about its contents are returned either way.

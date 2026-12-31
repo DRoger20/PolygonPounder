@@ -63,6 +63,14 @@ public:
 - Lights are such components too (Place Actors > Lights): a torch that flickers sets `Intensity` of
   `FindComponent<FPointLightComponent>()` in `Tick`, a switch sets it to 0, and a flash is a prefab with a PointLight that
   is spawned with a short `SetLifeSpan`.
+- Effects (fire, smoke, sparks, an explosion) are entities with a ParticleSystem component, from Place Actors > Visual
+  Effects. One that happens now and then, such as an explosion or a hit, is a prefab: place it, set it up, save it (Save
+  as Prefab... in its menu in the Outliner), and `GetWorld()->SpawnPrefab("Effects/Explosion.prefab.json", Location)`
+  plays it once; `DestroyWhenFinished` on its first entity takes it away afterwards. One that belongs to something, such
+  as an engine's flame, is a child entity with `Playing` off:
+  `FindComponentInChildren<FParticleSystemComponent>()->Play()` begins it (anew, with its burst) and `Stop()` lets its
+  last particles live on. Everything else can be changed while it plays, such as `SpawnRate` with the speed of a car. C#
+  has the same `Play` and `Stop` on `ParticleSystem`.
 - The world: `GetWorld()->SpawnActor<ABullet>(Location)`, `SpawnPrefab("Prefabs/Enemy.prefab.json", Location)`,
   `FindActor("Player")`, `GetAllActorsOfClass<AEnemy>()`, `LineTraceSingle`, `SphereOverlapActors`,
   `PlaySoundAtLocation(LoadAsset<FSoundAsset>("Sounds/Hit.wav"), Location)`, `GetInput()` (keys as C#'s `Key` names in

@@ -1,6 +1,7 @@
-#include "Editor/LightVisuals.h"
+#include "Editor/EntityVisuals.h"
 
 #include "Core/Components.h"
+#include "Core/MeshData.h"
 
 #include <doctest/doctest.h>
 
@@ -11,11 +12,11 @@
 #include <cmath>
 #include <limits>
 
-// What the editor shows of lights, without a graphics device. TestEditor.cpp clicks on it.
+// What the editor shows of lights and particle systems, without a graphics device. TestEditor.cpp clicks on it.
 
 namespace
 {
-constexpr std::array<FTextureId, NumLightIcons> Textures = {11, 12, 13};
+constexpr std::array<FTextureId, NumEntityIcons> Textures = {11, 12, 13, 14};
 
 template <typename LightType>
 FEntity AddLight(FScene& Scene, const glm::vec3& Position)
@@ -57,7 +58,7 @@ TEST_CASE("Each light has an icon where it is, in its colour, and an entity has 
 	Registry.GetComponent<FSpotLightComponent>(Spot).Intensity = 0.0f;
 	Registry.GetComponent<FDirectionalLightComponent>(Sun).Color = glm::vec3(0.0f);
 
-	const std::vector<FViewIcon> Icons = GetLightIcons(Scene, Textures);
+	const std::vector<FViewIcon> Icons = GetEntityIcons(Scene, Textures);
 	REQUIRE(Icons.size() == 3);
 	const auto Find = [&Icons](FEntity Entity)
 	{
@@ -83,15 +84,90 @@ TEST_CASE("Each light has an icon where it is, in its colour, and an entity has 
 	Registry.AddComponent<FSpotLightComponent>(Point);
 	Registry.AddComponent<FDirectionalLightComponent>(Point);
 	Registry.AddComponent<FDirectionalLightComponent>(Spot);
-	CHECK(GetLightIcons(Scene, Textures).size() == 3);
+	CHECK(GetEntityIcons(Scene, Textures).size() == 3);
+}
+
+TEST_CASE("Each particle system has an icon in its colour, unless it is a light too")
+{
+	FScene Scene;
+	const FEntity Fire = Scene.CreateEntity("Fire");
+	FRegistry& Registry = Scene.GetRegistry();
+	Registry.GetComponent<FTransformComponent>(Fire).Position = glm::vec3(1.0f, 2.0f, 3.0f);
+	Registry.AddComponent<FParticleSystemComponent>(Fire).StartColor = glm::vec4(0.5f, 0.0f, 0.0f, 0.0f);
+	std::vector<FViewIcon> Icons = GetEntityIcons(Scene, Textures);
+	REQUIRE(Icons.size() == 1);
+	CHECK(Icons[0].Entity == Fire);
+	CHECK(Icons[0].TextureId == 14);
+	CHECK(Near(Icons[0].Position, glm::vec3(1.0f, 2.0f, 3.0f)));
+	CHECK(Icons[0].Color.r == doctest::Approx(1.0f));
+	CHECK(Icons[0].Color.g < 0.7f);
+	CHECK(Icons[0].Color.a == 1.0f);
+
+	Registry.AddComponent<FPointLightComponent>(Fire);
+	Icons = GetEntityIcons(Scene, Textures);
+	REQUIRE(Icons.size() == 1);
+	CHECK(Icons[0].TextureId == 11);
+}
+
+TEST_CASE("A particle system's shape is where its particles come from")
+{
+	FScene Scene;
+	const FEntity Entity = Scene.CreateEntity("Particles");
+	FTransformComponent& Transform = Scene.GetRegistry().GetComponent<FTransformComponent>(Entity);
+	Transform.Position = glm::vec3(1.0f, 2.0f, 3.0f);
+	Transform.Scale = glm::vec3(2.0f);
+	FParticleSystemComponent& System = Scene.GetRegistry().AddComponent<FParticleSystemComponent>(Entity);
+	System.ShapeRadius = 0.5f;
+	const auto GetBox = [&](bool bFaint)
+	{
+		FBounds Box{glm::vec3(1000.0f), glm::vec3(-1000.0f)};
+		for (const FWorldLine& Line : GetEntityShape(Scene, Entity))
+		{
+			if (Line.bFaint == bFaint)
+			{
+				Box.Min = glm::min(Box.Min, glm::min(Line.From, Line.To));
+				Box.Max = glm::max(Box.Max, glm::max(Line.From, Line.To));
+			}
+		}
+		return Box;
+	};
+	SUBCASE("A cone, from a disc to where the fastest are after a second")
+	{
+		System.ConeAngle = 30.0f;
+		System.Speed = glm::vec2(1.0f, 4.0f);
+		CHECK(Near(GetBox(false).Min, Transform.Position - glm::vec3(1.0f, 0.0f, 1.0f)));
+		CHECK(Near(GetBox(false).Max, Transform.Position + glm::vec3(1.0f, 0.0f, 1.0f)));
+		CHECK(GetBox(true).Max.y == doctest::Approx(2.0f + 8.0f * std::cos(glm::radians(30.0f))));
+		CHECK(GetBox(true).Max.x == doctest::Approx(1.0f + 1.0f + 8.0f * 0.5f));
+		// Down, for speeds below 0.
+		System.Speed = glm::vec2(-4.0f, -1.0f);
+		CHECK(GetBox(true).Min.y == doctest::Approx(2.0f - 8.0f * std::cos(glm::radians(30.0f))));
+	}
+	SUBCASE("A ball")
+	{
+		System.Shape = EParticleShape::Sphere;
+		CHECK(Near(GetBox(false).Min, Transform.Position - 1.0f));
+		CHECK(Near(GetBox(false).Max, Transform.Position + 1.0f));
+	}
+	SUBCASE("A box, turned with its entity")
+	{
+		System.Shape = EParticleShape::Box;
+		System.ShapeSize = glm::vec3(1.0f, 2.0f, 3.0f);
+		CHECK(GetEntityShape(Scene, Entity).size() == 12);
+		CHECK(Near(GetBox(false).Min, Transform.Position - glm::vec3(1.0f, 2.0f, 3.0f)));
+		CHECK(Near(GetBox(false).Max, Transform.Position + glm::vec3(1.0f, 2.0f, 3.0f)));
+		Transform.Rotation = glm::angleAxis(glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+		CHECK(Near(GetBox(false).Max, Transform.Position + glm::vec3(3.0f, 2.0f, 1.0f)));
+	}
 }
 
 TEST_CASE("The icons are different white pictures with a dark edge, on nothing")
 {
-	for (const ELightIcon Icon : {ELightIcon::Point, ELightIcon::Spot, ELightIcon::Directional})
+	for (const EEntityIcon Icon :
+		 {EEntityIcon::PointLight, EEntityIcon::SpotLight, EEntityIcon::DirectionalLight, EEntityIcon::ParticleSystem})
 	{
 		CAPTURE(static_cast<int32>(Icon));
-		const FImageData Image = MakeLightIcon(Icon);
+		const FImageData Image = MakeEntityIcon(Icon);
 		REQUIRE(Image.IsValid());
 		size_t NumWhite = 0;
 		size_t NumDark = 0;
@@ -116,8 +192,9 @@ TEST_CASE("The icons are different white pictures with a dark edge, on nothing")
 		CHECK(NumDark > NumPixels / 20);
 		CHECK(NumEmpty > NumPixels / 4);
 	}
-	CHECK(MakeLightIcon(ELightIcon::Point).Pixels != MakeLightIcon(ELightIcon::Spot).Pixels);
-	CHECK(MakeLightIcon(ELightIcon::Point).Pixels != MakeLightIcon(ELightIcon::Directional).Pixels);
+	CHECK(MakeEntityIcon(EEntityIcon::PointLight).Pixels != MakeEntityIcon(EEntityIcon::SpotLight).Pixels);
+	CHECK(MakeEntityIcon(EEntityIcon::PointLight).Pixels != MakeEntityIcon(EEntityIcon::DirectionalLight).Pixels);
+	CHECK(MakeEntityIcon(EEntityIcon::PointLight).Pixels != MakeEntityIcon(EEntityIcon::ParticleSystem).Pixels);
 }
 
 TEST_CASE("A point light's shape is as large as it reaches, whatever the entity's scale")
@@ -127,7 +204,7 @@ TEST_CASE("A point light's shape is as large as it reaches, whatever the entity'
 	const FEntity Light = AddLight<FPointLightComponent>(Scene, Position);
 	Scene.GetRegistry().GetComponent<FPointLightComponent>(Light).AttenuationRadius = 4.0f;
 	Scene.GetRegistry().GetComponent<FTransformComponent>(Light).Scale = glm::vec3(3.0f, 0.1f, 1.0f);
-	const std::vector<FWorldLine> Lines = GetLightShape(Scene, Light);
+	const std::vector<FWorldLine> Lines = GetEntityShape(Scene, Light);
 	REQUIRE_FALSE(Lines.empty());
 	glm::vec3 Low(1000.0f);
 	glm::vec3 High(-1000.0f);
@@ -156,7 +233,7 @@ TEST_CASE("A spot light's shape is its cones, the inner one faint, and a directi
 	Light.InnerConeAngle = 30.0f;
 	std::vector<FWorldLine> Inner;
 	std::vector<FWorldLine> Outer;
-	for (const FWorldLine& Line : GetLightShape(Scene, Spot))
+	for (const FWorldLine& Line : GetEntityShape(Scene, Spot))
 	{
 		(Line.bFaint ? Inner : Outer).push_back(Line);
 		CHECK(Line.From.y <= 5.001f);
@@ -176,7 +253,7 @@ TEST_CASE("A spot light's shape is its cones, the inner one faint, and a directi
 	CHECK(GetReach(Outer, glm::vec3(0.0f, 5.0f, 0.0f)) == doctest::Approx(2.0f));
 
 	const FEntity Sun = AddLight<FDirectionalLightComponent>(Scene, glm::vec3(1.0f));
-	const std::vector<FWorldLine> Arrow = GetLightShape(Scene, Sun);
+	const std::vector<FWorldLine> Arrow = GetEntityShape(Scene, Sun);
 	REQUIRE(Arrow.size() == 5);
 	CHECK(Near(Arrow[0].From, glm::vec3(1.0f)));
 	CHECK(Near(glm::normalize(Arrow[0].To - Arrow[0].From), glm::vec3(0.0f, 0.0f, -1.0f)));
@@ -185,14 +262,14 @@ TEST_CASE("A spot light's shape is its cones, the inner one faint, and a directi
 TEST_CASE("There is no shape for what shines on nothing")
 {
 	FScene Scene;
-	CHECK(GetLightShape(Scene, NullEntity).empty());
-	CHECK(GetLightShape(Scene, Scene.CreateEntity("Nothing")).empty());
+	CHECK(GetEntityShape(Scene, NullEntity).empty());
+	CHECK(GetEntityShape(Scene, Scene.CreateEntity("Nothing")).empty());
 	const FEntity Light = AddLight<FPointLightComponent>(Scene, glm::vec3(0.0f));
-	CHECK_FALSE(GetLightShape(Scene, Light).empty());
+	CHECK_FALSE(GetEntityShape(Scene, Light).empty());
 	Scene.GetRegistry().GetComponent<FPointLightComponent>(Light).AttenuationRadius = 0.0f;
-	CHECK(GetLightShape(Scene, Light).empty());
+	CHECK(GetEntityShape(Scene, Light).empty());
 	Scene.DestroyEntity(Light);
-	CHECK(GetLightShape(Scene, Light).empty());
+	CHECK(GetEntityShape(Scene, Light).empty());
 }
 
 TEST_CASE("Lines are cut off where they go behind the camera")

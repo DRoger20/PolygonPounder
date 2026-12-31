@@ -26,7 +26,7 @@
 
 namespace
 {
-/** A session over the engine's types, with the built-in meshes the shapes use. */
+/** A session over the engine's types, with the built-in meshes and textures that the shapes and effects use. */
 struct FPlaceFixture
 {
 	FTypeRegistry Types;
@@ -39,6 +39,7 @@ struct FPlaceFixture
 		REQUIRE(Assets.Register(EAssetType::Mesh, "builtin:Cube", 1));
 		REQUIRE(Assets.Register(EAssetType::Mesh, "builtin:Sphere", 2));
 		REQUIRE(Assets.Register(EAssetType::Mesh, "builtin:Plane", 3));
+		REQUIRE(Assets.Register(EAssetType::Texture, "builtin:Smoke", 4));
 		Session = std::make_unique<FEditorSession>(Types, &Assets);
 	}
 
@@ -95,7 +96,13 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 							 "World Settings",
 							 "Nav Mesh Bounds Volume",
 							 "Point Light",
-							 "Spot Light"})
+							 "Spot Light",
+							 "Particle System",
+							 "Fire",
+							 "Smoke",
+							 "Sparks",
+							 "Explosion",
+							 "Rain"})
 	{
 		CHECK_MESSAGE(FindActor(Actors, Name) != nullptr, Name);
 	}
@@ -148,7 +155,7 @@ TEST_CASE(
 			FAIL_CHECK(Warning);
 		}
 		REQUIRE_FALSE(Placed.IsNull());
-		CHECK(CountEntities(Session.GetScene()) == Before + 1);
+		CHECK(CountEntities(Session.GetScene()) == Before + 1 + Actor.Children.size());
 		CHECK(Session.GetSelection() == Placed);
 		CHECK(Fixture.GetRegistry().GetComponent<FNameComponent>(Placed).Name == Actor.Name);
 		// Widgets are on the screen, not in the world, but for the one that is there.
@@ -203,6 +210,26 @@ TEST_CASE(
 	CHECK(Registry.GetComponent<FNavMeshBoundsComponent>(NavMeshBounds).Size.y > 2.0f);
 	const FEntity Sound = Scene.FindEntityByName("Ambient Sound");
 	CHECK(Registry.GetComponent<FAudioSourceComponent>(Sound).bLoop);
+
+	const FEntity Fire = Scene.FindEntityByName("Fire");
+	REQUIRE(Registry.HasComponent<FParticleSystemComponent>(Fire));
+	CHECK(Registry.GetComponent<FParticleSystemComponent>(Fire).TextureId == 4u);
+	REQUIRE(Scene.GetChildren(Fire).size() == 3);
+	const FEntity Smoke = Scene.GetChildren(Fire)[0];
+	CHECK(Registry.GetComponent<FNameComponent>(Smoke).Name == "Smoke");
+	CHECK(Registry.GetComponent<FParticleSystemComponent>(Smoke).bLit);
+	CHECK(Near(Fixture.GetPosition(Smoke), glm::vec3(0.0f, 1.4f, 0.0f)));
+	CHECK(Registry.HasComponent<FPointLightComponent>(Scene.GetChildren(Fire)[2]));
+	// All of an explosion plays once, and then it goes as a whole.
+	const FEntity Explosion = Scene.FindEntityByName("Explosion");
+	REQUIRE(Scene.GetChildren(Explosion).size() == 2);
+	CHECK(Registry.GetComponent<FParticleSystemComponent>(Explosion).bDestroyWhenFinished);
+	for (const FEntity Part : {Explosion, Scene.GetChildren(Explosion)[0], Scene.GetChildren(Explosion)[1]})
+	{
+		CHECK_FALSE(Registry.GetComponent<FParticleSystemComponent>(Part).bLoop);
+		CHECK(Registry.GetComponent<FParticleSystemComponent>(Part).SpawnRate == 0.0f);
+		CHECK(Registry.GetComponent<FParticleSystemComponent>(Part).BurstCount > 0);
+	}
 
 	const FEntity Text = Scene.FindEntityByName("Text");
 	CHECK(Registry.GetComponent<FTextBlockComponent>(Text).Text == "Text");

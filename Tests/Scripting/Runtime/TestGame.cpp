@@ -428,6 +428,78 @@ TEST_CASE("A game's pause menu stops what falls, and its button lets it fall on"
 	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
 }
 
+TEST_CASE("A game's scripts play effects, and those of prefabs go when they are over")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	std::filesystem::copy_file(PP_TEST_SCRIPTS_ASSEMBLY, Project.Root / "Game.dll");
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "Main.json", "ScriptAssemblies": ["Game.dll"] })");
+	Project.Write("Main.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Switch", "Components": {
+			"Script": { "Scripts": [ { "Class": "TestScripts.EffectSwitch" } ] } } },
+		{ "Id": 2, "Name": "Fountain", "Components": { "ParticleSystem": { "Playing": false, "SpawnRate": 60,
+			"BurstCount": 10, "Lifetime": [0.5, 0.5], "Texture": "builtin:Smoke" } } },
+		{ "Id": 3, "Name": "Camera", "Components": { "Transform": { "Position": [0, 1, 8] }, "Camera": {} } }
+	] })");
+	Project.Write("Explosion.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Explosion", "Components": { "ParticleSystem": { "Loop": false, "Duration": 0.1,
+			"SpawnRate": 0, "BurstCount": 50, "Lifetime": [0.2, 0.4], "DestroyWhenFinished": true } } }
+	] })");
+	FInputState Input;
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
+	Desc.Input = &Input;
+	FScopedLogCapture Capture;
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	const FScene& Scene = Game->GetScene();
+	const auto Play = [&](int32 NumFrames, std::optional<EKey> Pressed = std::nullopt)
+	{
+		for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+		{
+			Input.BeginFrame();
+			if (Pressed)
+			{
+				Input.SetKey(*Pressed, Frame == 0);
+			}
+			Game->Update(FrameSeconds);
+		}
+	};
+	const FParticleSystemComponent& Fountain =
+		Scene.GetRegistry().GetComponent<FParticleSystemComponent>(Scene.FindEntityByName("Fountain"));
+	CHECK(Fountain.TextureId != InvalidTextureId);
+	Play(10);
+	CHECK(Fountain.NumParticles == 0);
+	// Its particles are there in the frame in which the script plays it, and begin to end after half a second.
+	Play(1, EKey::F);
+	CHECK(Fountain.NumParticles >= 10);
+	Play(20, EKey::F);
+	CHECK(Fountain.NumParticles >= 25);
+	Play(1, EKey::G);
+	const int32 NumStopped = Fountain.NumParticles;
+	Play(5, EKey::G);
+	CHECK(Fountain.NumParticles == NumStopped);
+	Play(40);
+	CHECK(Fountain.NumParticles == 0);
+
+	Play(1, EKey::E);
+	const FEntity Explosion = Scene.FindEntityByName("Explosion");
+	REQUIRE(Scene.GetRegistry().IsValid(Explosion));
+	CHECK(Scene.GetRegistry().GetComponent<FParticleSystemComponent>(Explosion).NumParticles == 50);
+	// They come from where the script has put it, not from where the prefab was made.
+	CHECK(Scene.GetRegistry().GetComponent<FParticleSystemComponent>(Explosion).Particles.front().Position.y > 2.5f);
+	const nvrhi::TextureHandle Target = Device->CreateRenderTarget(64, 64, nvrhi::Format::RGBA8_UNORM, "Game Target");
+	CHECK(Game->Render(Target));
+	Device->EndOffscreenFrame();
+	CHECK(Game->GetRenderer().GetStats().NumParticles == 50);
+	CHECK(Device->GetErrorCount() == 0);
+	Play(30, EKey::E);
+	CHECK_FALSE(Scene.GetRegistry().IsValid(Explosion));
+	CHECK_MESSAGE(Capture.Messages.empty(), Capture.Messages.front());
+}
+
 TEST_CASE("A game plays the animations of its models, and what is in their hands goes along")
 {
 	REQUIRE_TEST_DEVICE(Device);

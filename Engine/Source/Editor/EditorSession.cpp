@@ -135,6 +135,46 @@ std::string FEditorSession::CopyEntity(FEntity Entity) const
 	return WriteJson(Serializer.SaveEntities(*Scene, Roots));
 }
 
+bool FEditorSession::SavePrefab(FEntity Entity, const std::filesystem::path& Path, std::string& OutError) const
+{
+	if (!Scene->GetRegistry().IsValid(Entity))
+	{
+		OutError = "There is no such entity";
+		return false;
+	}
+	if (bPlaying)
+	{
+		OutError = "Stop playing first: the scene being played is not the one being edited";
+		return false;
+	}
+	std::error_code FileError;
+	if (!ScenePath.empty() && std::filesystem::equivalent(Path, ScenePath, FileError))
+	{
+		OutError = "That is the file of the scene itself";
+		return false;
+	}
+	const FSceneSerializer Serializer(Types, Assets);
+	const FEntity Roots[] = {Entity};
+	FJson Document = Serializer.SaveEntities(*Scene, Roots);
+	FJson& Components = Document["Entities"][0]["Components"];
+	const FTransformComponent* Transform = Scene->GetRegistry().FindComponent<FTransformComponent>(Entity);
+	if (Transform != nullptr && Components.contains("Transform"))
+	{
+		const float Height = Scene->GetParent(Entity).IsNull() ? Transform->Position.y : 0.0f;
+		Components["Transform"]["Position"] = FJson::array({0.0f, Height, 0.0f});
+	}
+	if (Path.has_parent_path())
+	{
+		std::filesystem::create_directories(Path.parent_path(), FileError);
+	}
+	if (!SaveJsonFile(Path, Document))
+	{
+		OutError = "The file cannot be written";
+		return false;
+	}
+	return true;
+}
+
 FEntity FEditorSession::Paste(std::string_view Text,
 							  FEntity Parent,
 							  std::string& OutError,

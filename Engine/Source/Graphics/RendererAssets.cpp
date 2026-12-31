@@ -5,6 +5,7 @@
 #include "Core/Log.h"
 #include "Core/MeshData.h"
 #include "Core/MeshImport.h"
+#include "Core/ParticleImages.h"
 #include "Core/PathUtf8.h"
 
 #include <fstream>
@@ -252,4 +253,5 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 	Assets.Register(EAssetType::Mesh, "builtin:Cube", Renderer.CreateMesh(FMeshPrimitives::CreateBox(glm::vec3(1.0f))));
 	Assets.Register(EAssetType::Mesh, "builtin:Sphere", Renderer.CreateMesh(FMeshPrimitives::CreateSphere(0.5f)));
 	Assets.Register(EAssetType::Mesh, "builtin:Plane", Renderer.CreateMesh(FMeshPrimitives::CreatePlane(1.0f, 1.0f)));
+	Assets.Register(EAssetType::Texture, "builtin:Smoke", CreateColorTexture(Renderer, MakeSmokePuffs()));
 }

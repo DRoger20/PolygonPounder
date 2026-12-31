@@ -4,11 +4,13 @@
 #include "Core/BuildConfiguration.h"
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
+#include "Core/Particles.h"
 #include "Core/PathUtf8.h"
 #include "Core/ProjectScene.h"
 #include "Core/ProjectTemplate.h"
 #include "Core/WidgetLayout.h"
 #include "Editor/EditorStyle.h"
+#include "Editor/ParticlePreview.h"
 #include "Gameplay/GameModule.h"
 #include "Graphics/RendererAssets.h"
 
@@ -20,13 +22,15 @@
 #include <cstdio>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 
 namespace
 {
 constexpr const char* ConfirmPopupName = "Unsaved Changes";
-constexpr const char* PathPopupName = "Scene File";
+constexpr const char* ScenePopupName = "Scene File";
+constexpr const char* PrefabPopupName = "Prefab File";
 constexpr const char* ExportPopupName = "Export Game";
 constexpr const char* NewClassPopupName = "New C++ Class";
 
@@ -151,6 +155,16 @@ void FEditor::UpdatePoses()
 	}
 }
 
+void FEditor::ShowParticlesAfter(float Seconds)
+{
+	if (!IsPlaying())
+	{
+		FScene& Scene = Session->GetScene();
+		ResetParticles(Scene);
+		UpdateParticles(Scene, Seconds);
+	}
+}
+
 void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 {
 	UpdateCompile();
@@ -215,7 +229,10 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	DrawMenuBar();
 	DrawToolbar();
 	DrawDockSpace();
-	DrawOutlinerPanel(*Session, &Assets);
+	if (DrawOutlinerPanel(*Session, &Assets))
+	{
+		RequestSavePrefab();
+	}
 	DrawDetailsPanel(*Session, &Assets, Scripting, &Gameplay);
 	if (const std::optional<FJson> Clicked = PlaceActors.Draw(Gameplay.GetClasses()))
 	{
@@ -224,6 +241,10 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	// After the panels, so that what they changed shows at once.
 	UpdatePoses();
+	if (!IsPlaying())
+	{
+		PreviewParticles(Session->GetScene(), Session->GetSelection(), static_cast<float>(DeltaSeconds));
+	}
 	Viewport.SetGameHasKeys(WantsGameInput());
 	Viewport.Draw(*Session, *Renderer, Device, &Assets, Navigation.get());
 	if (IsPlaying() && Viewport.IsUsingSceneCamera() && Viewport.WasSceneClicked())
@@ -244,7 +265,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_O, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
 	{
-		RequestSceneFile(false);
+		RequestFile(EFileRequest::OpenScene);
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_S, ImGuiInputFlags_RouteGlobal))
 	{
@@ -252,7 +273,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiMod_Shift | ImGuiKey_S, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
 	{
-		RequestSceneFile(true);
+		RequestFile(EFileRequest::SaveScene);
 	}
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_R, ImGuiInputFlags_RouteGlobal) && HasCode())
 	{
@@ -673,7 +694,7 @@ void FEditor::DrawMenuBar()
 		}
 		if (ImGui::MenuItem("Open Scene...", "Ctrl+O", false, bEditing))
 		{
-			RequestSceneFile(false);
+			RequestFile(EFileRequest::OpenScene);
 		}
 		if (ImGui::MenuItem("Save Scene", "Ctrl+S", false, bEditing))
 		{
@@ -681,7 +702,12 @@ void FEditor::DrawMenuBar()
 		}
 		if (ImGui::MenuItem("Save Scene As...", "Ctrl+Shift+S", false, bEditing))
 		{
-			RequestSceneFile(true);
+			RequestFile(EFileRequest::SaveScene);
+		}
+		if (ImGui::MenuItem(
+				"Save Selected as Prefab...", nullptr, false, bEditing && !Session->GetSelection().IsNull()))
+		{
+			RequestSavePrefab();
 		}
 		ImGui::Separator();
 		if (ImGui::MenuItem("Export Game...", nullptr, false, CanExportGame()))
@@ -890,10 +916,9 @@ void FEditor::DrawPopups()
 	}
 	if (bOpenPathPrompt)
 	{
-		const std::filesystem::path& ScenePath = Session->GetScenePath();
-		PromptPath =
-			ScenePath.empty() ? std::string() : PathToUtf8(ScenePath.lexically_relative(Assets.GetProjectRoot()));
-		ImGui::OpenPopup(PathPopupName);
+		const std::filesystem::path File = GetSuggestedFile(PromptRequest);
+		PromptPath = File.empty() ? std::string() : PathToUtf8(File.lexically_relative(Assets.GetProjectRoot()));
+		ImGui::OpenPopup(PromptRequest == EFileRequest::SavePrefab ? PrefabPopupName : ScenePopupName);
 		bOpenPathPrompt = false;
 	}
 	if (bOpenExportPrompt)
@@ -928,17 +953,22 @@ void FEditor::DrawPopups()
 		ImGui::EndPopup();
 	}
 
-	if (ImGui::BeginPopupModal(PathPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	if (ImGui::BeginPopupModal(PromptRequest == EFileRequest::SavePrefab ? PrefabPopupName : ScenePopupName,
+							   nullptr,
+							   ImGuiWindowFlags_AlwaysAutoResize))
 	{
-		ImGui::TextUnformatted(bPromptSaves ? "Save the scene as (relative to the project):"
-											: "Scene to open (relative to the project):");
+		const bool bOpens = PromptRequest == EFileRequest::OpenScene;
+		ImGui::Text("%s (relative to the project):",
+					bOpens										? "Scene to open"
+					: PromptRequest == EFileRequest::SavePrefab ? "Save the prefab as"
+																: "Save the scene as");
 		if (ImGui::IsWindowAppearing())
 		{
 			ImGui::SetKeyboardFocusHere();
 		}
 		ImGui::SetNextItemWidth(420.0f);
 		bool bAccept = EditorInputText("##Path", PromptPath, ImGuiInputTextFlags_EnterReturnsTrue);
-		bAccept |= ImGui::Button(bPromptSaves ? "Save" : "Open");
+		bAccept |= ImGui::Button(bOpens ? "Open" : "Save");
 		ImGui::SameLine();
 		if (ImGui::Button("Cancel"))
 		{
@@ -947,16 +977,7 @@ void FEditor::DrawPopups()
 		else if (bAccept && !PromptPath.empty())
 		{
 			ImGui::CloseCurrentPopup();
-			const std::filesystem::path File = ResolveProjectPath(PromptPath);
-			if (bPromptSaves)
-			{
-				SaveAs(File);
-			}
-			else
-			{
-				SceneToOpen = File;
-				RunOrConfirm(EPendingAction::Open);
-			}
+			UseFile(PromptRequest, ResolveProjectPath(PromptPath));
 		}
 		ImGui::EndPopup();
 	}
@@ -1135,15 +1156,80 @@ void FEditor::SaveAs(const std::filesystem::path& File)
 	}
 }
 
-void FEditor::RequestSceneFile(bool bSave)
+void FEditor::SavePrefab(const std::filesystem::path& File)
+{
+	std::string Error;
+	if (Session->SavePrefab(Session->GetSelection(), File, Error))
+	{
+		PP_LOG(Editor, Log, "Saved the prefab %s", PathToUtf8(File).c_str());
+		ContentBrowser.Refresh();
+	}
+	else
+	{
+		PP_LOG(Editor, Error, "Cannot save the prefab %s: %s", PathToUtf8(File).c_str(), Error.c_str());
+	}
+}
+
+void FEditor::RequestSavePrefab()
+{
+	if (!IsPlaying() && !Session->GetSelection().IsNull())
+	{
+		RequestFile(EFileRequest::SavePrefab);
+	}
+}
+
+void FEditor::RequestFile(EFileRequest Request)
 {
 	if (FileDialogs.Open && FileDialogs.Save)
 	{
-		PendingDialogSaves = bSave;
+		PendingDialog = Request;
 		return;
 	}
 	bOpenPathPrompt = true;
-	bPromptSaves = bSave;
+	PromptRequest = Request;
+}
+
+void FEditor::UseFile(EFileRequest Request, const std::filesystem::path& File)
+{
+	switch (Request)
+	{
+		case EFileRequest::None:
+			break;
+		case EFileRequest::OpenScene:
+			SceneToOpen = File;
+			RunOrConfirm(EPendingAction::Open);
+			break;
+		case EFileRequest::SaveScene:
+			SaveAs(File);
+			break;
+		case EFileRequest::SavePrefab:
+			SavePrefab(File);
+			break;
+	}
+}
+
+std::filesystem::path FEditor::GetSuggestedFile(EFileRequest Request) const
+{
+	if (Request != EFileRequest::SavePrefab)
+	{
+		return Session->GetScenePath();
+	}
+	const FNameComponent* Name =
+		Session->GetScene().GetRegistry().FindComponent<FNameComponent>(Session->GetSelection());
+	std::string FileName = Name != nullptr && !Name->Name.empty() ? Name->Name : std::string("Untitled");
+	for (char& Character : FileName)
+	{
+		// What some system does not allow in the names of files.
+		if (static_cast<uint8>(Character) < 32 ||
+			std::string_view("<>:\"/\\|?*").find(Character) != std::string_view::npos)
+		{
+			Character = '_';
+		}
+	}
+	std::error_code Error;
+	const std::filesystem::path Folder = Assets.GetProjectRoot() / "Prefabs";
+	return (std::filesystem::is_directory(Folder, Error) ? Folder : Assets.GetProjectRoot()) /
+		   PathFromUtf8(FileName + ".prefab.json");
 }
 
 void FEditor::RunFileDialog()
@@ -1165,37 +1251,33 @@ void FEditor::RunFileDialog()
 			bOpenExportPrompt = true;
 		}
 	}
-	if (!PendingDialogSaves)
+	const EFileRequest Request = std::exchange(PendingDialog, EFileRequest::None);
+	if (Request == EFileRequest::None)
 	{
 		return;
 	}
-	const bool bSave = *PendingDialogSaves;
-	PendingDialogSaves.reset();
+	std::filesystem::path Suggested = GetSuggestedFile(Request);
+	if (Suggested.empty())
+	{
+		Suggested = Assets.GetProjectRoot() / "Untitled.scene.json";
+	}
 	FFileDialogDesc Desc;
-	Desc.Filters = {{"Scene", "json"}};
-	const std::filesystem::path& ScenePath = Session->GetScenePath();
-	Desc.DefaultFolder = ScenePath.empty() ? Assets.GetProjectRoot() : ScenePath.parent_path();
-	Desc.DefaultName = ScenePath.empty() ? std::string("Untitled.scene.json") : PathToUtf8(ScenePath.filename());
-	const FFileDialogChoice Choice = bSave ? FileDialogs.Save(Desc) : FileDialogs.Open(Desc);
+	Desc.Filters = {{Request == EFileRequest::SavePrefab ? "Prefab" : "Scene", "json"}};
+	Desc.DefaultFolder = Suggested.parent_path();
+	Desc.DefaultName = PathToUtf8(Suggested.filename());
+	const FFileDialogChoice Choice =
+		Request == EFileRequest::OpenScene ? FileDialogs.Open(Desc) : FileDialogs.Save(Desc);
 	switch (Choice.Result)
 	{
 		case EFileDialogResult::Chosen:
-			if (bSave)
-			{
-				SaveAs(Choice.Path);
-			}
-			else
-			{
-				SceneToOpen = Choice.Path;
-				RunOrConfirm(EPendingAction::Open);
-			}
+			UseFile(Request, Choice.Path);
 			break;
 		case EFileDialogResult::Cancelled:
 			break;
 		case EFileDialogResult::Failed:
 			PP_LOG(Editor, Warning, "No file dialog could be shown (%s): type the path instead", Choice.Error.c_str());
 			bOpenPathPrompt = true;
-			bPromptSaves = bSave;
+			PromptRequest = Request;
 			break;
 	}
 }
@@ -1209,7 +1291,7 @@ void FEditor::Save()
 	}
 	if (Session->GetScenePath().empty())
 	{
-		RequestSceneFile(true);
+		RequestFile(EFileRequest::SaveScene);
 		return;
 	}
 	if (Session->SaveScene())

@@ -79,6 +79,167 @@ FPlaceableActor MakeShape(std::string Name, const char* Mesh, FJson Collider, fl
 			Lift};
 }
 
+FPlaceableActor MakeEffect(std::string Name,
+						   std::string Tooltip,
+						   FJson ParticleSystem,
+						   float Lift = 0.0f,
+						   std::vector<FPlaceableActor> Children = {})
+{
+	return {std::move(Name),
+			"Visual Effects",
+			std::move(Tooltip),
+			FJson{{"ParticleSystem", std::move(ParticleSystem)}},
+			Lift,
+			std::move(Children)};
+}
+
+/** Values for a particle system whose particles are the built-in puffs of smoke. */
+FJson MakePuffs(const FJson& Values)
+{
+	FJson Puffs{{"Texture", "builtin:Smoke"}, {"ImageColumns", 2}, {"ImageRows", 2}};
+	Puffs.update(Values);
+	return Puffs;
+}
+
+/** Grey, and lit by the scene, getting larger and thinner as it rises. */
+FJson MakeSmoke()
+{
+	return MakePuffs(FJson{{"WarmupTime", 5.0f},
+						   {"SpawnRate", 10.0f},
+						   {"Lifetime", FJson::array({3.0f, 5.0f})},
+						   {"ShapeRadius", 0.15f},
+						   {"ConeAngle", 10.0f},
+						   {"Speed", FJson::array({0.6f, 1.0f})},
+						   {"Acceleration", FJson::array({0.08f, 0.05f, 0.0f})},
+						   {"Size", FJson::array({0.5f, 0.8f})},
+						   {"EndScale", 3.5f},
+						   {"RotationRate", FJson::array({-20.0f, 20.0f})},
+						   {"StartColor", FJson::array({0.35f, 0.35f, 0.35f, 0.5f})},
+						   {"EndColor", FJson::array({0.45f, 0.45f, 0.45f, 0.0f})},
+						   {"FadeIn", 0.15f},
+						   {"Lit", true}});
+}
+
+/** Glowing streaks that fly up and fall. */
+FJson MakeSparks()
+{
+	return FJson{{"SpawnRate", 40.0f},
+				 {"Lifetime", FJson::array({0.4f, 1.0f})},
+				 {"ShapeRadius", 0.05f},
+				 {"ConeAngle", 40.0f},
+				 {"Speed", FJson::array({2.0f, 5.0f})},
+				 {"Acceleration", FJson::array({0.0f, -9.81f, 0.0f})},
+				 {"Drag", 0.5f},
+				 {"Size", FJson::array({0.02f, 0.035f})},
+				 {"EndScale", 0.3f},
+				 {"Stretch", 0.03f},
+				 {"StartColor", FJson::array({1.0f, 0.6f, 0.2f, 1.0f})},
+				 {"EndColor", FJson::array({1.0f, 0.2f, 0.03f, 1.0f})},
+				 {"FadeIn", 0.0f},
+				 {"Intensity", 8.0f},
+				 {"Blend", "Additive"}};
+}
+
+FPlaceableActor MakeFire()
+{
+	// Stretched along their way up, the puffs are tongues of flame.
+	FJson Flames = MakePuffs(FJson{{"WarmupTime", 1.5f},
+								   {"SpawnRate", 60.0f},
+								   {"Lifetime", FJson::array({0.6f, 1.2f})},
+								   {"ShapeRadius", 0.25f},
+								   {"ConeAngle", 4.0f},
+								   {"Speed", FJson::array({0.6f, 1.6f})},
+								   {"Acceleration", FJson::array({0.0f, 1.2f, 0.0f})},
+								   {"Size", FJson::array({0.35f, 0.55f})},
+								   {"EndScale", 0.3f},
+								   {"Stretch", 0.3f},
+								   {"StartColor", FJson::array({1.0f, 0.3f, 0.04f, 0.3f})},
+								   {"EndColor", FJson::array({1.0f, 0.08f, 0.0f, 0.0f})},
+								   {"FadeIn", 0.2f},
+								   {"Intensity", 2.6f},
+								   {"Blend", "Additive"}});
+	// Thin and dark, and above the flames, whose light is bright there.
+	FJson Smoke = MakeSmoke();
+	Smoke.update(FJson{{"Speed", FJson::array({0.8f, 1.2f})},
+					   {"Size", FJson::array({0.4f, 0.6f})},
+					   {"StartColor", FJson::array({0.2f, 0.2f, 0.2f, 0.35f})},
+					   {"EndColor", FJson::array({0.35f, 0.35f, 0.35f, 0.0f})},
+					   {"FadeIn", 0.3f}});
+	FJson Embers = MakeSparks();
+	Embers.update(FJson{{"SpawnRate", 8.0f},
+						{"Lifetime", FJson::array({1.0f, 2.0f})},
+						{"ShapeRadius", 0.2f},
+						{"ConeAngle", 25.0f},
+						{"Speed", FJson::array({0.8f, 1.8f})},
+						{"Acceleration", FJson::array({0.1f, 0.6f, 0.0f})},
+						{"Size", FJson::array({0.015f, 0.025f})}});
+	return MakeEffect(
+		"Fire",
+		"Flames with smoke, embers and the light they give: a camp fire. Scale it for a torch or a blaze",
+		std::move(Flames),
+		0.15f,
+		{MakeEffect("Smoke", "", std::move(Smoke), 1.4f),
+		 MakeEffect("Embers", "", std::move(Embers), 0.2f),
+		 {"Light",
+		  "",
+		  "",
+		  FJson{{"PointLight",
+				 FJson{{"Color", FJson::array({1.0f, 0.5f, 0.2f})}, {"Intensity", 4.0f}, {"AttenuationRadius", 8.0f}}}},
+		  0.4f}});
+}
+
+FPlaceableActor MakeExplosion()
+{
+	const auto MakeOnce = [](FJson Values, const FJson& Others)
+	{
+		Values.update(FJson{{"Loop", false}, {"Duration", 0.1f}, {"WarmupTime", 0.0f}, {"SpawnRate", 0.0f}});
+		Values.update(Others);
+		return Values;
+	};
+	FJson Fireball = MakeOnce(MakePuffs(FJson::object()),
+							  FJson{{"DestroyWhenFinished", true},
+									{"BurstCount", 40},
+									{"Lifetime", FJson::array({0.3f, 0.7f})},
+									{"Shape", "Sphere"},
+									{"ShapeRadius", 0.3f},
+									{"Speed", FJson::array({2.0f, 7.0f})},
+									{"Drag", 5.0f},
+									{"Size", FJson::array({0.7f, 1.3f})},
+									{"EndScale", 1.8f},
+									{"RotationRate", FJson::array({-90.0f, 90.0f})},
+									{"StartColor", FJson::array({1.0f, 0.5f, 0.15f, 0.8f})},
+									{"EndColor", FJson::array({0.8f, 0.08f, 0.01f, 0.0f})},
+									{"FadeIn", 0.0f},
+									{"Intensity", 4.0f},
+									{"Blend", "Additive"}});
+	FJson Smoke = MakeOnce(MakeSmoke(),
+						   FJson{{"BurstCount", 30},
+								 {"Lifetime", FJson::array({1.5f, 3.0f})},
+								 {"Shape", "Sphere"},
+								 {"ShapeRadius", 0.5f},
+								 {"Speed", FJson::array({2.0f, 5.0f})},
+								 {"Acceleration", FJson::array({0.0f, 0.8f, 0.0f})},
+								 {"Drag", 3.0f},
+								 {"Size", FJson::array({0.8f, 1.4f})},
+								 {"EndScale", 2.2f},
+								 {"StartColor", FJson::array({0.12f, 0.11f, 0.1f, 0.8f})},
+								 {"EndColor", FJson::array({0.3f, 0.3f, 0.3f, 0.0f})}});
+	FJson Sparks = MakeOnce(MakeSparks(),
+							FJson{{"BurstCount", 80},
+								  {"Lifetime", FJson::array({0.5f, 1.4f})},
+								  {"Shape", "Sphere"},
+								  {"ShapeRadius", 0.2f},
+								  {"Speed", FJson::array({5.0f, 14.0f})},
+								  {"Drag", 1.0f}});
+	return MakeEffect(
+		"Explosion",
+		"A burst of fire, smoke and sparks that plays once, and in a game goes when it is over. Save it as a prefab "
+		"for the game's code to spawn. The editor repeats it while it is selected",
+		std::move(Fireball),
+		0.5f,
+		{MakeEffect("Smoke", "", std::move(Smoke)), MakeEffect("Sparks", "", std::move(Sparks))});
+}
+
 /** A widget in the middle of the screen, or where Widget's values put it, with the components that fill it. */
 FPlaceableActor MakeWidget(std::string Name, std::string Tooltip, const FJson& Widget, FJson Components)
 {
@@ -165,6 +326,34 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 		MakeShape("Cube", "builtin:Cube", FJson::object(), 0.5f),
 		MakeShape("Sphere", "builtin:Sphere", FJson{{"Shape", "Sphere"}}, 0.5f),
 		MakeShape("Plane", "builtin:Plane", FJson{{"Shape", "Mesh"}}, 0.0f),
+		MakeEffect(
+			"Particle System",
+			"Pictures that face the camera, made one after the other, each with a life of its own: what fire, smoke, "
+			"sparks, dust or magic are made of",
+			FJson::object()),
+		MakeFire(),
+		MakeEffect("Smoke",
+				   "Smoke that rises and thins out, lit by the scene. Lighter colours make it steam",
+				   MakeSmoke(),
+				   0.1f),
+		MakeEffect("Sparks", "Glowing sparks that fly up and fall, as from a broken cable", MakeSparks(), 0.1f),
+		MakeExplosion(),
+		MakeEffect("Rain",
+				   "Rain on 20 x 20 m, from 8 m above: put it below the player's camera in the Outliner to have it "
+				   "everywhere",
+				   FJson{{"WarmupTime", 1.0f},
+						 {"SpawnRate", 1500.0f},
+						 {"MaxParticles", 3000},
+						 {"Lifetime", FJson::array({0.8f, 0.9f})},
+						 {"Shape", "Box"},
+						 {"ShapeSize", FJson::array({20.0f, 0.5f, 20.0f})},
+						 {"Speed", FJson::array({-10.0f, -9.0f})},
+						 {"Size", FJson::array({0.015f, 0.025f})},
+						 {"Stretch", 0.04f},
+						 {"StartColor", FJson::array({0.7f, 0.8f, 0.9f, 0.5f})},
+						 {"EndColor", FJson::array({0.7f, 0.8f, 0.9f, 0.5f})},
+						 {"Lit", true}},
+				   8.0f),
 		{"Box Trigger",
 		 "Volumes",
 		 "An invisible box that reports what enters and leaves it, without stopping it",
@@ -249,7 +438,10 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 	return Actors;
 }
 
-FJson MakePlaceableDocument(const FPlaceableActor& Actor)
+namespace
+{
+/** Adds Actor and what is below it to a document's entities. */
+void AddEntities(const FPlaceableActor& Actor, std::optional<size_t> Parent, FJson& Entities)
 {
 	FJson Components = Actor.Components.is_object() ? Actor.Components : FJson::object();
 	FJson& Transform = Components["Transform"];
@@ -259,10 +451,28 @@ FJson MakePlaceableDocument(const FPlaceableActor& Actor)
 	}
 	Transform["Position"] = FJson::array({0.0f, Actor.Lift, 0.0f});
 
-	FJson Entity{{"Id", 0}, {"Name", Actor.Name}, {"Components", std::move(Components)}};
+	const size_t Id = Entities.size();
+	FJson Entity{{"Id", Id}, {"Name", Actor.Name}};
+	if (Parent)
+	{
+		Entity["Parent"] = *Parent;
+	}
+	Entity["Components"] = std::move(Components);
+	Entities.push_back(std::move(Entity));
+	for (const FPlaceableActor& Child : Actor.Children)
+	{
+		AddEntities(Child, Id, Entities);
+	}
+}
+} // namespace
+
+FJson MakePlaceableDocument(const FPlaceableActor& Actor)
+{
+	FJson Entities = FJson::array();
+	AddEntities(Actor, std::nullopt, Entities);
 	return FJson{{"Format", FSceneSerializer::FormatName},
 				 {"Version", FSceneSerializer::FormatVersion},
-				 {"Entities", FJson::array({std::move(Entity)})}};
+				 {"Entities", std::move(Entities)}};
 }
 
 FEntity PlaceDocument(FEditorSession& Session,

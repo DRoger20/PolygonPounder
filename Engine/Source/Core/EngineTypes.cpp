@@ -42,6 +42,14 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											{"Alpha", ETextureChannel::Alpha},
 										});
 
+	Types.RegisterEnum<EParticleShape>(
+		"ParticleShape",
+		{{"Cone", EParticleShape::Cone}, {"Sphere", EParticleShape::Sphere}, {"Box", EParticleShape::Box}});
+	Types.RegisterEnum<EParticleBlend>(
+		"ParticleBlend", {{"Translucent", EParticleBlend::Translucent}, {"Additive", EParticleBlend::Additive}});
+	Types.RegisterEnum<EParticleImages>("ParticleImages",
+										{{"Random", EParticleImages::Random}, {"OverLife", EParticleImages::OverLife}});
+
 	Types.RegisterEnum<ETextJustify>("TextJustify",
 									 {
 										 {"Left", ETextJustify::Left},
@@ -277,6 +285,55 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 													 "Attaches the entity to a bone of the closest AnimationPlayer "
 													 "above it: its Transform is relative to the bone")
 		.Property<&FBoneAttachmentComponent::Bone>("Bone", "The bone's name in the model file", EPropertyFlags::Bone);
+
+	Types
+		.RegisterComponent<FParticleSystemComponent>("ParticleSystem",
+													 "Makes particles, such as fire, smoke, sparks or rain. Each gets "
+													 "a value between the two numbers of a range")
+		.Property<&FParticleSystemComponent::bPlaying>("Playing", "Makes particles; without, those it has live on")
+		.Property<&FParticleSystemComponent::bLoop>("Loop", "Goes on after Duration, with another burst")
+		.Property<&FParticleSystemComponent::Duration>("Duration", "Seconds it makes particles for")
+		.Property<&FParticleSystemComponent::WarmupTime>("WarmupTime",
+														 "Begins as if it had played for that many seconds already")
+		.Property<&FParticleSystemComponent::bDestroyWhenFinished>(
+			"DestroyWhenFinished", "In a game, destroys the entity with all below it once their particles have ended")
+		.Property<&FParticleSystemComponent::SpawnRate>("SpawnRate", "Particles per second")
+		.Property<&FParticleSystemComponent::BurstCount>("BurstCount",
+														 "Particles at the beginning, and every Duration with Loop")
+		.Property<&FParticleSystemComponent::MaxParticles>("MaxParticles", "Makes no new ones while it has as many")
+		.Property<&FParticleSystemComponent::Lifetime>("Lifetime", "Seconds, from and to")
+		.Property<&FParticleSystemComponent::Shape>("Shape", "Where particles begin and which way they go")
+		.Property<&FParticleSystemComponent::ShapeRadius>("ShapeRadius", "Of the cone's bottom or the sphere, metres")
+		.Property<&FParticleSystemComponent::ConeAngle>("ConeAngle", "Degrees from +Y up to which they go")
+		.Property<&FParticleSystemComponent::ShapeSize>("ShapeSize", "Of the box, metres")
+		.Property<&FParticleSystemComponent::Speed>("Speed", "At the beginning, metres per second, from and to")
+		.Property<&FParticleSystemComponent::Acceleration>(
+			"Acceleration", "In the world, metres per second squared: 0, -9.81, 0 makes them fall")
+		.Property<&FParticleSystemComponent::Drag>("Drag", "How fast the air slows them down, per second")
+		.Property<&FParticleSystemComponent::bLocalSpace>("LocalSpace", "They move with the entity")
+		.Property<&FParticleSystemComponent::Size>("Size", "At the beginning, metres, from and to")
+		.Property<&FParticleSystemComponent::EndScale>("EndScale", "The size at the end, times that at the beginning")
+		.Property<&FParticleSystemComponent::Rotation>("Rotation", "At the beginning, degrees, from and to")
+		.Property<&FParticleSystemComponent::RotationRate>("RotationRate", "Degrees per second, from and to")
+		.Property<&FParticleSystemComponent::Stretch>(
+			"Stretch", "Streaks along their way, longer by what they move in this many seconds")
+		.Property<&FParticleSystemComponent::StartColor>("StartColor", "Times the texture", EPropertyFlags::Color)
+		.Property<&FParticleSystemComponent::EndColor>("EndColor", "Times the texture", EPropertyFlags::Color)
+		.Property<&FParticleSystemComponent::FadeIn>("FadeIn", "The part of its life in which one fades in, 0 to 1")
+		.Property<&FParticleSystemComponent::Intensity>("Intensity", "Times the colours, above 1 for what glows")
+		.Property<&FParticleSystemComponent::Blend>("Blend", "Additive for light, such as fire's")
+		.Property<&FParticleSystemComponent::bLit>("Lit", "The scene's lights shine on them, as on smoke")
+		.AssetProperty<&FParticleSystemComponent::TextureId>(
+			"Texture", EAssetType::Texture, "Without one they are soft round dots")
+		.Property<&FParticleSystemComponent::ImageColumns>("ImageColumns", "Into how many images the texture is cut")
+		.Property<&FParticleSystemComponent::ImageRows>("ImageRows", "Into how many images the texture is cut")
+		.Property<&FParticleSystemComponent::Images>("Images", "Which of them a particle shows")
+		.Property<&FParticleSystemComponent::Time>(
+			"Time", "Seconds since it began; setting it to 0 begins anew", EPropertyFlags::Transient)
+		.Property<&FParticleSystemComponent::NumParticles>(
+			"NumParticles", "How many there are", EPropertyFlags::Transient)
+		.Property<&FParticleSystemComponent::bFinished>(
+			"Finished", "It makes no more and the last one has gone", EPropertyFlags::Transient);
 
 	Types.RegisterComponent<FAudioSourceComponent>("AudioSource", "Plays a sound from the entity")
 		.AssetProperty<&FAudioSourceComponent::SoundId>("Sound", EAssetType::Sound)

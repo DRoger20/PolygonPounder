@@ -56,8 +56,8 @@ struct FGameSessionDesc
 /**
  * Adds one play session's systems to Loop, in the order they run: physics (a new world, when the build has the physics
  * module), the nav mesh, the audio engine, the input (FGameInputSystem), the game's C++ code and its C# scripts, which
- * use them, and the animations, which show what those did in the same frame. The editor's play mode and exported games
- * (FGame) both call it, so a game plays the same in each.
+ * use them, and the animations and particles, which show what those did in the same frame. The editor's play mode and
+ * exported games (FGame) both call it, so a game plays the same in each.
  *
  * The audio engine is reset when the session starts, so sources that play on start play again, and when it ends, to
  * silence them. The systems of the game's code are destroyed first (FEngineLoop destroys systems newest first), so

@@ -15,6 +15,7 @@
  *   Why a file failed and what an import skipped are logged as warnings.
  * - Built-in meshes are created and registered: "builtin:Cube" (1 m), "builtin:Sphere" (0.5 m radius) and
  *   "builtin:Plane" (1 m square, facing +Y). They match the default collider sizes, so scaling an entity scales both.
+ * - A built-in texture for particles is created and registered: "builtin:Smoke" (MakeSmokePuffs).
  *
  * The renderer must outlive the asset manager's use of it.
  */

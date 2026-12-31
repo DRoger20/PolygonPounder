@@ -18,9 +18,9 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), particle systems (`UpdateParticles`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`) |
-| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
+| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles (`FParticleRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Navigation` | Static library `PolygonPounderNavigation` (behind `PP_WITH_NAVIGATION`): nav meshes made from a scene's colliders with Recast, and ways over them with Detour (`FNavigationSystem`; see Navigation) |
@@ -178,7 +178,8 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   clusters' lights 7 and the shadow atlas 8 (bindings 21 to 24). Set 1 is the material: base colour, normal, metallic,
   roughness, occlusion and emissive textures 0-5 (bindings 16-21) with one sampler 0 (binding 32), cached per combination of texture ids.
   The other mesh passes that read alpha bind the same set 1; shadows, picking and the outline mask (`Silhouette.vert`)
-  have the objects in set 0, in the same place, and the matrix they are seen with in push constants.
+  have the objects in set 0, in the same place, and the matrix they are seen with in push constants. Particles have the
+  view's set 0 too, and a set 1 of their own: the scene's depth 0, their texture 1 and a sampler.
 - Materials (`FMeshRendererComponent`): each map multiplies its value (`Metallic`, `Roughness`, `EmissiveColor` times
   `EmissiveIntensity`; the emissive map is a colour); occlusion multiplies SSAO. Metallic, roughness and occlusion are
   each read from one channel (`MetallicChannel` and so on, `ETextureChannel`), red by default, so one packed image can
@@ -231,7 +232,7 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   skinned meshes allow raw views: `FVertex`'s layout is written down in the shader too.
 - Frame order in `FRenderer::Render`: skinning, shadow maps (the directional light's, then the others' atlas),
   depth pre-pass (same vertex shader as the colour pass so depths are bit identical; the colour pass uses LessOrEqual), depth resolve, SSAO + two blur passes, HDR colour (sky, solid,
-  blended), tonemap and resolve, the overlay, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
+  blended meshes and particles, the farthest first), tonemap and resolve, the overlay, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
   light.
 - Editor and debug UI: `FImGuiRenderer` serves ImGui's texture requests (`ImGuiBackendFlags_RendererHasTextures`, so the font atlas
   is created on the first frame) and shows engine textures through `GetTextureId`. ImGui colours are authored for
@@ -378,6 +379,35 @@ Fonts are read with stb_truetype (`Core/Font.cpp` only). The engine's font, also
 - Tests: `Tests/AnimatedFbx.h` writes FBX files with bones, skins and animations (`MakePoleFbx`); `TestAnimation.cpp`,
   `TestAnimationImport.cpp`, `Gameplay/TestCharacterAnimation.cpp`, and `Graphics/TestSkinnedMeshes.cpp`, which looks
   at pixels, shadows, clicks and outlines of the bent pole.
+
+## Particles
+
+- A particle system is a component, `FParticleSystemComponent` ("ParticleSystem"), with everything about it: how many
+  particles it makes, from which shape, how they move, and how they look. An effect such as a fire is an entity with
+  one, and others below it for its smoke, its embers and its light. There are no particle assets: effects are prefabs.
+- `Core/Particles.h` plays them, on the CPU, in closed form: a particle is where it would be after any number of short
+  steps, those that a frame owes begin within it, and `WarmupTime` or an hour in the background cost no more than what is
+  still there. Whatever is added has to keep to that, or effects look different at 10 frames per second
+  (`TestParticles.cpp`). Each system has random numbers of its own, the same ones in each run.
+- Particles are in the world, or with `bLocalSpace` in the entity's space. They, `Time`, `NumParticles` and `bFinished`
+  are never saved. Setting `Time` to 0 begins anew, which is all that `Play` does in C++ and C#.
+- `FParticleUpdateSystem` is the last system of a session, after the animations, so that particles come from where the
+  hand with the torch is shown. It destroys the entities of effects with `bDestroyWhenFinished` when all below them is
+  over too. Nothing moves in paused frames.
+- `FParticleRenderer` draws each system with one instanced call, among the blended meshes by the distance of its middle;
+  the particles of a translucent one are sorted, those of an additive one need not be. There is no depth test: the pixel
+  shader reads the scene's depth, leaves out the samples (`gl_SampleMask`) that are behind something, and fades
+  particles over their radius where they go into it. A texture with several samples needs another shader, hence
+  `ParticleMultisampled.frag`. Particles write no depth, cast no shadow, and are not picked, outlined or in SSAO.
+- `bLit` particles get their light at the corners of their picture (`Particle.vert`), as a ball that light goes through,
+  with the shadows of all lights but without soft edges. `ShadowMap.glsl` and `LocalLights.glsl` are shared with meshes.
+- Pictures: a texture cut into `ImageColumns` x `ImageRows`, one of them at random or all of them over a particle's life.
+  `builtin:Smoke` has 2 x 2 puffs (`Core/ParticleImages.h`), which make smoke, dust and, additive, fire; without a
+  texture it is a soft dot.
+- Cost, on the development machine: 10,000 particles take 1 ms of a frame in Release, 100,000 6 to 13 ms, most of it for
+  sorting and copying them.
+- Tests: `TestParticles.cpp`, `Graphics/TestParticleRendering.cpp` (pixels), `Editor/TestParticlePreview.cpp`, and a whole
+  game in `Scripting/Runtime/TestGame.cpp`.
 
 ## C++ gameplay
 
@@ -771,7 +801,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   engine's font, Roboto. The dock space is named after the
   default layout's version (`EditorLayout.3`): change the name with the layout, or ini files keep the old one.
 - Place Actors (`Editor/PlaceActors.h`) offers the engine's entities by Unreal's categories (an empty actor, a camera, a
-  player start, lights, the built-in shapes with colliders, trigger volumes, an ambient sound, the widgets of a user
+  player start, lights, the built-in shapes with colliders, effects from fire to rain, trigger volumes, an ambient sound, the widgets of a user
   interface) and every placeable actor class under All Classes (`GetPlaceableActors`), each a prefab document (`MakePlaceableDocument`). A click places
   one where the middle of the viewport sees the ground, a drag where it is dropped; prefab and model files dragged from
   the Content Browser onto the viewport are placed the same way. `PlaceDocument` moves the document's roots to the
@@ -801,12 +831,21 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   edits the selection's world matrix, which `FEditorSession::SetWorldMatrix` turns back into a local transform
   (`FTransformComponent::FromMatrix`; shear from non-uniformly scaled parents is dropped). The selection and its
   descendants are outlined, and F frames their meshes (`FRenderer::GetWorldBounds`).
+- Prefabs are saved from the Outliner (Save as Prefab... in an entity's menu) or the File menu, through
+  `FEditorSession::SavePrefab`: the entity with all below it, standing at the origin, at its own height if it is a root,
+  so that copies are where they are put. The scene keeps no link to the file, and no undo step. Files are asked for in
+  one way (`FEditor::RequestFile`, `EFileRequest`), whatever they are for.
 - The nav mesh in the viewport: P and the Nav Mesh button show it, as in Unreal, and so does selecting an entity with a
   NavMeshBounds. The editor has a navigation system of its own (`FEditorDesc::Navigation`, `GetNavigation`), which follows
   the scene while it is shown or asked (`UpdateNow`); a game that plays has another one.
-- Lights in the viewport (`Editor/LightVisuals.h`): each has an icon in its colour, which a click selects, and the selected
-  one shows what it reaches: circles around a point light, a spot light's two cones, an arrow the way the sun shines. Not
-  through the scene's own camera, which shows what the game does.
+- Lights in the viewport (`Editor/EntityVisuals.h`): each has an icon in its colour, which a click selects, and the selected
+  one shows what it reaches: circles around a point light, a spot light's two cones, an arrow the way the sun shines.
+  Particle systems have icons too, and the selected one shows the shape its particles come from. Not through the scene's
+  own camera, which shows what the game does.
+- Particle systems play while the scene is edited (`Editor/ParticlePreview.h`), which leaves no trace in the document.
+  The effect that the selection belongs to plays also when it waits for the game, and again when it is over. No time
+  passes between agent commands, so `Screenshot` shows them as they are after its `ParticleSeconds`
+  (`ShowParticlesAfter`).
 - Widgets in the viewport: it draws the user interface over the scene as a game window of its shape would (the UI button
   hides it, to reach what it covers), a click selects the widget at a point before any mesh, and dragging moves it
   (`FWidgetComponent::Position`, one undo step). Only widgets in the world have a gizmo, which moves their entity, and
@@ -892,7 +931,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), list what is in a model file (`DescribeModel`), find ways over the nav mesh (`FindPath`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  (`SetInput`), save prefabs (`SavePrefab`), list what is in a model file (`DescribeModel`), find ways over the nav mesh (`FindPath`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
   `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The

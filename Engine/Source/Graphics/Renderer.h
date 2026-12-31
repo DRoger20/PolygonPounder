@@ -102,15 +102,20 @@ struct FRenderStats
 	uint32 NumLocalLights = 0;
 	/** The images drawn for their shadows: one for a spot light, up to six for a point light. */
 	uint32 NumLightShadowFaces = 0;
+	/** The particles that were drawn, and the systems they are of, each of which takes one call. */
+	uint32 NumParticles = 0;
+	uint32 NumParticleSystems = 0;
 };
 
 // Defined in Renderer.cpp.
 struct FMeshBatch;
 struct FMeshDraw;
 struct FObjectData;
+class FFrustum;
 class FLocalLighting;
 class FMeshSkinner;
 class FOverlayRenderer;
+class FParticleRenderer;
 class FWidgetRenderer;
 
 /**
@@ -124,6 +129,9 @@ class FWidgetRenderer;
  *
  * Skinned meshes are drawn in the pose of the closest FAnimationPlayerComponent above them, or on their own entity
  * (FMeshSkinner), and as they are in their file without one.
+ *
+ * The particles of FParticleSystemComponents are drawn among the blended meshes (FParticleRenderer): of both, what is
+ * farther away comes first.
  *
  * Only what is in the image is drawn into it, and only what can cast a shadow into it is drawn for shadows. Copies of a
  * mesh whose materials have the same textures are drawn together, whatever their colours and other values.
@@ -343,6 +351,8 @@ private:
 					 const std::vector<FMeshBatch>& Batches,
 					 const glm::mat4* ViewProjection = nullptr);
 	bool EnsureDepthTexture(uint32 Width, uint32 Height);
+	/** Finds the particles of an image, and makes ParticleRenderer when a scene has some for the first time. */
+	bool PrepareParticles(const FScene& Scene, const FFrustum& Frustum, const glm::mat4& CameraToWorld);
 	/** Records the pass that fills SceneDepth from DepthTexture, unless they are one, into the open CommandList. */
 	void ResolveDepth();
 	bool EnsureHdrTexture(uint32 Width, uint32 Height);
@@ -467,6 +477,8 @@ private:
 	std::unique_ptr<FLocalLighting> LocalLighting;
 	std::unique_ptr<FMeshSkinner> Skinner;
 	std::unique_ptr<FWidgetRenderer> WidgetRenderer;
+	/** Null until a scene has a particle system. */
+	std::unique_ptr<FParticleRenderer> ParticleRenderer;
 	/** Null until a view has an overlay. */
 	std::unique_ptr<FOverlayRenderer> OverlayRenderer;
 };

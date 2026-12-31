@@ -2,12 +2,14 @@
 
 #include "Core/Frustum.h"
 #include "Core/Log.h"
+#include "Core/ParticleImages.h"
 #include "Core/WidgetLayout.h"
 #include "Graphics/BindingConventions.h"
 #include "Graphics/BufferCapacity.h"
 #include "Graphics/LocalLighting.h"
 #include "Graphics/MeshSkinner.h"
 #include "Graphics/OverlayRenderer.h"
+#include "Graphics/ParticleRenderer.h"
 #include "Graphics/WidgetRenderer.h"
 
 #include "AlphaTest_frag.spv.h"
@@ -97,6 +99,15 @@ struct FFaceBatches
 {
 	const FShadowFace* Face = nullptr;
 	std::vector<FMeshBatch> Batches;
+};
+
+/** Blended meshes, then particle systems in front of them: what is drawn before the next that are in front of those. */
+struct FBlendedRun
+{
+	std::vector<FMeshBatch> Meshes;
+	/** Of FParticleRenderer::GetDraws. */
+	uint32 FirstParticles = 0;
+	uint32 NumParticles = 0;
 };
 
 /** 256 MB. */
@@ -900,6 +911,28 @@ bool FRenderer::EnsureDepthTexture(uint32 Width, uint32 Height)
 	return false;
 }
 
+bool FRenderer::PrepareParticles(const FScene& Scene, const FFrustum& Frustum, const glm::mat4& CameraToWorld)
+{
+	if (ParticleRenderer == nullptr)
+	{
+		bool bHasParticles = false;
+		Scene.GetRegistry().ForEach<FParticleSystemComponent>([&bHasParticles](FEntity, const FParticleSystemComponent&)
+															  { bHasParticles = true; });
+		if (!bHasParticles)
+		{
+			return true;
+		}
+		ParticleRenderer = FParticleRenderer::Create(
+			Device, ViewBindingLayout, UploadTexture(MakeParticleDot(), true, false, "Particle Dot"));
+		if (ParticleRenderer == nullptr)
+		{
+			return false;
+		}
+	}
+	return ParticleRenderer->Prepare(
+		Scene, Frustum, CameraToWorld, FParticleTarget{*HdrTexture, *DepthTexture}, Textures);
+}
+
 void FRenderer::ResolveDepth()
 {
 	if (SceneDepth == DepthTexture)
@@ -1479,6 +1512,13 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		Blended.push_back(Draw.second);
 	}
 
+	if (!PrepareParticles(Scene, Frustum, CameraToWorld))
+	{
+		return false;
+	}
+	const std::span<const FParticleDraw> ParticleDraws =
+		ParticleRenderer != nullptr ? std::span(ParticleRenderer->GetDraws()) : std::span<const FParticleDraw>();
+
 	// Blended surfaces hide nothing, so they are not in the depth the occlusion is worked out from.
 	const bool bUseAmbientOcclusion = DepthOnlyFramebuffer != nullptr && !Solid.empty();
 	ViewData.ScreenParams = glm::vec4(1.0f / static_cast<float>(TargetDesc.width),
@@ -1557,6 +1597,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	std::vector<FFaceBatches> LightShadowBatches;
 	std::vector<FMeshBatch> PrepassBatches;
 	std::vector<FMeshBatch> ColorBatches;
+	std::vector<FBlendedRun> BlendedRuns;
 	std::vector<FMeshBatch> OutlineBatches;
 	const auto AddShadowBatches =
 		[this](std::span<const uint32> Casters, nvrhi::IFramebuffer* Map, std::vector<FMeshBatch>& OutBatches)
@@ -1590,10 +1631,31 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		}
 	}
 	if ((bUseAmbientOcclusion && !AddBatches(EMeshPass::Prepass, Solid, DepthOnlyFramebuffer, PrepassBatches)) ||
-		!AddBatches(EMeshPass::Color, Solid, Framebuffer, ColorBatches) ||
-		!AddBatches(EMeshPass::Color, Blended, Framebuffer, ColorBatches))
+		!AddBatches(EMeshPass::Color, Solid, Framebuffer, ColorBatches))
 	{
 		return false;
+	}
+	for (size_t Mesh = 0, Particles = 0; Mesh < Blended.size() || Particles < ParticleDraws.size();)
+	{
+		FBlendedRun& Run = BlendedRuns.emplace_back();
+		const size_t FirstMesh = Mesh;
+		while (Mesh < Blended.size() &&
+			   (Particles == ParticleDraws.size() || BlendedByDepth[Mesh].first >= ParticleDraws[Particles].Depth))
+		{
+			++Mesh;
+		}
+		Run.FirstParticles = static_cast<uint32>(Particles);
+		while (Particles < ParticleDraws.size() &&
+			   (Mesh == Blended.size() || ParticleDraws[Particles].Depth > BlendedByDepth[Mesh].first))
+		{
+			++Particles;
+		}
+		Run.NumParticles = static_cast<uint32>(Particles) - Run.FirstParticles;
+		const std::span<const uint32> Indices = std::span(Blended).subspan(FirstMesh, Mesh - FirstMesh);
+		if (!AddBatches(EMeshPass::Color, Indices, Framebuffer, Run.Meshes))
+		{
+			return false;
+		}
 	}
 	if (bDrawOutline)
 	{
@@ -1622,6 +1684,11 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	Stats.NumShadowCascades = static_cast<uint32>(Shadows.Cascades.size());
 	Stats.NumLocalLights = LocalLighting->GetNumLights();
 	Stats.NumLightShadowFaces = static_cast<uint32>(LightShadowBatches.size());
+	Stats.NumParticleSystems = static_cast<uint32>(ParticleDraws.size());
+	for (const FParticleDraw& Particles : ParticleDraws)
+	{
+		Stats.NumParticles += Particles.NumParticles;
+	}
 	const auto CountBatches = [this](const std::vector<FMeshBatch>& Batches)
 	{
 		Stats.NumDrawCalls += static_cast<uint32>(Batches.size());
@@ -1637,6 +1704,10 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	}
 	CountBatches(PrepassBatches);
 	CountBatches(ColorBatches);
+	for (const FBlendedRun& Run : BlendedRuns)
+	{
+		CountBatches(Run.Meshes);
+	}
 	CountBatches(OutlineBatches);
 
 	// ---- Record ----
@@ -1645,6 +1716,10 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	UploadObjects();
 	LocalLighting->Upload(*CommandList);
 	Skinner->Dispatch(*CommandList);
+	if (ParticleRenderer != nullptr)
+	{
+		ParticleRenderer->Upload(*CommandList);
+	}
 	CommandList->clearTextureFloat(
 		HdrTexture,
 		nvrhi::AllSubresources,
@@ -1749,6 +1824,14 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	}
 
 	DrawBatches(State, ColorBatches);
+	for (const FBlendedRun& Run : BlendedRuns)
+	{
+		DrawBatches(State, Run.Meshes);
+		if (Run.NumParticles > 0)
+		{
+			ParticleRenderer->Draw(*CommandList, *ViewBindingSet, Run.FirstParticles, Run.NumParticles);
+		}
+	}
 	if (!bUseAmbientOcclusion)
 	{
 		ResolveDepth();

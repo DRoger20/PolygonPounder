@@ -969,6 +969,36 @@ void FAgentApi::AddEditCommands()
 			return true;
 		});
 
+	Add("SavePrefab",
+		"Saves an entity with those below it as a prefab file (folders are created), for InstantiatePrefab, "
+		"SpawnPrefab in "
+		"C++ and Scene.Instantiate in C#. The prefab stands at the origin; the scene stays as it is",
+		Arguments({{"Entity", EntityProperty("The entity to save")},
+				   {"Path",
+					Property("string",
+							 "Where to save, relative to the project folder or absolute, such as "
+							 "\"Prefabs/Explosion.prefab.json\"")}},
+				  {"Entity", "Path"}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			std::string Path;
+			FEntity Entity;
+			if (!ReadEntity(Call, "Entity", Entity) || !ReadString(Call, "Path", Path, true))
+			{
+				return false;
+			}
+			const std::filesystem::path File = ResolvePath(Path);
+			std::string Error;
+			if (!Editor.GetSession().SavePrefab(Entity, File, Error))
+			{
+				return Call.Fail("Cannot save \"" + PathToUtf8(File) + "\": " + Error);
+			}
+			Editor.GetContentBrowser().Refresh();
+			Call.Result["File"] = PathToUtf8(File);
+			return true;
+		});
+
 	Add("DescribeModel",
 		"Lists what is in a model file (.fbx, .obj) of the project, without adding anything to the scene: its meshes, "
 		"the "
@@ -1484,7 +1514,12 @@ void FAgentApi::AddFileAndPlayCommands()
 			 {"Camera", Property("string", "\"Editor\" (the default) or \"Scene\" (the scene's first camera)")},
 			 {"Focus", EntityProperty("Editor camera only: an entity to frame, with its descendants")},
 			 {"ShowNavMesh",
-			  Property("boolean", "Editor camera only: shows where characters can walk in green (default false)")}},
+			  Property("boolean", "Editor camera only: shows where characters can walk in green (default false)")},
+			 {"ParticleSeconds",
+			  Property(
+				  "number",
+				  "How long the scene's particle systems have played in the image (default 2). While the game plays "
+				  "they are as it has them, and this has no effect")}},
 			{"Path"}),
 		false,
 		[this](FAgentCall& Call)
@@ -1495,9 +1530,11 @@ void FAgentApi::AddFileAndPlayCommands()
 			std::string CameraName = "Editor";
 			FEntity Focus;
 			bool bShowNavMesh = false;
+			double ParticleSeconds = 2.0;
 			if (!ReadString(Call, "Path", Path, true) || !ReadInteger(Call, "Width", 1, 4096, Width) ||
 				!ReadInteger(Call, "Height", 1, 4096, Height) || !ReadString(Call, "Camera", CameraName, false) ||
-				!ReadEntity(Call, "Focus", Focus, true) || !ReadBool(Call, "ShowNavMesh", bShowNavMesh))
+				!ReadEntity(Call, "Focus", Focus, true) || !ReadBool(Call, "ShowNavMesh", bShowNavMesh) ||
+				!ReadNumber(Call, "ParticleSeconds", 0.0, 3600.0, ParticleSeconds))
 			{
 				return false;
 			}
@@ -1546,6 +1583,7 @@ void FAgentApi::AddFileAndPlayCommands()
 					Call.Warnings.push_back("The scene has no nav mesh to show");
 				}
 			}
+			Editor.ShowParticlesAfter(static_cast<float>(ParticleSeconds));
 			const bool bRendered = Editor.GetRenderer().Render(Scene, Target, CameraName == "Scene" ? nullptr : &View);
 			FImageData Image;
 			Image.Width = TargetWidth;

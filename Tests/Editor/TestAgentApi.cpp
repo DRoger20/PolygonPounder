@@ -216,6 +216,39 @@ TEST_CASE("Agents build and edit a scene, each edit one undo step")
 	CHECK(Fixture.Ok("Redo")["Redone"] == "CreateEntity");
 }
 
+TEST_CASE("Agents save entities as prefabs and make copies of them")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	Fixture.Ok("CreateEntity",
+			   FJson{{"Name", "Lamp"},
+					 {"Components",
+					  {{"Transform", {{"Position", {3.0f, 2.0f, 1.0f}}}}, {"PointLight", {{"Intensity", 12.0f}}}}}});
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Bulb"}, {"Parent", "Lamp"}});
+	const FJson Saved =
+		Fixture.Ok("SavePrefab", FJson{{"Entity", "Lamp"}, {"Path", "Prefabs/Lights/Lamp.prefab.json"}});
+	CHECK(Contains(Saved["File"].get<std::string>(), "Lamp.prefab.json"));
+	CHECK(std::filesystem::exists(Fixture.Project / "Prefabs" / "Lights" / "Lamp.prefab.json"));
+	// The scene has not changed.
+	CHECK(Fixture.Ok("Undo")["Undone"] == "CreateEntity");
+	Fixture.Ok("Redo");
+
+	const FJson Copy = Fixture.Ok("InstantiatePrefab", FJson{{"Path", "Prefabs/Lights/Lamp.prefab.json"}});
+	const FJson Entity = Fixture.Ok("GetEntity", FJson{{"Entity", Copy["Entity"]}});
+	CHECK(Entity["Components"]["Transform"]["Position"] == FJson::array({0.0f, 2.0f, 0.0f}));
+	CHECK(Entity["Components"]["PointLight"]["Intensity"] == 12.0f);
+	CHECK(Entity["Children"].size() == 1);
+
+	CHECK(Contains(Fixture.Error("SavePrefab", FJson{{"Entity", "Lamp"}}), "\"Path\" is required"));
+	CHECK(Contains(Fixture.Error("SavePrefab", FJson{{"Path", "Prefabs/A.prefab.json"}}), "\"Entity\""));
+	CHECK(Contains(
+		Fixture.Error("SavePrefab", FJson{{"Entity", "Lamp/Bulb"}, {"Path", "Prefabs/Crate.prefab.json/Bulb.json"}}),
+		"cannot be written"));
+	Fixture.Ok("Play");
+	CHECK(Contains(Fixture.Error("SavePrefab", FJson{{"Entity", "Lamp"}, {"Path", "Prefabs/A.prefab.json"}}),
+				   "Stop playing"));
+}
+
 TEST_CASE("Agents instantiate model files as an entity per node, with their parts' meshes and materials")
 {
 	FAgentFixture Fixture;
@@ -380,6 +413,43 @@ TEST_CASE("Agents take screenshots through the editor camera or the scene's came
 	Fixture.Ok("CreateEntity", FJson{{"Name", "Camera"}, {"Components", {{"Camera", FJson::object()}}}});
 	Fixture.Ok("Screenshot", FJson{{"Path", "Game.png"}, {"Camera", "Scene"}, {"Width", 32}, {"Height", 32}});
 	CHECK(std::filesystem::exists(Fixture.Project / "Game.png"));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Agents see particle systems as they are after some time")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	// White, and as large as the image from its beginning on; it begins after a second.
+	Fixture.Ok("CreateEntity",
+			   FJson{{"Name", "Fog"},
+					 {"Components",
+					  {{"ParticleSystem",
+						{{"SpawnRate", 1.0f},
+						 {"Lifetime", {100, 100}},
+						 {"Speed", {0, 0}},
+						 {"Size", {1.5f, 1.5f}},
+						 {"FadeIn", 0},
+						 {"EndColor", {1, 1, 1, 1}},
+						 {"Intensity", 5.0f}}}}}});
+	const uint64 NumUndoSteps = Fixture.Ok("GetScene")["Entities"].size();
+	const auto GetMiddle = [&Fixture](const char* Name, FJson Arguments)
+	{
+		Arguments.update(FJson{{"Path", Name}, {"Width", 32}, {"Height", 32}, {"Focus", "Fog"}});
+		Fixture.Ok("Screenshot", Arguments);
+		const std::optional<FImageData> Image = LoadImageFromFile((Fixture.Project / Name).string());
+		REQUIRE(Image.has_value());
+		return Image->GetPixel(16, 16);
+	};
+	const FColor8 Before = GetMiddle("Before.png", FJson{{"ParticleSeconds", 0.5}});
+	const FColor8 After = GetMiddle("After.png", FJson::object());
+	CHECK(After.R > Before.R + 60);
+	// Each image shows the time it asks for, whatever the one before.
+	CHECK(GetMiddle("Again.png", FJson{{"ParticleSeconds", 0.5}}) == Before);
+	CHECK(GetMiddle("AtOnce.png", FJson{{"ParticleSeconds", 0}}) == Before);
+	CHECK(Contains(Fixture.Error("Screenshot", FJson{{"Path", "X.png"}, {"ParticleSeconds", -1}}),
+				   "\"ParticleSeconds\""));
+	CHECK(Fixture.Ok("GetScene")["Entities"].size() == NumUndoSteps);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

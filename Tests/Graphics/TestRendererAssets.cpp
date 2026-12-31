@@ -108,7 +108,8 @@ TEST_CASE("Renderer assets provide built-in meshes and load texture, environment
 	CHECK(Assets.Load(EAssetType::Texture, "Textures/Broken.png") == InvalidTextureId);
 	CHECK(Assets.Load(EAssetType::Environment, "Textures/Broken.png") == InvalidEnvironmentId);
 	FLog::SetSink(nullptr);
-	CHECK(Renderer->GetNumTextures() == 1);
+	// Besides the built-in smoke.
+	CHECK(Renderer->GetNumTextures() == 2);
 	CHECK(Renderer->GetNumEnvironments() == 1);
 
 	// 8-bit panoramas work as environments too.
@@ -269,7 +270,8 @@ TEST_CASE("Images inside models load as textures, and the reason is logged when 
 	CHECK(WasLogged("'Quad.obj' has no texture 'Gold.png' inside it; it has none"));
 	CHECK(WasLogged("'Paint.png' is not a model file: only those have textures inside them"));
 	CHECK(WasLogged("Cannot load Texture \"Models/Missing.fbx#Gold.png\""));
-	CHECK(Renderer->GetNumTextures() == 1);
+	// Besides the built-in smoke.
+	CHECK(Renderer->GetNumTextures() == 2);
 
 	// The model's own texture on its own mesh: upright and unmirrored, the checker's top left is red.
 	FScene Scene;

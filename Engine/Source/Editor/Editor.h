@@ -260,6 +260,12 @@ public:
 	 */
 	void SetFileDialogs(FEditorFileDialogs InDialogs) { FileDialogs = std::move(InDialogs); }
 
+	/**
+	 * Asks where to save the selected entity, with those below it, as a prefab: with the save dialog after this frame,
+	 * or for a typed path. Does nothing without a selection or while playing.
+	 */
+	void RequestSavePrefab();
+
 	// ---- Game export ----
 
 	/** True if games can be exported: the editor knows the Player app (FEditorDesc::PlayerExecutable). */
@@ -282,6 +288,12 @@ public:
 	 */
 	void UpdatePoses();
 
+	/**
+	 * Shows the scene's particle systems as they are when they have played for Seconds, unless the game plays: for
+	 * whoever draws the scene without frames before.
+	 */
+	void ShowParticlesAfter(float Seconds);
+
 	FEditorSession& GetSession() { return *Session; }
 	FEditorLog& GetLog() { return Log; }
 	FRenderer& GetRenderer() { return *Renderer; }
@@ -300,6 +312,15 @@ public:
 	FUiContext& GetUi() { return *Ui; }
 
 private:
+	/** What a file is asked for. */
+	enum class EFileRequest : uint8
+	{
+		None,
+		OpenScene,
+		SaveScene,
+		SavePrefab,
+	};
+
 	/** What to do once the user has agreed to lose unsaved changes. */
 	enum class EPendingAction : uint8
 	{
@@ -339,9 +360,15 @@ private:
 	void Save();
 	/** Saves to File, which becomes the scene's file, and logs the outcome. */
 	void SaveAs(const std::filesystem::path& File);
-	/** Asks for a scene file to open or to save to: a dialog after this frame, or the typed path prompt. */
-	void RequestSceneFile(bool bSave);
-	/** Shows the dialog RequestSceneFile asked for, if any. */
+	/** Saves the selection to File as a prefab (FEditorSession::SavePrefab), and logs the outcome. */
+	void SavePrefab(const std::filesystem::path& File);
+	/** Asks for the file: a dialog after this frame, or the typed path prompt. */
+	void RequestFile(EFileRequest Request);
+	/** Does what File was asked for. */
+	void UseFile(EFileRequest Request, const std::filesystem::path& File);
+	/** The file that is there when one is asked for; empty for a scene that has none. */
+	std::filesystem::path GetSuggestedFile(EFileRequest Request) const;
+	/** Shows the dialog RequestFile asked for, if any. */
 	void RunFileDialog();
 	/** Clipboard operations on the selection; the clipboard holds prefab text (FEditorSession::CopyEntity). */
 	void CopySelection();
@@ -392,10 +419,10 @@ private:
 	bool bOpenConfirm = false;
 	bool bOpenPathPrompt = false;
 	FEditorFileDialogs FileDialogs;
-	/** A dialog to show after the frame: none, or one to open (false) or save to (true). */
-	std::optional<bool> PendingDialogSaves;
-	/** The path prompt saves (Save As) rather than opens. */
-	bool bPromptSaves = false;
+	/** A dialog to show after the frame. */
+	EFileRequest PendingDialog = EFileRequest::None;
+	/** What the path prompt asks for. */
+	EFileRequest PromptRequest = EFileRequest::OpenScene;
 	std::string PromptPath;
 	std::filesystem::path SceneToOpen;
 	std::filesystem::path PlayerExecutable;

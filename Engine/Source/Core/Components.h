@@ -520,6 +520,164 @@ struct FBoneAttachmentComponent
 	std::string Bone;
 };
 
+/** Where a particle system's particles begin, and which way they go. */
+enum class EParticleShape : uint8
+{
+	/** On a disc of ShapeRadius across the entity's +Y axis, along that axis or up to ConeAngle away from it. */
+	Cone,
+	/** In a ball of ShapeRadius, away from its middle. */
+	Sphere,
+	/** In a box of ShapeSize, along the entity's +Y axis. */
+	Box,
+};
+
+/** How particles mix with what is behind them. */
+enum class EParticleBlend : uint8
+{
+	/** They hide it as much as their alpha says: smoke, dust, leaves. */
+	Translucent,
+	/** Their light is added to it, so that many of them are brighter than one: fire, sparks, magic. */
+	Additive,
+};
+
+/** Which of the images in its texture a particle shows (FParticleSystemComponent::ImageColumns). */
+enum class EParticleImages : uint8
+{
+	/** One of them, for all of its life. */
+	Random,
+	/** All of them, one after the other: an animation as long as its life. */
+	OverLife,
+};
+
+/** One particle of an FParticleSystemComponent, in the world, or in the space of its entity with bLocalSpace. */
+struct FParticle
+{
+	glm::vec3 Position{0.0f};
+	/** Seconds since it began. */
+	float Age = 0.0f;
+	/** Metres per second. */
+	glm::vec3 Velocity{0.0f};
+	/** The age at which it ends. */
+	float Lifetime = 1.0f;
+	/** Metres, at the beginning. */
+	float Size = 0.0f;
+	/** Radians, counter-clockwise as the camera sees it. */
+	float Rotation = 0.0f;
+	/** Radians per second. */
+	float RotationRate = 0.0f;
+	/** Which of the images it shows, from 0 up to 1. */
+	float Image = 0.0f;
+};
+
+/**
+ * Makes particles, small pictures that face the camera and move and change through their short lives: fire, smoke,
+ * sparks, rain. It is an emitter as Unreal's particle systems have several of; an effect of several is as many
+ * entities, one below the other. Where two numbers are given for something, each particle gets one between them.
+ *
+ * Distances are metres and angles degrees. The entity's scale makes the shape larger, and particles faster and larger
+ * with it. Particles neither cast shadows nor collide.
+ *
+ * Game code changes these members, and UpdateParticles (Core/Particles.h) does the rest once a frame, in games
+ * FParticleUpdateSystem.
+ */
+struct FParticleSystemComponent
+{
+	/** Whether it makes particles. Those that it has made live on without. */
+	bool bPlaying = true;
+	/** Goes on after Duration, with another burst, rather than coming to its end. */
+	bool bLoop = true;
+	/** Seconds it makes particles for, or from one burst to the next. */
+	float Duration = 2.0f;
+	/** Begins as if it had played for that many seconds already, such as smoke that was there before the player. */
+	float WarmupTime = 0.0f;
+	/**
+	 * In a game, destroys its entity with all below once it is finished and so are all particle systems below: for
+	 * effects that a game puts into the scene and then forgets about.
+	 */
+	bool bDestroyWhenFinished = false;
+
+	/** Particles per second. */
+	float SpawnRate = 30.0f;
+	/** Particles that it begins with, all at once, and again every Duration with bLoop. */
+	int32 BurstCount = 0;
+	/** While there are as many it makes no new ones. MaxParticlesPerSystem is the most. */
+	int32 MaxParticles = 1000;
+	/** Seconds. */
+	glm::vec2 Lifetime{1.0f, 2.0f};
+
+	EParticleShape Shape = EParticleShape::Cone;
+	float ShapeRadius = 0.1f;
+	/** From the middle of the cone to its edge: 0 is straight along +Y, 90 half of all directions and 180 all. */
+	float ConeAngle = 15.0f;
+	glm::vec3 ShapeSize{1.0f};
+	/** At the beginning, in metres per second. Negative is the other way. */
+	glm::vec2 Speed{1.0f, 2.0f};
+	/** How velocity changes, in metres per second squared in the world: (0, -9.81, 0) falls, (0, 1, 0) rises. */
+	glm::vec3 Acceleration{0.0f};
+	/** How fast the air slows it down: velocity falls to 37% in 1 / Drag seconds. */
+	float Drag = 0.0f;
+	/** Particles move with the entity, as a flame does with its torch, rather than staying where they are. */
+	bool bLocalSpace = false;
+
+	/** Across, at the beginning, in metres. */
+	glm::vec2 Size{0.1f, 0.2f};
+	/** The size at the end, times that at the beginning. */
+	float EndScale = 1.0f;
+	/** How far it is turned at the beginning, in degrees. */
+	glm::vec2 Rotation{0.0f, 360.0f};
+	/** Degrees per second. */
+	glm::vec2 RotationRate{0.0f, 0.0f};
+	/**
+	 * Draws each particle as a streak along its way, longer by what it moves in this many seconds: 0.05 for sparks or
+	 * rain. Rotation then means nothing.
+	 */
+	float Stretch = 0.0f;
+
+	/** The colour at the beginning and at the end, times the texture's. Alpha is how much of it there is. */
+	glm::vec4 StartColor{1.0f};
+	glm::vec4 EndColor{1.0f, 1.0f, 1.0f, 0.0f};
+	/** The part of its life, from 0 to 1, in which it fades in. */
+	float FadeIn = 0.1f;
+	/** Times the colours: above 1 for what glows. */
+	float Intensity = 1.0f;
+	EParticleBlend Blend = EParticleBlend::Translucent;
+	/** The scene's lights shine on it, as on smoke or dust, rather than it being as bright everywhere. */
+	bool bLit = false;
+	/** Without one, particles are soft round dots. */
+	FTextureId TextureId = InvalidTextureId;
+	/** Into how many images of the same size the texture is cut, counted from the top left along the rows. */
+	int32 ImageColumns = 1;
+	int32 ImageRows = 1;
+	EParticleImages Images = EParticleImages::Random;
+
+	/** Seconds since it began, up to Duration. Setting it to 0 begins anew. Written by the engine, as are the next. */
+	float Time = 0.0f;
+	/** How many particles there are. */
+	int32 NumParticles = 0;
+	/** It makes no more particles and the last one has gone, after it was stopped or, without bLoop, by itself. */
+	bool bFinished = false;
+
+	/** Begins anew, with a burst if it has one. The particles that it has made before live on. */
+	void Play();
+	/** Makes no more particles. Those that there are live on. */
+	void Stop() { bPlaying = false; }
+
+	// ---- What the engine keeps (not reflected, so neither saved nor seen by scripts) ----
+
+	std::vector<FParticle> Particles;
+	/** The part of the next particle that is due already, from 0 to 1. */
+	float SpawnDebt = 0.0f;
+	/** Where the entity was in the last update. */
+	glm::vec3 LastPosition{0.0f};
+	/** bLocalSpace in the last update: the space Particles are in. */
+	bool bParticlesInLocalSpace = false;
+	/** Of its random numbers; 0 before the first. */
+	uint64 RandomState = 0;
+};
+
+/** The most particles one system has at once, whatever its MaxParticles. */
+inline constexpr int32 MaxParticlesPerSystem = 100000;
+
 /** Identifies a sound loaded into the audio engine. Ids are never reused, so a stale id stays invalid. */
 using FSoundId = uint32;
 inline constexpr FSoundId InvalidSoundId = 0xFFFFFFFFu;

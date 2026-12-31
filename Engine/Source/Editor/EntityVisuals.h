@@ -10,21 +10,25 @@
 #include <optional>
 #include <vector>
 
-/** The icons that stand for lights in the editor's viewport, where nothing else shows where they are. */
-enum class ELightIcon : uint8
+/** The icons that stand for entities in the editor's viewport where nothing else shows where they are. */
+enum class EEntityIcon : uint8
 {
-	Point,
-	Spot,
-	Directional,
+	PointLight,
+	SpotLight,
+	DirectionalLight,
+	ParticleSystem,
 };
 
-inline constexpr size_t NumLightIcons = 3;
+inline constexpr size_t NumEntityIcons = 4;
 
 /** An icon's image: white with a dark edge, to be tinted, on a transparent ground. */
-FImageData MakeLightIcon(ELightIcon Icon);
+FImageData MakeEntityIcon(EEntityIcon Icon);
 
-/** An icon for each entity of the scene with a light, in the light's colour. Textures are those of ELightIcon. */
-std::vector<FViewIcon> GetLightIcons(const FScene& Scene, const std::array<FTextureId, NumLightIcons>& Textures);
+/**
+ * An icon for each entity of the scene with a light or a particle system, in the colour of that. Textures are those of
+ * EEntityIcon.
+ */
+std::vector<FViewIcon> GetEntityIcons(const FScene& Scene, const std::array<FTextureId, NumEntityIcons>& Textures);
 
 /** A line in the world that shows something about the selected entity. */
 struct FWorldLine
@@ -37,9 +41,10 @@ struct FWorldLine
 
 /**
  * What an entity's light shines on: a ball around a point light, a spot light's outer and (faint) inner cone, and an
- * arrow the way a directional light shines. Nothing for entities without a light, or whose light gives none.
+ * arrow the way a directional light shines. For a particle system, the shape that particles come from, with a cone as
+ * long as they go in a second at most. Nothing for other entities, or for a light that gives none.
  */
-std::vector<FWorldLine> GetLightShape(const FScene& Scene, FEntity Entity);
+std::vector<FWorldLine> GetEntityShape(const FScene& Scene, FEntity Entity);
 
 /** The part of a line in front of the camera as pixels of an image of ScreenSize, if there is one. */
 std::optional<std::array<glm::vec2, 2>>

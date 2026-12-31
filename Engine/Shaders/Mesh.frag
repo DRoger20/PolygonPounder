@@ -18,10 +18,7 @@ layout(set = 1, binding = 32) uniform sampler MaterialSampler;
 // Set 0 is the view. Environment slot 1 -> binding 17, sampler slot 1 -> binding 33. Equirectangular, prefiltered by roughness per mip.
 layout(set = 0, binding = 17) uniform texture2D EnvironmentTexture;
 layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;
-// Shadow map slot 2 -> binding 18 (depth, 0..1 along the light, a layer per cascade), sampler slot 2 -> binding 34
-// (nearest, clamped).
-layout(set = 0, binding = 18) uniform texture2DArray ShadowTexture;
-layout(set = 0, binding = 34) uniform sampler ShadowSampler;
+#include "ShadowMap.glsl"
 #include "LocalLights.glsl"
 // Ambient occlusion slot 3 -> binding 19 (visibility, 1 = open), read with the nearest sampler above.
 layout(set = 0, binding = 19) uniform texture2D OcclusionTexture;
@@ -105,15 +102,6 @@ vec2 EnvironmentBRDF(float NdotV, float Roughness)
 	const vec4 R = Roughness * C0 + C1;
 	const float A004 = min(R.x * R.x, exp2(-9.28 * NdotV)) * R.x + R.y;
 	return vec2(-1.04, 1.04) * A004 + R.zw;
-}
-
-// How much of the shadow map around UV is no nearer to the light than Depth: 0 or 1 for each of the four closest texels,
-// mixed by how close they are.
-float SampleLit(int Cascade, vec2 UV, float Depth)
-{
-	const vec4 Lit = step(vec4(Depth), textureGather(sampler2DArray(ShadowTexture, ShadowSampler), vec3(UV, Cascade)));
-	const vec2 Between = fract(UV / View.ShadowParams2.x - 0.5);
-	return mix(mix(Lit.w, Lit.z, Between.x), mix(Lit.x, Lit.y, Between.x), Between.y);
 }
 
 // Percentage closer soft shadows in one cascade: a blocker search estimates the penumbra width from the distance between
@@ -258,7 +246,7 @@ vec3 GetShadingNormal(vec3 SurfaceNormal)
 // The light of all point and spot lights around.
 vec3 ShadeLocalLights(FSurface Surface, vec3 SurfaceNormal, vec3 PositionDX, vec3 PositionDY)
 {
-	const uvec2 Lights = GetClusterLights();
+	const uvec2 Lights = GetClusterLights(gl_FragCoord.xy, 1.0 / gl_FragCoord.w);
 	const float Angle = InterleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
 	const vec2 Turn = vec2(cos(Angle), sin(Angle));
 	const vec3 Reflected = reflect(-Surface.V, Surface.N);

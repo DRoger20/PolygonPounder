@@ -84,6 +84,13 @@ void FAnimationPlayerComponent::Play(FAnimationId InAnimationId, bool bInLoop)
 	Position = 0.0f;
 }
 
+void FParticleSystemComponent::Play()
+{
+	bPlaying = true;
+	bFinished = false;
+	Time = 0.0f;
+}
+
 glm::mat4 FCameraComponent::GetProjectionMatrix(float AspectRatio) const
 {
 	return glm::perspectiveRH_ZO(glm::radians(FovYDegrees), AspectRatio, NearPlane, FarPlane);

@@ -1371,6 +1371,63 @@ TEST_CASE("Without file dialogs, Open and Save As ask for a typed path")
 	CHECK(GetModalName().find("Scene File") != std::string::npos);
 }
 
+TEST_CASE("The selection is saved as a prefab where the save dialog or a typed path says")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FFakeFileDialogs Dialogs;
+	FEditor& Editor = *Fixture.Editor;
+	Editor.SetFileDialogs(Dialogs.Make());
+	Fixture.Frames(1);
+
+	// Nothing is selected.
+	Editor.RequestSavePrefab();
+	Fixture.Frames(1);
+	CHECK(Dialogs.Asked.empty());
+
+	// The dialog suggests the entity's name, without what files cannot be called.
+	Editor.GetSession().CreateEntity("Fire: big/hot?");
+	const std::filesystem::path File = Fixture.Project / "Prefabs" / "Fire.prefab.json";
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Chosen, File);
+	Editor.RequestSavePrefab();
+	Fixture.Frames(1);
+	REQUIRE(Dialogs.Asked.size() == 1);
+	CHECK(Dialogs.Asked[0].first);
+	CHECK(Dialogs.Asked[0].second.DefaultFolder == Fixture.Project);
+	CHECK(Dialogs.Asked[0].second.DefaultName == "Fire_ big_hot_.prefab.json");
+	REQUIRE(Dialogs.Asked[0].second.Filters.size() == 1);
+	CHECK(Dialogs.Asked[0].second.Filters[0].Name == "Prefab");
+	CHECK(std::filesystem::exists(File));
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Saved the prefab") == 1);
+	// The scene did not get a file by it.
+	CHECK(Editor.GetSession().GetScenePath().empty());
+
+	// The project has a folder for them now. Without a dialog, the typed path begins with the same suggestion, and
+	// Enter takes it (see the export's test for the frames that takes).
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Failed, {}, "No portal");
+	Editor.RequestSavePrefab();
+	Fixture.Frames(4);
+	REQUIRE(Dialogs.Asked.size() == 2);
+	CHECK(Dialogs.Asked[1].second.DefaultFolder == Fixture.Project / "Prefabs");
+	CHECK(GetModalName().find("Prefab File") != std::string::npos);
+	Fixture.PressKey(ImGuiKey_Enter);
+	CHECK(GetModalName().empty());
+	CHECK(std::filesystem::exists(Fixture.Project / "Prefabs" / "Fire_ big_hot_.prefab.json"));
+	CHECK(CountLogLines(Editor, ELogVerbosity::Log, "Saved the prefab") == 2);
+
+	// One that cannot be saved is an error in the log.
+	Dialogs.Answer = MakeChoice(EFileDialogResult::Chosen, File / "Fire.prefab.json");
+	Editor.RequestSavePrefab();
+	Fixture.Frames(1);
+	CHECK(CountLogLines(Editor, ELogVerbosity::Error, "Cannot save the prefab") == 1);
+
+	// Not while playing.
+	REQUIRE(Editor.Play());
+	Editor.RequestSavePrefab();
+	Fixture.Frames(1);
+	CHECK(Dialogs.Asked.size() == 3);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("Export Game asks for a folder in the folder dialog, or for a typed one, and exports the game there")
 {
 	FEditorFixture Fixture;
@@ -1967,6 +2024,37 @@ TEST_CASE("A widget in the world is selected with a click and has the gizmo, not
 	Fixture.Drag(ImGuiMouseButton_Left, Middle, Middle + glm::vec2(60.0f, -40.0f));
 	CHECK(glm::distance(Registry.GetComponent<FTransformComponent>(Tag).Position, Place) > 0.05f);
 	CHECK(Registry.GetComponent<FWidgetComponent>(Tag).Position == glm::vec2(0.0f));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Particle systems play in the viewport, change nothing in the scene, and begin anew when the game plays")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const FEntity Entity = Session.CreateEntity("Fountain");
+	Session.AddComponent(Entity, *Fixture.Editor->GetTypes().FindComponentType("ParticleSystem"));
+	Session.Commit();
+	const std::string Undo = Session.GetUndoDescription();
+	const auto GetSystem = [&]() -> const FParticleSystemComponent&
+	{
+		const FScene& Scene = Session.GetScene();
+		return Scene.GetRegistry().GetComponent<FParticleSystemComponent>(Scene.FindEntityByName("Fountain"));
+	};
+	Session.Select(NullEntity);
+	Fixture.Frames(30);
+	CHECK(GetSystem().NumParticles == 15);
+	CHECK(Fixture.Editor->GetRenderer().GetStats().NumParticles > 0);
+	CHECK(Session.GetUndoDescription() == Undo);
+
+	// What plays is what the game's systems play, not the editor.
+	Fixture.Editor->Play();
+	REQUIRE(Fixture.Editor->IsPlaying());
+	const int32 NumBefore = GetSystem().NumParticles;
+	Fixture.Frames(30);
+	CHECK(GetSystem().NumParticles == NumBefore);
+	Fixture.Editor->Stop();
+	Fixture.Frames(6);
+	CHECK(GetSystem().NumParticles == 3);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

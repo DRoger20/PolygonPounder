@@ -816,6 +816,98 @@ TEST_CASE("Copied entities paste as a copy with their children, references and a
 	CHECK(Session.GetScene().GetParent(AtRoot).IsNull());
 }
 
+TEST_CASE("An entity is saved as a prefab that stands at the origin, and the scene stays as it is")
+{
+	const FTypeRegistry Types = MakeTypes();
+	const FScopedTempDir Project("pp_session_prefabs");
+	FAssetManager Assets(Project.Path);
+	REQUIRE(Assets.Register(EAssetType::Mesh, "builtin:Cube", 5));
+	FEditorSession Session(Types, &Assets);
+	const FEntity Shelf = Session.CreateEntity("Shelf");
+	const FEntity Crate = Session.CreateEntity("Crate", Shelf);
+	const FEntity Lid = Session.CreateEntity("Lid", Crate);
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	FTransformComponent& ShelfTransform = Registry.GetComponent<FTransformComponent>(Shelf);
+	ShelfTransform.Position = glm::vec3(4.0f, 1.5f, -3.0f);
+	ShelfTransform.Scale = glm::vec3(2.0f);
+	Registry.GetComponent<FTransformComponent>(Crate).Position = glm::vec3(1.0f, 2.0f, 3.0f);
+	Registry.GetComponent<FTransformComponent>(Lid).Position = glm::vec3(0.0f, 0.5f, 0.25f);
+	Registry.AddComponent<FMeshRendererComponent>(Crate).MeshId = 5;
+	Session.MarkModified("Setup");
+	const std::filesystem::path SceneFile = Project.Path / "Level.scene.json";
+	REQUIRE(Session.SaveSceneAs(SceneFile));
+	const std::string Description = Session.GetUndoDescription();
+
+	// Its folder is made.
+	const std::filesystem::path ShelfFile = Project.Path / "Prefabs" / "Kitchen" / "Shelf.prefab.json";
+	const std::filesystem::path CrateFile = Project.Path / "Prefabs" / "Crate.prefab.json";
+	std::string Error;
+	REQUIRE_MESSAGE(Session.SavePrefab(Shelf, ShelfFile, Error), Error);
+	REQUIRE_MESSAGE(Session.SavePrefab(Crate, CrateFile, Error), Error);
+	CHECK(Error.empty());
+	CHECK_FALSE(Session.IsModified());
+	CHECK(Session.GetScenePath() == SceneFile);
+	CHECK(Session.GetUndoDescription() == Description);
+	CHECK(ShelfTransform.Position == glm::vec3(4.0f, 1.5f, -3.0f));
+
+	// It keeps the height it has over the ground, and the way it is turned and scaled.
+	std::vector<std::string> Warnings;
+	const FEntity NewShelf = Session.InstantiateFile(Project.Path, ShelfFile, NullEntity, Error, Warnings);
+	REQUIRE_MESSAGE(!NewShelf.IsNull(), Error);
+	CHECK(Warnings.empty());
+	const FRegistry& After = Session.GetScene().GetRegistry();
+	CHECK(After.GetComponent<FTransformComponent>(NewShelf).Position == glm::vec3(0.0f, 1.5f, 0.0f));
+	CHECK(After.GetComponent<FTransformComponent>(NewShelf).Scale == glm::vec3(2.0f));
+	REQUIRE(Session.GetScene().GetChildren(NewShelf).size() == 1);
+	const FEntity ShelfCrate = Session.GetScene().GetChildren(NewShelf).front();
+	CHECK(After.GetComponent<FTransformComponent>(ShelfCrate).Position == glm::vec3(1.0f, 2.0f, 3.0f));
+
+	// Where an entity is below another says nothing about where its copies go.
+	const FEntity NewCrate = Session.InstantiateFile(Project.Path, CrateFile, NullEntity, Error, Warnings);
+	REQUIRE_MESSAGE(!NewCrate.IsNull(), Error);
+	CHECK(GetName(Session.GetScene(), NewCrate) == "Crate");
+	CHECK(After.GetComponent<FTransformComponent>(NewCrate).Position == glm::vec3(0.0f));
+	CHECK(After.GetComponent<FMeshRendererComponent>(NewCrate).MeshId == 5);
+	REQUIRE(Session.GetScene().GetChildren(NewCrate).size() == 1);
+	const FEntity NewLid = Session.GetScene().GetChildren(NewCrate).front();
+	CHECK(After.GetComponent<FTransformComponent>(NewLid).Position == glm::vec3(0.0f, 0.5f, 0.25f));
+}
+
+TEST_CASE("Prefabs that cannot be saved say why, and no file is lost")
+{
+	const FTypeRegistry Types = MakeTypes();
+	const FScopedTempDir Project("pp_session_no_prefabs");
+	FEditorSession Session(Types);
+	const FEntity Crate = Session.CreateEntity("Crate");
+	const FEntity Other = Session.CreateEntity("Other");
+	const std::filesystem::path SceneFile = Project.Path / "Level.scene.json";
+	REQUIRE(Session.SaveSceneAs(SceneFile));
+	const uintmax_t SceneSize = std::filesystem::file_size(SceneFile);
+	const std::filesystem::path PrefabFile = Project.Path / "Crate.prefab.json";
+
+	std::string Error;
+	CHECK_FALSE(Session.SavePrefab(NullEntity, PrefabFile, Error));
+	CHECK(Error.find("no such entity") != std::string::npos);
+	Session.DestroyEntity(Other);
+	CHECK_FALSE(Session.SavePrefab(Other, PrefabFile, Error));
+	CHECK(Error.find("no such entity") != std::string::npos);
+
+	// The rest of the scene would be gone, by whatever way its file is named.
+	CHECK_FALSE(Session.SavePrefab(Crate, Project.Path / "." / "Level.scene.json", Error));
+	CHECK(Error.find("the scene itself") != std::string::npos);
+	CHECK(std::filesystem::file_size(SceneFile) == SceneSize);
+
+	// A file is where its folder would have to be.
+	CHECK_FALSE(Session.SavePrefab(Crate, SceneFile / "Crate.prefab.json", Error));
+	CHECK(Error.find("cannot be written") != std::string::npos);
+
+	REQUIRE(Session.BeginPlay());
+	CHECK_FALSE(Session.SavePrefab(Crate, PrefabFile, Error));
+	CHECK(Error.find("Stop playing") != std::string::npos);
+	Session.EndPlay();
+	CHECK_FALSE(std::filesystem::exists(PrefabFile));
+}
+
 TEST_CASE("Pasting text that holds no entities changes nothing")
 {
 	const FTypeRegistry Types = MakeTypes();

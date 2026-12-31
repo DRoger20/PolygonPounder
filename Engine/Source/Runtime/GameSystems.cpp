@@ -3,6 +3,7 @@
 #include "Core/Animation.h"
 #include "Core/AudioTypes.h"
 #include "Core/NavigationTypes.h"
+#include "Core/Particles.h"
 #include "Core/PhysicsTypes.h"
 #include "Gameplay/GameplayHost.h"
 #include "Graphics/Renderer.h"
@@ -154,4 +155,5 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 	{
 		Loop.AddSystem(std::make_unique<FAnimationSystem>(*Desc.Animations));
 	}
+	Loop.AddSystem(std::make_unique<FParticleUpdateSystem>(Scene));
 }

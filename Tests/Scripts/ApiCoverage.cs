@@ -41,6 +41,7 @@ public sealed class ApiCoverage : Script
 		Run("navigation", CheckNavigation);
 		Run("audio", CheckAudio);
 		Run("animation", CheckAnimation);
+		Run("particles", CheckParticles);
 		Run("property types", CheckPropertyTypes);
 		Run("scripts", CheckScripts);
 		Run("game components", CheckGameComponents);
@@ -371,6 +372,29 @@ public sealed class ApiCoverage : Script
 
 		Scene.FindEntity("Hat").AddComponent<BoneAttachment>().Bone = "Head";
 		Check(Scene.FindEntity("Hat").GetComponent<BoneAttachment>().Bone == "Head", "attaching to a bone");
+	}
+
+	private void CheckParticles()
+	{
+		ParticleSystem effect = Scene.CreateEntity("Effect").AddComponent<ParticleSystem>();
+		Check(effect.Playing && effect.Loop && effect.NumParticles == 0 && !effect.Finished, "a new ParticleSystem");
+		effect.SpawnRate = 5;
+		effect.BurstCount = 7;
+		effect.Lifetime = new Vector2(1, 2);
+		effect.StartColor = new Vector4(1, 0.5f, 0, 1);
+		effect.Shape = ParticleShape.Sphere;
+		effect.Blend = ParticleBlend.Additive;
+		effect.Images = ParticleImages.OverLife;
+		Check(effect.SpawnRate == 5 && effect.BurstCount == 7 && effect.Lifetime == new Vector2(1, 2)
+			&& effect.StartColor == new Vector4(1, 0.5f, 0, 1) && effect.Shape == ParticleShape.Sphere
+			&& effect.Blend == ParticleBlend.Additive && effect.Images == ParticleImages.OverLife,
+			"particle system properties");
+		effect.Time = 3;
+		effect.Stop();
+		Check(!effect.Playing && effect.Time == 3, "Stop");
+		effect.Play();
+		Check(effect.Playing && effect.Time == 0 && !effect.Finished, "Play of particles");
+		effect.Entity.Destroy();
 	}
 
 	private static bool Near(float value, float expected) => MathF.Abs(value - expected) < 1e-3f;

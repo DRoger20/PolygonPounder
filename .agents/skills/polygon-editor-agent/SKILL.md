@@ -73,6 +73,21 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   cost. A mesh around the light, such as a bulb, shadows it unless its MeshRenderer has `"CastShadows": false`; give it
   an `EmissiveColor` so that it glows. A larger `SourceRadius` makes softer shadows. Indoors, a DirectionalLight only
   comes in where walls and roof let it. Metals need an Environment to reflect, or they are nearly black.
+- Effects are `ParticleSystem` components, several on entities below each other for one effect. Smoke:
+  `"ParticleSystem": { "Texture": "builtin:Smoke", "ImageColumns": 2, "ImageRows": 2, "Lit": true, "SpawnRate": 10,
+  "Lifetime": [3, 5], "Speed": [0.6, 1], "Size": [0.5, 0.8], "EndScale": 3.5, "StartColor": [0.35, 0.35, 0.35, 0.5],
+  "EndColor": [0.45, 0.45, 0.45, 0] }`. Flames: the same texture with `"Blend": "Additive", "SpawnRate": 60, "Lifetime":
+  [0.6, 1.2], "ShapeRadius": 0.25, "ConeAngle": 4, "Speed": [0.6, 1.6], "Acceleration": [0, 1.2, 0], "Size": [0.35,
+  0.55], "EndScale": 0.3, "Stretch": 0.3, "StartColor": [1, 0.3, 0.04, 0.3], "EndColor": [1, 0.08, 0, 0], "Intensity":
+  2.6`, a PointLight beside them and thin smoke above. Sparks have no texture, but `"Stretch": 0.03`, `"Intensity": 8`
+  and gravity as their `Acceleration`. An explosion plays once: `"Loop": false, "Duration": 0.1, "SpawnRate": 0,
+  "BurstCount": 40`, with `"Shape": "Sphere"`, high `Speed` and `Drag`. Ranges are [least, most], particles come out
+  along the entity's +Y axis, and there are at most `MaxParticles`, so `SpawnRate` times the lifetime has to be below
+  that. While nothing plays, `Screenshot` shows effects as they are after `ParticleSeconds` (2 by default): take several
+  for an explosion.
+- What the game spawns, such as that explosion (with `"DestroyWhenFinished": true`), a bullet or an enemy, is a prefab:
+  build it in the scene, `SavePrefab { "Entity": "Explosion", "Path": "Prefabs/Explosion.prefab.json" }`, and
+  `DestroyEntity` what the scene does not need.
 - Players and creatures that walk have a `Character` next to a `Collider`, and no `RigidBody`: `"Collider": { "Shape":
   "Capsule", "HalfExtents": [0.3, 0.6, 0.3] }, "Character": {}` is a person of 1.8 m, whose position is 0.9 m above the
   feet. A script sets `Character.Move` to the velocity to walk with, adds to `Character.Velocity` to jump when

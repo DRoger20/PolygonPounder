@@ -14,7 +14,7 @@
 class FClassRegistry;
 class FEditorSession;
 
-/** Something the Place Actors panel puts into the scene, after Unreal's: one entity with its components. */
+/** Something the Place Actors panel puts into the scene, after Unreal's: an entity with its components. */
 struct FPlaceableActor
 {
 	/** What the panel calls it, and the name of the entity. */
@@ -26,21 +26,23 @@ struct FPlaceableActor
 	FJson Components = FJson::object();
 	/** How far above the point it is placed at its origin goes, so that it stands there: half a cube. */
 	float Lift = 0.0f;
+	/** Entities below it, whose Lift is above it. Category and Tooltip mean nothing for them. */
+	std::vector<FPlaceableActor> Children = {};
 };
 
 /** The categories of the Place Actors panel, in its order. The last lists the game's actor classes and the engine's. */
-inline constexpr std::array<const char*, 7> PlaceActorCategories = {
-	"Basic", "Lights", "Shapes", "Volumes", "Audio", "User Interface", "All Classes"};
+inline constexpr std::array<const char*, 8> PlaceActorCategories = {
+	"Basic", "Lights", "Shapes", "Visual Effects", "Volumes", "Audio", "User Interface", "All Classes"};
 
 /**
  * What the Place Actors panel offers: the engine's entities (an empty actor, a camera, a player start, lights, the
- * built-in shapes with colliders, trigger volumes, an ambient sound, the widgets of a user interface), then under "All
- * Classes" an entity running each placeable actor class of Classes (UClass::IsPlaceable) but AActor itself, which is
- * the empty actor.
+ * built-in shapes with colliders, particle systems from fire to rain, trigger volumes, an ambient sound, the widgets of
+ * a user interface), then under "All Classes" an entity running each placeable actor class of Classes
+ * (UClass::IsPlaceable) but AActor itself, which is the empty actor.
  */
 std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes);
 
-/** The prefab document of one entity, Actor, standing at the origin: its position is Lift above it. */
+/** The prefab document of Actor and its children, standing at the origin: its position is Lift above it. */
 FJson MakePlaceableDocument(const FPlaceableActor& Actor);
 
 /** How far what is placed moves from where its document has it. */

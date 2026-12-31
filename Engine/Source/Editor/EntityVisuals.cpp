@@ -1,4 +1,4 @@
-#include "Editor/LightVisuals.h"
+#include "Editor/EntityVisuals.h"
 
 #include "Graphics/LocalLights.h"
 
@@ -55,12 +55,22 @@ float GetSunDistance(const glm::vec2& Point)
 	return Distance;
 }
 
-/** As bright as can be, half way to white, so that dim and dark blue lights have visible icons too. */
-glm::vec4 GetIconColor(const glm::vec3& LightColor)
+float GetParticlesDistance(const glm::vec2& Point)
 {
-	const float Brightest = std::max({LightColor.r, LightColor.g, LightColor.b});
+	// They rise, grow and drift apart.
+	return std::min({GetCircleDistance(Point, glm::vec2(0.5f, 0.86f), 0.055f),
+					 GetCircleDistance(Point, glm::vec2(0.42f, 0.68f), 0.075f),
+					 GetCircleDistance(Point, glm::vec2(0.61f, 0.58f), 0.095f),
+					 GetCircleDistance(Point, glm::vec2(0.34f, 0.42f), 0.115f),
+					 GetCircleDistance(Point, glm::vec2(0.65f, 0.25f), 0.15f)});
+}
+
+/** As bright as can be, half way to white, so that dim and dark blue ones have visible icons too. */
+glm::vec4 GetIconColor(const glm::vec3& Light)
+{
+	const float Brightest = std::max({Light.r, Light.g, Light.b});
 	// Written so that NaN is white too.
-	const glm::vec3 Color = Brightest > 0.0f ? glm::max(LightColor / Brightest, glm::vec3(0.0f)) : glm::vec3(1.0f);
+	const glm::vec3 Color = Brightest > 0.0f ? glm::max(Light / Brightest, glm::vec3(0.0f)) : glm::vec3(1.0f);
 	return glm::vec4(glm::pow(glm::mix(Color, glm::vec3(1.0f), 0.25f), glm::vec3(1.0f / 2.2f)), 1.0f);
 }
 
@@ -107,9 +117,60 @@ void AddArrow(const glm::mat4& World, std::vector<FWorldLine>& OutLines)
 		OutLines.push_back({Tip, Tip - Way * 0.35f + Side});
 	}
 }
+/** Lines between points in the space of World. */
+void AddParticleShape(const FParticleSystemComponent& System, const glm::mat4& World, std::vector<FWorldLine>& OutLines)
+{
+	const auto ToWorld = [&World](const glm::vec3& Point) { return glm::vec3(World * glm::vec4(Point, 1.0f)); };
+	const glm::mat3 Axes(World);
+	const float Radius = System.ShapeRadius;
+	switch (System.Shape)
+	{
+		case EParticleShape::Cone:
+		{
+			const float Angle = glm::radians(glm::clamp(System.ConeAngle, 0.0f, 180.0f));
+			const float Fastest = std::abs(System.Speed.x) > std::abs(System.Speed.y) ? System.Speed.x : System.Speed.y;
+			const float EndRadius = Radius + std::sin(Angle) * Fastest;
+			const glm::vec3 End(0.0f, std::cos(Angle) * Fastest, 0.0f);
+			AddCircle(ToWorld(glm::vec3(0.0f)), Axes[0] * Radius, Axes[2] * Radius, false, OutLines);
+			AddCircle(ToWorld(End), Axes[0] * EndRadius, Axes[2] * EndRadius, true, OutLines);
+			for (const glm::vec3& Side : {glm::vec3(1.0f, 0.0f, 0.0f),
+										  glm::vec3(0.0f, 0.0f, 1.0f),
+										  glm::vec3(-1.0f, 0.0f, 0.0f),
+										  glm::vec3(0.0f, 0.0f, -1.0f)})
+			{
+				OutLines.push_back({ToWorld(Side * Radius), ToWorld(End + Side * EndRadius), true});
+			}
+			break;
+		}
+		case EParticleShape::Sphere:
+			for (int32 Axis = 0; Axis < 3; ++Axis)
+			{
+				AddCircle(
+					ToWorld(glm::vec3(0.0f)), Axes[Axis] * Radius, Axes[(Axis + 1) % 3] * Radius, false, OutLines);
+			}
+			break;
+		case EParticleShape::Box:
+			for (glm::length_t Axis = 0; Axis < 3; ++Axis)
+			{
+				// The four edges along this axis.
+				for (const glm::vec2& Side :
+					 {glm::vec2(-1.0f, -1.0f), glm::vec2(1.0f, -1.0f), glm::vec2(-1.0f, 1.0f), glm::vec2(1.0f, 1.0f)})
+				{
+					glm::vec3 Corner(1.0f);
+					Corner[(Axis + 1) % 3] = Side.x;
+					Corner[(Axis + 2) % 3] = Side.y;
+					glm::vec3 Other = Corner;
+					Other[Axis] = -1.0f;
+					OutLines.push_back(
+						{ToWorld(Corner * System.ShapeSize * 0.5f), ToWorld(Other * System.ShapeSize * 0.5f)});
+				}
+			}
+			break;
+	}
+}
 } // namespace
 
-FImageData MakeLightIcon(ELightIcon Icon)
+FImageData MakeEntityIcon(EEntityIcon Icon)
 {
 	constexpr uint32 Size = 64;
 	// Pixels are softened over their own width.
@@ -119,12 +180,14 @@ FImageData MakeLightIcon(ELightIcon Icon)
 	{
 		switch (Icon)
 		{
-			case ELightIcon::Point:
+			case EEntityIcon::PointLight:
 				return GetBulbDistance(Point);
-			case ELightIcon::Spot:
+			case EEntityIcon::SpotLight:
 				return GetSpotDistance(Point);
-			case ELightIcon::Directional:
+			case EEntityIcon::DirectionalLight:
 				return GetSunDistance(Point);
+			case EEntityIcon::ParticleSystem:
+				return GetParticlesDistance(Point);
 		}
 		return 1.0f;
 	};
@@ -144,26 +207,26 @@ FImageData MakeLightIcon(ELightIcon Icon)
 	return Image;
 }
 
-std::vector<FViewIcon> GetLightIcons(const FScene& Scene, const std::array<FTextureId, NumLightIcons>& Textures)
+std::vector<FViewIcon> GetEntityIcons(const FScene& Scene, const std::array<FTextureId, NumEntityIcons>& Textures)
 {
 	std::vector<FViewIcon> Icons;
 	const FRegistry& Registry = Scene.GetRegistry();
-	const auto AddIcon = [&](FEntity Entity, const glm::vec3& Color, ELightIcon Icon)
+	const auto AddIcon = [&](FEntity Entity, const glm::vec3& Color, EEntityIcon Icon)
 	{
 		Icons.push_back(FViewIcon{Entity,
 								  glm::vec3(Scene.GetWorldMatrix(Entity)[3]),
 								  Textures[static_cast<size_t>(Icon)],
 								  GetIconColor(Color)});
 	};
-	// One is enough for an entity with several lights.
+	// One is enough for an entity with several of them.
 	Registry.ForEach<FPointLightComponent>([&](FEntity Entity, const FPointLightComponent& Light)
-										   { AddIcon(Entity, Light.Color, ELightIcon::Point); });
+										   { AddIcon(Entity, Light.Color, EEntityIcon::PointLight); });
 	Registry.ForEach<FSpotLightComponent>(
 		[&](FEntity Entity, const FSpotLightComponent& Light)
 		{
 			if (!Registry.HasComponent<FPointLightComponent>(Entity))
 			{
-				AddIcon(Entity, Light.Color, ELightIcon::Spot);
+				AddIcon(Entity, Light.Color, EEntityIcon::SpotLight);
 			}
 		});
 	Registry.ForEach<FDirectionalLightComponent>(
@@ -172,13 +235,23 @@ std::vector<FViewIcon> GetLightIcons(const FScene& Scene, const std::array<FText
 			if (!Registry.HasComponent<FPointLightComponent>(Entity) &&
 				!Registry.HasComponent<FSpotLightComponent>(Entity))
 			{
-				AddIcon(Entity, Light.Color, ELightIcon::Directional);
+				AddIcon(Entity, Light.Color, EEntityIcon::DirectionalLight);
+			}
+		});
+	Registry.ForEach<FParticleSystemComponent>(
+		[&](FEntity Entity, const FParticleSystemComponent& System)
+		{
+			if (!Registry.HasComponent<FPointLightComponent>(Entity) &&
+				!Registry.HasComponent<FSpotLightComponent>(Entity) &&
+				!Registry.HasComponent<FDirectionalLightComponent>(Entity))
+			{
+				AddIcon(Entity, glm::vec3(System.StartColor), EEntityIcon::ParticleSystem);
 			}
 		});
 	return Icons;
 }
 
-std::vector<FWorldLine> GetLightShape(const FScene& Scene, FEntity Entity)
+std::vector<FWorldLine> GetEntityShape(const FScene& Scene, FEntity Entity)
 {
 	std::vector<FWorldLine> Lines;
 	if (!Scene.GetRegistry().IsValid(Entity))
@@ -205,6 +278,10 @@ std::vector<FWorldLine> GetLightShape(const FScene& Scene, FEntity Entity)
 	if (Scene.GetRegistry().HasComponent<FDirectionalLightComponent>(Entity))
 	{
 		AddArrow(Scene.GetWorldMatrix(Entity), Lines);
+	}
+	if (const auto* const System = Scene.GetRegistry().FindComponent<FParticleSystemComponent>(Entity))
+	{
+		AddParticleShape(*System, Scene.GetWorldMatrix(Entity), Lines);
 	}
 	return Lines;
 }

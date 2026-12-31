@@ -1,5 +1,5 @@
 // The point and spot lights that shine on what the view sees, and their shadows. Set 0, as View.glsl, after which this
-// is included, and Sampling.glsl. Must match FLocalLightData in LocalLighting.cpp (std430).
+// is included, Sampling.glsl and ShadowMap.glsl. Must match FLocalLightData in LocalLighting.cpp (std430).
 struct FLocalLight
 {
 	vec3 Position;
@@ -39,15 +39,16 @@ layout(set = 0, binding = 24) uniform texture2D LightShadowTexture;
 // As in FLightClusters.
 const uvec3 NumLightClusters = uvec3(16, 9, 24);
 
-// The first of the lights that may shine on this pixel in ClusterLights, and their number.
-uvec2 GetClusterLights()
+// The first of the lights that may shine on what a pixel shows in ClusterLights, and their number. Depth is how many
+// metres in front of the camera that is.
+uvec2 GetClusterLights(vec2 Pixel, float Depth)
 {
 	if (View.LocalLightParams.z < 0.5)
 	{
 		return uvec2(0);
 	}
-	const float Slice = log2(1.0 / gl_FragCoord.w) * View.LocalLightParams.x + View.LocalLightParams.y;
-	const vec3 Cell = vec3(gl_FragCoord.xy * View.ScreenParams.xy * vec2(NumLightClusters.xy), Slice);
+	const float Slice = log2(Depth) * View.LocalLightParams.x + View.LocalLightParams.y;
+	const vec3 Cell = vec3(Pixel * View.ScreenParams.xy * vec2(NumLightClusters.xy), Slice);
 	const uvec3 Cluster = uvec3(clamp(Cell, vec3(0.0), vec3(NumLightClusters - 1u)));
 	return LightClusters[Cluster.x + NumLightClusters.x * (Cluster.y + NumLightClusters.y * Cluster.z)];
 }
@@ -106,6 +107,28 @@ bool FindInLightShadow(uint Light, vec3 Direction, out vec2 UV, out float Along)
 	// NVRHI flips the viewport, so up is towards the top row (v = 0).
 	UV = Middle + Tangent * vec2(LocalLights[Light].ShadowScale, -LocalLights[Light].ShadowScale);
 	return Middle.x >= 0.0;
+}
+
+// 1 where a light reaches a point in the air, 0 in its shadows: without the softness and the biases that surfaces need.
+float GetLightVisibility(uint Light, vec3 WorldPosition)
+{
+	if (LocalLights[Light].ShadowScale <= 0.0)
+	{
+		return 1.0;
+	}
+	const vec3 Right = LocalLights[Light].Right;
+	const vec3 Up = LocalLights[Light].Up;
+	const vec3 Direction = transpose(mat3(Right, Up, cross(Right, Up))) * (WorldPosition - LocalLights[Light].Position);
+	vec2 UV;
+	float Along;
+	if (!FindInLightShadow(Light, Direction, UV, Along))
+	{
+		return 1.0;
+	}
+	// The images hold 1 / depth.
+	const float Blocker = LocalLights[Light].InverseNear
+		- textureLod(sampler2D(LightShadowTexture, ShadowSampler), UV, 0.0).r * LocalLights[Light].InverseDepthRange;
+	return Blocker * (Along - LocalLights[Light].ShadowBias) > 1.0 ? 0.0 : 1.0;
 }
 
 // The finest angle to a surface, as the tangent of that to its normal, at which its shadows are still exact.

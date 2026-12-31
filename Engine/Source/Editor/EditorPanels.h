@@ -6,7 +6,7 @@
 #include "Editor/EditorLog.h"
 #include "Editor/EditorScripting.h"
 #include "Editor/EditorSession.h"
-#include "Editor/LightVisuals.h"
+#include "Editor/EntityVisuals.h"
 #include "Editor/PlaceActors.h"
 #include "Editor/TransformGizmo.h"
 #include "Graphics/RenderDevice.h"
@@ -70,9 +70,10 @@ bool EditorInputBits(const char* Label, uint32& Bits);
  * The Outliner: the scene's entities as a tree. Click to select, drag an entity onto another to parent it (or onto the
  * empty space below to make it a root), drop a prefab file from the content browser to instantiate it, and use the
  * context menus to create, duplicate and delete. Problems (a prefab that fails to load) are logged. Dropped paths are
- * relative to the root of Assets (or to the working directory without one).
+ * relative to the root of Assets (or to the working directory without one). Returns true when the entity that is
+ * selected then is to be saved as a prefab: asking for a file is the caller's.
  */
-void DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets);
+bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets);
 
 /**
  * The Details panel: the selected entity's name and components, every reflected property editable with a widget for its
@@ -269,8 +270,11 @@ private:
 	void AcceptDrops(FEditorSession& Session, const FAssetManager* Assets, const glm::vec2& Origin);
 	/** Puts the nav mesh into View, or a message at the bottom of the image if there is none. */
 	void ShowNavMesh(const FScene& Scene, INavigationSystem& Navigation, FRenderView& View);
-	/** Puts an icon for each light into View, and lines around what the selected one shines on over the image. */
-	void ShowLights(const FScene& Scene, FEntity Selected, FRenderer& Renderer, FRenderView& View);
+	/**
+	 * Puts an icon for each light and particle system into View, and lines over the image that show what the selected
+	 * one shines on or comes from.
+	 */
+	void ShowEntityVisuals(const FScene& Scene, FEntity Selected, FRenderer& Renderer, FRenderView& View);
 
 	nvrhi::Format TargetFormat;
 	nvrhi::TextureHandle SceneTexture;
@@ -287,8 +291,9 @@ private:
 	/** The nav mesh as it is shown, and which one it is (INavigationSystem::GetBuildCount). */
 	std::vector<glm::vec3> NavMeshOverlay;
 	std::optional<uint64> NavMeshBuild;
-	/** By ELightIcon; made in the first frame. */
-	std::array<FTextureId, NumLightIcons> LightIconTextures{InvalidTextureId, InvalidTextureId, InvalidTextureId};
+	/** By EEntityIcon; made in the first frame. */
+	std::array<FTextureId, NumEntityIcons> IconTextures{
+		InvalidTextureId, InvalidTextureId, InvalidTextureId, InvalidTextureId};
 	bool bFocused = false;
 	bool bFocusRequested = false;
 	bool bGameHasKeys = false;
