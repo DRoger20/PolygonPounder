@@ -7,7 +7,7 @@
 #include <vector>
 
 // What makes scenes with many meshes over large distances fast and good to look at: leaving out what is not in the
-// image, drawing copies of a mesh together.
+// image, drawing copies of a mesh together, and shadow maps for near and far (TestShadowCascades.cpp has their maths).
 
 namespace
 {
@@ -39,6 +39,57 @@ FImageData MakeHalfImage()
 	}
 	return Image;
 }
+
+/** 4 km of white ground under light that falls towards -X at 45 degrees, so that shadows are as long as things are
+ * high. */
+struct FOpenLand
+{
+	FRenderFixture& Fixture;
+	FEntity Camera;
+	FEntity Light;
+	FEntity Ground;
+
+	explicit FOpenLand(FRenderFixture& InFixture) : Fixture(InFixture)
+	{
+		Fixture.Renderer->SetAmbientColor(glm::vec3(0.0f));
+		Camera = Fixture.AddCamera(glm::vec3(0.0f));
+		Light = Fixture.AddLight();
+		// It shines along its own -Z.
+		GetTransform(Light).Rotation =
+			Turn(90.0f, glm::vec3(0.0f, 1.0f, 0.0f)) * Turn(-45.0f, glm::vec3(1.0f, 0.0f, 0.0f));
+		Ground = Fixture.AddBox(glm::vec3(0.0f, -0.5f, 0.0f), glm::vec3(4000.0f, 1.0f, 4000.0f), glm::vec4(1.0f));
+	}
+
+	FTransformComponent& GetTransform(FEntity Entity) const
+	{
+		return Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Entity);
+	}
+
+	void Look(const glm::vec3& From, float PitchDegrees) const
+	{
+		GetTransform(Camera).Position = From;
+		GetTransform(Camera).Rotation = Turn(PitchDegrees, glm::vec3(1.0f, 0.0f, 0.0f));
+	}
+
+	/** Whether the light reaches the ground at a place that is in the image. */
+	bool IsLit(float X, float Z) const
+	{
+		const FTransformComponent& View = GetTransform(Camera);
+		const glm::vec3 Local = glm::inverse(View.Rotation) * (glm::vec3(X, 0.0f, Z) - View.Position);
+		const float PixelsPerTangent = 32.0f / std::tan(glm::radians(30.0f));
+		const glm::vec2 Pixel(32.0f + Local.x / -Local.z * PixelsPerTangent,
+							  32.0f - Local.y / -Local.z * PixelsPerTangent);
+		REQUIRE(Local.z < 0.0f);
+		REQUIRE(glm::all(glm::greaterThanEqual(Pixel, glm::vec2(0.0f))));
+		REQUIRE(glm::all(glm::lessThan(Pixel, glm::vec2(64.0f))));
+		const FPixel Color = Fixture.At(static_cast<uint32>(Pixel.x), static_cast<uint32>(Pixel.y));
+		const bool bLit = Color.R > 90;
+		// Neither in between nor something else than the ground.
+		CHECK((bLit || Color.R < 10));
+		CHECK(PixelNear(Color, Color.R, Color.R, Color.R));
+		return bLit;
+	}
+};
 } // namespace
 
 TEST_CASE("Meshes outside the image are left out, wherever they are")
@@ -276,5 +327,114 @@ TEST_CASE("Thousands of meshes take a few calls, also when they come from one fr
 	FRenderView View;
 	View.CameraToWorld = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 0.0f, 70.0f));
 	CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, glm::uvec2(Size), Pixel) == Special);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("In a large scene, shadows are sharp near the camera and there far away")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FOpenLand Land(Fixture);
+	// A post, 2 m high and 40 cm wide, seen from 4 m above, where a pixel is 7 cm. One map for all of the ground would
+	// have pixels of 2 m.
+	Fixture.AddBox(glm::vec3(1.0f, 1.0f, 0.0f), glm::vec3(0.4f, 2.0f, 0.4f), glm::vec4(1.0f));
+	Land.Look(glm::vec3(0.0f, 4.0f, 0.0f), -90.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK_FALSE(Land.IsLit(0.6f, 0.0f));
+	CHECK_FALSE(Land.IsLit(-0.5f, 0.0f));
+	CHECK_FALSE(Land.IsLit(-0.9f, 0.0f));
+	CHECK(Land.IsLit(-1.5f, 0.0f));
+	CHECK(Land.IsLit(-0.5f, 0.35f));
+	CHECK(Land.IsLit(-0.5f, -0.35f));
+
+	// A tower of 40 m, seen from 150 m above.
+	Fixture.AddBox(glm::vec3(30.0f, 20.0f, 0.0f), glm::vec3(20.0f, 40.0f, 20.0f), glm::vec4(1.0f));
+	Land.Look(glm::vec3(0.0f, 150.0f, 0.0f), -90.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK_FALSE(Land.IsLit(0.0f, 0.0f));
+	CHECK_FALSE(Land.IsLit(-15.0f, 0.0f));
+	CHECK(Land.IsLit(-26.0f, 0.0f));
+	CHECK(Land.IsLit(0.0f, 16.0f));
+
+	// From 300 m it has none, unless the light says so.
+	Land.Look(glm::vec3(0.0f, 300.0f, 0.0f), -90.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Land.IsLit(0.0f, 0.0f));
+	Fixture.Scene.GetRegistry().GetComponent<FDirectionalLightComponent>(Land.Light).ShadowDistance = 500.0f;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK_FALSE(Land.IsLit(0.0f, 0.0f));
+	CHECK(Land.IsLit(0.0f, 30.0f));
+
+	// None at all is a distance too.
+	Fixture.Scene.GetRegistry().GetComponent<FDirectionalLightComponent>(Land.Light).ShadowDistance = 0.0f;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Land.IsLit(0.0f, 0.0f));
+	CHECK(Fixture.Renderer->GetStats().NumShadowCascades == 0);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A shadow that goes from one shadow map to the next has no gap")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FOpenLand Land(Fixture);
+	// A beam 150 m long, 6 m above the ground and right of the camera, whose shadow is on the ground in the middle.
+	Fixture.AddBox(glm::vec3(6.0f, 6.0f, -70.0f), glm::vec3(3.0f, 1.0f, 150.0f), glm::vec4(1.0f));
+	for (const float Yaw : {0.0f, 4.0f, -6.0f})
+	{
+		CAPTURE(Yaw);
+		Land.Look(glm::vec3(0.0f, 3.0f, 0.0f), -28.0f);
+		FTransformComponent& Camera = Land.GetTransform(Land.Camera);
+		Camera.Rotation = Turn(Yaw, glm::vec3(0.0f, 1.0f, 0.0f)) * Camera.Rotation;
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(Fixture.Renderer->GetStats().NumShadowCascades == MaxShadowCascades);
+		for (float Z = 2.5f; Z < 45.0f; Z *= 1.04f)
+		{
+			CAPTURE(Z);
+			CHECK_FALSE(Land.IsLit(0.0f, -Z));
+			// Beside it, where that is in the image.
+			if (Z > 9.0f)
+			{
+				CHECK(Land.IsLit(-4.0f, -Z));
+			}
+		}
+	}
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Each shadow map draws only what casts shadows into it, and small scenes need just one")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	SetOcclusionEnabled(Fixture, false);
+	const FOpenLand Land(Fixture);
+	Land.Look(glm::vec3(0.0f, 3.0f, 0.0f), -20.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.Renderer->GetStats().NumShadowCascades == MaxShadowCascades);
+	const uint64 NumOfGround = Fixture.Renderer->GetStats().NumTriangles;
+
+	// Far behind the camera: in no map.
+	const FEntity Box = Fixture.AddBox(glm::vec3(0.0f, 1.0f, 900.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.Renderer->GetStats().NumTriangles == NumOfGround);
+
+	// 180 m in front of it: in the image and in the last map.
+	Land.GetTransform(Box).Position = glm::vec3(0.0f, 1.0f, -180.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.Renderer->GetStats().NumTriangles == NumOfGround + 2 * 12);
+
+	// Without the ground, one map holds all there is, however far away that is.
+	Fixture.Scene.DestroyEntity(Land.Ground);
+	for (const float Z : {-10.0f, -180.0f, -400.0f})
+	{
+		CAPTURE(Z);
+		Land.GetTransform(Box).Position = glm::vec3(0.0f, 1.0f, Z);
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(Fixture.Renderer->GetStats().NumShadowCascades == 1);
+		CHECK(Fixture.Renderer->GetStats().NumTriangles == 2 * 12);
+	}
+
+	// Turned away from it, there is nothing for shadows to fall on.
+	Land.Look(glm::vec3(0.0f, 3.0f, -1000.0f), -20.0f);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.Renderer->GetStats().NumShadowCascades == 0);
+	CHECK(Fixture.Renderer->GetStats().NumDrawCalls == 0);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

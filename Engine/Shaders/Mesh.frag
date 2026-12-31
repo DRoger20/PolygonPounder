@@ -16,8 +16,9 @@ layout(set = 1, binding = 32) uniform sampler MaterialSampler;
 // Set 0 is the view. Environment slot 1 -> binding 17, sampler slot 1 -> binding 33. Equirectangular, prefiltered by roughness per mip.
 layout(set = 0, binding = 17) uniform texture2D EnvironmentTexture;
 layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;
-// Shadow map slot 2 -> binding 18 (depth, 0..1 along the light), sampler slot 2 -> binding 34 (nearest, clamped).
-layout(set = 0, binding = 18) uniform texture2D ShadowTexture;
+// Shadow map slot 2 -> binding 18 (depth, 0..1 along the light, a layer per cascade), sampler slot 2 -> binding 34
+// (nearest, clamped).
+layout(set = 0, binding = 18) uniform texture2DArray ShadowTexture;
 layout(set = 0, binding = 34) uniform sampler ShadowSampler;
 // Ambient occlusion slot 3 -> binding 19 (visibility, 1 = open), read with the nearest sampler above.
 layout(set = 0, binding = 19) uniform texture2D OcclusionTexture;
@@ -72,100 +73,139 @@ vec2 EnvironmentBRDF(float NdotV, float Roughness)
 	return vec2(-1.04, 1.04) * A004 + R.zw;
 }
 
-const vec2 PoissonDisk[16] = vec2[](
-	vec2(-0.94201624, -0.39906216), vec2(0.94558609, -0.76890725), vec2(-0.094184101, -0.92938870),
-	vec2(0.34495938, 0.29387760), vec2(-0.91588581, 0.45771432), vec2(-0.81544232, -0.87912464),
-	vec2(-0.38277543, 0.27676845), vec2(0.97484398, 0.75648379), vec2(0.44323325, -0.97511554),
-	vec2(0.53742981, -0.47373420), vec2(-0.26496911, -0.41893023), vec2(0.79197514, 0.19090188),
-	vec2(-0.24188840, 0.99706507), vec2(-0.81409955, 0.91437590), vec2(0.19984126, 0.78641367),
-	vec2(0.14383161, -0.14100790));
-
 float InterleavedGradientNoise(vec2 Position)
 {
 	return fract(52.9829189 * fract(dot(Position, vec2(0.06711056, 0.00583715))));
 }
 
-// Percentage closer soft shadows: a blocker search estimates the penumbra width from the distance between the
-// receiver and its occluders, then a PCF kernel of that width filters the shadow map.
-float ComputeShadow(vec3 WorldPosition, vec3 N, vec3 L)
+// How much of the shadow map around UV is no nearer to the light than Depth: 0 or 1 for each of the four closest texels,
+// mixed by how close they are.
+float SampleLit(int Cascade, vec2 UV, float Depth)
 {
-	if (View.ShadowParams.x < 0.5 || Objects[InObject].Material.z < 0.5)
-	{
-		return 1.0;
-	}
+	const vec4 Lit = step(vec4(Depth), textureGather(sampler2DArray(ShadowTexture, ShadowSampler), vec3(UV, Cascade)));
+	const vec2 Between = fract(UV / View.ShadowParams2.x - 0.5);
+	return mix(mix(Lit.w, Lit.z, Between.x), mix(Lit.x, Lit.y, Between.x), Between.y);
+}
 
-	const float NdotL = clamp(dot(N, L), 0.0, 1.0);
-	const float SinTheta = sqrt(1.0 - NdotL * NdotL);
-	const float TexelUV = View.ShadowParams2.x;
-	const float TexelWorld = View.ShadowParams2.y * TexelUV;
+// A turn by the golden angle: points on a spiral with this between them cover a disk evenly.
+const mat2 GoldenTurn = mat2(-0.7373688, 0.6754903, -0.6754903, -0.7373688);
 
-	const vec3 Offset = N * (View.ShadowParams.z * TexelWorld * SinTheta);
-	const vec4 LightSpace = View.LightViewProjection * vec4(WorldPosition + Offset, 1.0);
-	// NVRHI flips the viewport, so +Y in light clip space is the top row (v = 0) of the shadow map.
-	const vec2 UV = vec2(LightSpace.x * 0.5 + 0.5, 0.5 - LightSpace.y * 0.5);
-	if (UV.x < 0.0 || UV.x > 1.0 || UV.y < 0.0 || UV.y > 1.0 || LightSpace.z > 1.0)
-	{
-		return 1.0;
-	}
+// Percentage closer soft shadows in one cascade: a blocker search estimates the penumbra width from the distance between
+// the receiver and its occluders, then a PCF kernel of that width filters the shadow map. Lengths are in metres:
+// Receiver is how far behind the beginning of the map the surface is, and Slope how much farther it gets per metre
+// along light space x and y. Wide kernels need that, or a surface would shadow itself. Direction is where in their
+// circles the kernels start.
+float FilterShadow(int Cascade, vec2 UV, float Receiver, vec2 Slope, float SearchRadius, vec2 Direction)
+{
+	const float Range = View.ShadowRanges[Cascade];
+	const float Texel = View.ShadowParams2.x / View.ShadowCascades[Cascade].z;
+	const float RadiusPerDistance = 0.5 * View.ShadowParams.w;
+	// NVRHI flips the viewport, so +Y in light space is towards the top row (v = 0) of the shadow map.
+	const vec2 ToUV = vec2(View.ShadowCascades[Cascade].z, -View.ShadowCascades[Cascade].z);
 
-	const float SlopeBias = TexelUV * min(SinTheta / max(NdotL, 0.05), 8.0);
-	const float Receiver = LightSpace.z - View.ShadowParams.y - SlopeBias;
-	const float TanAngle = View.ShadowParams.w;
-
-	// Receiver plane depth bias: depth changes linearly across the receiver's plane, so wide kernel taps must be
-	// compared against the receiver depth at their own offset or the surface shadows itself.
-	const vec3 DX = dFdx(vec3(UV, LightSpace.z));
-	const vec3 DY = dFdy(vec3(UV, LightSpace.z));
-	const float Determinant = DX.x * DY.y - DX.y * DY.x;
-	vec2 DepthGradient = vec2(0.0);
-	if (abs(Determinant) > 1e-14)
-	{
-		DepthGradient = vec2(DX.z * DY.y - DY.z * DX.y, DY.z * DX.x - DX.z * DY.x) / Determinant;
-		const float GradientLength = length(DepthGradient);
-		if (GradientLength > 8.0)
-		{
-			DepthGradient *= 8.0 / GradientLength;
-		}
-	}
-
-	const float Angle = InterleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
-	const vec2 Rotation = vec2(cos(Angle), sin(Angle));
-	const mat2 Rotate = mat2(Rotation.x, Rotation.y, -Rotation.y, Rotation.x);
-
-	// Blocker search.
-	const float SearchRadius = clamp(0.5 * TanAngle * max(Receiver, 0.0), 2.0 * TexelUV, 0.1);
+	const int NumSearchTaps = 16;
 	float BlockerSum = 0.0;
 	float BlockerCount = 0.0;
-	for (int Index = 0; Index < 16; ++Index)
+	vec2 Turned = Direction;
+	for (int Index = 0; Index < NumSearchTaps; ++Index)
 	{
-		const vec2 SampleOffset = Rotate * PoissonDisk[Index] * SearchRadius;
-		const float Depth = texture(sampler2D(ShadowTexture, ShadowSampler), UV + SampleOffset).r;
-		if (Depth < Receiver + dot(DepthGradient, SampleOffset))
+		// Most of them are near the middle, so that what is close to the surface is found however far the search reaches.
+		const float Part = (float(Index) + 0.5) / float(NumSearchTaps);
+		const float Radius = SearchRadius * Part * Part;
+		const vec2 Offset = Turned * Radius;
+		const float Depth =
+			textureLod(sampler2DArray(ShadowTexture, ShadowSampler), vec3(UV + Offset * ToUV, Cascade), 0.0).r * Range;
+		const float Distance = min(Receiver + dot(Slope, Offset), Range) - Depth;
+		// Seen from the surface, what is farther out than that is beside the light source, not in front of it.
+		if (Distance > 0.0 && Radius <= max(Distance * RadiusPerDistance, 2.0 * Texel))
 		{
-			BlockerSum += Depth;
+			BlockerSum += Distance;
 			BlockerCount += 1.0;
 		}
+		Turned = GoldenTurn * Turned;
 	}
 	if (BlockerCount < 0.5)
 	{
 		return 1.0;
 	}
 
-	// Penumbra width in shadow map UV units: world width = (receiver - blocker) depth range * tan(angle).
-	const float PenumbraUV = (Receiver - BlockerSum / BlockerCount) * TanAngle;
-	const float FilterRadius = clamp(0.5 * PenumbraUV, TexelUV, 0.1);
-
+	// The penumbra is as wide as the light source looks over the distance to the blockers.
+	const float FilterRadius = clamp(BlockerSum / BlockerCount * RadiusPerDistance, Texel, SearchRadius);
+	const int NumFilterTaps = 32;
 	float Lit = 0.0;
-	for (int Index = 0; Index < 16; ++Index)
+	Turned = Direction;
+	for (int Index = 0; Index < NumFilterTaps; ++Index)
 	{
-		const vec2 Disk = PoissonDisk[Index];
-		const vec2 OffsetA = Rotate * Disk * FilterRadius;
-		// A second, rotated copy of the kernel doubles the taps without a second table.
-		const vec2 OffsetB = Rotate * vec2(-Disk.y, Disk.x) * (FilterRadius * 0.5);
-		Lit += texture(sampler2D(ShadowTexture, ShadowSampler), UV + OffsetA).r >= Receiver + dot(DepthGradient, OffsetA) ? 1.0 : 0.0;
-		Lit += texture(sampler2D(ShadowTexture, ShadowSampler), UV + OffsetB).r >= Receiver + dot(DepthGradient, OffsetB) ? 1.0 : 0.0;
+		const vec2 Offset = Turned * (FilterRadius * sqrt((float(Index) + 0.5) / float(NumFilterTaps)));
+		Lit += SampleLit(Cascade, UV + Offset * ToUV, min((Receiver + dot(Slope, Offset)) / Range, 1.0));
+		Turned = GoldenTurn * Turned;
 	}
-	return Lit / 32.0;
+	return Lit / float(NumFilterTaps);
+}
+
+// How much of the directional light reaches a point, from the finest cascade that has it. DX and DY are how the point
+// changes from pixel to pixel.
+float ComputeShadow(vec3 WorldPosition, vec3 DX, vec3 DY, vec3 N, vec3 L)
+{
+	const int NumCascades = int(View.ShadowParams.x);
+	const float Fade = clamp((1.0 / gl_FragCoord.w - View.ShadowParams2.y) * View.ShadowParams2.z, 0.0, 1.0);
+	if (NumCascades == 0 || Objects[InObject].Material.z < 0.5 || Fade >= 1.0)
+	{
+		return 1.0;
+	}
+
+	const mat3 Rotation = mat3(View.WorldToLight);
+	const vec3 Position = (View.WorldToLight * vec4(WorldPosition, 1.0)).xyz;
+	const vec3 LightN = Rotation * N;
+	const float NdotL = clamp(dot(N, L), 0.0, 1.0);
+	const float SinTheta = sqrt(1.0 - NdotL * NdotL);
+
+	// Depth changes linearly across the surface's plane.
+	const vec3 LightDX = Rotation * DX;
+	const vec3 LightDY = Rotation * DY;
+	const float Determinant = LightDX.x * LightDY.y - LightDX.y * LightDY.x;
+	vec2 Slope = vec2(0.0);
+	if (abs(Determinant) > 1e-20)
+	{
+		Slope = vec2(LightDX.z * LightDY.y - LightDY.z * LightDX.y, LightDY.z * LightDX.x - LightDX.z * LightDY.x) / Determinant;
+		const float SlopeLength = length(Slope);
+		if (SlopeLength > 8.0)
+		{
+			Slope *= 8.0 / SlopeLength;
+		}
+	}
+
+	const float Angle = InterleavedGradientNoise(gl_FragCoord.xy) * 6.2831853;
+	const vec2 Direction = vec2(cos(Angle), sin(Angle));
+
+	float Shadow = 0.0;
+	float Remaining = 1.0;
+	for (int Index = 0; Index < NumCascades && Remaining > 0.0; ++Index)
+	{
+		const vec4 Cascade = View.ShadowCascades[Index];
+		const float Texel = View.ShadowParams2.x / Cascade.z;
+		// Off the surface, by more the finer the light grazes it, so that it does not shadow itself.
+		const vec3 Moved = Position + LightN * (View.ShadowParams.z * Texel * SinTheta);
+		const float Receiver =
+			Moved.z - Cascade.w - View.ShadowParams.y - Texel * min(SinTheta / max(NdotL, 0.05), 8.0);
+		const vec2 UV = vec2(Moved.x - Cascade.x, Cascade.y - Moved.y) * Cascade.z + 0.5;
+		const float SearchRadius =
+			clamp(0.5 * View.ShadowParams.w * max(Receiver, 0.0), 2.0 * Texel, 0.1 / Cascade.z);
+
+		// The kernels must not reach over the edges, or behind what the map holds. Before that, over a twentieth of the
+		// width, the next cascade takes over little by little, since it is less sharp. The last one is used up to its end.
+		const float Range = View.ShadowRanges[Index];
+		const float ToEdge = min(min(UV.x, 1.0 - UV.x), min(UV.y, 1.0 - UV.y)) / Cascade.z;
+		const float Room = min(ToEdge - SearchRadius, Range - Receiver - length(Slope) * SearchRadius);
+		const float Weight = Index == NumCascades - 1 ? (ToEdge >= 0.0 && Receiver <= Range ? 1.0 : 0.0)
+													  : clamp(Room * Cascade.z * 20.0, 0.0, 1.0);
+		if (Weight > 0.0)
+		{
+			Shadow += Remaining * Weight * FilterShadow(Index, UV, Receiver, Slope, SearchRadius, Direction);
+			Remaining *= 1.0 - Weight;
+		}
+	}
+	return mix(Shadow + Remaining, 1.0, Fade);
 }
 
 // The shading normal: the surface's, bent by the normal map (tangent space, green up the texture) when there is one.
@@ -229,7 +269,10 @@ void main()
 	// Diffuse keeps the legacy (un-divided by pi) radiometric scale so that light intensity 1 means "full albedo".
 	const vec3 Diffuse = Albedo.rgb * (1.0 - Metallic) * (1.0 - F);
 	// The shadow map's biases follow the surface itself, not the bumps a normal map adds.
-	const float Shadow = NdotL > 0.0 ? ComputeShadow(InWorldPosition, SurfaceNormal, L) : 1.0;
+	const vec3 PositionDX = dFdx(InWorldPosition);
+	const vec3 PositionDY = dFdy(InWorldPosition);
+	const float Shadow =
+		NdotL > 0.0 ? ComputeShadow(InWorldPosition, PositionDX, PositionDY, SurfaceNormal, L) : 1.0;
 	const vec3 Direct = (Diffuse + Specular * PI) * View.LightColor.rgb * NdotL * Shadow;
 	float Occlusion = GetMapValue(texture(sampler2D(MaterialOcclusionTexture, MaterialSampler), InUV), 4u);
 	// Screen space occlusion is that of the solid surfaces, which are behind a blended one.

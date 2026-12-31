@@ -187,15 +187,21 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 - Tangents (`FVertex::Tangent`): xyz points where U grows, and w is the sign that makes cross(Normal, xyz) * w point
   up the texture. Primitives write them; `FMeshData::ComputeTangents` computes them for imported meshes, splitting
   vertices where mirrored UVs meet. The vertex shader negates w for mirrored draws.
-- Shadows: one orthographic shadow map fitted to the bounding sphere of everything drawn, PCSS filtering in the mesh
-  fragment shader with a receiver plane depth bias. Cascades are not implemented yet.
+- Shadows: up to four cascades, the layers of one depth texture array. `FitShadowCascades` (`Graphics/ShadowCascades.h`,
+  maths only) cuts the way in front of the camera up to the light's `ShadowDistance` into pieces, each three times as long as
+  the one before, and gives each a square of light space, with the meshes that cast shadows into it. Squares keep
+  their size and move by whole texels, or edges would crawl. A small scene has a single map around all of it, at any
+  distance. `ComputeShadow` in `Mesh.frag` does everything in light space and in metres (depths too), takes the first
+  cascade that has room for its kernels around the point and blends into the next one, and filters with PCSS and a
+  receiver plane depth bias. Its blocker search counts only what is within the light source's cone and has most of its
+  taps near the middle; with evenly spread ones, contact shadows get holes as soon as a map is deep.
 - Skinned meshes (`FMeshSkinner`): `Skinning.comp` writes the vertices of every posed mesh into one buffer at the
   start of a frame (and of `Pick` and `GetWorldBounds`, which needs no GPU), and `DrawBatches` draws from that, so no
   pass and no shader but that one knows of bones. A mesh without a pose, such as one without an AnimationPlayer above
   it, is drawn from its own buffer as it is in its file. Mesh and skeleton find each other by the names of bones.
   Bounds are the boxes of what each bone moves, so they can be larger than the mesh, never smaller. Vertex buffers of
   skinned meshes allow raw views: `FVertex`'s layout is written down in the shader too.
-- Frame order in `FRenderer::Render`: skinning, shadow map, depth pre-pass (same vertex shader as the colour pass so depths are
+- Frame order in `FRenderer::Render`: skinning, shadow maps, depth pre-pass (same vertex shader as the colour pass so depths are
   bit identical; the colour pass uses LessOrEqual), SSAO + two blur passes, HDR colour (sky, solid, blended),
   tonemap, outlines, the user interface. SSAO reconstructs normals from depth and its result only scales ambient and image based light, never direct
   light.

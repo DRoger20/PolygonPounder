@@ -82,6 +82,11 @@ struct FDirectionalLightComponent
 	float SourceAngleDegrees = 1.5f;
 	/** Depth bias in world units along the light direction, fighting shadow acne. */
 	float ShadowBias = 0.02f;
+	/**
+	 * How far in front of the camera shadows end, in metres. The shorter, the sharper they are, since the shadow maps
+	 * are spread over this distance. Small scenes, which a single map covers, have shadows at any distance.
+	 */
+	float ShadowDistance = 200.0f;
 };
 
 /** Identifies an image based lighting environment registered with the renderer. */

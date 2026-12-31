@@ -36,7 +36,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Transparency: `EAlphaMode` on `FMeshRendererComponent` (opaque, cutout with a cutoff, blended and sorted back to front) and double sided surfaces, in every pass (shadows, SSAO, picking, outlines), and from model files
 - [ ] Transparency, later: sorting within a mesh or order independent blending, refraction, shadows that thin with alpha, cutouts that keep their coverage in small mips
 - [x] IBL: Radiance .hdr loading (Poly Haven), SH9 diffuse irradiance, GGX prefiltered specular, analytic split-sum BRDF, sky background (`--hdr file.hdr` in the Showcase)
-- [x] Soft shadow maps: directional light shadow map with PCSS contact-hardening penumbrae (cascades still to do)
+- [x] Soft shadow maps: directional light shadow map in cascades with PCSS contact-hardening penumbrae
 - [x] SSAO: horizon based (GTAO style) with depth pre-pass, bilateral blur, multi-bounce and specular occlusion
 - [x] HDR pipeline (RGBA16F scene buffer) with exposure, Reinhard and ACES tonemapping, sRGB output encode
 

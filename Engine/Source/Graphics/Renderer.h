@@ -7,6 +7,7 @@
 #include "Core/MeshData.h"
 #include "Core/Scene.h"
 #include "Graphics/RenderDevice.h"
+#include "Graphics/ShadowCascades.h"
 
 #include <nvrhi/nvrhi.h>
 
@@ -81,6 +82,8 @@ struct FRenderStats
 	uint32 NumDrawCalls = 0;
 	/** The triangles of the meshes those calls draw. */
 	uint64 NumTriangles = 0;
+	/** The parts of the directional light's shadow map that were drawn (FitShadowCascades), 0 without shadows. */
+	uint32 NumShadowCascades = 0;
 };
 
 // Defined in Renderer.cpp.
@@ -92,11 +95,11 @@ class FWidgetRenderer;
 
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
- * one directional light with PCSS soft shadows, screen space ambient occlusion, a constant ambient term and optional
- * image based lighting (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F) and then tone mapped into
- * the caller's target; every mode except ETonemapper::Linear also applies the sRGB transfer function unless the target
- * format is an sRGB format (which the hardware encodes). The scene's user interface (FWidgetComponent) is drawn over
- * that (FWidgetRenderer).
+ * one directional light with PCSS soft shadows in cascades, screen space ambient occlusion, a constant ambient term and
+ * optional image based lighting (FEnvironmentComponent). The scene is shaded in linear HDR (RGBA16F) and then tone
+ * mapped into the caller's target; every mode except ETonemapper::Linear also applies the sRGB transfer function unless
+ * the target format is an sRGB format (which the hardware encodes). The scene's user interface (FWidgetComponent) is
+ * drawn over that (FWidgetRenderer).
  *
  * Skinned meshes are drawn in the pose of the closest FAnimationPlayerComponent above them, or on their own entity
  * (FMeshSkinner), and as they are in their file without one.
@@ -186,8 +189,8 @@ public:
 	void SetAmbientColor(const glm::vec3& NewAmbient) { AmbientColor = NewAmbient; }
 
 	/**
-	 * Resolution of the directional light shadow map (a square depth texture). 0 disables shadows entirely. The
-	 * default is 2048. Existing contents are discarded.
+	 * Resolution of the directional light's shadow maps (square depth textures, MaxShadowCascades of them). 0 disables
+	 * shadows entirely. The default is 2048. Existing contents are discarded.
 	 */
 	bool SetShadowMapSize(uint32 Size);
 	uint32 GetShadowMapSize() const { return ShadowMapSize; }
@@ -374,8 +377,9 @@ private:
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> SkyPipelines;
 	std::vector<FGpuEnvironment> Environments;
 	uint32 ShadowMapSize = 2048;
+	/** A layer for each cascade. */
 	nvrhi::TextureHandle ShadowMap;
-	nvrhi::FramebufferHandle ShadowFramebuffer;
+	std::array<nvrhi::FramebufferHandle, MaxShadowCascades> ShadowFramebuffers;
 	nvrhi::SamplerHandle ShadowSampler;
 	FAmbientOcclusionSettings AmbientOcclusion;
 	nvrhi::TextureHandle OcclusionTexture;	   // final, blurred visibility sampled by the mesh shader

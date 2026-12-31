@@ -104,7 +104,9 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FDirectionalLightComponent::bCastShadows>("CastShadows")
 		.Property<&FDirectionalLightComponent::SourceAngleDegrees>(
 			"SourceAngleDegrees", "Angular diameter of the source; larger gives softer shadows")
-		.Property<&FDirectionalLightComponent::ShadowBias>("ShadowBias", "Metres along the light direction");
+		.Property<&FDirectionalLightComponent::ShadowBias>("ShadowBias", "Metres along the light direction")
+		.Property<&FDirectionalLightComponent::ShadowDistance>(
+			"ShadowDistance", "Metres in front of the camera where shadows end; shorter makes them sharper");
 
 	Types.RegisterComponent<FEnvironmentComponent>("Environment", "Image based lighting and sky from an HDR map")
 		.AssetProperty<&FEnvironmentComponent::EnvironmentId>("Map", EAssetType::Environment, "HDR panorama")

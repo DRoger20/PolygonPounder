@@ -58,6 +58,8 @@ struct FMeshDraw
 	FBounds Bounds;
 	glm::mat4 World{1.0f};
 	bool bMirrored = false;
+	/** At least a part of it is in the image. */
+	bool bVisible = false;
 	/** Binding set 1 of every pass that reads the material. */
 	nvrhi::IBindingSet* MaterialSet = nullptr;
 	/** Its index in FRenderer::Objects, once a pass draws it. */
@@ -96,16 +98,18 @@ struct FViewConstants
 	glm::mat4 InverseViewProjection;
 	glm::vec4 EnvironmentParams; // x: intensity, y: highest mip, z: 1 when an environment is bound
 	glm::vec4 SH[9];
-	glm::mat4 LightViewProjection;
-	glm::vec4 ShadowParams;	 // x: active, y: depth bias, z: normal offset in texels, w: tan(source angle)
-	glm::vec4 ShadowParams2; // x: 1 / map size, y: light depth range in world units
+	glm::mat4 WorldToLight;
+	glm::vec4 ShadowCascades[MaxShadowCascades]; // xy: middle, z: 1 / width, w: near depth
+	glm::vec4 ShadowRanges;						 // the depth range of each cascade
+	glm::vec4 ShadowParams;	 // x: number of cascades, y: depth bias, z: normal offset in texels, w: tan(source angle)
+	glm::vec4 ShadowParams2; // x: 1 / map size, y: where shadows fade out, z: 1 / over how many metres
 	glm::vec4 ScreenParams;	 // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
 };
 
 /** FObjectData::Flags: the surface is blended. The bits below are the map channels (see PackMapChannels). */
 constexpr uint32 BlendedFlag = 1u << 6;
 
-static_assert(sizeof(FViewConstants) == 464, "FViewConstants must match the std140 layout in the shaders");
+static_assert(sizeof(FViewConstants) == 544, "FViewConstants must match the std140 layout in the shaders");
 static_assert(sizeof(FObjectData) == 128, "FObjectData must match the std430 layout in the shaders");
 
 /** Every Vulkan device can read a buffer of 128 MB. */
@@ -156,6 +160,8 @@ struct FOutlineConstants
 static_assert(sizeof(FOutlineConstants) == 32, "FOutlineConstants must match the push constant block");
 
 constexpr nvrhi::Format OutlineMaskFormat = nvrhi::Format::R8_UNORM;
+
+static_assert(MaxShadowCascades == 4, "FViewConstants has room for the values of 4 cascades");
 
 /** Grows Min/Max to hold Local moved by Model. */
 void AddTransformedBounds(const FBounds& Local, const glm::mat4& Model, glm::vec3& Min, glm::vec3& Max)
@@ -542,6 +548,8 @@ bool FRenderer::CreateShadowResources(uint32 Size)
 	nvrhi::TextureDesc Desc;
 	Desc.width = Actual;
 	Desc.height = Actual;
+	Desc.arraySize = MaxShadowCascades;
+	Desc.dimension = nvrhi::TextureDimension::Texture2DArray;
 	Desc.format = DepthFormat;
 	Desc.debugName = "Shadow Map";
 	Desc.isRenderTarget = true;
@@ -554,8 +562,16 @@ bool FRenderer::CreateShadowResources(uint32 Size)
 	{
 		return false;
 	}
-	ShadowFramebuffer = NvDevice->createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(ShadowMap));
-	return ShadowFramebuffer != nullptr;
+	for (uint32 Cascade = 0; Cascade < MaxShadowCascades; ++Cascade)
+	{
+		ShadowFramebuffers[Cascade] = NvDevice->createFramebuffer(nvrhi::FramebufferDesc().setDepthAttachment(
+			nvrhi::FramebufferAttachment().setTexture(ShadowMap).setArraySlice(Cascade)));
+		if (!ShadowFramebuffers[Cascade])
+		{
+			return false;
+		}
+	}
+	return true;
 }
 
 bool FRenderer::SetShadowMapSize(uint32 Size)
@@ -1311,8 +1327,9 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	const FFrustum Frustum(ViewData.ViewProjection);
 	for (const uint32 Index : DrawOrder)
 	{
-		const FMeshDraw& Draw = Draws[Index];
-		if (!Frustum.Intersects(Draw.Bounds, Draw.World))
+		FMeshDraw& Draw = Draws[Index];
+		Draw.bVisible = Frustum.Intersects(Draw.Bounds, Draw.World);
+		if (!Draw.bVisible)
 		{
 			continue;
 		}
@@ -1344,40 +1361,39 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 									  bUseAmbientOcclusion ? 1.0f : 0.0f,
 									  0.0f);
 
-	// ---- Shadow setup: fit an orthographic light frustum around the bounding sphere of everything drawn ----
-	glm::mat4 LightViewProjection(1.0f);
-	bool bRenderShadows = false;
-	std::vector<uint32> Casters;
+	// ---- Shadow maps ----
+	FShadowCascades Shadows;
 	if (bFoundLight && LightSettings.bCastShadows && ShadowMapSize > 0)
 	{
-		glm::vec3 BoundsMin(std::numeric_limits<float>::max());
-		glm::vec3 BoundsMax(std::numeric_limits<float>::lowest());
+		std::vector<FShadowMesh> ShadowMeshes;
+		ShadowMeshes.reserve(DrawOrder.size());
 		for (const uint32 Index : DrawOrder)
 		{
 			const FMeshDraw& Draw = Draws[Index];
-			AddTransformedBounds(Draw.Bounds, Draw.World, BoundsMin, BoundsMax);
-			if (Draw.Material->bCastShadows)
-			{
-				Casters.push_back(Index);
-			}
+			ShadowMeshes.push_back({Draw.Bounds,
+									Draw.World,
+									Draw.Material->bCastShadows,
+									Draw.bVisible && Draw.Material->bReceiveShadows});
 		}
-		if (!Casters.empty())
+		Shadows = FitShadowCascades(
+			*CameraView, Aspect, LightTravel, LightSettings.ShadowDistance, ShadowMapSize, ShadowMeshes);
+	}
+	if (!Shadows.Cascades.empty())
+	{
+		ViewData.WorldToLight = Shadows.WorldToLight;
+		for (size_t Index = 0; Index < Shadows.Cascades.size(); ++Index)
 		{
-			const glm::vec3 Center = (BoundsMin + BoundsMax) * 0.5f;
-			const float Radius = std::max(glm::length(BoundsMax - BoundsMin) * 0.5f, 0.5f);
-			const glm::vec3 Up =
-				std::abs(LightTravel.y) > 0.99f ? glm::vec3(1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 1.0f, 0.0f);
-			const glm::mat4 LightView = glm::lookAtRH(Center - LightTravel * Radius, Center, Up);
-			const glm::mat4 LightProjection = glm::orthoRH_ZO(-Radius, Radius, -Radius, Radius, 0.0f, 2.0f * Radius);
-			LightViewProjection = LightProjection * LightView;
-			bRenderShadows = true;
-
-			const float AngleRadians = glm::radians(std::clamp(LightSettings.SourceAngleDegrees, 0.0f, 45.0f));
-			ViewData.LightViewProjection = LightViewProjection;
-			ViewData.ShadowParams =
-				glm::vec4(1.0f, LightSettings.ShadowBias / (2.0f * Radius), 1.5f, std::tan(AngleRadians));
-			ViewData.ShadowParams2 = glm::vec4(1.0f / static_cast<float>(ShadowMapSize), 2.0f * Radius, 0.0f, 0.0f);
+			const FShadowCascade& Cascade = Shadows.Cascades[Index];
+			ViewData.ShadowCascades[Index] = glm::vec4(Cascade.Center, 1.0f / Cascade.Width, Cascade.NearDepth);
+			ViewData.ShadowRanges[static_cast<glm::length_t>(Index)] = Cascade.DepthRange;
 		}
+		const float AngleRadians = glm::radians(std::clamp(LightSettings.SourceAngleDegrees, 0.0f, 45.0f));
+		ViewData.ShadowParams = glm::vec4(
+			static_cast<float>(Shadows.Cascades.size()), LightSettings.ShadowBias, 1.5f, std::tan(AngleRadians));
+		// Shadows end over the last tenth of their distance, unless they reach all there is.
+		const float FadeStart = Shadows.bCoversAll ? std::numeric_limits<float>::max() : Shadows.Distance * 0.9f;
+		ViewData.ShadowParams2 =
+			glm::vec4(1.0f / static_cast<float>(ShadowMapSize), FadeStart, 10.0f / Shadows.Distance, 0.0f);
 	}
 
 	// ---- Outline resources (only views that ask for one) ----
@@ -1397,12 +1413,23 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	}
 
 	// ---- Batches, buffers and pipelines, made before recording so that a failure leaves nothing open ----
-	std::vector<FMeshBatch> ShadowBatches;
+	std::array<std::vector<FMeshBatch>, MaxShadowCascades> ShadowBatches;
 	std::vector<FMeshBatch> PrepassBatches;
 	std::vector<FMeshBatch> ColorBatches;
 	std::vector<FMeshBatch> OutlineBatches;
-	if ((bRenderShadows && !AddBatches(EMeshPass::Shadow, Casters, ShadowFramebuffer, ShadowBatches)) ||
-		(bUseAmbientOcclusion && !AddBatches(EMeshPass::Prepass, Solid, DepthOnlyFramebuffer, PrepassBatches)) ||
+	for (size_t Index = 0; Index < Shadows.Cascades.size(); ++Index)
+	{
+		std::vector<uint32>& Casters = Shadows.Cascades[Index].Casters;
+		for (uint32& Caster : Casters)
+		{
+			Caster = DrawOrder[Caster];
+		}
+		if (!AddBatches(EMeshPass::Shadow, Casters, ShadowFramebuffers[Index], ShadowBatches[Index]))
+		{
+			return false;
+		}
+	}
+	if ((bUseAmbientOcclusion && !AddBatches(EMeshPass::Prepass, Solid, DepthOnlyFramebuffer, PrepassBatches)) ||
 		!AddBatches(EMeshPass::Color, Solid, Framebuffer, ColorBatches) ||
 		!AddBatches(EMeshPass::Color, Blended, Framebuffer, ColorBatches))
 	{
@@ -1432,15 +1459,19 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	Stats = FRenderStats{};
 	Stats.NumMeshes = static_cast<uint32>(Draws.size());
 	Stats.NumVisibleMeshes = static_cast<uint32>(Solid.size() + Blended.size());
-	for (const std::vector<FMeshBatch>* const Batches :
-		 {&ShadowBatches, &PrepassBatches, &ColorBatches, &OutlineBatches})
+	Stats.NumShadowCascades = static_cast<uint32>(Shadows.Cascades.size());
+	const auto CountBatches = [this](const std::vector<FMeshBatch>& Batches)
 	{
-		Stats.NumDrawCalls += static_cast<uint32>(Batches->size());
-		for (const FMeshBatch& Batch : *Batches)
+		Stats.NumDrawCalls += static_cast<uint32>(Batches.size());
+		for (const FMeshBatch& Batch : Batches)
 		{
 			Stats.NumTriangles += static_cast<uint64>(Meshes[Batch.MeshId].IndexCount / 3) * Batch.NumInstances;
 		}
-	}
+	};
+	std::for_each(ShadowBatches.begin(), ShadowBatches.end(), CountBatches);
+	CountBatches(PrepassBatches);
+	CountBatches(ColorBatches);
+	CountBatches(OutlineBatches);
 
 	// ---- Record ----
 	CommandList->open();
@@ -1453,14 +1484,16 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		nvrhi::Color(Camera.ClearColor.r, Camera.ClearColor.g, Camera.ClearColor.b, Camera.ClearColor.a));
 	CommandList->clearDepthStencilTexture(DepthTexture, nvrhi::AllSubresources, true, 1.0f, false, 0);
 
-	if (bRenderShadows)
+	for (size_t Index = 0; Index < Shadows.Cascades.size(); ++Index)
 	{
-		CommandList->clearDepthStencilTexture(ShadowMap, nvrhi::AllSubresources, true, 1.0f, false, 0);
+		const nvrhi::TextureSubresourceSet Layer(0, 1, static_cast<uint32>(Index), 1);
+		CommandList->clearDepthStencilTexture(ShadowMap, Layer, true, 1.0f, false, 0);
 		nvrhi::GraphicsState ShadowState;
-		ShadowState.framebuffer = ShadowFramebuffer;
+		ShadowState.framebuffer = ShadowFramebuffers[Index];
 		ShadowState.viewport.addViewportAndScissorRect(
 			nvrhi::Viewport(static_cast<float>(ShadowMapSize), static_cast<float>(ShadowMapSize)));
-		DrawBatches(ShadowState, ShadowBatches, &LightViewProjection);
+		const glm::mat4 ViewProjection = Shadows.GetViewProjection(Shadows.Cascades[Index]);
+		DrawBatches(ShadowState, ShadowBatches[Index], &ViewProjection);
 	}
 
 	if (bUseAmbientOcclusion)

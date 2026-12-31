@@ -68,7 +68,8 @@
 					"Intensity": 1.0,
 					"CastShadows": true,
 					"SourceAngleDegrees": 1.5,
-					"ShadowBias": 0.02
+					"ShadowBias": 0.02,
+					"ShadowDistance": 200.0
 				}
 			}
 		},

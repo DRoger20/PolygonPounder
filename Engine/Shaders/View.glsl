@@ -10,8 +10,10 @@ layout(set = 0, binding = 0) uniform FView
 	mat4 InverseViewProjection;
 	vec4 EnvironmentParams; // x: intensity, y: highest mip level, z: 1 when an environment is bound
 	vec4 SH[9];             // cosine convolved radiance, already divided by pi
-	mat4 LightViewProjection;
-	vec4 ShadowParams;  // x: 1 when shadows are active, y: depth bias (0..1 depth units), z: normal offset in texels, w: tan(source angle)
-	vec4 ShadowParams2; // x: 1 / shadow map size, y: light depth range in world units
+	mat4 WorldToLight;     // metres: x and y across the light, z the way it shines (see FShadowCascades)
+	vec4 ShadowCascades[4]; // xy: middle in light space, z: 1 / width, w: the light space depth where the map begins
+	vec4 ShadowRanges;     // for each cascade, the depth from where its map begins to where it ends, in metres
+	vec4 ShadowParams;     // x: number of cascades, 0 without shadows, y: depth bias in metres, z: normal offset in texels, w: tan(source angle)
+	vec4 ShadowParams2;    // x: 1 / shadow map size, y: how far in front of the camera shadows fade out, z: 1 / over how many metres
 	vec4 ScreenParams;  // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
 } View;
