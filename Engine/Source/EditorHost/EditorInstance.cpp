@@ -1,5 +1,6 @@
 #include "EditorHost/EditorInstance.h"
 
+#include "Core/BuildConfiguration.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
@@ -276,7 +277,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 		{
 			// "dotnet msbuild -restore" rather than "dotnet build", which repeats every error and warning in a
 			// summary whatever the logger parameters say. The project compiles against the engine's assembly
-			// (ScriptEngineAssemblyProperty).
+			// (ScriptEngineAssemblyProperty), and is optimised when the engine is.
 			const std::u8string EngineAssembly =
 				(Desc.EngineAssemblyDirectory / "PolygonPounder.Scripting.dll").generic_u8string();
 			FProcessDesc Build;
@@ -287,6 +288,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 							   "-nologo",
 							   "-verbosity:minimal",
 							   "-clp:NoSummary",
+							   bIsDebugBuild ? "-p:Configuration=Debug" : "-p:Configuration=Release",
 							   std::string("-p:") + ScriptEngineAssemblyProperty + "=" +
 								   std::string(EngineAssembly.begin(), EngineAssembly.end())};
 			if (!Desc.bKeepBuildServers)

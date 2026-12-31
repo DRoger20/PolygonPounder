@@ -16,6 +16,10 @@ cmake --build build && ctest --test-dir build --output-on-failure
 
 Run a subset: `./build/Tests/PolygonPounderTests -tc="*Scene*"`.
 
+The tests also pass in Release (`-DCMAKE_BUILD_TYPE=Release` in a folder of its own, `build-release`), which CI builds on
+every system. What differs there asks `bIsDebugBuild` (`Core/BuildConfiguration.h`). Exact comparisons of computed floats
+may hold in one configuration only: compare with `doctest::Approx` and a tolerance.
+
 Headless hosts: configure with `-DPP_HEADLESS_PLATFORM=ON` so GLFW uses its Null platform. Window tests skip
 (rather than fail) if no windowing system can be initialised.
 

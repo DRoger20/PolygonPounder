@@ -78,7 +78,7 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [ ] Asset manager: unloading/reference counting, hot reload (mesh files load through ufbx, see Phase 3)
 - [ ] Prefab instances that keep a link to their prefab and store only overrides
 - [x] Game export (runtime-only executable). Done: the runtime library (`FGame`: a project's start scene with physics, audio, C# scripts and the renderer; `AddGameSessionSystems`, shared with the editor's play mode), the `Player` app (plays a project, or the game in its own folder; offscreen screenshots for tests), and `ExportGame` (`Core/GameExport.h`: the player renamed after the project with its libraries and Managed folder, Project.json, the content and built script assemblies; a manifest so exporting again replaces only the earlier export's files) from File > Export Game... (a folder dialog), the agent API (`ExportGame`) and `Editor --export OUT`; FallingBlocks exported and run is pixel identical to the Player on its project. Exported games open no console window on Windows (the Player is a windowed application that attaches the terminal it is started from), end with C#'s `Application.Quit` (`FEngineLoop::RequestQuit`; in the editor it stops play mode), and open the window Project.json's `Window` describes (title, size, fullscreen at the monitor's resolution, resizable)
-- [ ] Game export, later: a self-contained .NET runtime so players need no .NET install, an export ignore list, the licences of what the player contains (the engine's font and libraries) copied with the game, window control from C# (fullscreen toggle, title, size), an icon for the executable
+- [ ] Game export, later: a self-contained .NET runtime so players need no .NET install, an export ignore list, the licences of what the player contains (the engine's font and libraries) copied with the game, window control from C# (fullscreen toggle, title, size), an icon for the executable, games for macOS that bring MoltenVK and the Vulkan loader (they need Homebrew's where they run), games for Linux that also run on older distributions than the one they were built on
 - [ ] All-features test scene covering every component and the scripting API
 
 ## Phase 7 - What complete games still need
@@ -97,7 +97,7 @@ In the order to do them. The open items above are improvements to what exists; t
 - [ ] Levels and saved games, later: loading a scene in the background, with a loading screen, music that goes on from level to level, freeing the assets that a level no longer needs, lists in the Details panel, pictures of saved games
 - [ ] Input: gamepads, and locking and hiding the mouse cursor from C# scripts (C++ games have `APlayerController::bShowMouseCursor`)
 - [ ] Rendering of larger scenes: culling what is off screen, instancing, shadow cascades, anti-aliasing
-- [ ] Release builds of the engine and the player, built and tested in CI
+- [x] Release builds of the engine and the player, built and tested in CI on every system: what CMake builds unless told otherwise, and what games are made with (their C++ code and C# scripts optimised as the engine is). Exported games carry the C++ runtime of MSVC (`PP_CopyCompilerRuntime`), so that they start on Windows machines without Visual Studio, and exports from a debug build warn that they are not for others (`bIsDebugBuild`)
 - [ ] Particles
 - [ ] Navigation: finding ways through a scene for characters
 

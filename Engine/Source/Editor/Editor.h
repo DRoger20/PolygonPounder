@@ -262,7 +262,8 @@ public:
 	/**
 	 * Exports the project's game into Folder (absolute, or relative to the project; see ExportGame in
 	 * Core/GameExport.h) and logs the outcome. The files on disk are exported: a warning in the result (and the log)
-	 * says when the open scene has unsaved changes, which the game does not get.
+	 * says when the open scene has unsaved changes, which the game does not get, and when the editor is a debug build,
+	 * whose games are not for others.
 	 */
 	FGameExportResult ExportGame(const std::filesystem::path& Folder);
 

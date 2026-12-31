@@ -4,6 +4,12 @@ cmake_minimum_required(VERSION 3.25)
 if (POLICY CMP0156)
 	cmake_policy(SET CMP0156 NEW)
 endif()
+# Release is what games are made with; developers of the engine ask for Debug. Set before project(), which otherwise
+# chooses Debug for MSVC and no build type at all, so without optimisation, for other compilers.
+get_property(PP_MULTI_CONFIG GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+if (NOT PP_MULTI_CONFIG AND NOT DEFINED CMAKE_BUILD_TYPE AND NOT DEFINED ENV{CMAKE_BUILD_TYPE})
+	set(CMAKE_BUILD_TYPE Release CACHE STRING "Debug, Release, RelWithDebInfo or MinSizeRel")
+endif()
 # C is only needed for third party single file libraries (miniaudio); engine code is C++20.
 project(PolygonPounder VERSION 0.1.0 LANGUAGES C CXX)
 
@@ -117,6 +123,9 @@ if (PP_WITH_PHYSICS)
 	set(CPP_RTTI_ENABLED ON CACHE BOOL "" FORCE)
 	set(CPP_EXCEPTIONS_ENABLED ON CACHE BOOL "" FORCE)
 	set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+	# Jolt's own profiler and debug drawing, which its Release builds have too: the engine uses neither.
+	set(PROFILER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
+	set(DEBUG_RENDERER_IN_DEBUG_AND_RELEASE OFF CACHE BOOL "" FORCE)
 	set(USE_AVX OFF CACHE BOOL "" FORCE)
 	set(USE_AVX2 OFF CACHE BOOL "" FORCE)
 	set(USE_AVX512 OFF CACHE BOOL "" FORCE)
@@ -222,6 +231,27 @@ function(PP_CopyRuntimeDlls Target)
 			COMMAND "${CMAKE_COMMAND}" -E copy_if_different $<TARGET_RUNTIME_DLLS:${Target}> $<TARGET_FILE_DIR:${Target}>
 			COMMAND_EXPAND_LISTS)
 	endif()
+endfunction()
+
+# Copies the C++ runtime of MSVC next to a program that goes to other people's machines: Windows does not come with it, and
+# Microsoft lets programs carry it. That of Debug builds may not be passed on, so those programs run only where Visual
+# Studio is installed. Other systems have the runtime of their compiler.
+function(PP_CopyCompilerRuntime Target)
+	if (NOT MSVC)
+		return()
+	endif()
+	set(CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS_SKIP TRUE)
+	include(InstallRequiredSystemLibraries)
+	if (NOT CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS)
+		message(WARNING "The C++ runtime to give to others was not found in Visual Studio: exported games will need the "
+			"Visual C++ Redistributable where they run")
+		return()
+	endif()
+	set(Copy copy_if_different ${CMAKE_INSTALL_SYSTEM_RUNTIME_LIBS} $<TARGET_FILE_DIR:${Target}>)
+	add_custom_command(TARGET ${Target} POST_BUILD
+		COMMAND "${CMAKE_COMMAND}" -E "$<IF:$<CONFIG:Debug>,true,${Copy}>"
+		COMMAND_EXPAND_LISTS
+		VERBATIM)
 endfunction()
 
 # Adds the engine's LeakSanitizer settings (Engine/Tools/SanitizerDefaults.cpp) to a program in sanitizer builds:

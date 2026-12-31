@@ -65,20 +65,21 @@ bool AddToPlan(FCopyPlan& Plan,
 	return true;
 }
 
-/** The player's folder: everything but the linker's by-products, with the executable renamed. */
+/** The player's folder: everything but the linker's by-products and its symbols, with the executable renamed. */
 bool PlanPlayer(FCopyPlan& Plan,
 				const std::filesystem::path& Executable,
 				const std::string& ExecutableName,
 				std::string& OutError)
 {
 	const std::filesystem::path Folder = Executable.parent_path();
+	const std::filesystem::path Symbols = std::filesystem::path(Executable).replace_extension(".pdb");
 	std::error_code Error;
 	for (auto It = std::filesystem::recursive_directory_iterator(Folder, Error);
 		 !Error && It != std::filesystem::recursive_directory_iterator();
 		 It.increment(Error))
 	{
 		const std::filesystem::path& Path = It->path();
-		if (!IsFile(Path) || HasExtension(Path, {".ilk", ".exp", ".lib"}))
+		if (!IsFile(Path) || Path == Symbols || HasExtension(Path, {".ilk", ".exp", ".lib"}))
 		{
 			continue;
 		}

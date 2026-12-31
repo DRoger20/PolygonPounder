@@ -2,6 +2,7 @@
 #include "../AnimatedFbx.h"
 #include "../TestChildProcess.h"
 
+#include "Core/BuildConfiguration.h"
 #include "Core/Components.h"
 #include "Core/ImageIO.h"
 #include "Core/PathUtf8.h"
@@ -560,6 +561,15 @@ TEST_CASE("Agents export the game once the project is ready, and hear when the s
 	CHECK(Exported["Files"] ==
 		  FJson{"AgentGame.exe", "Prefabs/Crate.prefab.json", "Project.json", "Scenes/Main.scene.json"});
 	CHECK(std::filesystem::exists(Fixture.Project / "Export" / "Scenes" / "Main.scene.json"));
+
+	// A debug build says that its games are not for others; a release build has nothing to say.
+	const FJson Clean = Fixture.Run("ExportGame", FJson{{"Path", "Export"}});
+	CHECK(Clean.contains("Warnings") == bIsDebugBuild);
+	if (Clean.contains("Warnings"))
+	{
+		REQUIRE(Clean["Warnings"].size() == 1);
+		CHECK(Contains(Clean["Warnings"][0].get<std::string>(), "debug build"));
+	}
 
 	// The game gets the files on disk, so an agent hears about changes it has not saved.
 	Fixture.Ok("CreateEntity", FJson{{"Name", "Unsaved"}});

@@ -1,5 +1,5 @@
-# Builds Polygon Pounder on macOS (Apple Silicon) with Apple Clang, AddressSanitizer and UndefinedBehaviorSanitizer, and
-# runs both test executables. Vulkan runs on Metal through MoltenVK (Homebrew). macOS runner minutes are billed at ten
+# Builds Polygon Pounder on macOS (Apple Silicon) with Apple Clang, with AddressSanitizer and UndefinedBehaviorSanitizer
+# and as the Release build that games are made with, and runs both test executables. Vulkan runs on Metal through MoltenVK (Homebrew). macOS runner minutes are billed at ten
 # times the Linux rate for private repositories, so this workflow runs weekly and on demand instead of on every push.
 name: macOS
 
@@ -24,9 +24,17 @@ env:
 
 jobs:
   build-and-test:
-    name: Apple Clang Debug + ASan/UBSan
+    name: Apple Clang ${{ matrix.config }}${{ matrix.sanitizers == 'ON' && ' + ASan/UBSan' || '' }}
     runs-on: macos-15
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - config: Debug
+            sanitizers: ON
+          - config: Release
+            sanitizers: OFF
 
     steps:
       - uses: actions/checkout@v7
@@ -46,7 +54,9 @@ jobs:
 
       # -k 0 keeps building after a failure so one (expensive) run reports every compile error.
       - name: Configure
-        run: cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DPP_ENABLE_SANITIZERS=ON
+        run: >
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }}
+          -DPP_ENABLE_SANITIZERS=${{ matrix.sanitizers }}
 
       - name: Build
         run: cmake --build build -- -k 0

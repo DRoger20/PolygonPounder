@@ -53,6 +53,22 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
+Those are the builds to develop the engine with. Games are made with a Release build, which is also what CMake makes when
+no build type is given:
+
+```
+cmake -S . -B build-release -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build-release
+ctest --test-dir build-release --output-on-failure
+```
+
+A build's games are compiled as it is: the editor's `GameBuild.json` and the player it exports with are of its own
+configuration (and C# scripts are optimised if the engine is, `-p:Configuration`). So an export from a Debug build is
+slow and, on Windows, needs Microsoft's debug libraries, which only come with Visual Studio; the export warns of that
+(`bIsDebugBuild`, `Core/BuildConfiguration.h`). `PP_CHECK` checks in every build. Compilers warn of other things when
+they optimise, and code that is undefined may only then go wrong, so CI tests Release on every system: run it before
+committing what changes the build, exports or numeric code.
+
 On machines without a windowing system (CI containers, this sandbox) add `-DPP_HEADLESS_PLATFORM=ON`, which
 builds GLFW with only its Null platform so window and application tests still run.
 
@@ -94,10 +110,12 @@ tests from the developer prompt, which puts the ASan runtime DLL on `PATH`. Engi
 because Vulkan pulls in `<windows.h>`. Scripting links `nethost.dll` (the static `libnethost.lib` needs the static
 CRT), so every executable that links `PolygonPounder::Scripting` must call `PP_CopyRuntimeDlls`. Graphics tests need a
 Vulkan driver (an installed GPU driver with Vulkan support); without one they skip, so check that they actually ran.
-CI (`.github/workflows/windows.yml`) builds Debug and Debug + ASan with MSVC on every push to main and every pull
-request; its runners have no GPU, so graphics tests skip there. `.github/workflows/linux.yml` builds with GCC and
-Clang (Debug + ASan/UBSan) and runs the graphics tests on lavapipe; Clang warns about things GCC does not (for
-example unused constants), so check with both before relying on one.
+The Player's folder gets the C++ runtime of MSVC in Release builds (`PP_CopyCompilerRuntime`: `msvcp140.dll` and its
+sisters, which Microsoft lets programs carry), so that exported games start on machines without Visual Studio.
+CI (`.github/workflows/windows.yml`) builds Debug, Debug + ASan and Release with MSVC on every push to main and every
+pull request; its runners have no GPU, so graphics tests skip there. `.github/workflows/linux.yml` builds with GCC and
+Clang (Debug + ASan/UBSan) and with GCC in Release, and runs the graphics tests on lavapipe; Clang warns about things
+GCC does not (for example unused constants), so check with both before relying on one.
 
 ### macOS
 
@@ -109,7 +127,7 @@ validation layer manifest and GLFW load their dylibs by bare name, so run the te
 and the skip message says why. ASan on macOS does not forget the instrumented globals of a library that unloads, so a
 game module loaded again is reported as an ODR violation against its earlier copy: sanitizer builds compile without
 instrumented globals there (`PP_SANITIZER_COMPILE_OPTIONS`, `cmake/PPSanitizers.cmake`; tried without, December 2026).
-CI (`.github/workflows/macos.yml`) runs weekly and on demand only.
+CI (`.github/workflows/macos.yml`, Debug + ASan/UBSan and Release) runs weekly and on demand only.
 
 Warnings are errors. Debug builds should always be run with sanitizers before committing. Run both test executables
 (`ctest` does): `PolygonPounderTests` and `PolygonPounderScriptingTests`. Every program that creates a render device or
@@ -737,9 +755,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   Without them (offscreen, tests), or when one fails (no portal), Open and Save As ask for a typed path. Tests drive
   the flows with fake dialogs; the real ones cannot be tested automatically.
 - Game export: `ExportGame` (`Core/GameExport.h`) makes a folder that runs the game without the editor: the `Player`
-  app's folder (its libraries and Managed folder; the executable renamed after the project), Project.json without
-  `ScriptProject`, the project's content, its compiled C++ module and its built script assemblies. Content is every
-  file but hidden ones, the editor's `Editor.ini` and `Saved` folder, the C# project's sources and bin/obj, and the
+  app's folder (its libraries and Managed folder, not its .pdb; the executable renamed after the project), Project.json
+  without `ScriptProject`, the project's content, its compiled C++ module and its built script assemblies. Content is
+  every file but hidden ones, the editor's `Editor.ini` and `Saved` folder, the C# project's sources and bin/obj, and the
   output folder or any other earlier export. It checks everything first (a usable name, the start scene, built
   assemblies, no clashes with the player's files) and only writes into a new or empty folder or one an earlier export
   wrote: `PolygonPounderExport.json` lists that export's files, which the next one removes, so nothing else in the

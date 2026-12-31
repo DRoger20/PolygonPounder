@@ -18,7 +18,8 @@ struct FGameExportDesc
 	std::filesystem::path OutputFolder;
 	/**
 	 * The Player app (Engine/Tools/Player). Everything in its folder (the libraries it loads, the Managed folder with
-	 * the engine's assembly) is copied with it, and the executable is named after the project, keeping its extension.
+	 * the engine's assembly) is copied with it, but for its debugging symbols, and the executable is named after the
+	 * project, keeping its extension.
 	 */
 	std::filesystem::path PlayerExecutable;
 	/**

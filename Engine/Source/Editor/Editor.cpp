@@ -1,6 +1,7 @@
 #include "Editor/Editor.h"
 
 #include "Core/AnimationAssets.h"
+#include "Core/BuildConfiguration.h"
 #include "Core/EngineTypes.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
@@ -1247,6 +1248,15 @@ FGameExportResult FEditor::ExportGame(const std::filesystem::path& Folder)
 	{
 		Result.Warnings.push_back("The open scene has unsaved changes, which the game does not have: save, then export "
 								  "again");
+	}
+	if constexpr (bIsDebugBuild)
+	{
+		// The player is of the editor's own build.
+		if (Result.bSuccess)
+		{
+			Result.Warnings.push_back("This is a debug build of the engine, so the game is slow and may not start on "
+									  "other machines: export it with a release build to give it to others");
+		}
 	}
 	for (const std::string& Warning : Result.Warnings)
 	{

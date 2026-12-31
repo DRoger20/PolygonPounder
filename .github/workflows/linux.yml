@@ -1,5 +1,5 @@
 # Builds Polygon Pounder on Ubuntu 24.04 with GCC and Clang, with AddressSanitizer and UndefinedBehaviorSanitizer, and
-# runs both test executables. Mesa's lavapipe provides a software Vulkan driver and Xvfb an X server, so the graphics
+# as the Release build that games are made with, and runs both test executables. Mesa's lavapipe provides a software Vulkan driver and Xvfb an X server, so the graphics
 # tests, swapchain tests included, really run here.
 name: Linux
 
@@ -23,7 +23,7 @@ env:
 
 jobs:
   build-and-test:
-    name: ${{ matrix.name }} Debug + ASan/UBSan
+    name: ${{ matrix.name }} ${{ matrix.config }}${{ matrix.sanitizers == 'ON' && ' + ASan/UBSan' || '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
@@ -33,9 +33,18 @@ jobs:
           - name: GCC
             cc: gcc
             cxx: g++
+            config: Debug
+            sanitizers: ON
           - name: Clang
             cc: clang
             cxx: clang++
+            config: Debug
+            sanitizers: ON
+          - name: GCC
+            cc: gcc
+            cxx: g++
+            config: Release
+            sanitizers: OFF
 
     steps:
       - uses: actions/checkout@v7
@@ -60,12 +69,13 @@ jobs:
 
       - name: Configure
         run: >
-          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug
+          cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=${{ matrix.config }}
           -DCMAKE_C_COMPILER=${{ matrix.cc }} -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
-          -DPP_ENABLE_SANITIZERS=ON -DGLFW_BUILD_WAYLAND=OFF
+          -DPP_ENABLE_SANITIZERS=${{ matrix.sanitizers }} -DGLFW_BUILD_WAYLAND=OFF
 
+      # -k 0 keeps building after a failure so that one run reports every compile error.
       - name: Build
-        run: cmake --build build
+        run: cmake --build build -- -k 0
 
       # Verbose, so that each test case's time is printed as it ends: two runs were stopped mid-test with a runner
       # shutdown and no output at all, and the last name printed shows where.

@@ -42,6 +42,7 @@ struct FExportFixture
 			PlayerFolder / "Player.exe", std::filesystem::perms::owner_exec, std::filesystem::perm_options::add);
 		Write(PlayerFolder / "nethost.dll", "library");
 		Write(PlayerFolder / "Player.ilk", "linker state");
+		Write(PlayerFolder / "Player.pdb", "player symbols");
 		Write(PlayerFolder / "Managed/PolygonPounder.Scripting.dll", "engine assembly");
 
 		WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game",

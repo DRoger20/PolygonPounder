@@ -1,5 +1,6 @@
 #include "AgentGame.h"
 
+#include "Core/BuildConfiguration.h"
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
 #include "Core/ProjectTemplate.h"
@@ -317,15 +318,30 @@ TEST_CASE("A C++ game is made, compiled, played, changed while it plays, and exp
 	CHECK(std::filesystem::exists(Game.Root / "Saved/SaveGames/Slot 1.save.json"));
 
 	// 7. The exported game has the compiled code but not its source, and runs without any part of .NET.
-	const FJson Exported = Game.Ok("ExportGame", FJson{{"Path", "Export"}});
+	const FJson Response = Game.Api->Execute(FJson{{"Command", "ExportGame"}, {"Args", {{"Path", "Export"}}}});
+	REQUIRE_MESSAGE(Response["Ok"] == true, WriteJson(Response));
+	// All there is to warn of is that games of a debug build are not for others.
+	const FJson Warnings = Response.value("Warnings", FJson::array());
+	CHECK_MESSAGE(Warnings.size() == (bIsDebugBuild ? 1u : 0u), WriteJson(Warnings));
+	const FJson& Exported = Response["Result"];
+	std::vector<std::string> Names;
 	for (const FJson& File : Exported["Files"])
 	{
 		const std::string Name = File.get<std::string>();
+		Names.push_back(Name);
 		CHECK_MESSAGE(!Name.starts_with("Source/"), Name);
 		CHECK_MESSAGE(!Name.starts_with("Intermediate/"), Name);
 		CHECK_MESSAGE(!Name.starts_with("Saved/"), Name);
 		CHECK_MESSAGE(Name != "CMakeLists.txt", Name);
+		CHECK_MESSAGE(Name != "Player.pdb", Name);
 	}
+#if defined(_MSC_VER) && defined(NDEBUG)
+	// It brings the compiler's runtime along, which Windows does not have by itself.
+	for (const char* Library : {"msvcp140.dll", "vcruntime140.dll", "vcruntime140_1.dll"})
+	{
+		CHECK_MESSAGE(std::find(Names.begin(), Names.end(), Library) != Names.end(), Library);
+	}
+#endif
 	const std::filesystem::path Export = Game.Root / "Export";
 	std::filesystem::remove_all(Export / "Managed");
 	Game.CloseEditor();
