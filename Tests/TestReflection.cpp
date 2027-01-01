@@ -262,36 +262,15 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	{
 		Names.push_back(Info->Name);
 	}
-	CHECK(Names == std::vector<std::string>{"Transform",
-											"Camera",
-											"DirectionalLight",
-											"PointLight",
-											"SpotLight",
-											"Environment",
-											"Fog",
-											"MeshRenderer",
-											"Collider",
-											"NavMeshBounds",
-											"RigidBody",
-											"Character",
-											"Joint",
-											"AnimationPlayer",
-											"AnimationLayer",
-											"BoneAttachment",
-											"ParticleSystem",
-											"Trail",
-											"AudioSource",
-											"ReverbZone",
-											"AudioListener",
-											"Widget",
-											"TextBlock",
-											"Image",
-											"ProgressBar",
-											"Button",
-											"Script",
-											"Actor",
-											"WorldSettings",
-											"LevelStreaming"});
+	CHECK(
+		Names ==
+		std::vector<std::string>{
+			"Transform",   "Camera",		  "DirectionalLight", "PointLight",		"SpotLight",	  "Environment",
+			"Fog",		   "MeshRenderer",	  "Collider",		  "NavMeshBounds",	"RigidBody",	  "Character",
+			"Joint",	   "AnimationPlayer", "AnimationLayer",	  "BoneAttachment", "ParticleSystem", "Trail",
+			"AudioSource", "ReverbZone",	  "AudioListener",	  "Widget",			"TextBlock",	  "Image",
+			"ProgressBar", "Button",		  "Script",			  "Actor",			"WorldSettings",  "LevelStreaming",
+			"Landscape"});
 	CHECK(Types.GetEnums().size() == 17);
 	CHECK(Types.FindComponentType<FNameComponent>() == nullptr);
 	CHECK(Types.FindComponentType<FHierarchyComponent>() == nullptr);

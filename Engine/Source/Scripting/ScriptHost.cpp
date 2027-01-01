@@ -217,6 +217,7 @@ struct FScriptContext
 	const FInputState* Input = nullptr;
 	IPhysicsWorld* Physics = nullptr;
 	INavigationSystem* Navigation = nullptr;
+	const FLandscapeLibrary* Landscapes = nullptr;
 	IAudioEngine* Audio = nullptr;
 	/** The loop of the session, which Application ends and pauses; null when nothing would. */
 	FEngineLoop* Loop = nullptr;
@@ -1005,6 +1006,22 @@ int32 NativeSetGravity(const float* Gravity)
 	return ToStatus(EScriptStatus::Ok);
 }
 
+// ---- Landscapes ----
+
+int32 NativeGetLandscapeHeight(const float* Location, float* OutHeight)
+{
+	glm::vec3 Place;
+	if (GContext == nullptr || GContext->Scene == nullptr || !ReadVector(Location, Place))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	const std::optional<float> Height = GContext->Landscapes != nullptr
+											? FindLandscapeHeight(*GContext->Scene, *GContext->Landscapes, Place)
+											: std::nullopt;
+	*OutHeight = Height.value_or(0.0f);
+	return Height ? 1 : 0;
+}
+
 // ---- Navigation ----
 
 INavigationSystem* GetNavigation()
@@ -1445,6 +1462,7 @@ FScriptNativeApi MakeNativeApi()
 	Api.ProjectPointToNavigation = &NativeProjectPointToNavigation;
 	Api.NavigationRaycast = &NativeNavigationRaycast;
 	Api.GetRandomNavigationPoint = &NativeGetRandomNavigationPoint;
+	Api.GetLandscapeHeight = &NativeGetLandscapeHeight;
 	return Api;
 }
 
@@ -2334,6 +2352,11 @@ void FScriptHost::SetNavigation(INavigationSystem* Navigation)
 	Impl->Context.Navigation = Navigation;
 }
 
+void FScriptHost::SetLandscapes(const FLandscapeLibrary* Landscapes)
+{
+	Impl->Context.Landscapes = Landscapes;
+}
+
 void FScriptHost::SetWidgetInput(const FWidgetInput* WidgetInput)
 {
 	Impl->UseWidgetInput(WidgetInput);
@@ -2442,6 +2465,7 @@ FScriptSessionSystem::FScriptSessionSystem(FScriptHost& InHost, FScene& InScene,
 {
 	SessionHost.SetPhysics(Desc.Physics);
 	SessionHost.SetNavigation(Desc.Navigation);
+	SessionHost.SetLandscapes(Desc.Landscapes);
 	SessionHost.SetAudio(Desc.Audio);
 	SessionHost.SetInput(Desc.Input);
 	SessionHost.SetWidgetInput(Desc.WidgetInput);
@@ -2456,6 +2480,7 @@ FScriptSessionSystem::~FScriptSessionSystem()
 	SessionHost.DestroyAllScripts(Scene);
 	SessionHost.SetPhysics(nullptr);
 	SessionHost.SetNavigation(nullptr);
+	SessionHost.SetLandscapes(nullptr);
 	SessionHost.SetAudio(nullptr);
 	SessionHost.SetInput(nullptr);
 	SessionHost.SetWidgetInput(nullptr);

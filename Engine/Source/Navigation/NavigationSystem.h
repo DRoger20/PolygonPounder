@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/LandscapeLibrary.h"
 #include "Core/NavigationTypes.h"
 #include "Core/PhysicsTypes.h"
 #include "Core/System.h"
@@ -12,6 +13,8 @@ struct FNavigationDesc
 {
 	/** Where the shapes of colliders come from (MakeColliderSurfaceSource). Without it, there is no nav mesh. */
 	FColliderSurfaceSource Surfaces;
+	/** Where the ground of landscapes comes from, for the colliders that have it (GetColliderLandscape). */
+	FLandscapeSource Landscapes;
 	/**
 	 * Threads that make a whole nav mesh, together with the calling one, which waits for them; it is the same with any
 	 * number of them. Changes later on are made by the calling thread alone.

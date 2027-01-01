@@ -72,3 +72,4 @@ using FSoundAsset = TAssetHandle<EAssetType::Sound>;
 using FFontAsset = TAssetHandle<EAssetType::Font>;
 using FSkeletonAsset = TAssetHandle<EAssetType::Skeleton>;
 using FAnimationAsset = TAssetHandle<EAssetType::Animation>;
+using FLandscapeAsset = TAssetHandle<EAssetType::Landscape>;

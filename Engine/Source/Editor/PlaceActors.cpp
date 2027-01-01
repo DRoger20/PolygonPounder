@@ -328,6 +328,12 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 		 "What this scene has other than the rest of the project: its own GameMode, or None for a menu",
 		 FJson{{"WorldSettings", FJson::object()}},
 		 0.0f},
+		{"Landscape",
+		 "Basic",
+		 "Ground with hills and valleys, 512 m along each side, flat at first. The Landscape panel changes it, and "
+		 "makes others",
+		 MakeLandscapeComponents("builtin:Landscape"),
+		 0.0f},
 		{"Directional Light",
 		 "Lights",
 		 "Light from far away, such as the sun's, along the entity's -Z axis, with shadows",
@@ -542,6 +548,11 @@ bool IsRoot(const FJson& Entity)
 	return Parent == Entity.end() || Parent->is_null();
 }
 } // namespace
+
+FJson MakeLandscapeComponents(const std::string& Reference)
+{
+	return FJson{{"Landscape", FJson{{"Landscape", Reference}}}, {"Collider", FJson{{"Shape", "Mesh"}}}};
+}
 
 FJson MakePlaceableDocument(const FPlaceableActor& Actor)
 {

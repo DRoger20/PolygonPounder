@@ -4,6 +4,7 @@
 #include "Core/AudioTypes.h"
 #include "Core/Components.h"
 #include "Core/Entity.h"
+#include "Core/LandscapeLibrary.h"
 #include "Core/NavigationTypes.h"
 #include "Core/PhysicsTypes.h"
 #include "Core/Reflection.h"
@@ -133,6 +134,8 @@ public:
 
 	/** Swaps what finds ways for scripts; nullptr makes the Navigation class throw. */
 	void SetNavigation(INavigationSystem* Navigation);
+	/** Swaps where scripts find the ground of landscapes; with nullptr there is none. */
+	void SetLandscapes(const FLandscapeLibrary* Landscapes);
 
 	/** Swaps where scripts hear of the user interface's buttons from; nullptr for nowhere. */
 	void SetWidgetInput(const FWidgetInput* WidgetInput);
@@ -217,6 +220,7 @@ struct FScriptSessionDesc
 {
 	IPhysicsWorld* Physics = nullptr;
 	INavigationSystem* Navigation = nullptr;
+	const FLandscapeLibrary* Landscapes = nullptr;
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
 	const FWidgetInput* WidgetInput = nullptr;

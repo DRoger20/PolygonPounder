@@ -8,12 +8,14 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <cstring>
 #include <initializer_list>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <variant>
@@ -55,10 +57,11 @@ enum class EAssetType : uint8
 	Font,
 	Skeleton,
 	Animation,
+	Landscape,
 };
 
 /** How many asset types there are. */
-inline constexpr size_t NumAssetTypes = static_cast<size_t>(EAssetType::Animation) + 1;
+inline constexpr size_t NumAssetTypes = static_cast<size_t>(EAssetType::Landscape) + 1;
 
 const char* LexToString(EPropertyType Type);
 const char* LexToString(EAssetType Type);
@@ -285,9 +288,26 @@ public:
 	template <auto Member>
 	TComponentTypeBuilder& AssetProperty(std::string Name, EAssetType AssetType, std::string Description = {});
 
+	/**
+	 * Reflects a member of one element of an array of structs, which has a name of its own:
+	 * ElementProperty<&FFooComponent::Bars, 0, &FBar::Size>("Bar1Size", "How large the first is").
+	 */
+	template <auto Array, size_t Index, auto Member>
+	TComponentTypeBuilder&
+	ElementProperty(std::string Name, std::string Description = {}, EPropertyFlags Flags = EPropertyFlags::None);
+	template <auto Array, size_t Index, auto Member>
+	TComponentTypeBuilder& ElementAssetProperty(std::string Name, EAssetType AssetType, std::string Description = {});
+
 private:
+	FPropertyInfo&
+	AddProperty(std::string&& Name, std::string&& Description, EPropertyFlags Flags, void* (*Access)(void* Component));
+	template <typename FField>
+	void SetType(FPropertyInfo& Property);
+	/** The addresses of a member, and of one of an array's element, in a component. */
 	template <auto Member>
-	FPropertyInfo& AddProperty(std::string&& Name, std::string&& Description, EPropertyFlags Flags);
+	static void* AccessMember(void* Component);
+	template <auto Array, size_t Index, auto Member>
+	static void* AccessElement(void* Component);
 
 	const FTypeRegistry& Types;
 	FComponentTypeInfo& Info;
@@ -383,29 +403,43 @@ private:
 
 template <typename TComponent>
 template <auto Member>
-FPropertyInfo&
-TComponentTypeBuilder<TComponent>::AddProperty(std::string&& Name, std::string&& Description, EPropertyFlags Flags)
+void* TComponentTypeBuilder<TComponent>::AccessMember(void* Component)
 {
 	using FTraits = TMemberPointerTraits<decltype(Member)>;
 	static_assert(std::is_base_of_v<typename FTraits::FClass, TComponent>, "Member belongs to another type");
+	return &(static_cast<TComponent*>(Component)->*Member);
+}
 
+template <typename TComponent>
+template <auto Array, size_t Index, auto Member>
+void* TComponentTypeBuilder<TComponent>::AccessElement(void* Component)
+{
+	using FTraits = TMemberPointerTraits<decltype(Array)>;
+	static_assert(std::is_base_of_v<typename FTraits::FClass, TComponent>, "Array belongs to another type");
+	static_assert(Index < std::tuple_size_v<typename FTraits::FField>, "The array has no such element");
+	return &((static_cast<TComponent*>(Component)->*Array)[Index].*Member);
+}
+
+template <typename TComponent>
+FPropertyInfo& TComponentTypeBuilder<TComponent>::AddProperty(std::string&& Name,
+															  std::string&& Description,
+															  EPropertyFlags Flags,
+															  void* (*Access)(void* Component))
+{
 	PP_CHECKF(!Name.empty(), "Property names cannot be empty");
 	PP_CHECKF(Info.FindProperty(Name) == nullptr, "Duplicate property name");
 	FPropertyInfo& Property = Info.Properties.emplace_back();
 	Property.Name = std::move(Name);
 	Property.Description = std::move(Description);
 	Property.Flags = Flags;
-	Property.Access = [](void* Component) -> void* { return &(static_cast<TComponent*>(Component)->*Member); };
+	Property.Access = Access;
 	return Property;
 }
 
 template <typename TComponent>
-template <auto Member>
-TComponentTypeBuilder<TComponent>&
-TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Description, EPropertyFlags Flags)
+template <typename FField>
+void TComponentTypeBuilder<TComponent>::SetType(FPropertyInfo& Property)
 {
-	using FField = typename TMemberPointerTraits<decltype(Member)>::FField;
-	FPropertyInfo& Property = AddProperty<Member>(std::move(Name), std::move(Description), Flags);
 	if constexpr (std::is_enum_v<FField>)
 	{
 		Property.Type = EPropertyType::Enum;
@@ -433,6 +467,25 @@ TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Descri
 			  "Only String properties can name a game mode");
 	PP_CHECKF(!Property.HasFlag(EPropertyFlags::SceneFile) || Property.Type == EPropertyType::String,
 			  "Only String properties can name a scene file");
+}
+
+template <typename TComponent>
+template <auto Member>
+TComponentTypeBuilder<TComponent>&
+TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Description, EPropertyFlags Flags)
+{
+	SetType<typename TMemberPointerTraits<decltype(Member)>::FField>(
+		AddProperty(std::move(Name), std::move(Description), Flags, &AccessMember<Member>));
+	return *this;
+}
+
+template <typename TComponent>
+template <auto Array, size_t Index, auto Member>
+TComponentTypeBuilder<TComponent>&
+TComponentTypeBuilder<TComponent>::ElementProperty(std::string Name, std::string Description, EPropertyFlags Flags)
+{
+	SetType<typename TMemberPointerTraits<decltype(Member)>::FField>(
+		AddProperty(std::move(Name), std::move(Description), Flags, &AccessElement<Array, Index, Member>));
 	return *this;
 }
 
@@ -441,9 +494,24 @@ template <auto Member>
 TComponentTypeBuilder<TComponent>&
 TComponentTypeBuilder<TComponent>::AssetProperty(std::string Name, EAssetType AssetType, std::string Description)
 {
-	using FField = typename TMemberPointerTraits<decltype(Member)>::FField;
-	static_assert(std::is_same_v<FField, uint32>, "Asset properties hold uint32 asset ids");
-	FPropertyInfo& Property = AddProperty<Member>(std::move(Name), std::move(Description), EPropertyFlags::None);
+	static_assert(std::is_same_v<typename TMemberPointerTraits<decltype(Member)>::FField, uint32>,
+				  "Asset properties hold uint32 asset ids");
+	FPropertyInfo& Property =
+		AddProperty(std::move(Name), std::move(Description), EPropertyFlags::None, &AccessMember<Member>);
+	Property.Type = EPropertyType::Asset;
+	Property.AssetType = AssetType;
+	return *this;
+}
+
+template <typename TComponent>
+template <auto Array, size_t Index, auto Member>
+TComponentTypeBuilder<TComponent>&
+TComponentTypeBuilder<TComponent>::ElementAssetProperty(std::string Name, EAssetType AssetType, std::string Description)
+{
+	static_assert(std::is_same_v<typename TMemberPointerTraits<decltype(Member)>::FField, uint32>,
+				  "Asset properties hold uint32 asset ids");
+	FPropertyInfo& Property = AddProperty(
+		std::move(Name), std::move(Description), EPropertyFlags::None, &AccessElement<Array, Index, Member>);
 	Property.Type = EPropertyType::Asset;
 	Property.AssetType = AssetType;
 	return *this;

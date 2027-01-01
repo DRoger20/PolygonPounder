@@ -7,6 +7,7 @@
 #include "Editor/EditorScripting.h"
 #include "Editor/EditorSession.h"
 #include "Editor/EntityVisuals.h"
+#include "Editor/LandscapeEditing.h"
 #include "Editor/PlaceActors.h"
 #include "Editor/TransformGizmo.h"
 #include "Graphics/RenderDevice.h"
@@ -65,6 +66,9 @@ enum class EPrefabRequest : uint8
 	/** To open the prefab that it is an instance of. */
 	Open,
 };
+
+/** The path that a drop of EditorDragAsset has. */
+std::string ReadAssetPayload(const ImGuiPayload& Payload);
 
 /** ImGui::InputText over a std::string, which grows as needed. Hint is shown greyed while it is empty. */
 bool EditorInputText(const char* Label,
@@ -198,13 +202,15 @@ public:
 
 	/**
 	 * Assets, when given, is the project's: dropped files are relative to its root. Navigation, when given, is kept up
-	 * to date with the scene while the nav mesh shows.
+	 * to date with the scene while the nav mesh shows. While Sculptor, when given, is usable, the left button changes
+	 * the ground (with Shift the other way round) rather than selecting, and [ and ] the size of its brush.
 	 */
 	void Draw(FEditorSession& Session,
 			  FRenderer& Renderer,
 			  FRenderDevice& Device,
-			  const FAssetManager* Assets = nullptr,
-			  INavigationSystem* Navigation = nullptr);
+			  FAssetManager* Assets = nullptr,
+			  INavigationSystem* Navigation = nullptr,
+			  FLandscapeSculptor* Sculptor = nullptr);
 
 	FEditorCamera& GetCamera() { return Camera; }
 	FTransformGizmo& GetGizmo() { return Gizmo; }
@@ -275,6 +281,9 @@ public:
 	/** True while the mouse drags the selected widgets: a gesture, whose changes are one undo step. */
 	bool IsDraggingWidget() const { return DragMode == EDragMode::Widget; }
 
+	/** True while the mouse changes the ground: a gesture too. */
+	bool IsSculpting() const { return DragMode == EDragMode::Sculpt; }
+
 	/** The texture the scene was last rendered into (null before the first frame). */
 	nvrhi::ITexture* GetSceneTexture() const { return SceneTexture; }
 
@@ -296,6 +305,8 @@ private:
 		Widget,
 		/** The left button elsewhere: selecting what is in a box. */
 		Box,
+		/** The left button while the ground is to be changed. */
+		Sculpt,
 	};
 
 	/** A widget that is dragged, and its FWidgetComponent::Position before. */
@@ -325,6 +336,12 @@ private:
 	void DragWidgets(FEditorSession& Session);
 	/** Draws the box and selects what is in it. */
 	void DragBox(FEditorSession& Session, const FRenderer& Renderer, const FRenderView& View);
+	/** Changes the ground under the mouse while the left button is down, and draws the brush on it. */
+	void Sculpt(FEditorSession& Session,
+				FLandscapeSculptor& Sculptor,
+				FAssetManager& Assets,
+				const FRenderView& View,
+				bool bHovered);
 	/** The gizmo, which moves all that is selected in the world. */
 	void MoveSelection(FEditorSession& Session, const FRenderView& View);
 	/** Puts the nav mesh into View, or a message at the bottom of the image if there is none. */

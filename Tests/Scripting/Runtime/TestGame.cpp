@@ -6,6 +6,8 @@
 #include "Core/GameExport.h"
 #include "Core/ImageIO.h"
 #include "Core/Json.h"
+#include "Core/LandscapeLibrary.h"
+#include "Core/LandscapeTools.h"
 #include "Core/PathUtf8.h"
 #include "Graphics/Renderer.h"
 #include "Platform/Input.h"
@@ -785,6 +787,60 @@ TEST_CASE("A game's scripts find their way over the nav mesh of its scene")
 	CHECK(NearestToCamera > 4.0f);
 	CHECK(GetPlace().x == doctest::Approx(4.0f).epsilon(0.1));
 	CHECK(std::abs(GetPlace().z) < 0.3f);
+	CHECK(Capture.GetErrors() == "no error was logged");
+}
+
+TEST_CASE("A game's characters walk over the hills of its landscape, along the nav mesh")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	std::filesystem::copy_file(PP_TEST_SCRIPTS_ASSEMBLY, Project.Root / "TestScripts.dll");
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Main.json",
+		"ScriptAssemblies": ["TestScripts.dll"] })");
+	// A ridge across the way, too long to go around it.
+	FLandscapeBrush Ridge;
+	Ridge.Radius = 7.0f;
+	Ridge.Falloff = 1.0f;
+	Ridge.Amount = 2.5f;
+	const std::vector<glm::vec2> Way = {{0.0f, -60.0f}, {0.0f, 60.0f}};
+	const std::shared_ptr<const FLandscape> Ground =
+		ApplyLandscapeBrush(*FLandscape::MakeFlat({2, 2, 1.0f}), Ridge, Way);
+	REQUIRE(SaveLandscapeToFile(*Ground, Project.Root / "Landscapes" / "Hills.landscape"));
+	Project.Write("Main.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 1, "Name": "Ground", "Components": {
+			"Landscape": { "Landscape": "Landscapes/Hills.landscape" }, "Collider": { "Shape": "Mesh" } } },
+		{ "Id": 3, "Name": "Bounds", "Components": { "NavMeshBounds": { "Size": [30, 12, 20] } } },
+		{ "Id": 4, "Name": "Flag", "Components": { "Transform": { "Position": [9, 0, 0] } } },
+		{ "Id": 5, "Name": "Walker", "Components": {
+			"Transform": { "Position": [-9, 0.9, 0] },
+			"Collider": { "Shape": "Capsule", "HalfExtents": [0.35, 0.55, 0.35] },
+			"Character": {},
+			"Script": { "Scripts": [ { "Class": "TestScripts.PathWalker",
+				"Fields": { "Goal": { "Type": "Entity", "Value": 4 } } } ] } } }
+	] })");
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
+	FScopedLogCapture Capture(ELogVerbosity::Log);
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	float Highest = 0.0f;
+	float Farthest = 0.0f;
+	for (int32 Frame = 0; Frame < 900 && Capture.Count("Walker is there") == 0; ++Frame)
+	{
+		Game->Update(FrameSeconds);
+		FScene& Scene = Game->GetScene();
+		const glm::vec3 Place =
+			Scene.GetRegistry().GetComponent<FTransformComponent>(Scene.FindEntityByName("Walker")).Position;
+		const float Feet = Place.y - 0.9f;
+		Highest = std::max(Highest, Feet);
+		Farthest = std::max(Farthest, std::abs(Feet - *Ground->GetHeight(glm::vec2(Place.x, Place.z))));
+	}
+	CHECK_MESSAGE(Capture.Count("partial: False") == 1, Capture.GetErrors());
+	CHECK_MESSAGE(Capture.Count("Walker is there") == 1, Capture.GetErrors());
+	CHECK(Highest > 2.3f);
+	// A capsule on a slope touches it with its side, so its middle is a little higher above it.
+	CHECK(Farthest < 0.2f);
 	CHECK(Capture.GetErrors() == "no error was logged");
 }
 #endif

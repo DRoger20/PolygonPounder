@@ -2,6 +2,7 @@
 
 #include "Core/Assert.h"
 #include "Core/Components.h"
+#include "Core/LandscapeLibrary.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
 
@@ -968,6 +969,60 @@ void FEditorSession::MarkModified(std::string_view Description)
 	bUncommitted = true;
 }
 
+// ---- Landscapes ----
+
+bool FEditorSession::ChangeLandscape(FLandscapeId Id,
+									 std::shared_ptr<const FLandscape> Ground,
+									 std::string_view Description)
+{
+	std::shared_ptr<const FLandscape> Before = Landscapes != nullptr ? Landscapes->Find(Id) : nullptr;
+	if (bPlaying || Before == nullptr || Ground == nullptr)
+	{
+		return false;
+	}
+	if (Before == Ground)
+	{
+		return true;
+	}
+	MarkModified(Description);
+	const auto Found = std::find_if(PendingLandscapes.begin(),
+									PendingLandscapes.end(),
+									[Id](const FLandscapeChange& Change) { return Change.Id == Id; });
+	if (Found != PendingLandscapes.end())
+	{
+		Found->After = Ground;
+	}
+	else
+	{
+		PendingLandscapes.push_back({Id, std::move(Before), Ground});
+	}
+	Landscapes->Replace(Id, std::move(Ground));
+	return true;
+}
+
+bool FEditorSession::SaveLandscapes()
+{
+	if (Landscapes == nullptr || GetPrefabs() == nullptr)
+	{
+		return true;
+	}
+	bool bSaved = true;
+	for (const FLandscapeId Id : Landscapes->GetModified())
+	{
+		const std::string Reference = Assets->GetAssetPath(EAssetType::Landscape, Id);
+		if (SaveLandscapeToFile(*Landscapes->Find(Id), GetPrefabs()->GetProjectRoot() / PathFromUtf8(Reference)))
+		{
+			Landscapes->MarkSaved(Id);
+		}
+		else
+		{
+			PP_LOG(Editor, Error, "The landscape \"%s\" cannot be written", Reference.c_str());
+			bSaved = false;
+		}
+	}
+	return bSaved;
+}
+
 bool FEditorSession::IsModified() const
 {
 	return bUncommitted || Current.Version != SavedVersion;
@@ -1038,6 +1093,10 @@ bool FEditorSession::Undo()
 	const std::vector<FPrefabChange>& Changes = RedoStack.back().Prefabs;
 	std::for_each(
 		Changes.rbegin(), Changes.rend(), [this](const FPrefabChange& Change) { RestorePrefab(Change, true); });
+	for (const FLandscapeChange& Change : RedoStack.back().Landscapes)
+	{
+		Landscapes->Replace(Change.Id, Change.Before);
+	}
 	Current = std::move(UndoStack.back());
 	UndoStack.pop_back();
 	RestoreCurrent();
@@ -1062,6 +1121,10 @@ bool FEditorSession::Redo()
 	for (const FPrefabChange& Change : Current.Prefabs)
 	{
 		RestorePrefab(Change, false);
+	}
+	for (const FLandscapeChange& Change : Current.Landscapes)
+	{
+		Landscapes->Replace(Change.Id, Change.After);
 	}
 	RestoreCurrent();
 	return true;
@@ -1128,6 +1191,11 @@ void FEditorSession::ResetHistory()
 	RedoStack.clear();
 	bUncommitted = false;
 	PendingDescription.clear();
+	PendingLandscapes.clear();
+	if (Landscapes != nullptr)
+	{
+		Landscapes->RevertModified();
+	}
 }
 
 void FEditorSession::BeginEdit()
@@ -1162,7 +1230,8 @@ void FEditorSession::Record(std::string_view Description)
 	bUncommitted = false;
 	PendingDescription.clear();
 	Next.Prefabs = std::exchange(PendingPrefabs, {});
-	if (Next.Document == Current.Document)
+	Next.Landscapes = std::exchange(PendingLandscapes, {});
+	if (Next.Document == Current.Document && Next.Landscapes.empty())
 	{
 		// Nothing to undo; the handles and selection still describe the scene as it is.
 		Current.Saved = std::move(Next.Saved);
@@ -1312,7 +1381,7 @@ bool FEditorSession::SaveSceneAs(const std::filesystem::path& Path)
 	}
 	Commit();
 	const FSceneSerializer Serializer(Types, Assets);
-	if (!Serializer.SaveSceneToFile(*Scene, Path))
+	if (!SaveLandscapes() || !Serializer.SaveSceneToFile(*Scene, Path))
 	{
 		return false;
 	}

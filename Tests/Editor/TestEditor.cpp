@@ -2646,3 +2646,70 @@ TEST_CASE("Lights have icons in the viewport, which select them, and the selecte
 	CHECK(CountLines() == NumOther);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+TEST_CASE("The mouse sculpts the ground in the viewport, one step for each stroke")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	FViewportPanel& Viewport = Fixture.Editor->GetViewport();
+	FLandscapeSculptor& Sculptor = Fixture.Editor->GetLandscapeSculptor();
+	std::string Error;
+	const FEntity Ground = CreateLandscape(
+		Session, Fixture.Editor->GetAssets(), "Ground", FLandscape::MakeFlat({1, 1, 1.0f}), glm::vec3(0.0f), Error);
+	REQUIRE_MESSAGE(!Ground.IsNull(), Error);
+	Viewport.GetCamera().Frame(glm::vec3(0.0f), 20.0f);
+	Fixture.Frames(3);
+	ImGui::SetWindowFocus(LandscapePanelName);
+	Fixture.Frames(3);
+	const glm::vec2 Middle = Viewport.GetImageOrigin() + Viewport.GetImageSize() * 0.5f;
+	const auto GetHeight = [&Session] { return *GetLandscapeOf(Session, FindLandscapeEntity(Session))->GetHeight({}); };
+
+	// Without a tool, the mouse selects.
+	Fixture.Click(Middle);
+	CHECK(GetHeight() == 0.0f);
+	CHECK(Session.GetSelection() == Ground);
+
+	Sculptor.bActive = true;
+	// Little, or the hill would grow towards the camera and the mouse would point at its side.
+	Sculptor.Speed = 12.0f;
+	Sculptor.SetRadius(5.0f);
+	Session.Select(NullEntity);
+	Fixture.MoveMouse(Middle);
+	Fixture.SetButton(ImGuiMouseButton_Left, true);
+	CHECK(Viewport.IsSculpting());
+	Fixture.Frames(4);
+	CHECK(Session.HasUncommittedChanges());
+	Fixture.SetButton(ImGuiMouseButton_Left, false);
+	Fixture.Frames(1);
+	CHECK_FALSE(Viewport.IsSculpting());
+	CHECK_FALSE(Session.HasUncommittedChanges());
+	const float Raised = GetHeight();
+	CHECK(Raised > 0.5f);
+	CHECK(Session.GetSelection().IsNull());
+	CHECK(Session.GetUndoDescription() == "Sculpt Landscape");
+
+	// Shift digs, the brackets change the brush, and Escape gives the mouse back.
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, true);
+	Fixture.Frames(1);
+	Fixture.Click(Middle);
+	ImGui::GetIO().AddKeyEvent(ImGuiMod_Shift, false);
+	Fixture.Frames(1);
+	CHECK(GetHeight() < Raised);
+	Fixture.PressKey(ImGuiKey_RightBracket);
+	CHECK(Sculptor.Brush.Radius == doctest::Approx(5.75f));
+	Fixture.PressKey(ImGuiKey_LeftBracket);
+	CHECK(Sculptor.Brush.Radius == doctest::Approx(5.0f));
+	CHECK(Session.Undo());
+	CHECK(GetHeight() == doctest::Approx(Raised));
+	CHECK(Session.Undo());
+	CHECK(GetHeight() == 0.0f);
+	Fixture.PressKey(ImGuiKey_Escape);
+	CHECK_FALSE(Sculptor.bActive);
+
+	// Nor does it dig while another panel is in front.
+	Sculptor.bActive = true;
+	ImGui::SetWindowFocus(PlaceActorsPanelName);
+	Fixture.Frames(3);
+	CHECK_FALSE(Sculptor.bActive);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

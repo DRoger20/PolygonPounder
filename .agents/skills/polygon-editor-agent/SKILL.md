@@ -80,6 +80,16 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - Music: `"AudioSource": { "Sound": "Music/Theme.ogg", "Group": "Music", "Spatial": false, "Loop": true, "PlayOnStart": true }`.
   Options menus set a volume per `Group` (Effects, Music, Voice, Interface). A cave or a hall echoes with a
   `"ReverbZone": { "Size": [20, 8, 20], "Volume": 0.5, "DecayTime": 3 }` around it.
+- Ground with hills: `CreateLandscape { "Name": "Valley", "TilesX": 8, "TilesZ": 8, "Spacing": 1 }` makes 512 x 512 m of
+  solid, flat ground around the middle of the world (or with the heights of a `Heightmap`), and `EditLandscape` shapes it
+  with a list of `Strokes`. In this order they make a country: `{ "Tool": "Noise", "Amount": 40, "NoiseSize": 140 }` for
+  hills everywhere; `Raise` with a large `Radius` and `"Falloff": 1` along a `Way` for mountains, and `Noise` with a small
+  `NoiseSize` over them; `{ "Tool": "Flatten", "Way": [[-200, 100], [0, 60], [200, 40]], "Radius": 20, "Height": 2,
+  "EndHeight": 10 }` for a road or a place to build on, `Smooth` along the same way; then `{ "Tool": "Paint", "Layer": 2,
+  "MinSlope": 32 }` for rock where it is steep and a `Way` with another layer for the road. `DescribeLandscape { "Places":
+  [[x, z], ...] }` gives the height, slope and layers of the ground, to put things onto it: a character's or a box's
+  Position is that Height plus half of its own. The layers' colours and textures are properties of the `Landscape`
+  component (`Layer1Color`, `Layer1Texture` and so on). `Spacing` makes larger ground with the same detail per square.
 - Effects are `ParticleSystem` components, several on entities below each other for one effect. Smoke:
   `"ParticleSystem": { "Texture": "builtin:Smoke", "ImageColumns": 2, "ImageRows": 2, "Lit": true, "SpawnRate": 10,
   "Lifetime": [3, 5], "Speed": [0.6, 1], "Size": [0.5, 0.8], "EndScale": 3.5, "StartColor": [0.35, 0.35, 0.35, 0.5],

@@ -21,6 +21,8 @@ public enum AssetType
 	/// <summary>An animation of a model file: <c>Models/Hero.fbx#Walk</c>, or <c>Models/Walk.fbx</c> for the first
 	/// one in it.</summary>
 	Animation,
+	/// <summary>The ground of a Landscape component: <c>Landscapes/Island.landscape</c>.</summary>
+	Landscape,
 }
 
 /// <summary>A loaded asset. <c>default(Asset)</c> is no asset.</summary>

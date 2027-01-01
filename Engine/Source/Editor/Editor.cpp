@@ -162,6 +162,7 @@ std::unique_ptr<FEditor> FEditor::Create(FRenderDevice& Device, FWindow* Window,
 	ApplyEditorStyle(ImGui::GetStyle());
 	AddEditorFont(*ImGui::GetIO().Fonts);
 	Editor->Session = std::make_unique<FEditorSession>(Editor->Types, &Editor->Assets);
+	Editor->Session->SetLandscapes(Editor->Renderer->GetLandscapes());
 	return Editor;
 }
 
@@ -204,7 +205,8 @@ const IPhysicsWorld* FEditor::UpdatePreviewPhysics()
 		PreviewPhysics = MakePreviewPhysics(*Renderer);
 		MakePreviewPhysics = nullptr;
 	}
-	if (PreviewPhysics)
+	// A stroke of the landscape brush changes the ground in each frame, and making its shape again takes time.
+	if (PreviewPhysics && !Viewport.IsSculpting())
 	{
 		PreviewPhysics->Follow(Session->GetScene());
 	}
@@ -310,6 +312,8 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 		const FPlacement Place = Viewport.GetPlacement(Session->GetScene(), *Renderer, Viewport.GetImageSize() * 0.5f);
 		Viewport.Place(*Session, *Renderer, *Clicked, Place, "the actor");
 	}
+	// After the one that shares its place, so that that one is in front at first.
+	LandscapePanel.Draw(*Session, Assets, LandscapeSculptor);
 	if (ProjectSettings.Draw(Gameplay.GetClasses(), DeltaSeconds) && ProjectChanged)
 	{
 		ProjectChanged(ProjectSettings.GetSettings().Get());
@@ -325,7 +329,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	Viewport.SetGameHasKeys(WantsGameInput());
 	// A prefab mostly has no light in it.
 	Viewport.SetWorkLight(!IsPlaying() && IsPrefabFileName(PathToUtf8(Session->GetScenePath().filename())));
-	Viewport.Draw(*Session, *Renderer, Device, &Assets, Navigation.get());
+	Viewport.Draw(*Session, *Renderer, Device, &Assets, Navigation.get(), &LandscapeSculptor);
 	if (IsPlaying() && Viewport.IsUsingSceneCamera() && Viewport.WasSceneClicked())
 	{
 		bMouseCaptured = true;
@@ -1022,7 +1026,7 @@ void FEditor::DrawDockSpace()
 {
 	const ImGuiViewport* MainViewport = ImGui::GetMainViewport();
 	// Named after the default layout's version, so that ini files saved with an older layout get this one.
-	const ImGuiID DockSpaceId = ImHashStr("EditorLayout.4");
+	const ImGuiID DockSpaceId = ImHashStr("EditorLayout.5");
 	// The default layout, unless the ini file brought one. Unreal's: the Outliner top right with the Details below it,
 	// the Content Browser and the log along the bottom, the viewport in the middle.
 	if (ImGui::DockBuilderGetNode(DockSpaceId) == nullptr)
@@ -1036,6 +1040,7 @@ void FEditor::DrawDockSpace()
 		const ImGuiID Bottom = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Down, 0.28f, nullptr, &Center);
 		const ImGuiID Left = ImGui::DockBuilderSplitNode(Center, ImGuiDir_Left, 0.25f, nullptr, &Center);
 		ImGui::DockBuilderDockWindow(PlaceActorsPanelName, Left);
+		ImGui::DockBuilderDockWindow(LandscapePanelName, Left);
 		ImGui::DockBuilderDockWindow(OutlinerPanelName, Outliner);
 		ImGui::DockBuilderDockWindow(DetailsPanelName, Details);
 		ImGui::DockBuilderDockWindow(AnimationPanelName, Bottom);
@@ -1049,7 +1054,8 @@ void FEditor::DrawDockSpace()
 
 bool FEditor::IsGestureActive() const
 {
-	return ImGui::IsAnyItemActive() || Viewport.GetGizmo().IsUsing() || Viewport.IsDraggingWidget();
+	return ImGui::IsAnyItemActive() || Viewport.GetGizmo().IsUsing() || Viewport.IsDraggingWidget() ||
+		   Viewport.IsSculpting();
 }
 
 void FEditor::DrawPopups()

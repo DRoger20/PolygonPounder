@@ -1,6 +1,9 @@
 #include "Core/ImageIO.h"
 
+#include <algorithm>
+#include <bit>
 #include <climits>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
@@ -53,6 +56,48 @@ std::optional<FImageData> LoadImageFromFile(const std::string& Path)
 	}
 	const std::vector<uint8> Bytes((std::istreambuf_iterator<char>(File)), std::istreambuf_iterator<char>());
 	return LoadImageFromMemory(Bytes.data(), Bytes.size());
+}
+
+std::optional<FHeightImage> LoadHeightImageFromMemory(const uint8* Data, size_t Size)
+{
+	if (Data == nullptr || Size == 0 || Size > static_cast<size_t>(INT_MAX))
+	{
+		return std::nullopt;
+	}
+	FHeightImage Image;
+	const auto SetValues = [&Image](const uint16* Values)
+	{
+		const size_t NumValues = static_cast<size_t>(Image.Width) * Image.Height;
+		Image.Values.reserve(NumValues);
+		std::transform(Values,
+					   Values + NumValues,
+					   std::back_inserter(Image.Values),
+					   [](uint16 Value) { return static_cast<float>(Value) / 65535.0f; });
+	};
+	int Width = 0;
+	int Height = 0;
+	int Channels = 0;
+	if (stbi_us* Decoded = stbi_load_16_from_memory(Data, static_cast<int>(Size), &Width, &Height, &Channels, 1))
+	{
+		Image.Width = static_cast<uint32>(Width);
+		Image.Height = static_cast<uint32>(Height);
+		SetValues(Decoded);
+		stbi_image_free(Decoded);
+		return Image;
+	}
+	const size_t NumValues = Size / sizeof(uint16);
+	const uint32 Side = static_cast<uint32>(std::lround(std::sqrt(static_cast<double>(NumValues))));
+	if (Side < 2 || static_cast<size_t>(Side) * Side * sizeof(uint16) != Size)
+	{
+		return std::nullopt;
+	}
+	static_assert(std::endian::native == std::endian::little, "Raw heights are little-endian");
+	std::vector<uint16> Values(NumValues);
+	std::memcpy(Values.data(), Data, Size);
+	Image.Width = Side;
+	Image.Height = Side;
+	SetValues(Values.data());
+	return Image;
 }
 
 std::vector<uint8> EncodePng(const FImageData& Image)

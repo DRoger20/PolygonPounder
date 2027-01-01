@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/Entity.h"
+#include "Core/LandscapeLibrary.h"
 #include "Core/MeshData.h"
 #include "Core/PhysicsTypes.h"
 #include "Core/Scene.h"
@@ -22,6 +23,8 @@ struct FPhysicsWorldDesc
 	 * A mesh id must always stand for the same geometry: its shape is made once and kept.
 	 */
 	FMeshGeometrySource Meshes;
+	/** Where the ground of landscapes comes from, which Mesh colliders on them have (GetColliderLandscape). */
+	FLandscapeSource Landscapes;
 };
 
 /**

@@ -24,8 +24,9 @@ namespace TestScripts;
 /// manually, master volume 1), a root entity "Speaker" has a looping AudioSource playing nothing yet, and the asset
 /// manager loads sounds, among them "Audio/Sine440Stereo.flac"; without one there is no "Speaker" entity. The asset
 /// manager loads animations, and a root entity "Dancer" has a child "Legs" with one of its own, "Feet", that has an
-/// AnimationPlayer, and another child "Hat". The host has a loop, whose scene is "Scenes/Coverage.scene.json", which the
-/// test expects to be asked to quit and to play "Prefabs/Crate.prefab.json", and an empty folder for saved games.
+/// AnimationPlayer, and another child "Hat". A landscape of 64 m is 12 m above 1000, 0, 0. The host has a loop, whose
+/// scene is "Scenes/Coverage.scene.json", which the test expects to be asked to quit and to play
+/// "Prefabs/Crate.prefab.json", and an empty folder for saved games.
 /// </remarks>
 public sealed class ApiCoverage : Script
 {
@@ -661,6 +662,9 @@ public sealed class ApiCoverage : Script
 	private void CheckLevels()
 	{
 		Check(Scene.Path == "Scenes/Coverage.scene.json", "Scene.Path");
+		Check(Scene.TryGetLandscapeHeight(new Vector3(1010, 0, 5), out float ground) && ground == 12, "the ground");
+		Check(!Scene.TryGetLandscapeHeight(new Vector3(500, 0, 0), out _), "no ground beside the island");
+		Throws<ArgumentException>(() => Scene.TryGetLandscapeHeight(new Vector3(float.NaN), out _), "ground at NaN");
 		Check(!Scene.Load("Scenes/Missing.scene.json"), "Scene.Load of a missing scene");
 		Check(!Scene.Load("../Scene.json"), "Scene.Load outside the project");
 		Check(!Scene.Preload("Scenes/Missing.scene.json"), "Scene.Preload of a missing scene");

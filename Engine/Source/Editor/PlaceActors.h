@@ -45,6 +45,9 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes);
 /** The prefab document of Actor and its children, standing at the origin: its position is Lift above it. */
 FJson MakePlaceableDocument(const FPlaceableActor& Actor);
 
+/** The components of solid ground whose landscape has this reference, for FPlaceableActor::Components. */
+FJson MakeLandscapeComponents(const std::string& Reference);
+
 /** How far what is placed moves from where its document has it. */
 struct FPlacementOffset
 {

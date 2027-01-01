@@ -1,6 +1,7 @@
 #include "Gameplay/World.h"
 
 #include "Core/AudioTypes.h"
+#include "Core/LandscapeLibrary.h"
 #include "Core/Log.h"
 #include "Core/SaveGameStore.h"
 #include "Core/SceneSerializer.h"
@@ -424,6 +425,11 @@ bool UWorld::LineTraceSingle(
 	}
 	OutHit = {GetActor(Hit.Entity), Hit.Position, Hit.Normal, Hit.Distance, GetActor(Hit.Collider)};
 	return true;
+}
+
+std::optional<float> UWorld::GetLandscapeHeight(const FVector& Location) const
+{
+	return Desc.Landscapes != nullptr ? FindLandscapeHeight(Scene, *Desc.Landscapes, Location) : std::nullopt;
 }
 
 std::vector<AActor*> UWorld::SphereOverlapActors(const FVector& Center, float Radius, uint32 Layers)

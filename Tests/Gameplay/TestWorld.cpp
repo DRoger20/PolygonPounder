@@ -1,4 +1,5 @@
 #include "../LogCapture.h"
+#include "Core/LandscapeLibrary.h"
 #include "Core/WidgetInput.h"
 #include "WorldFixture.h"
 
@@ -584,6 +585,22 @@ TEST_CASE("Traces, overlaps and pushes go to the physics world")
 	CHECK(Fixture.Physics.Pushed == Wall);
 	CHECK(Actor->AddForce(FVector(2.0f, 0.0f, 0.0f)));
 	CHECK(Fixture.Physics.Push == FVector(2.0f, 0.0f, 0.0f));
+}
+
+TEST_CASE("The world knows how high the ground of a landscape is")
+{
+	FWorldFixture Fixture;
+	FLandscapeLibrary Landscapes;
+	const FEntity Ground = Fixture.Scene.CreateEntity("Ground");
+	Fixture.Scene.GetRegistry().AddComponent<FLandscapeComponent>(Ground).LandscapeId =
+		Landscapes.Add(FLandscape::MakeFlat({1, 1, 1.0f}));
+	Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Ground).Position = FVector(0.0f, 3.0f, 0.0f);
+	Fixture.Start();
+	CHECK_FALSE(Fixture.World->GetLandscapeHeight(FVector(0.0f)).has_value());
+	Fixture.Desc.Landscapes = &Landscapes;
+	Fixture.Start();
+	CHECK(Fixture.World->GetLandscapeHeight(FVector(10.0f, 50.0f, -10.0f)) == std::optional<float>(3.0f));
+	CHECK_FALSE(Fixture.World->GetLandscapeHeight(FVector(40.0f, 0.0f, 0.0f)).has_value());
 }
 
 TEST_CASE("A world without physics, sound, assets or input still runs")

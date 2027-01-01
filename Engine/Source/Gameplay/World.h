@@ -29,6 +29,7 @@ class FSaveGameStore;
 class FWidgetInput;
 class IAssetResolver;
 class IAudioEngine;
+class FLandscapeLibrary;
 class INavigationSystem;
 
 /** What a world works with. Everything must outlive it. */
@@ -40,6 +41,8 @@ struct FWorldDesc
 	IPhysicsWorld* Physics = nullptr;
 	/** Finds the ways of AI controllers' pawns. Optional: without it, they only go straight. */
 	INavigationSystem* Navigation = nullptr;
+	/** The ground that GetLandscapeHeight looks at. Optional: without it, there is none. */
+	const FLandscapeLibrary* Landscapes = nullptr;
 	/** Optional: without it, the game is silent. */
 	IAudioEngine* Audio = nullptr;
 	/** The keyboard and mouse. Optional: without it, nothing is pressed. */
@@ -290,6 +293,12 @@ public:
 
 	/** The physics world, or null without one. */
 	IPhysicsWorld* GetPhysics() const { return Desc.Physics; }
+
+	/**
+	 * The height of the ground at a place, above or below it, or nothing where there is no landscape. It needs no
+	 * collider, and is much faster than a trace.
+	 */
+	std::optional<float> GetLandscapeHeight(const FVector& Location) const;
 
 	/** Finds ways over the scene's nav mesh, and places on it (FNavMeshBoundsComponent), or null without one. */
 	INavigationSystem* GetNavigationSystem() const { return Desc.Navigation; }

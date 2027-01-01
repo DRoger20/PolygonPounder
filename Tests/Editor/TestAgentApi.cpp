@@ -1070,3 +1070,95 @@ TEST_CASE("While playing, agents read what an entity's running scripts hold")
 	Fixture.Ok("Stop");
 	Fixture.Editor->SetScripting(nullptr);
 }
+
+TEST_CASE("Agents make ground, change it in strokes, and ask how high it is")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	CHECK(Fixture.Error("DescribeLandscape").find("CreateLandscape") != std::string::npos);
+	const FJson Made = Fixture.Ok("CreateLandscape",
+								  FJson{{"Name", "Valley"},
+										{"Position", FJson::array({10.0, 5.0, 0.0})},
+										{"TilesX", 2},
+										{"TilesZ", 1},
+										{"Spacing", 0.5}});
+	CHECK(Made["File"] == "Landscapes/Valley.landscape");
+	CHECK(Made["Path"] == "Valley");
+	CHECK(Made["Extent"] == FJson::array({64.0f, 32.0f}));
+	CHECK(Made["MaxHeight"] == 5.0f);
+
+	FJson Strokes = FJson::array();
+	Strokes.push_back(FJson{{"Tool", "Raise"}, {"Way", FJson::array({FJson::array({10, 0})})}, {"Amount", 3}});
+	// To the height where the way begins, on the hill.
+	Strokes.push_back(FJson{{"Tool", "Flatten"},
+							{"Way", FJson::array({FJson::array({10, 0}), FJson::array({30, 0})})},
+							{"Radius", 4},
+							{"Falloff", 0}});
+	Strokes.push_back(FJson{{"Tool", "Paint"}, {"Layer", 2}, {"MinSlope", 20}});
+	const FJson Edited = Fixture.Ok("EditLandscape", FJson{{"Entity", "Valley"}, {"Strokes", Strokes}});
+	CHECK(Edited["MaxHeight"].get<float>() == doctest::Approx(8.0f));
+	FJson Places = FJson::array();
+	Places.push_back(FJson::array({25, 0}));
+	Places.push_back(FJson::array({25, 4}));
+	Places.push_back(FJson::array({25, 12}));
+	Places.push_back(FJson::array({1000, 0}));
+	const FJson Described = Fixture.Ok("DescribeLandscape", FJson{{"Places", Places}});
+	REQUIRE(Described["Places"].size() == 4);
+	CHECK(Described["Places"][0]["Height"].get<float>() == doctest::Approx(8.0f));
+	CHECK(Described["Places"][0]["Slope"].get<float>() < 1.0f);
+	CHECK(Described["Places"][0]["Layers"] == FJson::array({1.0f, 0.0f, 0.0f, 0.0f}));
+	CHECK(Described["Places"][1]["Slope"].get<float>() > 20.0f);
+	CHECK(Described["Places"][1]["Layers"] == FJson::array({0.0f, 1.0f, 0.0f, 0.0f}));
+	CHECK(Described["Places"][2]["Height"].get<float>() == doctest::Approx(5.0f));
+	CHECK(Described["Places"][3].is_null());
+
+	// All strokes of a command are one step.
+	Fixture.Ok("Undo");
+	CHECK(Fixture.Ok("DescribeLandscape")["MaxHeight"] == 5.0f);
+	Fixture.Ok("Redo");
+	Fixture.Ok("SaveScene", FJson{{"Path", "Valley.scene.json"}});
+	Fixture.Ok("NewScene");
+	Fixture.Ok("OpenScene", FJson{{"Path", "Valley.scene.json"}});
+	CHECK(Fixture.Ok("DescribeLandscape")["MaxHeight"].get<float>() == doctest::Approx(8.0f));
+}
+
+TEST_CASE("Agents hear what is wrong with strokes, and nothing changes then")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	Fixture.Ok("CreateLandscape", FJson{{"TilesX", 1}, {"TilesZ", 1}});
+	const auto GetError = [&Fixture](FJson Stroke)
+	{
+		FJson Strokes = FJson::array();
+		Strokes.push_back(FJson{{"Tool", "Raise"}});
+		Strokes.push_back(std::move(Stroke));
+		return Fixture.Error("EditLandscape", FJson{{"Strokes", std::move(Strokes)}});
+	};
+	CHECK(GetError("Raise").find("Stroke 2: it must be an object") != std::string::npos);
+	CHECK(GetError(FJson{{"Tool", "Dig"}}).find("must be Raise") != std::string::npos);
+	CHECK(GetError(FJson{{"Tool", "Raise"}, {"Way", FJson::array({1, 2})}}).find("[[x, z], ...]") != std::string::npos);
+	CHECK(GetError(FJson{{"Tool", "Paint"}}).find("\"Layer\" is required") != std::string::npos);
+	CHECK(GetError(FJson{{"Tool", "Paint"}, {"Layer", 5}}).find("from 1 to 4") != std::string::npos);
+	CHECK(GetError(FJson{{"Tool", "Flatten"}}).find("needs a \"Height\"") != std::string::npos);
+	CHECK(GetError(FJson{{"Tool", "Flatten"}, {"Way", FJson::array({FJson::array({900, 0})})}}).find("beside") !=
+		  std::string::npos);
+	CHECK(GetError(FJson{{"Tool", "Raise"}, {"Radius", -1}}).find("\"Radius\"") != std::string::npos);
+	CHECK(Fixture.Error("EditLandscape", FJson{{"Strokes", 1}}).find("must be a list") != std::string::npos);
+	CHECK(Fixture.Ok("DescribeLandscape")["MaxHeight"] == 0.0f);
+
+	FJson Beside = FJson::array();
+	Beside.push_back(FJson{{"Tool", "Raise"}, {"Way", FJson::array({FJson::array({900, 0})})}});
+	const FJson Response = Fixture.Run("EditLandscape", FJson{{"Strokes", Beside}});
+	CHECK(Response["Ok"] == true);
+	CHECK(Response["Warnings"] == FJson::array({"Stroke 1 changed nothing"}));
+
+	CHECK(Fixture.Error("CreateLandscape", FJson{{"TilesX", 33}}).find("from 1 to 32") != std::string::npos);
+	CHECK(Fixture.Error("CreateLandscape", FJson{{"Heightmap", "None.png"}}).find("cannot be read") !=
+		  std::string::npos);
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Box"}});
+	CHECK(Fixture.Error("DescribeLandscape", FJson{{"Entity", "Box"}}).find("no Landscape") != std::string::npos);
+	Fixture.Ok("Play");
+	FJson Raise = FJson::array();
+	Raise.push_back(FJson{{"Tool", "Raise"}});
+	CHECK(Fixture.Error("EditLandscape", FJson{{"Strokes", Raise}}).find("plays") != std::string::npos);
+}

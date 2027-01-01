@@ -64,6 +64,9 @@ public:
 - Lights are such components too (Place Actors > Lights): a torch that flickers sets `Intensity` of
   `FindComponent<FPointLightComponent>()` in `Tick`, a switch sets it to 0, and a flash is a prefab with a PointLight that
   is spawned with a short `SetLifeSpan`.
+- `GetWorld()->GetLandscapeHeight(Location)` is the height of a landscape's ground above or below a place, or nothing
+  beside it, to put something onto it (it takes a `std::optional<float>`). Characters and traces meet the ground by
+  themselves.
 - Effects (fire, smoke, sparks, an explosion) are entities with a ParticleSystem component, from Place Actors > Visual
   Effects. One that happens now and then, such as an explosion or a hit, is a prefab: place it, set it up, save it (Save
   as Prefab... in its menu in the Outliner), and `GetWorld()->SpawnPrefab("Effects/Explosion.prefab.json", Location)`

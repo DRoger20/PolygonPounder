@@ -8,6 +8,7 @@
 #include "Graphics/BindingConventions.h"
 #include "Graphics/BufferCapacity.h"
 #include "Graphics/ClearTexture.h"
+#include "Graphics/LandscapeRenderer.h"
 #include "Graphics/LocalLighting.h"
 #include "Graphics/MeshSkinner.h"
 #include "Graphics/OverlayRenderer.h"
@@ -62,6 +63,7 @@ struct FMeshDraw
 {
 	FEntity Entity;
 	const FMeshRendererComponent* Material = nullptr;
+	const FGpuMesh* Mesh = nullptr;
 	/** Null for a mesh that is drawn as it is in its file. */
 	const FPosedMesh* Posed = nullptr;
 	/** Around the mesh, in the entity's space. */
@@ -82,6 +84,9 @@ struct FMeshDraw
 	float Radius = 0.0f;
 	/** Binding set 1 of every pass that reads the material. */
 	nvrhi::IBindingSet* MaterialSet = nullptr;
+	/** Binding sets 1 and 2 of the colour pass for a tile of a landscape, null for all other meshes. */
+	nvrhi::IBindingSet* GroundSet = nullptr;
+	nvrhi::IBindingSet* TileSet = nullptr;
 	/** Its index in FRenderer::Objects, once a pass draws it. */
 	uint32 Object = NoObject;
 
@@ -98,7 +103,9 @@ struct FMeshBatch
 	nvrhi::IGraphicsPipeline* Pipeline = nullptr;
 	/** Null if the pass does not read the material. */
 	nvrhi::IBindingSet* MaterialSet = nullptr;
-	FMeshId MeshId = InvalidMeshId;
+	/** Of a tile of a landscape in the colour pass, null for all else. */
+	nvrhi::IBindingSet* TileSet = nullptr;
+	const FGpuMesh* Mesh = nullptr;
 	uint32 Level = 0;
 	const FPosedMesh* Posed = nullptr;
 	/** Which of FRenderer::Instances are its copies. */
@@ -1112,7 +1119,8 @@ nvrhi::IGraphicsPipeline* FRenderer::GetSkyPipeline(nvrhi::IFramebuffer* Framebu
 	return SkyPipelines.emplace(Key, std::move(Pipeline)).first->second;
 }
 
-uint32 FRenderer::GetMeshPipelineKey(EMeshPass Pass, const FMeshRendererComponent& Material, bool bMirrored)
+uint32
+FRenderer::GetMeshPipelineKey(EMeshPass Pass, const FMeshRendererComponent& Material, bool bMirrored, bool bGround)
 {
 	const bool bAlphaTest =
 		(Pass == EMeshPass::Prepass || Pass == EMeshPass::Shadow) && Material.AlphaMode != EAlphaMode::Opaque;
@@ -1122,7 +1130,8 @@ uint32 FRenderer::GetMeshPipelineKey(EMeshPass Pass, const FMeshRendererComponen
 	// Where both sides are drawn, only the colour pass asks which one it is.
 	const bool bClockwise = bMirrored && (!bBothSides || Pass == EMeshPass::Color);
 	return static_cast<uint32>(Pass) | (bClockwise ? ClockwiseKey : 0u) | (bBothSides ? BothSidesKey : 0u) |
-		   (bAlphaTest ? AlphaTestKey : 0u) | (bBlended ? BlendedKey : 0u);
+		   (bAlphaTest ? AlphaTestKey : 0u) | (bBlended ? BlendedKey : 0u) |
+		   (bGround && Pass == EMeshPass::Color ? GroundKey : 0u);
 }
 
 nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(uint32 Key, nvrhi::IFramebuffer* Framebuffer)
@@ -1152,7 +1161,7 @@ nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(uint32 Key, nvrhi::IFramebu
 	switch (Pass)
 	{
 		case EMeshPass::Color:
-			Desc.PS = PixelShader;
+			Desc.PS = (Key & GroundKey) != 0 ? LandscapeRenderer->GetPixelShader() : PixelShader.Get();
 			break;
 		case EMeshPass::Prepass:
 		case EMeshPass::Shadow:
@@ -1166,7 +1175,12 @@ nvrhi::IGraphicsPipeline* FRenderer::GetMeshPipeline(uint32 Key, nvrhi::IFramebu
 			Desc.PS = OutlineMaskPixelShader;
 			break;
 	}
-	if (ReadsMaterial(Key))
+	if ((Key & GroundKey) != 0)
+	{
+		Desc.bindingLayouts.push_back(LandscapeRenderer->GetLookLayout());
+		Desc.bindingLayouts.push_back(LandscapeRenderer->GetTileLayout());
+	}
+	else if (ReadsMaterial(Key))
 	{
 		Desc.bindingLayouts.push_back(MaterialBindingLayout);
 	}
@@ -1236,14 +1250,15 @@ bool FRenderer::GatherDraws(const FScene& Scene, const FCameraView& View, uint32
 	const float PixelsAtOneMetre =
 		0.5f * static_cast<float>(ImageHeight) * std::abs(View.Camera.GetProjectionMatrix(1.0f)[1][1]);
 	bool bComplete = true;
+	// Null for one that is too far away. It is valid until the next is added.
 	const auto AddDraw = [&](FEntity Entity,
+							 const FGpuMesh& Mesh,
 							 const FMeshRendererComponent& Material,
 							 const FMaterialSet& MaterialSet,
 							 const FPosedMesh* Posed,
 							 const glm::mat4& World,
-							 const glm::vec4& Tint)
+							 const glm::vec4& Tint) -> FMeshDraw*
 	{
-		const FGpuMesh& Mesh = Meshes[Material.MeshId];
 		const FBounds& Bounds = Posed != nullptr ? Posed->Bounds : Mesh.Bounds;
 		const float Scale = std::sqrt(
 			std::max({glm::dot(World[0], World[0]), glm::dot(World[1], World[1]), glm::dot(World[2], World[2])}));
@@ -1252,7 +1267,7 @@ bool FRenderer::GatherDraws(const FScene& Scene, const FCameraView& View, uint32
 		const float Distance = std::max(ToMiddle - Radius, 0.0f);
 		if (Material.MaxDrawDistance > 0.0f && Distance > Material.MaxDrawDistance)
 		{
-			return;
+			return nullptr;
 		}
 		// All passes draw the same level: another one's shadow would lie on a surface here and there.
 		uint32 Level = static_cast<uint32>(Mesh.Levels.size()) - 1;
@@ -1265,6 +1280,7 @@ bool FRenderer::GatherDraws(const FScene& Scene, const FCameraView& View, uint32
 		FMeshDraw& Draw = Draws.emplace_back();
 		Draw.Entity = Entity;
 		Draw.Material = &Material;
+		Draw.Mesh = &Mesh;
 		Draw.Posed = Posed;
 		Draw.Bounds = Bounds;
 		Draw.Level = Level;
@@ -1278,6 +1294,7 @@ bool FRenderer::GatherDraws(const FScene& Scene, const FCameraView& View, uint32
 							(Draw.bMirrored ? 1u : 0u);
 		const uint32 Pose = Posed != nullptr ? Posed->FirstVertex + 1 : 0u;
 		Keys.push_back({Kind, Material.MeshId, Level, Pose, MaterialSet.Index, Index});
+		return &Draw;
 	};
 	Scene.GetRegistry().ForEach<FMeshRendererComponent>(
 		[&](FEntity Entity, const FMeshRendererComponent& Material)
@@ -1292,9 +1309,29 @@ bool FRenderer::GatherDraws(const FScene& Scene, const FCameraView& View, uint32
 				bComplete = false;
 				return;
 			}
-			AddDraw(
-				Entity, Material, *MaterialSet, Skinner->Find(Entity), Scene.GetWorldMatrix(Entity), glm::vec4(1.0f));
+			AddDraw(Entity,
+					Meshes[Material.MeshId],
+					Material,
+					*MaterialSet,
+					Skinner->Find(Entity),
+					Scene.GetWorldMatrix(Entity),
+					glm::vec4(1.0f));
 		});
+	const FMaterialSet* const PlainSet = GetMaterialSet(FMeshRendererComponent{});
+	bComplete = PlainSet != nullptr && bComplete;
+	const auto AddTile = [&](FEntity Entity,
+							 const FLandscapeTileDraw& Tile,
+							 nvrhi::IBindingSet* Look,
+							 const FMeshRendererComponent& Material)
+	{
+		const glm::mat4 World = glm::translate(Scene.GetWorldMatrix(Entity), Tile.Offset);
+		if (FMeshDraw* Draw = AddDraw(Entity, *Tile.Mesh, Material, *PlainSet, nullptr, World, glm::vec4(1.0f)))
+		{
+			Draw->GroundSet = Look;
+			Draw->TileSet = Tile.TileSet;
+		}
+	};
+	bComplete = bComplete && GatherLandscapes(Scene, AddTile);
 	ParticleMaterials.clear();
 	Scene.GetRegistry().ForEach<FParticleSystemComponent>(
 		[&](FEntity Entity, const FParticleSystemComponent& System)
@@ -1322,7 +1359,8 @@ bool FRenderer::GatherDraws(const FScene& Scene, const FCameraView& View, uint32
 				// One that has shrunk to nothing has no normals either.
 				if (std::abs(glm::determinant(glm::mat3(Matrix))) > 1e-18f)
 				{
-					AddDraw(Entity, Material, *MaterialSet, nullptr, Matrix, glm::vec4(Color, 1.0f));
+					AddDraw(
+						Entity, Meshes[System.MeshId], Material, *MaterialSet, nullptr, Matrix, glm::vec4(Color, 1.0f));
 				}
 			}
 		});
@@ -1332,6 +1370,58 @@ bool FRenderer::GatherDraws(const FScene& Scene, const FCameraView& View, uint32
 	{
 		DrawOrder.push_back(Key.Index);
 	}
+	return bComplete;
+}
+
+bool FRenderer::GatherLandscapes(
+	const FScene& Scene,
+	const std::function<
+		void(FEntity Entity, const FLandscapeTileDraw& Tile, nvrhi::IBindingSet* Look, const FMeshRendererComponent&)>&
+		AddTile)
+{
+	LandscapeMaterials.clear();
+	bool bAny = false;
+	Scene.GetRegistry().ForEach<FLandscapeComponent>(
+		[&](FEntity, const FLandscapeComponent& Component)
+		{ bAny = bAny || Landscapes.Find(Component.LandscapeId) != nullptr; });
+	if (!bAny && LandscapeRenderer == nullptr)
+	{
+		return true;
+	}
+	if (LandscapeRenderer == nullptr)
+	{
+		LandscapeRenderer = FLandscapeRenderer::Create(Device);
+		if (LandscapeRenderer == nullptr)
+		{
+			return false;
+		}
+	}
+	const auto FindTexture = [this](FTextureId Id, bool bNormalMap) -> nvrhi::ITexture*
+	{ return IsValidTexture(Id) ? Textures[Id].Get() : (bNormalMap ? FlatNormalTexture.Get() : WhiteTexture.Get()); };
+	bool bComplete = true;
+	LandscapeRenderer->Begin();
+	Scene.GetRegistry().ForEach<FLandscapeComponent>(
+		[&](FEntity Entity, const FLandscapeComponent& Component)
+		{
+			const std::shared_ptr<const FLandscape> Landscape = Landscapes.Find(Component.LandscapeId);
+			if (Landscape == nullptr)
+			{
+				return;
+			}
+			nvrhi::IBindingSet* const Look = LandscapeRenderer->PrepareLook(Entity, Component, FindTexture);
+			if (Look == nullptr)
+			{
+				bComplete = false;
+				return;
+			}
+			FMeshRendererComponent& Material = LandscapeMaterials.emplace_back();
+			Material.bCastShadows = Component.bCastShadows;
+			for (const FLandscapeTileDraw& Tile : LandscapeRenderer->Prepare(Component.LandscapeId, Landscape))
+			{
+				AddTile(Entity, Tile, Look, Material);
+			}
+		});
+	LandscapeRenderer->End();
 	return bComplete;
 }
 
@@ -1348,10 +1438,10 @@ void FRenderer::FindHiddenDraws(const FCameraView& View, const glm::mat4& ViewPr
 		{
 			continue;
 		}
-		const uint32 NumTriangles = Meshes[Draw.Material->MeshId].Levels[Draw.Level].NumIndices / 3;
+		const size_t NumTriangles = Draw.Mesh->GetOccluder(Draw.Level).size() / 3;
 		++NumVisible;
-		NumVisibleTriangles += NumTriangles;
-		if (Draw.Material->AlphaMode == EAlphaMode::Opaque && Draw.Posed == nullptr &&
+		NumVisibleTriangles += Draw.Mesh->Levels[Draw.Level].NumIndices / 3;
+		if (Draw.Material->AlphaMode == EAlphaMode::Opaque && Draw.Posed == nullptr && NumTriangles > 0 &&
 			NumTriangles <= MaxTrianglesOfOccluder && Draw.Radius > MinSizeOfOccluder * (Draw.Distance + Draw.Radius))
 		{
 			Occluders.push_back(Index);
@@ -1367,14 +1457,13 @@ void FRenderer::FindHiddenDraws(const FCameraView& View, const glm::mat4& ViewPr
 	const auto GetSize = [this](uint32 Index)
 	{ return Draws[Index].Radius / (Draws[Index].Distance + Draws[Index].Radius); };
 	std::stable_sort(Occluders.begin(), Occluders.end(), [&](uint32 A, uint32 B) { return GetSize(A) > GetSize(B); });
-	uint32 NumTriangles = 0;
+	size_t NumTriangles = 0;
 	const auto FirstLeftOut = std::find_if(Occluders.begin(),
 										   Occluders.end(),
 										   [&](uint32 Index)
 										   {
 											   const FMeshDraw& Draw = Draws[Index];
-											   NumTriangles +=
-												   Meshes[Draw.Material->MeshId].Levels[Draw.Level].NumIndices / 3;
+											   NumTriangles += Draw.Mesh->GetOccluder(Draw.Level).size() / 3;
 											   return NumTriangles > MaxTrianglesOfOccluders;
 										   });
 	Occluders.erase(FirstLeftOut, Occluders.end());
@@ -1395,9 +1484,8 @@ void FRenderer::FindHiddenDraws(const FCameraView& View, const glm::mat4& ViewPr
 	for (const auto& [Distance, Index] : ByDistance)
 	{
 		const FMeshDraw& Draw = Draws[Index];
-		const FGpuMesh& Mesh = Meshes[Draw.Material->MeshId];
-		const std::vector<uint32>& Indices = Draw.Level == 0 ? Mesh.Geometry.Indices : Mesh.Levels[Draw.Level].Indices;
-		Occlusion.AddOccluder(Mesh.Geometry.Positions, Indices, Draw.World, Draw.Material->bDoubleSided);
+		Occlusion.AddOccluder(
+			Draw.Mesh->Geometry.Positions, Draw.Mesh->GetOccluder(Draw.Level), Draw.World, Draw.Material->bDoubleSided);
 	}
 	for (FMeshDraw& Draw : Draws)
 	{
@@ -1429,18 +1517,20 @@ bool FRenderer::AddBatches(EMeshPass Pass,
 			Objects.push_back(MakeObjectData(Draw, IsValidTexture(Draw.Material->NormalTextureId)));
 		}
 
-		const uint32 PipelineKey = GetMeshPipelineKey(Pass, *Draw.Material, Draw.bMirrored);
-		nvrhi::IBindingSet* const MaterialSet = ReadsMaterial(PipelineKey) ? Draw.MaterialSet : nullptr;
-		const FMeshId MeshId = Draw.Material->MeshId;
+		const uint32 PipelineKey = GetMeshPipelineKey(Pass, *Draw.Material, Draw.bMirrored, Draw.GroundSet != nullptr);
+		const bool bGround = (PipelineKey & GroundKey) != 0;
+		nvrhi::IBindingSet* const MaterialSet =
+			bGround ? Draw.GroundSet : (ReadsMaterial(PipelineKey) ? Draw.MaterialSet : nullptr);
 		const FMeshBatch* const Last = OutBatches.empty() ? nullptr : &OutBatches.back();
 		if (Last == nullptr || Last->PipelineKey != PipelineKey || Last->MaterialSet != MaterialSet ||
-			Last->MeshId != MeshId || Last->Level != Draw.Level || Last->Posed != Draw.Posed)
+			Last->Mesh != Draw.Mesh || Last->Level != Draw.Level || Last->Posed != Draw.Posed)
 		{
 			FMeshBatch Batch;
 			Batch.PipelineKey = PipelineKey;
 			Batch.Pipeline = GetMeshPipeline(PipelineKey, Framebuffer);
 			Batch.MaterialSet = MaterialSet;
-			Batch.MeshId = MeshId;
+			Batch.TileSet = bGround ? Draw.TileSet : nullptr;
+			Batch.Mesh = Draw.Mesh;
 			Batch.Level = Draw.Level;
 			Batch.Posed = Draw.Posed;
 			Batch.FirstInstance = static_cast<uint32>(Instances.size());
@@ -1510,13 +1600,17 @@ void FRenderer::DrawBatches(nvrhi::GraphicsState& State,
 {
 	for (const FMeshBatch& Batch : Batches)
 	{
-		const FGpuMesh& Mesh = Meshes[Batch.MeshId];
+		const FGpuMesh& Mesh = *Batch.Mesh;
 		nvrhi::IBuffer* const Vertices = Batch.Posed != nullptr ? Skinner->GetVertexBuffer() : Mesh.VertexBuffer.Get();
 		State.pipeline = Batch.Pipeline;
 		State.bindings = {ViewProjection != nullptr ? SilhouetteBindingSet.Get() : ViewBindingSet.Get()};
 		if (Batch.MaterialSet != nullptr)
 		{
 			State.bindings.push_back(Batch.MaterialSet);
+		}
+		if (Batch.TileSet != nullptr)
+		{
+			State.bindings.push_back(Batch.TileSet);
 		}
 		State.vertexBuffers = {nvrhi::VertexBufferBinding().setBuffer(Vertices).setSlot(0).setOffset(0),
 							   nvrhi::VertexBufferBinding().setBuffer(InstanceBuffer).setSlot(1).setOffset(0)};
@@ -1959,7 +2053,7 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		Stats.NumDrawCalls += static_cast<uint32>(Batches.size());
 		for (const FMeshBatch& Batch : Batches)
 		{
-			const uint32 NumIndices = Meshes[Batch.MeshId].Levels[Batch.Level].NumIndices;
+			const uint32 NumIndices = Batch.Mesh->Levels[Batch.Level].NumIndices;
 			Stats.NumTriangles += static_cast<uint64>(NumIndices / 3) * Batch.NumInstances;
 		}
 	};
@@ -2345,6 +2439,14 @@ std::optional<FBounds> FRenderer::GetWorldBounds(const FScene& Scene, std::span<
 								 Max);
 			bAny = true;
 		}
+		const FLandscapeComponent* Component =
+			Registry.IsValid(Entity) ? Registry.FindComponent<FLandscapeComponent>(Entity) : nullptr;
+		if (const std::shared_ptr<const FLandscape> Landscape =
+				Component != nullptr ? Landscapes.Find(Component->LandscapeId) : nullptr)
+		{
+			AddTransformedBounds(Landscape->GetBounds(), Scene.GetWorldMatrix(Entity), Min, Max);
+			bAny = true;
+		}
 	}
 	if (!bAny)
 	{
@@ -2382,6 +2484,24 @@ std::optional<FSurfaceHit> FRenderer::Raycast(const FScene& Scene,
 			if (Hit)
 			{
 				const glm::vec3 Normal = glm::transpose(glm::mat3(ToMesh)) * Hit->Normal;
+				Closest = FSurfaceHit{Entity, Origin + Unit * Hit->Distance, glm::normalize(Normal), Hit->Distance};
+			}
+		});
+	Scene.GetRegistry().ForEach<FLandscapeComponent>(
+		[&](FEntity Entity, const FLandscapeComponent& Component)
+		{
+			const std::shared_ptr<const FLandscape> Landscape = Landscapes.Find(Component.LandscapeId);
+			if (Landscape == nullptr || LeftOut.contains(Entity))
+			{
+				return;
+			}
+			const glm::mat4 ToGround = glm::affineInverse(Scene.GetWorldMatrix(Entity));
+			const glm::vec3 Along(ToGround * glm::vec4(Unit, 0.0f));
+			const std::optional<FLandscapeHit> Hit = Landscape->Raycast(
+				glm::vec3(ToGround * glm::vec4(Origin, 1.0f)), Along, Closest ? Closest->Distance : MaxDistance);
+			if (Hit)
+			{
+				const glm::vec3 Normal = glm::transpose(glm::mat3(ToGround)) * Hit->Normal;
 				Closest = FSurfaceHit{Entity, Origin + Unit * Hit->Distance, glm::normalize(Normal), Hit->Distance};
 			}
 		});

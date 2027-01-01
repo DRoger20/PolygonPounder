@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/Components.h"
 #include "Core/Entity.h"
 #include "Core/Reflection.h"
 #include "Core/Scene.h"
@@ -17,6 +18,9 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+class FLandscape;
+class FLandscapeLibrary;
 
 /**
  * The document the editor works on: one scene, the file it came from, the selection, whether it has unsaved changes,
@@ -267,6 +271,19 @@ public:
 	 */
 	void MarkModified(std::string_view Description = "Edit");
 
+	// ---- Landscapes ----
+
+	/** Where the ground of landscapes is, for ChangeLandscape. It outlives the session. */
+	void SetLandscapes(FLandscapeLibrary& InLandscapes) { Landscapes = &InLandscapes; }
+	FLandscapeLibrary* GetLandscapes() const { return Landscapes; }
+
+	/**
+	 * Gives the landscape with this id, which has a file in the project, another ground, uncommitted as MarkModified.
+	 * Saving the scene writes the file; without that, it is as in the file again once another scene is opened. False,
+	 * changing nothing, while playing or for an id that is none.
+	 */
+	bool ChangeLandscape(FLandscapeId Id, std::shared_ptr<const FLandscape> Ground, std::string_view Description);
+
 	/** True when the scene differs from its file (or, never saved, from the empty scene it started as). */
 	bool IsModified() const;
 
@@ -366,6 +383,14 @@ private:
 		FJson After;
 	};
 
+	/** A landscape that a step changed. What did not change is shared by the two, so they cost little. */
+	struct FLandscapeChange
+	{
+		FLandscapeId Id = InvalidLandscapeId;
+		std::shared_ptr<const FLandscape> Before;
+		std::shared_ptr<const FLandscape> After;
+	};
+
 	/** The scene at one point of its history. */
 	struct FSnapshot
 	{
@@ -376,6 +401,8 @@ private:
 		FSavedEntities Saved;
 		/** What the change that led to this state did to prefabs. */
 		std::vector<FPrefabChange> Prefabs;
+		/** And to landscapes, each of them once. */
+		std::vector<FLandscapeChange> Landscapes;
 		/** Tells states apart, to know whether the current one is the saved one. */
 		uint64 Version = 0;
 		/** The change that led to this state. */
@@ -417,6 +444,8 @@ private:
 					  FEntity* OutInstance);
 	/** Undoes what a step did to a prefab, or does it again, unless somebody else has changed it since. */
 	void RestorePrefab(const FPrefabChange& Change, bool bUndo);
+	/** Writes the landscapes that changed since they were read to their files. False, logging why, if one cannot be. */
+	bool SaveLandscapes();
 	/** RefreshPrefabs, which gives the entities new handles, and returns the one of Entity afterwards. */
 	FEntity RefreshPrefabsAround(FEntity Entity);
 	/** Moves an entity under a parent, keeping its place in the world if asked to, without recording it. */
@@ -424,6 +453,7 @@ private:
 
 	const FTypeRegistry& Types;
 	IAssetResolver* Assets = nullptr;
+	FLandscapeLibrary* Landscapes = nullptr;
 	std::unique_ptr<FScene> Scene;
 	/** In the order they were selected. Some may be gone from the scene. */
 	std::vector<FEntity> Selection;
@@ -442,4 +472,6 @@ private:
 	std::string PendingDescription;
 	/** What was done to prefabs since the last step, for the next one. */
 	std::vector<FPrefabChange> PendingPrefabs;
+	/** The same for landscapes. */
+	std::vector<FLandscapeChange> PendingLandscapes;
 };

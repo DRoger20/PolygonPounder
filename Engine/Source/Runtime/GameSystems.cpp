@@ -42,6 +42,12 @@ FMeshGeometrySource MakeGeometrySource(const FRenderer* Renderer)
 	return [Renderer](uint32 MeshId) { return Renderer->GetMeshGeometry(MeshId); };
 }
 
+/** Where they find the ground of landscapes. */
+FLandscapeSource MakeLandscapeSource(const FRenderer* Renderer)
+{
+	return Renderer != nullptr ? Renderer->GetLandscapes().GetSource() : FLandscapeSource{};
+}
+
 #if PP_RUNTIME_WITH_AUDIO
 /** Updates an audio engine that outlives the session, resetting it when the session starts and when it ends. */
 class FSessionAudioSystem final : public FSystem
@@ -78,6 +84,7 @@ std::unique_ptr<INavigationSystem> MakeNavigationSystem(const FRenderer* Rendere
 #if PP_RUNTIME_WITH_NAVIGATION
 	FNavigationDesc Desc;
 	Desc.Surfaces = MakeColliderSurfaceSource(MakeGeometrySource(Renderer));
+	Desc.Landscapes = MakeLandscapeSource(Renderer);
 	Desc.NumWorkerThreads = std::max(std::thread::hardware_concurrency(), 2u) - 1;
 	return std::make_unique<FNavigationSystem>(std::move(Desc));
 #else
@@ -91,6 +98,7 @@ std::unique_ptr<IPhysicsWorld> MakePhysicsWorld(const FRenderer* Renderer)
 #if PP_RUNTIME_WITH_PHYSICS
 	FPhysicsWorldDesc Desc;
 	Desc.Meshes = MakeGeometrySource(Renderer);
+	Desc.Landscapes = MakeLandscapeSource(Renderer);
 	return FPhysicsWorld::Create(Desc);
 #else
 	(void)Renderer;
@@ -109,6 +117,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 #if PP_RUNTIME_WITH_PHYSICS
 	FPhysicsWorldDesc PhysicsDesc;
 	PhysicsDesc.Meshes = MakeGeometrySource(Desc.Renderer);
+	PhysicsDesc.Landscapes = MakeLandscapeSource(Desc.Renderer);
 	if (std::unique_ptr<FPhysicsWorld> World = FPhysicsWorld::Create(PhysicsDesc))
 	{
 		Physics = World.get();
@@ -138,6 +147,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		WidgetInput = &GameInput->GetWidgetInput();
 		Loop.AddSystem(std::move(GameInput));
 	}
+	const FLandscapeLibrary* const Landscapes = Desc.Renderer != nullptr ? &Desc.Renderer->GetLandscapes() : nullptr;
 	if (Desc.Gameplay != nullptr)
 	{
 		FGameplaySessionDesc GameplayDesc;
@@ -145,6 +155,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		GameplayDesc.Assets = Desc.Assets;
 		GameplayDesc.Physics = Physics;
 		GameplayDesc.Navigation = Navigation;
+		GameplayDesc.Landscapes = Landscapes;
 		GameplayDesc.Audio = AudioEngine;
 		GameplayDesc.Input = Input;
 		GameplayDesc.WidgetInput = WidgetInput;
@@ -165,6 +176,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		FScriptSessionDesc ScriptDesc;
 		ScriptDesc.Physics = Physics;
 		ScriptDesc.Navigation = Navigation;
+		ScriptDesc.Landscapes = Landscapes;
 		ScriptDesc.Audio = AudioEngine;
 		ScriptDesc.Input = Input;
 		ScriptDesc.WidgetInput = WidgetInput;

@@ -39,6 +39,17 @@ struct FImageData
 	CreateCheckerboard(uint32 Width, uint32 Height, uint32 Cell, const FColor8& ColorA, const FColor8& ColorB);
 };
 
+/** A picture of heights, from 0 (black) to 1 (white), row 0 at the top. */
+struct FHeightImage
+{
+	uint32 Width = 0;
+	uint32 Height = 0;
+	std::vector<float> Values;
+
+	/** True when the dimensions are non-zero and there are exactly Width * Height values. */
+	bool IsValid() const { return Width > 0 && Height > 0 && Values.size() == static_cast<size_t>(Width) * Height; }
+};
+
 /**
  * Generates the mip levels below the base image with a 2x2 box filter, halving (rounding down, minimum 1) each
  * step until 1x1. The returned vector does NOT include the base level. Returns an empty vector for invalid input.

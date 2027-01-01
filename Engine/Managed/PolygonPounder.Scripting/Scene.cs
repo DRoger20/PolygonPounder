@@ -1,4 +1,5 @@
 using System;
+using System.Numerics;
 using PolygonPounder.Internal;
 
 namespace PolygonPounder;
@@ -110,5 +111,21 @@ public static class Scene
 		{
 			return new Entity(Native.Api.Instantiate(data, bytes.Length, parent.Handle));
 		}
+	}
+
+	/// <summary>
+	/// The height of the ground at a place, above or below it. False where there is no landscape. It needs no collider,
+	/// and is much faster than <see cref="Physics.Raycast"/>.
+	/// </summary>
+	public static unsafe bool TryGetLandscapeHeight(Vector3 location, out float height)
+	{
+		float found = 0;
+		int result = Native.Api.GetLandscapeHeight((float*)&location, &found);
+		if (result < 0)
+		{
+			throw new ArgumentException($"Cannot look for the ground at {location}");
+		}
+		height = found;
+		return result == 1;
 	}
 }

@@ -557,4 +557,51 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FLevelStreamingComponent::bShouldBeLoaded>("ShouldBeLoaded",
 															  "It is there at any distance, and from the start")
 		.Property<&FLevelStreamingComponent::bLoaded>("Loaded", "It is there now", EPropertyFlags::Transient);
+
+	Types
+		.RegisterComponent<FLandscapeComponent>(
+			"Landscape", "Ground with hills and valleys; solid with a Collider of the shape Mesh")
+		.AssetProperty<&FLandscapeComponent::LandscapeId>(
+			"Landscape", EAssetType::Landscape, "Its heights and layers, which the Landscape panel changes")
+		.ElementProperty<&FLandscapeComponent::Layers, 0, &FLandscapeLayer::Color>(
+			"Layer1Color", "Of the first layer, times its texture", EPropertyFlags::Color)
+		.ElementAssetProperty<&FLandscapeComponent::Layers, 0, &FLandscapeLayer::TextureId>(
+			"Layer1Texture", EAssetType::Texture, "None for one colour")
+		.ElementAssetProperty<&FLandscapeComponent::Layers, 0, &FLandscapeLayer::NormalTextureId>(
+			"Layer1NormalTexture", EAssetType::Texture, "Small bumps, green up the texture")
+		.ElementProperty<&FLandscapeComponent::Layers, 0, &FLandscapeLayer::Roughness>(
+			"Layer1Roughness", "0 is as smooth as a mirror, 1 fully rough")
+		.ElementProperty<&FLandscapeComponent::Layers, 0, &FLandscapeLayer::TextureSize>(
+			"Layer1TextureSize", "Metres that its textures cover before they begin again")
+		.ElementProperty<&FLandscapeComponent::Layers, 1, &FLandscapeLayer::Color>(
+			"Layer2Color", "Of the second layer, times its texture", EPropertyFlags::Color)
+		.ElementAssetProperty<&FLandscapeComponent::Layers, 1, &FLandscapeLayer::TextureId>(
+			"Layer2Texture", EAssetType::Texture, "None for one colour")
+		.ElementAssetProperty<&FLandscapeComponent::Layers, 1, &FLandscapeLayer::NormalTextureId>(
+			"Layer2NormalTexture", EAssetType::Texture, "Small bumps, green up the texture")
+		.ElementProperty<&FLandscapeComponent::Layers, 1, &FLandscapeLayer::Roughness>(
+			"Layer2Roughness", "0 is as smooth as a mirror, 1 fully rough")
+		.ElementProperty<&FLandscapeComponent::Layers, 1, &FLandscapeLayer::TextureSize>(
+			"Layer2TextureSize", "Metres that its textures cover before they begin again")
+		.ElementProperty<&FLandscapeComponent::Layers, 2, &FLandscapeLayer::Color>(
+			"Layer3Color", "Of the third layer, times its texture", EPropertyFlags::Color)
+		.ElementAssetProperty<&FLandscapeComponent::Layers, 2, &FLandscapeLayer::TextureId>(
+			"Layer3Texture", EAssetType::Texture, "None for one colour")
+		.ElementAssetProperty<&FLandscapeComponent::Layers, 2, &FLandscapeLayer::NormalTextureId>(
+			"Layer3NormalTexture", EAssetType::Texture, "Small bumps, green up the texture")
+		.ElementProperty<&FLandscapeComponent::Layers, 2, &FLandscapeLayer::Roughness>(
+			"Layer3Roughness", "0 is as smooth as a mirror, 1 fully rough")
+		.ElementProperty<&FLandscapeComponent::Layers, 2, &FLandscapeLayer::TextureSize>(
+			"Layer3TextureSize", "Metres that its textures cover before they begin again")
+		.ElementProperty<&FLandscapeComponent::Layers, 3, &FLandscapeLayer::Color>(
+			"Layer4Color", "Of the fourth layer, times its texture", EPropertyFlags::Color)
+		.ElementAssetProperty<&FLandscapeComponent::Layers, 3, &FLandscapeLayer::TextureId>(
+			"Layer4Texture", EAssetType::Texture, "None for one colour")
+		.ElementAssetProperty<&FLandscapeComponent::Layers, 3, &FLandscapeLayer::NormalTextureId>(
+			"Layer4NormalTexture", EAssetType::Texture, "Small bumps, green up the texture")
+		.ElementProperty<&FLandscapeComponent::Layers, 3, &FLandscapeLayer::Roughness>(
+			"Layer4Roughness", "0 is as smooth as a mirror, 1 fully rough")
+		.ElementProperty<&FLandscapeComponent::Layers, 3, &FLandscapeLayer::TextureSize>(
+			"Layer4TextureSize", "Metres that its textures cover before they begin again")
+		.Property<&FLandscapeComponent::bCastShadows>("CastShadows", "Its hills keep the sun from the valleys");
 }

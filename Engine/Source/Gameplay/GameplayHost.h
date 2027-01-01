@@ -16,6 +16,7 @@ class FSaveGameStore;
 class FTypeRegistry;
 class FWidgetInput;
 class IAudioEngine;
+class FLandscapeLibrary;
 class INavigationSystem;
 class IPhysicsWorld;
 
@@ -67,6 +68,8 @@ struct FGameplaySessionDesc
 	IPhysicsWorld* Physics = nullptr;
 	/** Finds the ways of AI controllers' pawns; null for a game without. */
 	INavigationSystem* Navigation = nullptr;
+	/** The ground of the scene's landscapes; null for a game without. */
+	const FLandscapeLibrary* Landscapes = nullptr;
 	IAudioEngine* Audio = nullptr;
 	const FInputState* Input = nullptr;
 	const FWidgetInput* WidgetInput = nullptr;

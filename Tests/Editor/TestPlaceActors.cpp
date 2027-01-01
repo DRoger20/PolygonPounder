@@ -40,6 +40,7 @@ struct FPlaceFixture
 		REQUIRE(Assets.Register(EAssetType::Mesh, "builtin:Sphere", 2));
 		REQUIRE(Assets.Register(EAssetType::Mesh, "builtin:Plane", 3));
 		REQUIRE(Assets.Register(EAssetType::Texture, "builtin:Smoke", 4));
+		REQUIRE(Assets.Register(EAssetType::Landscape, "builtin:Landscape", 5));
 		Session = std::make_unique<FEditorSession>(Types, &Assets);
 	}
 

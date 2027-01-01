@@ -6,6 +6,7 @@
 #include <glm/glm.hpp>
 #include <glm/gtc/quaternion.hpp>
 
+#include <array>
 #include <memory>
 #include <optional>
 #include <string>
@@ -247,6 +248,41 @@ struct FMeshRendererComponent
 	 * many of.
 	 */
 	float MaxDrawDistance = 0.0f;
+};
+
+/** Identifies a landscape in the landscape library (FLandscapeLibrary). */
+using FLandscapeId = uint32;
+inline constexpr FLandscapeId InvalidLandscapeId = 0xFFFFFFFFu;
+
+/** What one kind of a landscape's ground looks like, such as its grass. */
+struct FLandscapeLayer
+{
+	/** Linear; times the texture. */
+	glm::vec3 Color{1.0f};
+	FTextureId TextureId = InvalidTextureId;
+	/** As FMeshRendererComponent's. */
+	FTextureId NormalTextureId = InvalidTextureId;
+	float Roughness = 0.9f;
+	/** How many metres of ground its textures cover before they begin again. */
+	float TextureSize = 4.0f;
+};
+
+/**
+ * Ground with hills and valleys, whose middle is where its entity is. Its heights, and how much of each layer there is
+ * where, are in a file of their own (FLandscape), which the editor's landscape tools change. With a collider of the
+ * shape Mesh that names no mesh, it is solid; it cannot move then.
+ */
+struct FLandscapeComponent
+{
+	FLandscapeId LandscapeId = InvalidLandscapeId;
+	/** Grass, rock, soil and sand, until they are given another look. */
+	std::array<FLandscapeLayer, 4> Layers{
+		FLandscapeLayer{glm::vec3(0.07f, 0.13f, 0.03f)},
+		FLandscapeLayer{glm::vec3(0.15f, 0.14f, 0.13f)},
+		FLandscapeLayer{glm::vec3(0.13f, 0.08f, 0.045f)},
+		FLandscapeLayer{glm::vec3(0.45f, 0.37f, 0.24f)},
+	};
+	bool bCastShadows = true;
 };
 
 /** How the physics engine treats a body. */

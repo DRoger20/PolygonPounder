@@ -574,7 +574,7 @@ private:
 struct FPartState
 {
 	FEntity Entity;
-	FColliderComponent Collider;
+	FColliderSettings Collider;
 	/** Where it is in the space of the body, in metres. */
 	glm::vec3 Position{0.0f};
 	glm::quat Rotation{1.0f, 0.0f, 0.0f, 0.0f};
@@ -591,7 +591,7 @@ struct FBodyState
 	 * Its entity's own collider, or the one of its first part. Its MeshId is the mesh the shape is made from, wherever
 	 * it was named, and invalid for shapes without one.
 	 */
-	FColliderComponent Collider;
+	FColliderSettings Collider;
 	/** All its colliders, if those of other entities are among them, and none if Collider is the only one. */
 	std::vector<FPartState> Parts;
 	glm::vec3 Position{0.0f};
@@ -606,7 +606,7 @@ struct FBodyRecord
 	/** What moves the body, and owns it, if it is a character's. */
 	std::unique_ptr<FCharacter> Character;
 	FRigidBodyComponent Settings;
-	FColliderComponent Collider;
+	FColliderSettings Collider;
 	std::vector<FPartState> Parts;
 	glm::vec3 Scale{1.0f};
 	/** World transform both the scene and the body agreed on at the end of the last step. */
@@ -618,10 +618,10 @@ struct FBodyRecord
 	bool bKinematicMoving = false;
 };
 
-bool SameShape(const FColliderComponent& A, const FColliderComponent& B)
+bool SameShape(const FColliderSettings& A, const FColliderSettings& B)
 {
-	return A.Shape == B.Shape && A.HalfExtents == B.HalfExtents && A.MeshId == B.MeshId && A.Offset == B.Offset &&
-		   A.bIsTrigger == B.bIsTrigger;
+	return A.Shape == B.Shape && A.HalfExtents == B.HalfExtents && A.MeshId == B.MeshId && A.Landscape == B.Landscape &&
+		   A.Offset == B.Offset && A.bIsTrigger == B.bIsTrigger;
 }
 
 bool SameParts(const std::vector<FPartState>& A, const std::vector<FPartState>& B)
@@ -654,12 +654,13 @@ struct FBodyEntity
 	std::vector<FEntity> Parts;
 };
 
-FPartState ReadPart(const FScene& Scene, FEntity Entity, FEntity Body, const glm::vec3& BodyScale)
+FPartState
+ReadPart(const FScene& Scene, const FColliderShapes& Shapes, FEntity Entity, FEntity Body, const glm::vec3& BodyScale)
 {
 	const FRegistry& Registry = Scene.GetRegistry();
 	FPartState Part;
 	Part.Entity = Entity;
-	Part.Collider = ReadCollider(Registry, Entity);
+	Part.Collider = Shapes.Read(Registry, Entity);
 	// Not by way of the world, where numbers are large and less exact, or parts far from its middle would tremble.
 	glm::mat4 ToBody(1.0f);
 	for (FEntity Current = Entity; Current != Body; Current = Scene.GetParent(Current))
@@ -674,7 +675,7 @@ FPartState ReadPart(const FScene& Scene, FEntity Entity, FEntity Body, const glm
 	return Part;
 }
 
-FBodyState ReadBodyState(const FScene& Scene, const FBodyEntity& Source)
+FBodyState ReadBodyState(const FScene& Scene, const FColliderShapes& Shapes, const FBodyEntity& Source)
 {
 	const FEntity Entity = Source.Entity;
 	const FRegistry& Registry = Scene.GetRegistry();
@@ -703,14 +704,14 @@ FBodyState ReadBodyState(const FScene& Scene, const FBodyEntity& Source)
 		State.Parts.reserve(Source.Parts.size() + 1);
 		if (bOwnCollider)
 		{
-			State.Parts.push_back(ReadPart(Scene, Entity, Entity, State.Scale));
+			State.Parts.push_back(ReadPart(Scene, Shapes, Entity, Entity, State.Scale));
 		}
 		for (const FEntity Part : Source.Parts)
 		{
-			State.Parts.push_back(ReadPart(Scene, Part, Entity, State.Scale));
+			State.Parts.push_back(ReadPart(Scene, Shapes, Part, Entity, State.Scale));
 		}
 	}
-	State.Collider = bOwnCollider ? ReadCollider(Registry, Entity) : State.Parts.front().Collider;
+	State.Collider = bOwnCollider ? Shapes.Read(Registry, Entity) : State.Parts.front().Collider;
 	return State;
 }
 
@@ -731,7 +732,7 @@ struct FBodyShape
 
 struct FPhysicsWorld::FImpl
 {
-	explicit FImpl(const FPhysicsWorldDesc& InDesc) : Desc(InDesc), Shapes(InDesc.Meshes) {}
+	explicit FImpl(const FPhysicsWorldDesc& InDesc) : Desc(InDesc), Shapes(InDesc.Meshes, InDesc.Landscapes) {}
 
 	/** First, because all that is Jolt's has to go before its globals do. */
 	const FJoltLease Jolt;
@@ -753,7 +754,7 @@ struct FPhysicsWorld::FImpl
 	std::unordered_map<uint32, FEntity> Retired;
 	/** Entities whose shape could not be made, as they were: tried again, and reported again, once that changes. */
 	std::unordered_map<FEntity, FBodyState> Shapeless;
-	/** The shapes of colliders, made with Desc.Meshes. */
+	/** The shapes of colliders, made with Desc.Meshes and Desc.Landscapes. */
 	FColliderShapes Shapes;
 
 	/** Static bodies that are new where they are. Sleeping bodies there have to notice them. */
@@ -829,8 +830,14 @@ std::optional<FBodyShape> FPhysicsWorld::FImpl::CreateBodyShape(const FScene& Sc
 {
 	FBodyShape Shape;
 	std::string Error;
-	const auto CreateShape = [&](FColliderComponent Collider, const std::string& ColliderName, const glm::vec3& Scale)
+	const auto CreateShape =
+		[&](FColliderSettings Collider, const std::string& ColliderName, const glm::vec3& Scale) -> JPH::ShapeRefC
 	{
+		if (Collider.Landscape != nullptr && (State.bCharacter || State.Body.Type != EBodyType::Static))
+		{
+			Error = "the ground of a landscape can only be a body that does not move";
+			return nullptr;
+		}
 		if (Collider.Shape == EColliderShape::Mesh && (State.bCharacter || State.Body.Type == EBodyType::Dynamic))
 		{
 			PP_LOG(Physics,
@@ -953,6 +960,10 @@ JPH::BodyID FPhysicsWorld::FImpl::CreateRigidBody(const JPH::Shape& Shape, const
 	Settings.mFriction = Collider.Friction;
 	Settings.mRestitution = Collider.Restitution;
 	Settings.mIsSensor = Collider.bIsTrigger;
+	// What rolls or slides over triangles would bump into the edges between them, though they lie in one plane.
+	const auto IsMesh = [](const FPartState& Part) { return Part.Collider.Shape == EColliderShape::Mesh; };
+	Settings.mEnhancedInternalEdgeRemoval =
+		Collider.Shape == EColliderShape::Mesh || std::any_of(State.Parts.begin(), State.Parts.end(), IsMesh);
 	Settings.mCollisionGroup = MakeCollisionGroup(Collider);
 	Settings.mLinearDamping = Body.LinearDamping;
 	Settings.mAngularDamping = Body.AngularDamping;
@@ -1403,7 +1414,7 @@ std::vector<FEntity> FPhysicsWorld::FImpl::SyncBodies(FScene& Scene, float Delta
 	for (const FBodyEntity& Source : Active)
 	{
 		const FEntity Entity = Source.Entity;
-		const FBodyState State = ReadBodyState(Scene, Source);
+		const FBodyState State = ReadBodyState(Scene, Shapes, Source);
 		const std::string& Name = Registry.GetComponent<FNameComponent>(Entity).Name;
 		if (const auto Found = Bodies.find(Entity); Found != Bodies.end())
 		{

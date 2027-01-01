@@ -11,6 +11,7 @@
 #include <Jolt/Physics/Collision/Shape/BoxShape.h>
 #include <Jolt/Physics/Collision/Shape/CapsuleShape.h>
 #include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Collision/Shape/HeightFieldShape.h>
 #include <Jolt/Physics/Collision/Shape/MeshShape.h>
 #include <Jolt/Physics/Collision/Shape/RotatedTranslatedShape.h>
 #include <Jolt/Physics/Collision/Shape/ScaledShape.h>
@@ -21,6 +22,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
+#include <cstddef>
 #include <cstdio>
 #include <iterator>
 #include <memory>
@@ -192,9 +194,13 @@ void DecomposeMatrix(const glm::mat4& M,
 	OutRotation = glm::normalize(glm::quat_cast(Axes));
 }
 
-FColliderComponent ReadCollider(const FRegistry& Registry, FEntity Entity)
+FColliderSettings FColliderShapes::Read(const FRegistry& Registry, FEntity Entity) const
 {
-	FColliderComponent Collider = Registry.GetComponent<FColliderComponent>(Entity);
+	FColliderSettings Collider{Registry.GetComponent<FColliderComponent>(Entity), nullptr};
+	if (const FLandscapeId Landscape = GetColliderLandscape(Registry, Entity); Landscape != InvalidLandscapeId)
+	{
+		Collider.Landscape = Landscapes ? Landscapes(Landscape) : nullptr;
+	}
 	if (Collider.Shape != EColliderShape::ConvexHull && Collider.Shape != EColliderShape::Mesh)
 	{
 		Collider.MeshId = InvalidMeshId;
@@ -263,8 +269,49 @@ FColliderShapes::GetMeshShape(EColliderShape Kind, uint32 MeshId, const glm::vec
 	return MeshShapes.emplace(Key, Result.Get()).first->second;
 }
 
-JPH::ShapeRefC
-FColliderShapes::Create(const FColliderComponent& Collider, const glm::vec3& Scale, std::string& OutError)
+JPH::ShapeRefC FColliderShapes::GetLandscapeShape(const std::shared_ptr<const FLandscape>& Landscape,
+												  const glm::vec3& Scale,
+												  std::string& OutError)
+{
+	if (glm::any(glm::lessThan(Scale, glm::vec3(0.0f))))
+	{
+		OutError = "its landscape is mirrored, which ground that collides cannot be";
+		return nullptr;
+	}
+	if (const auto Found = LandscapeShapes.find(Landscape); Found != LandscapeShapes.end())
+	{
+		return Found->second;
+	}
+	// Those of landscapes that are no more, or are another one since they were changed.
+	std::erase_if(LandscapeShapes, [](const auto& Entry) { return Entry.second->GetRefCount() == 1; });
+
+	// As many samples along both sides. Where there is no ground, nothing collides.
+	const glm::ivec2 Count = Landscape->GetNumSamples();
+	const int32 Side = std::max(Count.x, Count.y);
+	const glm::vec2 First = Landscape->GetPlace(0, 0);
+	const float Spacing = Landscape->GetSize().Spacing;
+	const FLandscapePatch Ground = Landscape->Read(glm::ivec2(0), Count);
+	JPH::HeightFieldShapeSettings Settings;
+	Settings.mOffset = JPH::Vec3(First.x, 0.0f, First.y);
+	Settings.mScale = JPH::Vec3(Spacing, 1.0f, Spacing);
+	Settings.mSampleCount = static_cast<uint32>(Side);
+	Settings.mHeightSamples.resize(static_cast<size_t>(Side) * static_cast<size_t>(Side),
+								   JPH::HeightFieldShapeConstants::cNoCollisionValue);
+	for (int32 Z = 0; Z < Count.y; ++Z)
+	{
+		const auto Row = Ground.Heights.begin() + static_cast<std::ptrdiff_t>(Z) * Count.x;
+		std::copy(Row, Row + Count.x, Settings.mHeightSamples.begin() + static_cast<size_t>(Z) * Side);
+	}
+	const JPH::ShapeSettings::ShapeResult Result = Settings.Create();
+	if (Result.HasError())
+	{
+		OutError = Result.GetError().c_str();
+		return nullptr;
+	}
+	return LandscapeShapes.emplace(Landscape, Result.Get()).first->second;
+}
+
+JPH::ShapeRefC FColliderShapes::Create(const FColliderSettings& Collider, const glm::vec3& Scale, std::string& OutError)
 {
 	const glm::vec3 AbsScale = glm::abs(Scale);
 	JPH::ShapeRefC Shape;
@@ -297,7 +344,9 @@ FColliderShapes::Create(const FColliderComponent& Collider, const glm::vec3& Sca
 		case EColliderShape::ConvexHull:
 		case EColliderShape::Mesh:
 		{
-			Shape = GetMeshShape(Collider.Shape, Collider.MeshId, Scale, OutError);
+			Shape = Collider.Landscape != nullptr && Collider.Shape == EColliderShape::Mesh
+						? GetLandscapeShape(Collider.Landscape, Scale, OutError)
+						: GetMeshShape(Collider.Shape, Collider.MeshId, Scale, OutError);
 			if (Shape != nullptr && AbsScale != glm::vec3(1.0f))
 			{
 				// The scale goes around the shape, so copies of all sizes share it. It cannot be 0.
@@ -320,7 +369,7 @@ FColliderSurfaceSource MakeColliderSurfaceSource(FMeshGeometrySource Meshes)
 {
 	struct FState
 	{
-		explicit FState(FMeshGeometrySource InMeshes) : Shapes(std::move(InMeshes)) {}
+		explicit FState(FMeshGeometrySource InMeshes) : Shapes(std::move(InMeshes), {}) {}
 
 		const FJoltLease Jolt;
 		FColliderShapes Shapes;
@@ -330,7 +379,7 @@ FColliderSurfaceSource MakeColliderSurfaceSource(FMeshGeometrySource Meshes)
 	{
 		Out.Corners.clear();
 		const FRegistry& Registry = Scene.GetRegistry();
-		const FColliderComponent Collider = ReadCollider(Registry, Entity);
+		const FColliderSettings Collider = State->Shapes.Read(Registry, Entity);
 		Out.bConvex = Collider.Shape != EColliderShape::Mesh;
 		glm::vec3 Position;
 		glm::quat Rotation;

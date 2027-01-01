@@ -18,9 +18,9 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), instances that are linked to their prefab (`FPrefabLibrary`, `FPrefabLinksComponent`; see Scenes and prefabs), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems and trails (`UpdateParticles`, `UpdateTrails`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), reading scenes in the background and streaming them (`FLevelLoader`, `FLevelStreamingSystem`, `TFileCache`; see Changing scenes and saving), simpler versions of meshes (`AddSimplerLevels`), what is hidden behind something else (`FOcclusionBuffer`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), instances that are linked to their prefab (`FPrefabLibrary`, `FPrefabLinksComponent`; see Scenes and prefabs), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems and trails (`UpdateParticles`, `UpdateTrails`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), reading scenes in the background and streaming them (`FLevelLoader`, `FLevelStreamingSystem`, `TFileCache`; see Changing scenes and saving), simpler versions of meshes (`AddSimplerLevels`), ground with hills (`FLandscape`, `ApplyLandscapeBrush`, `FLandscapeLibrary`; see Landscapes), what is hidden behind something else (`FOcclusionBuffer`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`), putting an icon into an executable (`SetExecutableIcon`), the Vulkan driver a program brings along (`UseOwnVulkanDriver`) |
-| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles and trails (`FParticleRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
+| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles and trails (`FParticleRenderer`), of landscapes (`FLandscapeRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Navigation` | Static library `PolygonPounderNavigation` (behind `PP_WITH_NAVIGATION`): nav meshes made from a scene's colliders with Recast, and ways over them with Detour (`FNavigationSystem`; see Navigation) |
@@ -489,6 +489,33 @@ is not where it was. Libraries of the editor, the tests and the build are not in
   (pixels), `Editor/TestParticlePreview.cpp`, `Scripting/Editor/TestEditorInstance.cpp` (the preview with physics), and a
   whole game in `Scripting/Runtime/TestGame.cpp`.
 
+## Landscapes
+
+- Ground is a grid of heights and of how much there is of each of four layers (`Core/Landscape.h`), in tiles of 64 x 64
+  squares, in a `.landscape` file of its own that `FLandscapeComponent` ("Landscape") names. The component has what the
+  layers look like, so that one file can be grass in one scene and snow in another.
+- An `FLandscape` never changes. Each edit makes another one that shares the tiles that are as before, and
+  `FLandscapeLibrary::Replace` puts it in the place of the old one under the same id. Whoever makes something of the
+  ground (buffers, shapes, a nav mesh) keeps the pointer that it was made of and compares: that is how they find out
+  what has changed, tile by tile, and why undo costs little. Never make a tile that is not new.
+- All ask the same triangles for the height (`GetLandscapeTileIndices`, `GetHeight`, `Raycast`, Jolt's height field,
+  the nav mesh's tiles), or feet would sink in or float. Each square is cut from its corner at -X, -Z to the one at +X,
+  +Z.
+- Drawing (`FLandscapeRenderer`): a tile is a mesh like any other for `GatherDraws`, with levels of every second, fourth
+  and so on sample, chosen by how far they are from the real ground, and a skirt around it that hides the gaps to its
+  neighbours. Its pipelines have `GroundKey`, its set 1 is the look of all layers and its set 2 the tile's shares of them.
+  `Landscape.frag` mixes the layers and gives an `FSurface` to `LightSurface` (`Lighting.glsl`), which is what every lit
+  surface goes through. Texture coordinates come from the place along X and Z, so textures stretch on cliffs.
+- Solid is ground with a Collider of the shape Mesh that names no mesh (`GetColliderLandscape`), for static bodies. Jolt
+  makes the shape of the whole landscape again after an edit, so the editor does that once per stroke.
+- Brushes (`Core/LandscapeTools.h`) work along a way of places, in the landscape's space. `Editor/LandscapeEditing.h` turns
+  them from the world's, for the mouse (`FLandscapeSculptor`), the Landscape panel and the agents. Changes go through
+  `FEditorSession::ChangeLandscape`, which undo knows, and are written when the scene is saved. `builtin:Landscape` is
+  never changed: who edits it gets a file in `Landscapes`.
+- Tests: `TestLandscape.cpp`, `Graphics/TestLandscapeRendering.cpp`, `Physics/TestLandscapeColliders.cpp`,
+  `Navigation/TestLandscapeNavigation.cpp`, `Editor/TestLandscapeEditing.cpp`, and a whole game in
+  `Scripting/Runtime/TestGame.cpp`.
+
 ## C++ gameplay
 
 Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain an option. The playbook is the
@@ -757,6 +784,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - What else needs colliders' surfaces (navigation) asks `MakeColliderSurfaceSource` (`Physics/ColliderSurfaces.h`),
   which makes the shapes as `FPhysicsWorld` does (`ColliderShapes.h`, private). Jolt gives triangles of leaf shapes only:
   collect those of scaled, moved or compound ones first (`CollectTransformedShapes`), as is done there.
+- Bodies made of triangles, the ground of landscapes too, have Jolt's `mEnhancedInternalEdgeRemoval`, or what rolls over
+  them would bump into the edges between triangles that lie flat next to each other.
 - Triangles are solid from the front only, for bodies, rays and overlaps. Dynamic bodies use Jolt's linear cast, which
   sweeps the ones that move by most of their size in a step, or they would end up behind a surface. It needs shapes
   with some thickness, so flat hulls get `MinHalfSize`, as thin boxes do.
@@ -909,7 +938,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   the viewport in the middle with Place Actors left of it, and the main toolbar (Save, Compile, and icon buttons to
   play, pause, step and stop) below the menus. `Editor/EditorStyle.h` gives ImGui Unreal's dark greys with a blue accent, and the
   engine's font, Roboto. The dock space is named after the
-  default layout's version (`EditorLayout.4`): change the name with the layout, or ini files keep the old one.
+  default layout's version (`EditorLayout.5`): change the name with the layout, or ini files keep the old one.
 - Place Actors (`Editor/PlaceActors.h`) offers the engine's entities by Unreal's categories (an empty actor, a camera, a
   player start, lights, the built-in shapes with colliders, effects from fire to rain, trigger volumes, an ambient sound, the widgets of a user
   interface) and every placeable actor class under All Classes (`GetPlaceableActors`), each a prefab document (`MakePlaceableDocument`). A click places
@@ -973,6 +1002,12 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   it without touching the scene (`FAnimationPanel::UpdatePoses` poses it at a time of the panel's own), and edits its
   events, which are saved at once (`SaveAnimationEventsOf`) and are in no undo history. `Editor/Timeline.h` has the
   times, the head and the marks that the mouse drags, for any panel with a timeline.
+- The Landscape panel (`Editor/LandscapePanel.h`, behind Place Actors) has the tools that change the ground, as Unreal's
+  landscape mode: while one is chosen and the panel shows, the left button in the viewport sculpts or paints
+  (`FViewportPanel::Sculpt`) instead of selecting, Shift does the opposite, [ and ] change the brush and Escape ends it.
+  A stroke is a gesture, so one undo step, and nothing but the picture follows the ground until it is over.
+- Of the panels that share a place, the one that is drawn first in `FEditor::Frame` is in front in the default layout,
+  but for the very last one of all, which has the keyboard.
 - The nav mesh in the viewport: P and the Nav Mesh button show it, as in Unreal, and so does selecting an entity with a
   NavMeshBounds. The editor has a navigation system of its own (`FEditorDesc::Navigation`, `GetNavigation`), which follows
   the scene while it is shown or asked (`UpdateNow`); a game that plays has another one.
@@ -1091,7 +1126,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), save prefabs (`SavePrefab`) and change them through their instances (`ApplyPrefab`, `RevertPrefab`, `BreakPrefabLink`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  (`SetInput`), save prefabs (`SavePrefab`) and change them through their instances (`ApplyPrefab`, `RevertPrefab`, `BreakPrefabLink`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), make and shape the ground (`CreateLandscape`, `EditLandscape`, `DescribeLandscape`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
   `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The

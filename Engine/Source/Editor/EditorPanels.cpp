@@ -155,11 +155,6 @@ void ApplySelectionRequests(FEditorSession& Session,
 	}
 }
 
-std::string ReadAssetPayload(const ImGuiPayload& Payload)
-{
-	return std::string(static_cast<const char*>(Payload.Data), static_cast<size_t>(Payload.DataSize));
-}
-
 void AcceptHierarchyDrops(FEntity Target, std::vector<FHierarchyAction>& Actions)
 {
 	if (!ImGui::BeginDragDropTarget())
@@ -932,6 +927,11 @@ void BeginPropertyRow(const char* Name, const std::string& Description, EPropert
 	}
 	ImGui::TableSetColumnIndex(1);
 	ImGui::SetNextItemWidth(Mark == EPropertyMark::Changed ? -SmallButtonWidth("R") : -FLT_MIN);
+}
+
+std::string ReadAssetPayload(const ImGuiPayload& Payload)
+{
+	return std::string(static_cast<const char*>(Payload.Data), static_cast<size_t>(Payload.DataSize));
 }
 
 bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags, const char* Hint)
@@ -1729,7 +1729,11 @@ std::vector<glm::vec3> MakeNavMeshOverlay(const INavigationSystem& Navigation)
 
 void FViewportPanel::ShowNavMesh(const FScene& Scene, INavigationSystem& Navigation, FRenderView& View)
 {
-	Navigation.Update(Scene, static_cast<double>(ImGui::GetIO().DeltaTime));
+	// Once for a whole stroke of the brush, not for every frame of it.
+	if (DragMode != EDragMode::Sculpt)
+	{
+		Navigation.Update(Scene, static_cast<double>(ImGui::GetIO().DeltaTime));
+	}
 	if (NavMeshBuild != Navigation.GetBuildCount())
 	{
 		NavMeshBuild = Navigation.GetBuildCount();
@@ -1916,6 +1920,33 @@ void FViewportPanel::MoveSelection(FEditorSession& Session, const FRenderView& V
 	}
 }
 
+void FViewportPanel::Sculpt(FEditorSession& Session,
+							FLandscapeSculptor& Sculptor,
+							FAssetManager& Assets,
+							const FRenderView& View,
+							bool bHovered)
+{
+	if (!bHovered && DragMode != EDragMode::Sculpt)
+	{
+		return;
+	}
+	const ImGuiIO& Io = ImGui::GetIO();
+	const glm::vec2 Pixel = glm::vec2(Io.MousePos.x, Io.MousePos.y) - ImageOrigin;
+	const glm::vec2 Ndc(Pixel.x / ImageSize.x * 2.0f - 1.0f, 1.0f - Pixel.y / ImageSize.y * 2.0f);
+	Sculptor.PointAt(Session, Camera.GetPosition(), Camera.GetRayDirection(Ndc, ImageSize.x / ImageSize.y));
+	if (DragMode == EDragMode::Sculpt)
+	{
+		std::string Error;
+		if (!Sculptor.Stroke(Session, Assets, Io.DeltaTime, Io.KeyShift, Error))
+		{
+			PP_LOG(Editor, Error, "The ground stays as it is: %s", Error.c_str());
+			Sculptor.EndStroke();
+			DragMode = EDragMode::None;
+		}
+	}
+	DrawLines(Sculptor.GetOutline(Session), View);
+}
+
 void FViewportPanel::FrameSelection(const FEditorSession& Session, const FRenderer& Renderer)
 {
 	const FScene& Scene = Session.GetScene();
@@ -1945,11 +1976,13 @@ void FViewportPanel::FrameSelection(const FEditorSession& Session, const FRender
 void FViewportPanel::Draw(FEditorSession& Session,
 						  FRenderer& Renderer,
 						  FRenderDevice& Device,
-						  const FAssetManager* Assets,
-						  INavigationSystem* Navigation)
+						  FAssetManager* Assets,
+						  INavigationSystem* Navigation,
+						  FLandscapeSculptor* Sculptor)
 {
 	Gizmo.BeginFrame();
 	bSceneClicked = false;
+	const bool bSculpts = Sculptor != nullptr && Assets != nullptr && !bSceneCamera && Sculptor->IsUsable(Session);
 	if (bFocusRequested)
 	{
 		ImGui::SetNextWindowFocus();
@@ -2055,6 +2088,16 @@ void FViewportPanel::Draw(FEditorSession& Session,
 				DragMode = EDragMode::None;
 			}
 			break;
+		case EDragMode::Sculpt:
+			if (!bSculpts || !ImGui::IsMouseDown(ImGuiMouseButton_Left))
+			{
+				if (Sculptor != nullptr)
+				{
+					Sculptor->EndStroke();
+				}
+				DragMode = EDragMode::None;
+			}
+			break;
 	}
 
 	// Shortcuts, unless a text field has the keyboard, a Ctrl (Cmd) shortcut is meant, or the game playing in here has
@@ -2090,6 +2133,22 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		else if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
 		{
 			Session.DestroyEntities(Session.GetSelectedEntities());
+		}
+		else if (bSculpts)
+		{
+			constexpr float Step = 1.15f;
+			if (ImGui::IsKeyPressed(ImGuiKey_LeftBracket))
+			{
+				Sculptor->SetRadius(Sculptor->Brush.Radius / Step);
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_RightBracket))
+			{
+				Sculptor->SetRadius(Sculptor->Brush.Radius * Step);
+			}
+			else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) && DragMode == EDragMode::None)
+			{
+				Sculptor->bActive = false;
+			}
 		}
 	}
 
@@ -2149,7 +2208,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	// Through the scene's camera the editor's tools (gizmo, picking, camera controls) have no view to work in.
 	View.bDrawWidgets = bShowWidgets;
 	View.bWorkLight = bWorkLight && !bSceneCamera;
-	if (!bSceneCamera)
+	if (!bSceneCamera && !bSculpts)
 	{
 		MoveSelection(Session, View);
 	}
@@ -2171,6 +2230,10 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		{
 			DragMode = EDragMode::Pan;
 		}
+		else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left) && bSculpts)
+		{
+			DragMode = EDragMode::Sculpt;
+		}
 		else if (ImGui::IsMouseClicked(ImGuiMouseButton_Left))
 		{
 			ClickScene(Session, Renderer, View);
@@ -2188,6 +2251,10 @@ void FViewportPanel::Draw(FEditorSession& Session,
 		{
 			DragBox(Session, Renderer, View);
 		}
+		if (bSculpts)
+		{
+			Sculpt(Session, *Sculptor, *Assets, View, bHovered);
+		}
 		// Things dropped here are placed where the mouse points.
 		AcceptDrops(Session, Renderer, Assets, glm::vec2(Origin.x, Origin.y));
 	}
@@ -2201,6 +2268,11 @@ void FViewportPanel::Draw(FEditorSession& Session,
 	std::erase_if(View.Outlined,
 				  [&](FEntity Entity)
 				  { return !Framed.contains(Entity) && Registry.HasComponent<FWidgetComponent>(Entity); });
+	if (bSculpts)
+	{
+		// Around the ground it would only be in the way.
+		View.Outlined.clear();
+	}
 	if (!bSceneCamera)
 	{
 		if (Navigation != nullptr &&

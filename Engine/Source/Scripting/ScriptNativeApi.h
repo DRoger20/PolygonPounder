@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 15;
+	static constexpr uint32 CurrentVersion = 16;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -199,6 +199,9 @@ struct FScriptNativeApi
 	int32 (*NavigationRaycast)(const float* Start, const float* End, float* OutLocation);
 	/** Returns 1 and any place on the nav mesh, reachable from Origin within Radius unless Origin is null; or 0. */
 	int32 (*GetRandomNavigationPoint)(const float* Origin, float Radius, float* OutLocation);
+
+	/** Returns 1 and the height of the ground of a landscape at a place, or 0 if there is none. */
+	int32 (*GetLandscapeHeight)(const float* Location, float* OutHeight);
 };
 
 /** Script lifecycle events passed to FScriptManagedApi::CallScript. */
@@ -245,7 +248,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 15;
+	static constexpr uint32 CurrentVersion = 16;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;

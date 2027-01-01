@@ -220,6 +220,7 @@ public:
 				return Id < TextureIds.size() ? TextureIds[Id] : InvalidAssetId;
 			case EAssetType::Skeleton:
 			case EAssetType::Animation:
+			case EAssetType::Landscape:
 				return Id;
 			case EAssetType::Environment:
 			case EAssetType::Sound:

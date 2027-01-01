@@ -16,6 +16,7 @@
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
 #include "Editor/GameBuild.h"
+#include "Editor/LandscapePanel.h"
 #include "Editor/PlaceActors.h"
 #include "Editor/ProjectSettingsPanel.h"
 #include "Editor/Thumbnails.h"
@@ -351,6 +352,8 @@ public:
 	FAnimationPanel& GetAnimationPanel() { return AnimationPanel; }
 	FThumbnails& GetThumbnails() { return Thumbnails; }
 	FPlaceActorsPanel& GetPlaceActors() { return PlaceActors; }
+	/** What the mouse does to the ground while the Landscape panel has one of its tools chosen. */
+	FLandscapeSculptor& GetLandscapeSculptor() { return LandscapeSculptor; }
 	FUiContext& GetUi() { return *Ui; }
 
 private:
@@ -445,6 +448,8 @@ private:
 	FContentBrowser ContentBrowser;
 	FThumbnails Thumbnails;
 	FPlaceActorsPanel PlaceActors;
+	FLandscapePanel LandscapePanel;
+	FLandscapeSculptor LandscapeSculptor;
 	FProjectSettingsPanel ProjectSettings;
 	std::function<void(const FProject&)> ProjectChanged;
 	FPlaySystemsFactory PlaySystems;

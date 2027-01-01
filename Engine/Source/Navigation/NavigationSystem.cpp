@@ -7,6 +7,7 @@
 #include <DetourAlloc.h>
 #include <DetourNavMesh.h>
 #include <DetourNavMeshQuery.h>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -63,14 +64,24 @@ struct FColliderState
 	glm::vec3 HalfExtents{0.0f};
 	glm::vec3 Offset{0.0f};
 	uint32 MeshId = InvalidMeshId;
+	std::shared_ptr<const FLandscape> Landscape;
 
 	bool operator==(const FColliderState&) const = default;
+};
+
+/** The part of a landscape that one of its tiles is. */
+struct FGroundPiece
+{
+	std::shared_ptr<const FLandscapeTile> Tile;
+	FNavObstacle Obstacle;
 };
 
 struct FObstacleRecord
 {
 	FColliderState State;
 	FNavObstacle Obstacle;
+	/** In place of Obstacle, for the ground of a landscape. */
+	std::vector<FGroundPiece> Ground;
 	/** The last look at the scene that found it. */
 	uint64 SeenIn = 0;
 };
@@ -150,6 +161,12 @@ struct FNavigationSystem::FImpl
 	FNavMeshRequest ReadRequest(const FScene& Scene);
 	/** Makes the obstacles match the scene's colliders, and marks the tiles where that changes something. */
 	void FollowColliders(const FScene& Scene);
+	/** The surface of one tile of a landscape, where it is in one of the boxes. */
+	FNavObstacle MakeGround(const FColliderState& State, const glm::uvec2& Tile) const;
+	/** Makes the ground match State, and marks the nav mesh's tiles where that changes something. */
+	void FollowGround(const FColliderState& State, FObstacleRecord& Record);
+	/** Marks the tiles that an obstacle has a say in. */
+	void MarkObstacle(const FNavObstacle& Obstacle);
 	/** Starts a nav mesh for the request that has no tiles yet. */
 	void StartNavMesh();
 	void BuildAllTiles();
@@ -257,6 +274,109 @@ void FNavigationSystem::FImpl::MarkTiles(const FBounds& Bounds)
 	}
 }
 
+void FNavigationSystem::FImpl::MarkObstacle(const FNavObstacle& Obstacle)
+{
+	if (!Obstacle.Surface.Corners.empty())
+	{
+		MarkTiles(Obstacle.Bounds);
+	}
+}
+
+FNavObstacle FNavigationSystem::FImpl::MakeGround(const FColliderState& State, const glm::uvec2& Tile) const
+{
+	const FLandscape& Landscape = *State.Landscape;
+	const FLandscapeTile& Samples = *Landscape.GetTile(Tile.x, Tile.y);
+	const float Spacing = Landscape.GetSize().Spacing;
+	const glm::vec2 Origin = Landscape.GetTileOrigin(Tile.x, Tile.y);
+	const glm::mat4 World = glm::translate(State.World, glm::vec3(Origin.x, 0.0f, Origin.y) + State.Offset);
+	const auto IsWanted = [this](const FBounds& Bounds)
+	{
+		return std::any_of(Volumes.begin(),
+						   Volumes.end(),
+						   [&](const FNavVolume& Volume)
+						   {
+							   const float Border = Grid.GetBorder();
+							   return Bounds.Max.x + Border > Volume.Bounds.Min.x &&
+									  Bounds.Min.x - Border < Volume.Bounds.Max.x &&
+									  Bounds.Max.z + Border > Volume.Bounds.Min.z &&
+									  Bounds.Min.z - Border < Volume.Bounds.Max.z;
+						   });
+	};
+	FNavObstacle Ground;
+	Ground.Surface.bConvex = false;
+	const float Width = static_cast<float>(LandscapeTileQuads) * Spacing;
+	const FBounds Box{glm::vec3(0.0f, Samples.MinHeight, 0.0f), glm::vec3(Width, Samples.MaxHeight, Width)};
+	if (!IsWanted(Box.TransformedBy(World)))
+	{
+		return Ground;
+	}
+	std::vector<glm::vec3> Points;
+	Points.reserve(Samples.Heights.size());
+	for (uint32 Z = 0; Z < LandscapeTileSamples; ++Z)
+	{
+		for (uint32 X = 0; X < LandscapeTileSamples; ++X)
+		{
+			const glm::vec3 Point(static_cast<float>(X) * Spacing,
+								  Samples.Heights[Z * LandscapeTileSamples + X],
+								  static_cast<float>(Z) * Spacing);
+			Points.emplace_back(World * glm::vec4(Point, 1.0f));
+		}
+	}
+	if (!std::all_of(Points.begin(), Points.end(), IsFinite))
+	{
+		return Ground;
+	}
+	for (uint32 Z = 0; Z < LandscapeTileQuads; ++Z)
+	{
+		for (uint32 X = 0; X < LandscapeTileQuads; ++X)
+		{
+			const uint32 First = Z * LandscapeTileSamples + X;
+			const glm::vec3& A = Points[First];
+			const glm::vec3& B = Points[First + 1];
+			const glm::vec3& C = Points[First + LandscapeTileSamples];
+			const glm::vec3& D = Points[First + LandscapeTileSamples + 1];
+			if (IsWanted(MakeBounds({A, B, C, D})))
+			{
+				Ground.Surface.Corners.insert(Ground.Surface.Corners.end(), {A, D, B, A, C, D});
+			}
+		}
+	}
+	if (!Ground.Surface.Corners.empty())
+	{
+		Ground.Bounds = MakeBounds(Ground.Surface.Corners);
+	}
+	return Ground;
+}
+
+void FNavigationSystem::FImpl::FollowGround(const FColliderState& State, FObstacleRecord& Record)
+{
+	const FColliderState& Before = Record.State;
+	const bool bSamePlace = Before.Landscape != nullptr && Before.Landscape->GetSize() == State.Landscape->GetSize() &&
+							Before.World == State.World && Before.Offset == State.Offset;
+	if (!bSamePlace)
+	{
+		for (const FGroundPiece& Piece : Record.Ground)
+		{
+			MarkObstacle(Piece.Obstacle);
+		}
+		Record.Ground.clear();
+	}
+	const FLandscapeSize& Size = State.Landscape->GetSize();
+	Record.Ground.resize(static_cast<size_t>(Size.TilesX) * Size.TilesZ);
+	for (uint32 Index = 0; Index < Record.Ground.size(); ++Index)
+	{
+		const glm::uvec2 Tile(Index % Size.TilesX, Index / Size.TilesX);
+		FGroundPiece& Piece = Record.Ground[Index];
+		if (Piece.Tile != State.Landscape->GetTile(Tile.x, Tile.y))
+		{
+			MarkObstacle(Piece.Obstacle);
+			Piece.Tile = State.Landscape->GetTile(Tile.x, Tile.y);
+			Piece.Obstacle = MakeGround(State, Tile);
+			MarkObstacle(Piece.Obstacle);
+		}
+	}
+}
+
 void FNavigationSystem::FImpl::FollowColliders(const FScene& Scene)
 {
 	++NumLooks;
@@ -269,12 +389,20 @@ void FNavigationSystem::FImpl::FollowColliders(const FScene& Scene)
 				return;
 			}
 			FColliderState State{
-				Scene.GetWorldMatrix(Entity), Collider.Shape, Collider.HalfExtents, Collider.Offset, 0};
+				Scene.GetWorldMatrix(Entity), Collider.Shape, Collider.HalfExtents, Collider.Offset, 0, nullptr};
 			State.MeshId = Collider.MeshId;
 			if (const FMeshRendererComponent* MeshRenderer = Registry.FindComponent<FMeshRendererComponent>(Entity);
 				MeshRenderer != nullptr && State.MeshId == InvalidMeshId)
 			{
 				State.MeshId = MeshRenderer->MeshId;
+			}
+			// Physics has no shape for one that is mirrored.
+			const FLandscapeId Ground = GetColliderLandscape(Registry, Entity);
+			const glm::vec3& Scale = Registry.GetComponent<FTransformComponent>(Entity).Scale;
+			if (Ground != InvalidLandscapeId && Desc.Landscapes && glm::determinant(glm::mat3(State.World)) > 0.0f &&
+				glm::all(glm::greaterThan(Scale, glm::vec3(0.0f))))
+			{
+				State.Landscape = Desc.Landscapes(Ground);
 			}
 			const auto [Found, bNew] = Obstacles.try_emplace(Entity);
 			FObstacleRecord& Record = Found->second;
@@ -283,10 +411,19 @@ void FNavigationSystem::FImpl::FollowColliders(const FScene& Scene)
 			{
 				return;
 			}
-			if (!Record.Obstacle.Surface.Corners.empty())
+			MarkObstacle(Record.Obstacle);
+			Record.Obstacle = FNavObstacle{};
+			if (State.Landscape != nullptr)
 			{
-				MarkTiles(Record.Obstacle.Bounds);
+				FollowGround(State, Record);
+				Record.State = State;
+				return;
 			}
+			for (const FGroundPiece& Piece : Record.Ground)
+			{
+				MarkObstacle(Piece.Obstacle);
+			}
+			Record.Ground.clear();
 			Record.State = State;
 			if (!Desc.Surfaces || !Desc.Surfaces(Scene, Entity, Record.Obstacle.Surface) ||
 				!std::all_of(Record.Obstacle.Surface.Corners.begin(), Record.Obstacle.Surface.Corners.end(), IsFinite))
@@ -306,9 +443,10 @@ void FNavigationSystem::FImpl::FollowColliders(const FScene& Scene)
 					  {
 						  return false;
 					  }
-					  if (!Record.Obstacle.Surface.Corners.empty())
+					  MarkObstacle(Record.Obstacle);
+					  for (const FGroundPiece& Piece : Record.Ground)
 					  {
-						  MarkTiles(Record.Obstacle.Bounds);
+						  MarkObstacle(Piece.Obstacle);
 					  }
 					  return true;
 				  });
@@ -366,19 +504,29 @@ void FNavigationSystem::FImpl::StartNavMesh()
 
 std::vector<const FNavObstacle*> FNavigationSystem::FImpl::GetObstacles() const
 {
-	std::vector<std::pair<uint32, const FNavObstacle*>> Sorted;
+	std::vector<std::pair<uint32, const FObstacleRecord*>> Sorted;
 	Sorted.reserve(Obstacles.size());
 	for (const auto& [Entity, Record] : Obstacles)
 	{
-		Sorted.push_back({Entity.Index, &Record.Obstacle});
+		Sorted.push_back({Entity.Index, &Record});
 	}
 	// In the order of the scene, for the same nav mesh every time.
 	std::sort(Sorted.begin(), Sorted.end());
 	std::vector<const FNavObstacle*> Result;
 	Result.reserve(Sorted.size());
-	for (const auto& [Index, Obstacle] : Sorted)
+	for (const auto& [Index, Record] : Sorted)
 	{
-		Result.push_back(Obstacle);
+		if (Record->Ground.empty())
+		{
+			Result.push_back(&Record->Obstacle);
+		}
+		for (const FGroundPiece& Piece : Record->Ground)
+		{
+			if (!Piece.Obstacle.Surface.Corners.empty())
+			{
+				Result.push_back(&Piece.Obstacle);
+			}
+		}
 	}
 	return Result;
 }

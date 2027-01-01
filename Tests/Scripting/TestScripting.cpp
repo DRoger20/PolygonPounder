@@ -369,6 +369,13 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	Host->SetAudio(Audio.get());
 #endif
 
+	// Far away from what else there is.
+	FLandscapeLibrary Landscapes;
+	const FEntity Island = Scene.CreateEntity("Island");
+	Registry.AddComponent<FLandscapeComponent>(Island).LandscapeId = Landscapes.Add(FLandscape::MakeFlat({1, 1, 1.0f}));
+	Registry.GetComponent<FTransformComponent>(Island).Position = glm::vec3(1000.0f, 12.0f, 0.0f);
+	Host->SetLandscapes(&Landscapes);
+
 	FEngineLoop Loop;
 	Loop.SetScenePath("Scenes/Coverage.scene.json");
 	Host->SetLoop(&Loop);
@@ -411,6 +418,7 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	Host->SetLevels(nullptr);
 	Host->SetLoop(nullptr);
 	Host->SetSaveGames(nullptr);
+	Host->SetLandscapes(nullptr);
 #if defined(PP_TEST_WITH_PHYSICS)
 	// The world goes away before the fixture's host does.
 	Host->SetPhysics(nullptr);

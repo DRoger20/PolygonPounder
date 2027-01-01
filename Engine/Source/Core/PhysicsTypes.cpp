@@ -10,6 +10,18 @@ bool HasBodyComponent(const FRegistry& Registry, FEntity Entity)
 }
 } // namespace
 
+FLandscapeId GetColliderLandscape(const FRegistry& Registry, FEntity Entity)
+{
+	const FColliderComponent* Collider = Registry.FindComponent<FColliderComponent>(Entity);
+	const FLandscapeComponent* Landscape = Registry.FindComponent<FLandscapeComponent>(Entity);
+	const FMeshRendererComponent* MeshRenderer = Registry.FindComponent<FMeshRendererComponent>(Entity);
+	return Collider != nullptr && Landscape != nullptr && Collider->Shape == EColliderShape::Mesh &&
+				   Collider->MeshId == InvalidMeshId &&
+				   (MeshRenderer == nullptr || MeshRenderer->MeshId == InvalidMeshId)
+			   ? Landscape->LandscapeId
+			   : InvalidLandscapeId;
+}
+
 FEntity FindBodyAbove(const FScene& Scene, FEntity Entity)
 {
 	const FRegistry& Registry = Scene.GetRegistry();

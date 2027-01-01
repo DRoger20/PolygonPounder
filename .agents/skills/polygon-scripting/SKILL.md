@@ -65,6 +65,9 @@ a NavMeshBounds component), or null. A script walks its Character along them by 
 is in the way) and `TryGetRandomReachablePoint` ask about the nav mesh. Following a goal that moves, and walking around
 others, is up to the script: in C++, `AAIController` does both.
 
+`Scene.TryGetLandscapeHeight(place, out float height)` is the height of a landscape's ground above or below a place, and
+false beside it.
+
 ## Scenes and saved games
 
 - `Scene.Load("Scenes/Level2.scene.json")` plays another scene from the next frame on, `Scene.Restart()` this one anew,

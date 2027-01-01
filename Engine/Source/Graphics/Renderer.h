@@ -4,10 +4,12 @@
 #include "Core/EnvironmentMap.h"
 #include "Core/HdrImage.h"
 #include "Core/ImageData.h"
+#include "Core/LandscapeLibrary.h"
 #include "Core/MeshData.h"
 #include "Core/OcclusionCulling.h"
 #include "Core/Scene.h"
 #include "Core/WidgetLayout.h"
+#include "Graphics/GpuMesh.h"
 #include "Graphics/RenderDevice.h"
 #include "Graphics/ShadowCascades.h"
 
@@ -15,6 +17,7 @@
 
 #include <array>
 #include <deque>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -129,11 +132,13 @@ struct FSurfaceHit
 	float Distance = 0.0f;
 };
 
+struct FLandscapeTileDraw;
 // Defined in Renderer.cpp.
 struct FMeshBatch;
 struct FMeshDraw;
 struct FObjectData;
 class FFrustum;
+class FLandscapeRenderer;
 class FLocalLighting;
 class FMeshSkinner;
 class FOverlayRenderer;
@@ -307,32 +312,15 @@ public:
 	 */
 	void SetOcclusionCulling(bool bEnabled) { bOcclusionCulling = bEnabled; }
 
+	/** The landscapes that scenes name, for all who need the ground. */
+	FLandscapeLibrary& GetLandscapes() { return Landscapes; }
+	const FLandscapeLibrary& GetLandscapes() const { return Landscapes; }
+
 	/** Of the last call of Render that had a camera. */
 	const FRenderStats& GetStats() const { return Stats; }
 
 private:
 	explicit FRenderer(FRenderDevice& InDevice);
-
-	/** A mesh itself, or a simpler version of it (FMeshLevel). */
-	struct FGpuMeshLevel
-	{
-		/** Its part of the index buffer. */
-		uint32 FirstIndex = 0;
-		uint32 NumIndices = 0;
-		float Error = 0.0f;
-		/** The same indices, for finding what it hides; none for the mesh itself, and if it has too many for that. */
-		std::vector<uint32> Indices;
-	};
-
-	struct FGpuMesh
-	{
-		nvrhi::BufferHandle VertexBuffer;
-		nvrhi::BufferHandle IndexBuffer;
-		/** The mesh itself first, then simpler and simpler ones. */
-		std::vector<FGpuMeshLevel> Levels;
-		FBounds Bounds;
-		FMeshGeometry Geometry;
-	};
 
 	/** How many textures a material reads: base colour, normal, metallic, roughness, occlusion, emissive. */
 	static constexpr size_t NumMaterialTextures = 6;
@@ -392,13 +380,16 @@ private:
 	static constexpr uint32 BothSidesKey = 1u << 9;
 	static constexpr uint32 AlphaTestKey = 1u << 10;
 	static constexpr uint32 BlendedKey = 1u << 11;
+	/** The ground of a landscape, which has a shader of its own in the colour pass. */
+	static constexpr uint32 GroundKey = 1u << 12;
 
 	/**
 	 * The key of the pipeline that draws a mesh with this material in a pass. Mirrored draws (a world matrix with a
 	 * negative determinant, from a negative scale) turn their triangles clockwise on screen, so their pipeline takes
 	 * clockwise faces as the front.
 	 */
-	static uint32 GetMeshPipelineKey(EMeshPass Pass, const FMeshRendererComponent& Material, bool bMirrored);
+	static uint32
+	GetMeshPipelineKey(EMeshPass Pass, const FMeshRendererComponent& Material, bool bMirrored, bool bGround);
 	/** False for pipelines without a pixel shader: they write the depth of solid surfaces, whatever they are made of.
 	 */
 	static bool ReadsMaterial(uint32 PipelineKey);
@@ -410,6 +401,12 @@ private:
 	 * looks the same from View. False if a material's binding set cannot be made.
 	 */
 	bool GatherDraws(const FScene& Scene, const FCameraView& View, uint32 ImageHeight);
+	/** Makes the scene's landscapes ready and tells AddTile of each of their tiles. False if they cannot be drawn. */
+	bool GatherLandscapes(
+		const FScene& Scene,
+		const std::function<void(
+			FEntity Entity, const FLandscapeTileDraw& Tile, nvrhi::IBindingSet* Look, const FMeshRendererComponent&)>&
+			AddTile);
 	/** Finds which of the visible Draws are behind others: fills Occlusion, and marks them. */
 	void FindHiddenDraws(const FCameraView& View, const glm::mat4& ViewProjection, uint32 Width, uint32 Height);
 	/**
@@ -552,6 +549,8 @@ private:
 	std::vector<FMeshDraw> Draws;
 	/** Of particles that are meshes: one for each system. Draws point to them. */
 	std::deque<FMeshRendererComponent> ParticleMaterials;
+	/** The same for landscapes: what passes that know of no ground ask of a mesh. */
+	std::deque<FMeshRendererComponent> LandscapeMaterials;
 	std::vector<uint32> DrawOrder;
 	std::vector<FObjectData> Objects;
 	std::vector<uint32> Instances;
@@ -562,6 +561,9 @@ private:
 	std::unique_ptr<FLocalLighting> LocalLighting;
 	std::unique_ptr<FMeshSkinner> Skinner;
 	std::unique_ptr<FWidgetRenderer> WidgetRenderer;
+	FLandscapeLibrary Landscapes;
+	/** Null until a scene has a landscape. */
+	std::unique_ptr<FLandscapeRenderer> LandscapeRenderer;
 	/** Null until a scene has a particle system. */
 	std::unique_ptr<FParticleRenderer> ParticleRenderer;
 	/** Null until a view has an overlay. */

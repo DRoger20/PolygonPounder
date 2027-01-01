@@ -10,10 +10,13 @@
 #include "Core/SceneSerializer.h"
 #include "Core/WidgetLayout.h"
 #include "Editor/Editor.h"
+#include "Editor/LandscapeEditing.h"
+#include "Editor/LandscapePanel.h"
 
 #include <algorithm>
 #include <array>
 #include <charconv>
+#include <cmath>
 #include <exception>
 #include <fstream>
 #include <istream>
@@ -148,6 +151,140 @@ FJson Arguments(std::vector<std::pair<const char*, FJson>> Properties = {}, std:
 		Schema["required"] = std::move(List);
 	}
 	return Schema;
+}
+
+// ---- Landscapes ----
+
+constexpr std::array<std::pair<const char*, ELandscapeTool>, 6> LandscapeTools = {{
+	{"Raise", ELandscapeTool::Raise},
+	{"Lower", ELandscapeTool::Lower},
+	{"Smooth", ELandscapeTool::Smooth},
+	{"Flatten", ELandscapeTool::Flatten},
+	{"Noise", ELandscapeTool::Noise},
+	{"Paint", ELandscapeTool::Paint},
+}};
+
+/** Places as seen from above, [[x, z], ...]. Nothing with the call's error set for anything else. */
+std::optional<std::vector<glm::vec2>> ReadPlacesAlongGround(FAgentCall& Call, const char* Name)
+{
+	std::vector<glm::vec2> Places;
+	const FJson* const List = FindArgument(Call.Args, Name);
+	bool bValid = List != nullptr && List->is_array();
+	for (size_t Index = 0; bValid && Index < List->size(); ++Index)
+	{
+		const FJson& Place = (*List)[Index];
+		bValid = Place.is_array() && Place.size() == 2 && Place[0].is_number() && Place[1].is_number();
+		if (bValid)
+		{
+			Places.emplace_back(Place[0].get<float>(), Place[1].get<float>());
+		}
+	}
+	if (!bValid || Places.empty())
+	{
+		Call.Fail(std::string("\"") + Name + "\" must be a list of places in the world along X and Z: [[x, z], ...]");
+		return std::nullopt;
+	}
+	return Places;
+}
+
+/** One use of a brush, as EditLandscape is given it, with the lengths and heights of the world. */
+struct FLandscapeStroke
+{
+	FLandscapeBrush Brush;
+	/** Empty for all of the ground. */
+	std::vector<glm::vec2> Way;
+	/** Flatten brings the ground to the height that it has where the way begins. */
+	bool bOwnHeight = false;
+};
+
+bool ReadLandscapeStroke(FAgentCall& Call, FLandscapeStroke& Out)
+{
+	constexpr double Far = 100000.0;
+	std::string ToolName;
+	if (!ReadString(Call, "Tool", ToolName, true))
+	{
+		return false;
+	}
+	const auto Tool = std::find_if(
+		LandscapeTools.begin(), LandscapeTools.end(), [&](const auto& Entry) { return Entry.first == ToolName; });
+	if (Tool == LandscapeTools.end())
+	{
+		return Call.Fail("\"Tool\" must be Raise, Lower, Smooth, Flatten, Noise or Paint, not \"" + ToolName + "\"");
+	}
+	FLandscapeBrush& Brush = Out.Brush;
+	Brush.Tool = Tool->second;
+	const bool bEverywhere = FindArgument(Call.Args, "Way") == nullptr;
+	if (!bEverywhere)
+	{
+		const std::optional<std::vector<glm::vec2>> Way = ReadPlacesAlongGround(Call, "Way");
+		if (!Way)
+		{
+			return false;
+		}
+		Out.Way = *Way;
+	}
+	double Radius = static_cast<double>(Brush.Radius);
+	double Falloff = static_cast<double>(Brush.Falloff);
+	double Amount = 1.0;
+	double Height = 0.0;
+	double EndHeight = 0.0;
+	double NoiseSize = static_cast<double>(Brush.NoiseSize);
+	double MinSlope = 0.0;
+	double MaxSlope = 90.0;
+	int64 Seed = 0;
+	int64 Layer = 1;
+	if (!ReadNumber(Call, "Radius", 0.1, Far, Radius) || !ReadNumber(Call, "Falloff", 0.0, 1.0, Falloff) ||
+		!ReadNumber(Call, "Amount", 0.0, Far, Amount) || !ReadNumber(Call, "Height", -Far, Far, Height) ||
+		!ReadNumber(Call, "EndHeight", -Far, Far, EndHeight) || !ReadNumber(Call, "NoiseSize", 0.1, Far, NoiseSize) ||
+		!ReadNumber(Call, "MinSlope", 0.0, 90.0, MinSlope) || !ReadNumber(Call, "MaxSlope", 0.0, 90.0, MaxSlope) ||
+		!ReadInteger(Call, "Seed", 0, std::numeric_limits<int32>::max(), Seed) ||
+		!ReadInteger(Call, "Layer", 1, NumLandscapeLayers, Layer))
+	{
+		return false;
+	}
+	if (Brush.Tool == ELandscapeTool::Paint && FindArgument(Call.Args, "Layer") == nullptr)
+	{
+		return Call.Fail("\"Layer\" is required to paint: from 1 to 4");
+	}
+	Brush.Radius = static_cast<float>(bEverywhere ? 1000.0 * Far : Radius);
+	Brush.Falloff = static_cast<float>(bEverywhere ? 0.0 : Falloff);
+	Brush.Amount = static_cast<float>(Amount);
+	Brush.Height = static_cast<float>(Height);
+	if (FindArgument(Call.Args, "EndHeight") != nullptr)
+	{
+		Brush.EndHeight = static_cast<float>(EndHeight);
+	}
+	Brush.NoiseSize = static_cast<float>(NoiseSize);
+	Brush.Seed = static_cast<uint32>(Seed);
+	Brush.Layer = static_cast<uint32>(Layer - 1);
+	Brush.MinSlope = static_cast<float>(MinSlope);
+	Brush.MaxSlope = static_cast<float>(MaxSlope);
+	Out.bOwnHeight = Brush.Tool == ELandscapeTool::Flatten && FindArgument(Call.Args, "Height") == nullptr;
+	if (Out.bOwnHeight && bEverywhere)
+	{
+		return Call.Fail("Flatten needs a \"Height\", or a \"Way\" that begins at the height that is meant");
+	}
+	return true;
+}
+
+/** The place of the ground at X and Z of the world, in the world, or nothing beside it. */
+std::optional<glm::vec3> FindGround(const FLandscape& Ground, const glm::mat4& World, const glm::vec2& Place)
+{
+	const glm::vec2 Local = ToLandscapeSpace(World, Place);
+	const std::optional<float> Height = Ground.GetHeight(Local);
+	return Height ? std::optional(glm::vec3(World * glm::vec4(Local.x, *Height, Local.y, 1.0f))) : std::nullopt;
+}
+
+/** How large some ground is and where its lowest and highest places are, in the world. */
+void DescribeGround(const FLandscape& Ground, const glm::mat4& World, FJson& Result)
+{
+	const FBounds Bounds = Ground.GetBounds();
+	const glm::vec2 Extent = Ground.GetExtent();
+	const auto GetHeight = [&World](float Height) { return (World * glm::vec4(0.0f, Height, 0.0f, 1.0f)).y; };
+	Result["Extent"] =
+		FJson::array({Extent.x * glm::length(glm::vec3(World[0])), Extent.y * glm::length(glm::vec3(World[2]))});
+	Result["MinHeight"] = GetHeight(Bounds.Min.y);
+	Result["MaxHeight"] = GetHeight(Bounds.Max.y);
 }
 
 // ---- Scene helpers ----
@@ -305,6 +442,7 @@ FAgentApi::FAgentApi(FEditor& InEditor) : Editor(InEditor)
 {
 	AddSceneCommands();
 	AddEditCommands();
+	AddLandscapeCommands();
 	AddFileAndPlayCommands();
 	AddCodeCommands();
 }
@@ -1291,6 +1429,270 @@ void FAgentApi::AddEditCommands()
 				return Call.Fail("There is nothing to redo");
 			}
 			Call.Result["Redone"] = Description;
+			return true;
+		});
+}
+
+// ---- Commands: landscapes ----
+
+void FAgentApi::AddLandscapeCommands()
+{
+	const char* const WhichGround = "The entity with the landscape (default: the selected one, or the scene's first)";
+
+	// The entity of a command and its ground, or null with the call's error set.
+	const auto FindGroundOf = [this](FAgentCall& Call, FEntity& OutEntity) -> std::shared_ptr<const FLandscape>
+	{
+		if (!ReadEntity(Call, "Entity", OutEntity, true))
+		{
+			return nullptr;
+		}
+		const FEditorSession& Session = Editor.GetSession();
+		const bool bGiven = !OutEntity.IsNull();
+		OutEntity = bGiven ? OutEntity : FindLandscapeEntity(Session);
+		std::shared_ptr<const FLandscape> Ground = GetLandscapeOf(Session, OutEntity);
+		if (Ground == nullptr)
+		{
+			Call.Fail(bGiven ? "The entity has no Landscape with ground"
+							 : "The scene has no landscape: make one with CreateLandscape");
+		}
+		return Ground;
+	};
+
+	Add("CreateLandscape",
+		"Makes ground with hills and valleys, solid, with a file of its own in the project's folder Landscapes: flat "
+		"at the height of its Position, or with the heights of a picture. EditLandscape changes it, and its Landscape "
+		"component has the colours and textures of its four layers",
+		Arguments(
+			{{"Name", Property("string", "The name of the entity and the file (default \"Landscape\")")},
+			 {"Position", PlaceProperty("Where its middle is (default: the middle of the world)")},
+			 {"TilesX", Property("integer", "Tiles of 64 x 64 squares along X, from 1 to 32 (default 8)")},
+			 {"TilesZ", Property("integer", "The same along Z (default 8)")},
+			 {"Spacing", Property("number", "The size of a square in metres, from 0.1 to 100 (default 1)")},
+			 {"Heightmap",
+			  Property("string",
+					   "A picture whose brightness is the height, stretched over all of it, its top towards -Z: a "
+					   "PNG with 8 or 16 bits, or an .r16 file. Relative to the project folder or absolute")},
+			 {"MinHeight", Property("number", "The height of the picture's black in metres (default 0)")},
+			 {"MaxHeight", Property("number", "The height of its white (default 100)")}}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			constexpr double Highest = 10000.0;
+			std::string Name = "Landscape";
+			std::string Heightmap;
+			glm::vec3 Position(0.0f);
+			int64 TilesX = 8;
+			int64 TilesZ = 8;
+			double Spacing = 1.0;
+			double MinHeight = 0.0;
+			double MaxHeight = 100.0;
+			if (!ReadString(Call, "Name", Name, false) ||
+				(FindArgument(Call.Args, "Position") != nullptr && !ReadPlace(Call, "Position", Position)) ||
+				!ReadInteger(Call, "TilesX", 1, MaxLandscapeTiles, TilesX) ||
+				!ReadInteger(Call, "TilesZ", 1, MaxLandscapeTiles, TilesZ) ||
+				!ReadNumber(Call, "Spacing", 0.1, 100.0, Spacing) || !ReadString(Call, "Heightmap", Heightmap, false) ||
+				!ReadNumber(Call, "MinHeight", -Highest, Highest, MinHeight) ||
+				!ReadNumber(Call, "MaxHeight", -Highest, Highest, MaxHeight))
+			{
+				return false;
+			}
+			std::string Error;
+			std::shared_ptr<const FLandscape> Ground = FLandscape::MakeFlat(
+				{static_cast<uint32>(TilesX), static_cast<uint32>(TilesZ), static_cast<float>(Spacing)});
+			if (!Heightmap.empty())
+			{
+				Ground = ReadHeightmap(*Ground,
+									   ResolvePath(Heightmap),
+									   static_cast<float>(MinHeight),
+									   static_cast<float>(MaxHeight),
+									   Error);
+				if (Ground == nullptr)
+				{
+					return Call.Fail("\"Heightmap\": " + Error);
+				}
+			}
+			FEditorSession& Session = Editor.GetSession();
+			const FEntity Entity = CreateLandscape(Session, Editor.GetAssets(), Name, Ground, Position, Error);
+			if (Entity.IsNull())
+			{
+				return Call.Fail(Error);
+			}
+			Editor.GetContentBrowser().Refresh();
+			Call.Result["Entity"] = MakeEntityReference(Entity);
+			Call.Result["Path"] = GetEntityPath(Session.GetScene(), Entity);
+			Call.Result["File"] = Editor.GetAssets().GetAssetPath(
+				EAssetType::Landscape,
+				Session.GetScene().GetRegistry().GetComponent<FLandscapeComponent>(Entity).LandscapeId);
+			DescribeGround(*Ground, Session.GetScene().GetWorldMatrix(Entity), Call.Result);
+			return true;
+		});
+
+	Add("EditLandscape",
+		"Changes the ground of a landscape with brushes, one stroke after the other, as one undo step. Each stroke has "
+		"a Tool: Raise and Lower by Amount metres, Smooth, Flatten to a Height (along a Way with an EndHeight too, for "
+		"roads and ramps), Noise for hills, or Paint for what the ground is made of. Saving the scene writes the "
+		"landscape's file",
+		Arguments(
+			{{"Entity", EntityProperty(WhichGround)},
+			 {"Strokes",
+			  FJson{
+				  {"type", "array"},
+				  {"description", "The strokes, in order"},
+				  {"items",
+				   {{"type", "object"},
+					{"properties",
+					 {{"Tool",
+					   {{"type", "string"}, {"enum", {"Raise", "Lower", "Smooth", "Flatten", "Noise", "Paint"}}}},
+					  {"Way",
+					   {{"type", "array"},
+						{"items", {{"type", "array"}, {"items", {{"type", "number"}}}}},
+						{"description",
+						 "Places in the world along X and Z, [[x, z], ...]: one to work around it, or several to work "
+						 "along the lines between them. Without it, all of the ground"}}},
+					  {"Radius", Property("number", "How far from the way the brush reaches, in metres (default 10)")},
+					  {"Falloff",
+					   Property("number",
+								"The part of the radius over which it gets weaker, from 0 for an edge to 1 (default "
+								"0.5)")},
+					  {"Amount",
+					   Property("number",
+								"Raise, Lower and Noise: metres. The others: how much of the way to the goal, from 0 "
+								"to 1 (default 1)")},
+					  {"Height",
+					   Property("number",
+								"Flatten: the height in the world (default: that of the ground where the way "
+								"begins)")},
+					  {"EndHeight",
+					   Property("number", "Flatten: the height at the way's end, to which it goes evenly")},
+					  {"NoiseSize", Property("number", "Noise: how wide the hills are, in metres (default 20)")},
+					  {"Seed", Property("integer", "Noise: another number makes other hills (default 0)")},
+					  {"Layer", Property("integer", "Paint: the layer, from 1 to 4")},
+					  {"MinSlope",
+					   Property("number",
+								"Paint: only where the ground is at least as steep, in degrees (default 0), such as "
+								"35 for rock")},
+					  {"MaxSlope", Property("number", "Paint: only where it is not steeper (default 90)")}}},
+					{"required", FJson::array({"Tool"})}}}}}},
+			{"Strokes"}),
+		true,
+		[this, FindGroundOf](FAgentCall& Call)
+		{
+			FEntity Entity;
+			std::shared_ptr<const FLandscape> Ground = FindGroundOf(Call, Entity);
+			if (Ground == nullptr)
+			{
+				return false;
+			}
+			const FJson* const List = FindArgument(Call.Args, "Strokes");
+			if (List == nullptr || !List->is_array() || List->empty())
+			{
+				return Call.Fail("\"Strokes\" must be a list of strokes, each an object with a \"Tool\"");
+			}
+			FEditorSession& Session = Editor.GetSession();
+			const glm::mat4 World = Session.GetScene().GetWorldMatrix(Entity);
+			const std::shared_ptr<const FLandscape> Before = Ground;
+			for (size_t Index = 0; Index < List->size(); ++Index)
+			{
+				const std::string Which = "Stroke " + std::to_string(Index + 1);
+				FAgentCall Given((*List)[Index]);
+				FLandscapeStroke Stroke;
+				if (!Given.Args.is_object() || !ReadLandscapeStroke(Given, Stroke))
+				{
+					return Call.Fail(Which + ": " + (Given.Error.empty() ? "it must be an object" : Given.Error));
+				}
+				if (Stroke.bOwnHeight)
+				{
+					const std::optional<glm::vec3> Start = FindGround(*Ground, World, Stroke.Way.front());
+					if (!Start)
+					{
+						return Call.Fail(Which + ": its way begins beside the ground, so it needs a \"Height\"");
+					}
+					Stroke.Brush.Height = Start->y;
+				}
+				std::vector<glm::vec2> Way;
+				for (const glm::vec2& Place : Stroke.Way)
+				{
+					Way.push_back(ToLandscapeSpace(World, Place));
+				}
+				if (Way.empty())
+				{
+					Way.emplace_back(0.0f);
+				}
+				if (std::shared_ptr<const FLandscape> Changed =
+						ApplyLandscapeBrush(*Ground, ToLandscapeSpace(World, Stroke.Brush), Way))
+				{
+					Ground = std::move(Changed);
+				}
+				else
+				{
+					Call.Warnings.push_back(Which + " changed nothing");
+				}
+			}
+			std::string Error;
+			if (Ground != Before &&
+				!ChangeLandscapeOf(Session, Editor.GetAssets(), Entity, Ground, "Edit Landscape", Error))
+			{
+				return Call.Fail(Error);
+			}
+			Call.Result["Entity"] = MakeEntityReference(Entity);
+			DescribeGround(*Ground, World, Call.Result);
+			return true;
+		});
+
+	Add("DescribeLandscape",
+		"How large a landscape is and its lowest and highest places, and for Places the ground there: its Height in "
+		"the world, how steep it is (Slope, in degrees) and how much there is of each of its Layers, or null beside it",
+		Arguments({{"Entity", EntityProperty(WhichGround)},
+				   {"Places",
+					FJson{{"type", "array"},
+						  {"items", {{"type", "array"}, {"items", {{"type", "number"}}}}},
+						  {"description", "Places in the world along X and Z: [[x, z], ...]"}}}}),
+		false,
+		[this, FindGroundOf](FAgentCall& Call)
+		{
+			FEntity Entity;
+			const std::shared_ptr<const FLandscape> Ground = FindGroundOf(Call, Entity);
+			if (Ground == nullptr)
+			{
+				return false;
+			}
+			const FScene& Scene = Editor.GetSession().GetScene();
+			const glm::mat4 World = Scene.GetWorldMatrix(Entity);
+			FJson Places = FJson::array();
+			if (FindArgument(Call.Args, "Places") != nullptr)
+			{
+				const std::optional<std::vector<glm::vec2>> Given = ReadPlacesAlongGround(Call, "Places");
+				if (!Given)
+				{
+					return false;
+				}
+				for (const glm::vec2& Place : *Given)
+				{
+					const std::optional<glm::vec3> Found = FindGround(*Ground, World, Place);
+					if (!Found)
+					{
+						Places.push_back(nullptr);
+						continue;
+					}
+					const glm::ivec2 Sample(glm::round(Ground->GetSampleAt(ToLandscapeSpace(World, Place))));
+					const glm::vec3 Normal = glm::normalize(glm::transpose(glm::inverse(glm::mat3(World))) *
+															Ground->GetNormalAt(Sample.x, Sample.y));
+					const glm::vec4 Layers = glm::vec4(Ground->GetLayersAt(Sample.x, Sample.y)) / 255.0f;
+					Places.push_back(FJson{
+						{"Height", Found->y},
+						{"Slope", glm::degrees(std::acos(glm::clamp(Normal.y, -1.0f, 1.0f)))},
+						{"Layers", FJson::array({Layers.x, Layers.y, Layers.z, Layers.w})},
+					});
+				}
+			}
+			Call.Result["Entity"] = MakeEntityReference(Entity);
+			Call.Result["File"] = Editor.GetAssets().GetAssetPath(
+				EAssetType::Landscape, Scene.GetRegistry().GetComponent<FLandscapeComponent>(Entity).LandscapeId);
+			DescribeGround(*Ground, World, Call.Result);
+			if (!Places.empty())
+			{
+				Call.Result["Places"] = std::move(Places);
+			}
 			return true;
 		});
 }

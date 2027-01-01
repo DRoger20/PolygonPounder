@@ -3,6 +3,7 @@
 #include "Core/FileCache.h"
 #include "Core/HdrImage.h"
 #include "Core/ImageIO.h"
+#include "Core/LandscapeLibrary.h"
 #include "Core/Log.h"
 #include "Core/MeshData.h"
 #include "Core/MeshImport.h"
@@ -235,6 +236,8 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 					 Texture = FRenderer::PrepareTexture(std::move(Image), /*bGenerateMips*/ true, /*bSRGB*/ true)]()
 			 { return Renderer.CreateTexture(Texture); };
 		 }});
+
+	RegisterLandscapeAssets(Assets, Renderer.GetLandscapes());
 
 	Assets.SetReader(EAssetType::Environment,
 					 [&Renderer](const std::filesystem::path& File) -> FAssetFinisher

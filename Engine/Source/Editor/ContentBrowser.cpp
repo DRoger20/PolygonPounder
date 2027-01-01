@@ -40,16 +40,27 @@ constexpr ImU32 SoundColor = IM_COL32(150, 105, 225, 255);
 constexpr ImU32 CodeColor = IM_COL32(90, 180, 100, 255);
 constexpr ImU32 OtherColor = IM_COL32(125, 125, 125, 255);
 constexpr FFileKind FileKinds[] = {
-	{SceneSuffix, "Scene", SceneColor}, {".prefab.json", "Prefab", PrefabColor},
-	{".fbx", "FBX", ModelColor},		{".obj", "OBJ", ModelColor},
-	{".png", "PNG", ImageColor},		{".jpg", "JPG", ImageColor},
-	{".jpeg", "JPG", ImageColor},		{".bmp", "BMP", ImageColor},
-	{".tga", "TGA", ImageColor},		{".hdr", "HDR", ImageColor},
-	{".wav", "WAV", SoundColor},		{".ogg", "OGG", SoundColor},
-	{".mp3", "MP3", SoundColor},		{".flac", "FLAC", SoundColor},
-	{".cpp", "C++", CodeColor},			{".h", "C++", CodeColor},
-	{".cs", "C#", CodeColor},			{".json", "JSON", OtherColor},
-	{".ttf", "Font", OtherColor},		{".otf", "Font", OtherColor},
+	{SceneSuffix, "Scene", SceneColor},
+	{".prefab.json", "Prefab", PrefabColor},
+	{".fbx", "FBX", ModelColor},
+	{".obj", "OBJ", ModelColor},
+	{".png", "PNG", ImageColor},
+	{".jpg", "JPG", ImageColor},
+	{".jpeg", "JPG", ImageColor},
+	{".bmp", "BMP", ImageColor},
+	{".tga", "TGA", ImageColor},
+	{".hdr", "HDR", ImageColor},
+	{".wav", "WAV", SoundColor},
+	{".ogg", "OGG", SoundColor},
+	{".mp3", "MP3", SoundColor},
+	{".flac", "FLAC", SoundColor},
+	{".landscape", "Ground", ModelColor},
+	{".cpp", "C++", CodeColor},
+	{".h", "C++", CodeColor},
+	{".cs", "C#", CodeColor},
+	{".json", "JSON", OtherColor},
+	{".ttf", "Font", OtherColor},
+	{".otf", "Font", OtherColor},
 };
 
 const FFileKind& GetFileKind(std::string_view FileName)

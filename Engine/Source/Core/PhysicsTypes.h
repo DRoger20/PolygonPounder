@@ -139,6 +139,12 @@ struct FColliderSurface
 /** Finds the surface of an entity's collider; false for one that physics cannot make a shape for. */
 using FColliderSurfaceSource = std::function<bool(const FScene& Scene, FEntity Entity, FColliderSurface& OutSurface)>;
 
+/**
+ * The landscape that an entity's collider has the ground of: a Mesh collider that names no mesh, on an entity with a
+ * landscape and without a MeshRenderer. InvalidLandscapeId for all others.
+ */
+FLandscapeId GetColliderLandscape(const FRegistry& Registry, FEntity Entity);
+
 /** The closest entity above this one that has an FRigidBodyComponent or an FCharacterComponent, or null. */
 FEntity FindBodyAbove(const FScene& Scene, FEntity Entity);
 

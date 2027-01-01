@@ -100,6 +100,7 @@ private:
 	Add(std::string Name, std::string Description, FJson Arguments, bool bEdits, std::function<bool(FAgentCall&)> Run);
 	void AddSceneCommands();
 	void AddEditCommands();
+	void AddLandscapeCommands();
 	void AddFileAndPlayCommands();
 	void AddCodeCommands();
 
