@@ -6,10 +6,13 @@
 #include "Core/SceneSerializer.h"
 
 #include "Core/Json.h"
+#include "Core/Prefab.h"
+#include "Core/PrefabLibrary.h"
 
 #include <deque>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
@@ -132,8 +135,15 @@ public:
 							  std::vector<std::string>& OutWarnings);
 
 	/**
-	 * InstantiatePrefab with the document LoadPrefabDocument reads from File: a prefab or scene file, or a model file
-	 * inside ProjectRoot. OutWarnings has the model import's warnings, then the document's.
+	 * What InstantiatePrefab adds for a file: an instance that is linked to it for a prefab of the project
+	 * (MakeInstanceDocument in Core/Prefab.h), or the entities of a model inside ProjectRoot or of a scene. There is no
+	 * document for a prefab that has an instance of the one in it that is open.
+	 */
+	FPrefabDocumentResult LoadFile(const std::filesystem::path& ProjectRoot, const std::filesystem::path& File);
+
+	/**
+	 * InstantiatePrefab with the document LoadFile reads. OutWarnings has the model import's warnings, then the
+	 * document's.
 	 */
 	FEntity InstantiateFile(const std::filesystem::path& ProjectRoot,
 							const std::filesystem::path& File,
@@ -154,14 +164,66 @@ public:
 	 */
 	std::string CopyEntities(std::span<const FEntity> Entities) const;
 
+	// ---- Prefabs ----
+
 	/**
 	 * Writes an entity with its descendants to a prefab file, in a new folder if need be, for scenes and games to add
-	 * copies of. The prefab stands at the origin, so that copies are where they are put: at the entity's own height, or
-	 * without any offset if it is below another entity. The scene stays as it is, without a link to the file. False
-	 * with OutError set if there is no such entity, while playing, for the scene's own file, or if it cannot be
-	 * written.
+	 * instances of, and makes it one of them, as one undo step. Undoing leaves the file there. The prefab stands at the
+	 * origin, so that instances are where they are put: at the entity's own height, or without any offset if it is
+	 * below another entity. A file that is there is replaced, and its instances are then ones of the new prefab: their
+	 * changes go to the parts of the same names. An instance of that very file is applied (ApplyPrefab). Without a
+	 * project to have prefabs in, or outside of it, the scene gets no link.
+	 *
+	 * False with OutError set if there is no such entity, while playing, for the scene's own file, for a prefab that
+	 * would have an instance of itself in it, or if the file cannot be written. OutInstance is the entity afterwards:
+	 * the scene is made anew when it has other instances of the prefab, as after undo.
 	 */
-	bool SavePrefab(FEntity Entity, const std::filesystem::path& Path, std::string& OutError) const;
+	bool SavePrefab(FEntity Entity,
+					const std::filesystem::path& Path,
+					std::string& OutError,
+					FEntity* OutInstance = nullptr);
+
+	/** The instance of a prefab that an entity is a part of, or itself (FindPrefabInstance), or NullEntity. */
+	FEntity GetPrefabInstance(FEntity Entity) const;
+	/** The prefab of GetPrefabInstance, as a path in the project, or an empty string. */
+	std::string GetPrefab(FEntity Entity) const;
+	/** What an entity changes of its prefab (FSceneSerializer::GetPrefabChanges). */
+	FJson GetPrefabChanges(FEntity Entity) const;
+
+	/**
+	 * Writes the changes of the instance that Entity is a part of, and what was added below it, to its prefab, and so
+	 * to all other instances, but for what those change themselves. Where it stands is not among them. One undo step,
+	 * which brings back the file too. False with OutError set, changing nothing, if that is not possible. OutInstance
+	 * is the instance afterwards, as for SavePrefab.
+	 */
+	bool ApplyPrefab(FEntity Entity, std::string& OutError, FEntity* OutInstance = nullptr);
+
+	/**
+	 * Makes the instance that Entity is a part of as its prefab is, as one undo step: its changes go, and what was
+	 * added below it. It stays where it is, with its name. False if it is no instance. The scene is made anew, as after
+	 * undo; OutInstance is the instance afterwards.
+	 */
+	bool RevertPrefab(FEntity Entity, FEntity* OutInstance = nullptr);
+
+	/**
+	 * Gives one property of a part of an instance, or with an empty Property a whole component, the value of the prefab
+	 * again, as one undo step. A component that the prefab has not goes, and one that was removed comes back. False if
+	 * there is no such thing.
+	 */
+	bool RevertToPrefab(FEntity Entity, std::string_view Component, std::string_view Property = {});
+
+	/**
+	 * Makes the instance that Entity is a part of plain entities, as they are, as one undo step: changes of the prefab
+	 * do not reach them any more. False if it is no instance.
+	 */
+	bool BreakPrefabLink(FEntity Entity);
+
+	/**
+	 * Gives the scene's instances what has changed in the files of their prefabs, whoever changed them. Their own
+	 * changes stay, and it is no undo step. Returns whether the scene was made anew for it, since entities have other
+	 * handles then, as after undo; not while playing, or in an edit group.
+	 */
+	bool RefreshPrefabs();
 
 	/**
 	 * Adds the entities of prefab text (from CopyEntity, or written by hand) under Parent (NullEntity: at the root) and
@@ -295,14 +357,25 @@ public:
 	const std::filesystem::path& GetScenePath() const { return ScenePath; }
 
 private:
+	/** A prefab file that a step changed. */
+	struct FPrefabChange
+	{
+		std::string Reference;
+		/** Nothing if the step made the file. */
+		std::optional<FJson> Before;
+		FJson After;
+	};
+
 	/** The scene at one point of its history. */
 	struct FSnapshot
 	{
 		FJson Document;
-		/** Document indices of the selected entities, in the order of FEditorSession::Selection. */
-		std::vector<size_t> Selection;
-		/** Live entities in document order; only kept up to date for the current state. */
-		std::vector<FEntity> Entities;
+		/** What the document calls the selected entities, in the order of FEditorSession::Selection. */
+		std::vector<std::string> Selection;
+		/** Live entities and what the document calls them; only kept up to date for the current state. */
+		FSavedEntities Saved;
+		/** What the change that led to this state did to prefabs. */
+		std::vector<FPrefabChange> Prefabs;
 		/** Tells states apart, to know whether the current one is the saved one. */
 		uint64 Version = 0;
 		/** The change that led to this state. */
@@ -326,8 +399,26 @@ private:
 						const char* Description,
 						std::string& OutError,
 						std::vector<std::string>& OutWarnings);
-	/** Where Entities, the scene's in document order, have the selected ones. */
-	std::vector<size_t> FindSelection(const std::vector<FEntity>& Entities) const;
+	/** What a document calls the selected entities. */
+	std::vector<std::string> FindSelection(const FSavedEntities& Saved) const;
+	/** Puts the scene of a document with raw asset ids in place of this one, and selects what it calls so. */
+	FSavedEntities ReplaceScene(const FJson& Document, std::span<const std::string> Selected);
+	/** ReplaceScene with what was just saved of this scene, and where Entity of it is then. */
+	FEntity RebuildScene(const FJson& Document, const FSavedEntities& Saved, FEntity Entity);
+	/** The prefabs of the project, or null. */
+	FPrefabLibrary* GetPrefabs() const { return Assets != nullptr ? Assets->GetPrefabs() : nullptr; }
+	/** A prefab as its instances in the scene have it: what SavePrefab and ApplyPrefab end with. */
+	bool FinishPrefab(FEntity Instance,
+					  const std::string& Reference,
+					  FJson Document,
+					  const FSavedEntities& Saved,
+					  const char* Description,
+					  std::string& OutError,
+					  FEntity* OutInstance);
+	/** Undoes what a step did to a prefab, or does it again, unless somebody else has changed it since. */
+	void RestorePrefab(const FPrefabChange& Change, bool bUndo);
+	/** RefreshPrefabs, which gives the entities new handles, and returns the one of Entity afterwards. */
+	FEntity RefreshPrefabsAround(FEntity Entity);
 	/** Moves an entity under a parent, keeping its place in the world if asked to, without recording it. */
 	bool MoveToParent(FEntity Entity, FEntity NewParent, bool bKeepWorldTransform);
 
@@ -349,4 +440,6 @@ private:
 	int32 EditGroupDepth = 0;
 	std::string EditGroupDescription;
 	std::string PendingDescription;
+	/** What was done to prefabs since the last step, for the next one. */
+	std::vector<FPrefabChange> PendingPrefabs;
 };

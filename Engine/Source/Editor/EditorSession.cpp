@@ -2,11 +2,15 @@
 
 #include "Core/Assert.h"
 #include "Core/Components.h"
-#include "Core/Prefab.h"
+#include "Core/Log.h"
+#include "Core/PathUtf8.h"
 
 #include <glm/gtc/matrix_inverse.hpp>
 
 #include <algorithm>
+#include <charconv>
+#include <map>
+#include <system_error>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -43,6 +47,81 @@ std::vector<FEntity> MoveToEnd(std::vector<FEntity> Entities, FEntity Last)
 		std::rotate(Found, Found + 1, Entities.end());
 	}
 	return Entities;
+}
+
+/** The entities from Root on by the names on the way to them, with numbers for those of the same name. */
+std::map<std::vector<std::string>, FEntity> GetPaths(const FScene& Scene, FEntity Root)
+{
+	std::map<std::vector<std::string>, FEntity> Paths;
+	const auto Add = [&](const auto& Self, FEntity Entity, const std::vector<std::string>& Path) -> void
+	{
+		Paths.emplace(Path, Entity);
+		std::map<std::string, int32> Repeated;
+		for (const FEntity Child : Scene.GetChildren(Entity))
+		{
+			const FNameComponent* const Name = Scene.GetRegistry().FindComponent<FNameComponent>(Child);
+			const std::string Text = Name != nullptr ? Name->Name : std::string();
+			std::vector<std::string> Below = Path;
+			Below.push_back(std::to_string(Repeated[Text]++) + " " + Text);
+			Self(Self, Child, Below);
+		}
+	};
+	Add(Add, Root, {});
+	return Paths;
+}
+
+/** The Ids that the entities from Root on have in a prefab, for those that are there under the same names. */
+std::unordered_map<FEntity, int64> MatchParts(const FPrefabBaseline& Prefab, const FScene& Scene, FEntity Root)
+{
+	std::unordered_map<FEntity, int64> Ids;
+	const std::map<std::vector<std::string>, FEntity> Old = GetPaths(Prefab.Scene, Prefab.Root);
+	for (const auto& [Path, Entity] : GetPaths(Scene, Root))
+	{
+		const auto Found = Old.find(Path);
+		const FDocumentIdComponent* const Id =
+			Found != Old.end() ? Prefab.Scene.GetRegistry().FindComponent<FDocumentIdComponent>(Found->second)
+							   : nullptr;
+		if (Id != nullptr)
+		{
+			Ids.emplace(Entity, Id->Id);
+		}
+	}
+	return Ids;
+}
+
+/** True if a document has an instance of Reference in it, however deep. */
+bool IsInPrefab(FPrefabLibrary& Prefabs, const FJson& Document, std::string_view Reference, const FTypeRegistry& Types)
+{
+	std::string Error;
+	const std::unique_ptr<FPrefabBaseline> Made = Prefabs.MakeBaseline(Document, Reference, Types, Error);
+	return Made != nullptr && Made->bContainsItself;
+}
+
+/** What a document calls an entity, or an empty string. */
+std::string FindReference(const FSavedEntities& Saved, FEntity Entity)
+{
+	const auto Found = std::find(Saved.Entities.begin(), Saved.Entities.end(), Entity);
+	return Found != Saved.Entities.end() ? Saved.References[static_cast<size_t>(Found - Saved.Entities.begin())]
+										 : std::string();
+}
+
+/** The entity that a document calls so, or NullEntity. */
+FEntity FindReferenced(const FSavedEntities& Saved, const std::string& Reference)
+{
+	const auto Found = std::find(Saved.References.begin(), Saved.References.end(), Reference);
+	return Found != Saved.References.end() ? Saved.Entities[static_cast<size_t>(Found - Saved.References.begin())]
+										   : NullEntity;
+}
+
+/** Writes a prefab, in a new folder if need be. */
+bool WritePrefabFile(const std::filesystem::path& Path, const FJson& Document)
+{
+	std::error_code Error;
+	if (Path.has_parent_path())
+	{
+		std::filesystem::create_directories(Path.parent_path(), Error);
+	}
+	return SaveJsonFile(Path, Document);
 }
 } // namespace
 
@@ -268,13 +347,32 @@ FEntity FEditorSession::InstantiatePrefab(const FJson& Document,
 	return AddDocument(Document, Parent, "Instantiate Prefab", OutError, OutWarnings);
 }
 
+FPrefabDocumentResult FEditorSession::LoadFile(const std::filesystem::path& ProjectRoot,
+											   const std::filesystem::path& File)
+{
+	FPrefabLibrary* const Prefabs = GetPrefabs();
+	FPrefabDocumentResult Loaded;
+	Loaded.Document = Prefabs != nullptr ? MakeInstanceDocument(Types, *Prefabs, File) : std::nullopt;
+	if (!Loaded.Document)
+	{
+		return LoadPrefabDocument(ProjectRoot, File);
+	}
+	const std::optional<std::string> Own = ScenePath.empty() ? std::nullopt : Prefabs->GetReference(ScenePath);
+	if (Own && IsInPrefab(*Prefabs, *Loaded.Document, *Own, Types))
+	{
+		Loaded.Document.reset();
+		Loaded.Error = "It is the prefab that is open, or has an instance of it in it";
+	}
+	return Loaded;
+}
+
 FEntity FEditorSession::InstantiateFile(const std::filesystem::path& ProjectRoot,
 										const std::filesystem::path& File,
 										FEntity Parent,
 										std::string& OutError,
 										std::vector<std::string>& OutWarnings)
 {
-	FPrefabDocumentResult Loaded = LoadPrefabDocument(ProjectRoot, File);
+	FPrefabDocumentResult Loaded = LoadFile(ProjectRoot, File);
 	if (!Loaded.Document)
 	{
 		OutError = std::move(Loaded.Error);
@@ -323,15 +421,15 @@ std::string FEditorSession::CopyEntities(std::span<const FEntity> Entities) cons
 		return std::string();
 	}
 	const FSceneSerializer Serializer(Types, Assets);
-	std::vector<FEntity> Saved;
+	FSavedEntities Saved;
 	FJson Document = Serializer.SaveEntities(*Scene, Roots, &Saved);
 
 	const FEntity Parent = Scene->GetParent(FindRootOf(*Scene, Roots, Entities.back()));
 	const glm::mat4 ToParent =
 		Parent.IsNull() ? glm::mat4(1.0f) : glm::mat4(glm::affineInverse(Scene->GetWorldMatrix(Parent)));
-	for (size_t Index = 0; Index < Saved.size(); ++Index)
+	for (size_t Index = 0; Index < Saved.Entries.size(); ++Index)
 	{
-		const FEntity Entity = Saved[Index];
+		const FEntity Entity = Saved.Entries[Index];
 		FJson& Written = Document["Entities"][Index];
 		if (Written.contains("Parent") || Scene->GetParent(Entity) == Parent ||
 			Scene->GetRegistry().HasComponent<FBoneAttachmentComponent>(Entity))
@@ -351,7 +449,10 @@ std::string FEditorSession::CopyEntities(std::span<const FEntity> Entities) cons
 	return WriteJson(Document);
 }
 
-bool FEditorSession::SavePrefab(FEntity Entity, const std::filesystem::path& Path, std::string& OutError) const
+bool FEditorSession::SavePrefab(FEntity Entity,
+								const std::filesystem::path& Path,
+								std::string& OutError,
+								FEntity* OutInstance)
 {
 	if (!Scene->GetRegistry().IsValid(Entity))
 	{
@@ -369,9 +470,32 @@ bool FEditorSession::SavePrefab(FEntity Entity, const std::filesystem::path& Pat
 		OutError = "That is the file of the scene itself";
 		return false;
 	}
+	FPrefabLibrary* const Prefabs = GetPrefabs();
+	const std::optional<std::string> Reference = Prefabs != nullptr ? Prefabs->GetReference(Path) : std::nullopt;
+	if (Reference && GetPrefabInstance(Entity) == Entity && GetPrefab(Entity) == *Reference)
+	{
+		return ApplyPrefab(Entity, OutError, OutInstance);
+	}
+	Entity = RefreshPrefabsAround(Entity);
+	BeginEdit();
+
+	// Instances of a prefab that is replaced keep their changes of what is still there, by its name.
+	FSaveOptions Options;
+	std::unordered_map<FEntity, int64> Ids;
+	if (const FPrefabBaseline* const Old = Reference ? Prefabs->FindBaseline(*Reference, Types) : nullptr)
+	{
+		Ids = MatchParts(*Old, *Scene, Entity);
+		Options.NextId = Old->NextId;
+	}
+	Options.ChooseId = [&Ids](FEntity Part)
+	{
+		const auto Found = Ids.find(Part);
+		return Found != Ids.end() ? std::optional<int64>(Found->second) : std::nullopt;
+	};
 	const FSceneSerializer Serializer(Types, Assets);
-	const FEntity Roots[] = {Entity};
-	FJson Document = Serializer.SaveEntities(*Scene, Roots);
+	FSavedEntities Saved;
+	FJson Document = Serializer.SaveEntities(*Scene, {&Entity, 1}, &Saved, Options);
+	FSceneSerializer::SetNextId(Document, Options.NextId);
 	FJson& Components = Document["Entities"][0]["Components"];
 	const FTransformComponent* Transform = Scene->GetRegistry().FindComponent<FTransformComponent>(Entity);
 	if (Transform != nullptr && Components.contains("Transform"))
@@ -379,16 +503,328 @@ bool FEditorSession::SavePrefab(FEntity Entity, const std::filesystem::path& Pat
 		const float Height = Scene->GetParent(Entity).IsNull() ? Transform->Position.y : 0.0f;
 		Components["Transform"]["Position"] = FJson::array({0.0f, Height, 0.0f});
 	}
-	if (Path.has_parent_path())
+	if (Reference)
 	{
-		std::filesystem::create_directories(Path.parent_path(), FileError);
+		return FinishPrefab(Entity, *Reference, std::move(Document), Saved, "Create Prefab", OutError, OutInstance);
 	}
-	if (!SaveJsonFile(Path, Document))
+	if (!WritePrefabFile(Path, Document))
 	{
 		OutError = "The file cannot be written";
 		return false;
 	}
 	return true;
+}
+
+FEntity FEditorSession::GetPrefabInstance(FEntity Entity) const
+{
+	return Scene->GetRegistry().IsValid(Entity) ? FindPrefabInstance(*Scene, Entity) : NullEntity;
+}
+
+std::string FEditorSession::GetPrefab(FEntity Entity) const
+{
+	return Scene->GetRegistry().IsValid(Entity) ? GetPrefabOf(*Scene, Entity) : std::string();
+}
+
+FJson FEditorSession::GetPrefabChanges(FEntity Entity) const
+{
+	return GetPrefabInstance(Entity).IsNull() ? FJson::object()
+											  : FSceneSerializer(Types, Assets).GetPrefabChanges(*Scene, Entity);
+}
+
+bool FEditorSession::ApplyPrefab(FEntity Entity, std::string& OutError, FEntity* OutInstance)
+{
+	if (bPlaying)
+	{
+		OutError = "Stop playing first: the scene being played is not the one being edited";
+		return false;
+	}
+	const FEntity Instance = GetPrefabInstance(RefreshPrefabsAround(Entity));
+	if (Instance.IsNull())
+	{
+		OutError = "It is no instance of a prefab";
+		return false;
+	}
+	const std::string Reference = GetPrefab(Instance);
+	FPrefabLibrary& Prefabs = *GetPrefabs();
+	const FPrefabBaseline* const Old = Prefabs.FindBaseline(Reference, Types);
+	if (Old == nullptr)
+	{
+		OutError = "The prefab \"" + Reference + "\" cannot be read";
+		return false;
+	}
+	BeginEdit();
+
+	FSaveOptions Options;
+	Options.PrefabOf = Instance;
+	Options.NextId = Old->NextId;
+	Options.ChooseId = [this, Instance, Old](FEntity Part) -> std::optional<int64>
+	{
+		if (Part == Instance)
+		{
+			return Old->RootId;
+		}
+		const FPrefabLinksComponent* const Links = Scene->GetRegistry().FindComponent<FPrefabLinksComponent>(Part);
+		if (Links == nullptr || Links->Links.empty() || Links->Links.front().Instance != Instance)
+		{
+			return std::nullopt;
+		}
+		int64 Id = 0;
+		const std::string& Text = Links->Links.front().Part;
+		const auto [End, Error] = std::from_chars(Text.data(), Text.data() + Text.size(), Id);
+		return Error == std::errc() && End == Text.data() + Text.size() ? std::optional<int64>(Id) : std::nullopt;
+	};
+	const FSceneSerializer Serializer(Types, Assets);
+	FSavedEntities Saved;
+	FJson Document = Serializer.SaveEntities(*Scene, {&Instance, 1}, &Saved, Options);
+	FSceneSerializer::SetNextId(Document, Options.NextId);
+	// It stands where it did, whatever it is called here.
+	FJson& Root = Document["Entities"][0];
+	const auto NoEntities = [](FEntity) { return FJson(); };
+	const FJson Before = Serializer.SaveComponents(Old->Scene, Old->Root, NoEntities)["Transform"];
+	Root["Name"] = Old->Scene.GetRegistry().GetComponent<FNameComponent>(Old->Root).Name;
+	Root["Components"]["Transform"]["Position"] = Before["Position"];
+	Root["Components"]["Transform"]["Rotation"] = Before["Rotation"];
+	return FinishPrefab(Instance, Reference, std::move(Document), Saved, "Apply to Prefab", OutError, OutInstance);
+}
+
+bool FEditorSession::FinishPrefab(FEntity Instance,
+								  const std::string& Reference,
+								  FJson Document,
+								  const FSavedEntities& Saved,
+								  const char* Description,
+								  std::string& OutError,
+								  FEntity* OutInstance)
+{
+	FPrefabLibrary& Prefabs = *GetPrefabs();
+	const std::unique_ptr<FPrefabBaseline> Baseline = Prefabs.MakeBaseline(Document, Reference, Types, OutError);
+	if (!Baseline)
+	{
+		return false;
+	}
+	if (Baseline->bContainsItself)
+	{
+		OutError = "The prefab \"" + Reference + "\" would have an instance of itself in it";
+		return false;
+	}
+	FPrefabChange Change{Reference, std::nullopt, Document};
+	std::string NoError;
+	if (const FJson* const Old = Prefabs.FindDocument(Reference, NoError))
+	{
+		Change.Before = *Old;
+	}
+	if (!WritePrefabFile(Prefabs.GetProjectRoot() / PathFromUtf8(Reference), Document))
+	{
+		OutError = "The file cannot be written";
+		return false;
+	}
+
+	// What was added is a part of it from now on.
+	FRegistry& Registry = Scene->GetRegistry();
+	for (size_t Index = 0; Index < Saved.Entities.size(); ++Index)
+	{
+		const FEntity Entity = Saved.Entities[Index];
+		FPrefabLinksComponent* const Found = Registry.FindComponent<FPrefabLinksComponent>(Entity);
+		std::vector<FPrefabLink>& Links =
+			Found != nullptr ? Found->Links : Registry.AddComponent<FPrefabLinksComponent>(Entity).Links;
+		FPrefabLink Link{Instance, Entity == Instance ? std::string() : Saved.References[Index], {}};
+		Link.Prefab = Entity == Instance ? Reference : std::string();
+		if (Links.empty() || Links.front().Instance != Instance || Links.front().Part != Link.Part ||
+			Links.front().Prefab != Link.Prefab)
+		{
+			Links.insert(Links.begin(), std::move(Link));
+		}
+	}
+	AssignDocumentIds(*Scene);
+	bool bHasOthers = false;
+	Registry.ForEach<FPrefabLinksComponent>(
+		[&](FEntity, const FPrefabLinksComponent& Links)
+		{
+			bHasOthers = bHasOthers || std::any_of(Links.Links.begin(),
+												   Links.Links.end(),
+												   [&](const FPrefabLink& Link)
+												   { return Link.Prefab == Reference && Link.Instance != Instance; });
+		});
+	if (bHasOthers)
+	{
+		// The others by what differs from the prefab that they are made of, before there is another one.
+		FSaveOptions Options;
+		Options.Changed = Instance;
+		Options.ChangedBaseline = Baseline.get();
+		FSavedEntities InScene;
+		const FJson SceneDocument =
+			FSceneSerializer(Types, nullptr, &Prefabs).SaveEntities(*Scene, Scene->GetRoots(), &InScene, Options);
+		Prefabs.Set(Reference, std::move(Document));
+		Instance = RebuildScene(SceneDocument, InScene, Instance);
+	}
+	else
+	{
+		Prefabs.Set(Reference, std::move(Document));
+	}
+	if (OutInstance != nullptr)
+	{
+		*OutInstance = Instance;
+	}
+	PendingPrefabs.push_back(std::move(Change));
+	Record(Description);
+	return true;
+}
+
+void FEditorSession::RestorePrefab(const FPrefabChange& Change, bool bUndo)
+{
+	FPrefabLibrary& Prefabs = *GetPrefabs();
+	const std::filesystem::path File = Prefabs.GetProjectRoot() / PathFromUtf8(Change.Reference);
+	const std::optional<FJson>& Expected = bUndo ? std::optional<FJson>(Change.After) : Change.Before;
+	const std::optional<FJson>& Wanted = bUndo ? Change.Before : std::optional<FJson>(Change.After);
+	if (!Wanted)
+	{
+		return;
+	}
+	std::error_code Error;
+	const std::optional<FJson> Now =
+		std::filesystem::exists(File, Error) ? LoadJsonFile(File, nullptr) : std::optional<FJson>();
+	if (Now && Expected && *Now != *Expected && *Now != *Wanted)
+	{
+		PP_LOG(Editor,
+			   Warning,
+			   "The prefab \"%s\" stays as it is: it was changed by something else since",
+			   Change.Reference.c_str());
+		// The scene that is restored next is about the prefab as it is now.
+		Prefabs.Refresh(Types);
+		return;
+	}
+	if (!WritePrefabFile(File, *Wanted))
+	{
+		PP_LOG(Editor, Error, "The prefab \"%s\" cannot be written", Change.Reference.c_str());
+	}
+	Prefabs.Set(Change.Reference, *Wanted);
+}
+
+bool FEditorSession::RevertPrefab(FEntity Entity, FEntity* OutInstance)
+{
+	const FEntity Instance = GetPrefabInstance(Entity);
+	if (Instance.IsNull() || GetPrefabs() == nullptr)
+	{
+		return false;
+	}
+	BeginEdit();
+	FSaveOptions Options;
+	Options.Reverted = Instance;
+	FSavedEntities Saved;
+	const FJson Document =
+		FSceneSerializer(Types, nullptr, GetPrefabs()).SaveEntities(*Scene, Scene->GetRoots(), &Saved, Options);
+	const FEntity Reverted = RebuildScene(Document, Saved, Instance);
+	if (OutInstance != nullptr)
+	{
+		*OutInstance = Reverted;
+	}
+	Record("Revert to Prefab");
+	return true;
+}
+
+bool FEditorSession::RevertToPrefab(FEntity Entity, std::string_view Component, std::string_view Property)
+{
+	const FEntity Instance = GetPrefabInstance(Entity);
+	const FComponentTypeInfo* const Type = Types.FindComponentType(Component);
+	const FPrefabBaseline* const Baseline = Instance.IsNull() || GetPrefabs() == nullptr || Type == nullptr
+												? nullptr
+												: GetPrefabs()->FindBaseline(GetPrefab(Instance), Types);
+	if (Baseline == nullptr || (!Property.empty() && Type->FindProperty(Property) == nullptr))
+	{
+		return false;
+	}
+	FRegistry& Registry = Scene->GetRegistry();
+	std::unordered_map<std::string, FEntity> Parts;
+	Registry.ForEach<FPrefabLinksComponent>(
+		[&](FEntity Part, const FPrefabLinksComponent& Links)
+		{
+			for (const FPrefabLink& Link : Links.Links)
+			{
+				if (Link.Instance == Instance)
+				{
+					Parts.emplace(Link.Part, Part);
+					break;
+				}
+			}
+		});
+	const auto Own =
+		std::find_if(Parts.begin(), Parts.end(), [Entity](const auto& Part) { return Part.second == Entity; });
+	const auto Base = Own != Parts.end() ? Baseline->EntityByPart.find(Own->first) : Baseline->EntityByPart.end();
+	if (Base == Baseline->EntityByPart.end())
+	{
+		return false;
+	}
+	BeginEdit();
+	if (!Type->Has(Baseline->Scene.GetRegistry(), Base->second))
+	{
+		Type->Remove(Registry, Entity);
+	}
+	else
+	{
+		const FSceneSerializer Serializer(Types, nullptr);
+		const auto WritePart = [Baseline](FEntity Target)
+		{
+			const auto Found = Baseline->PartByEntity.find(Target);
+			return Found != Baseline->PartByEntity.end() ? FJson(Found->second) : FJson(nullptr);
+		};
+		const auto ReadPart = [&Parts](const FJson& Json) -> std::optional<FEntity>
+		{
+			const auto Found = Parts.find(Json.get<std::string>());
+			return Found != Parts.end() ? Found->second : NullEntity;
+		};
+		FJson Values = Serializer.SaveComponents(Baseline->Scene, Base->second, WritePart)[Type->Name];
+		if (!Property.empty() && Type->Has(Registry, Entity))
+		{
+			Values = FJson{{std::string(Property), Values[std::string(Property)]}};
+		}
+		Serializer.LoadComponents(*Scene, Entity, FJson{{Type->Name, Values}}, ReadPart, "Revert");
+	}
+	Record("Revert " + std::string(Property.empty() ? Component : Property));
+	return true;
+}
+
+bool FEditorSession::BreakPrefabLink(FEntity Entity)
+{
+	const FEntity Instance = GetPrefabInstance(Entity);
+	if (Instance.IsNull())
+	{
+		return false;
+	}
+	BeginEdit();
+	::BreakPrefabLink(*Scene, Instance);
+	Record("Break Prefab Link");
+	return true;
+}
+
+bool FEditorSession::RefreshPrefabs()
+{
+	FPrefabLibrary* const Prefabs = GetPrefabs();
+	if (Prefabs == nullptr || bPlaying || EditGroupDepth > 0 || !Prefabs->HaveFilesChanged())
+	{
+		return false;
+	}
+	Commit();
+	bool bHasInstances = false;
+	Scene->GetRegistry().ForEach<FPrefabLinksComponent>([&bHasInstances](FEntity, const FPrefabLinksComponent&)
+														{ bHasInstances = true; });
+	Prefabs->Refresh(Types);
+	if (!bHasInstances)
+	{
+		return false;
+	}
+	Current.Selection = FindSelection(Current.Saved);
+	RestoreCurrent();
+	// As the scene is now, without changes that are the prefab's too: it is no step, and nothing to save.
+	FSnapshot Now = TakeSnapshot();
+	Current.Document = std::move(Now.Document);
+	Current.Saved = std::move(Now.Saved);
+	return true;
+}
+
+FEntity FEditorSession::RefreshPrefabsAround(FEntity Entity)
+{
+	Commit();
+	const std::string Reference = FindReference(Current.Saved, Entity);
+	return RefreshPrefabs() ? FindReferenced(Current.Saved, Reference) : Entity;
 }
 
 FEntity FEditorSession::Paste(std::string_view Text,
@@ -527,7 +963,7 @@ void FEditorSession::MarkModified(std::string_view Description)
 	{
 		PendingDescription = Description;
 		// The selection to come back to on undo. In place edits leave the entities as Current lists them.
-		Current.Selection = FindSelection(Current.Entities);
+		Current.Selection = FindSelection(Current.Saved);
 	}
 	bUncommitted = true;
 }
@@ -554,7 +990,7 @@ void FEditorSession::BeginEditGroup(std::string_view Description)
 		Commit();
 		if (!bPlaying)
 		{
-			Current.Selection = FindSelection(Current.Entities);
+			Current.Selection = FindSelection(Current.Saved);
 		}
 		EditGroupDescription = Description;
 	}
@@ -597,8 +1033,11 @@ bool FEditorSession::Undo()
 		return false;
 	}
 	// Redo comes back to this state with the selection it has now.
-	Current.Selection = FindSelection(Current.Entities);
+	Current.Selection = FindSelection(Current.Saved);
 	RedoStack.push_back(std::move(Current));
+	const std::vector<FPrefabChange>& Changes = RedoStack.back().Prefabs;
+	std::for_each(
+		Changes.rbegin(), Changes.rend(), [this](const FPrefabChange& Change) { RestorePrefab(Change, true); });
 	Current = std::move(UndoStack.back());
 	UndoStack.pop_back();
 	RestoreCurrent();
@@ -616,10 +1055,14 @@ bool FEditorSession::Redo()
 	{
 		return false;
 	}
-	Current.Selection = FindSelection(Current.Entities);
+	Current.Selection = FindSelection(Current.Saved);
 	UndoStack.push_back(std::move(Current));
 	Current = std::move(RedoStack.back());
 	RedoStack.pop_back();
+	for (const FPrefabChange& Change : Current.Prefabs)
+	{
+		RestorePrefab(Change, false);
+	}
 	RestoreCurrent();
 	return true;
 }
@@ -627,38 +1070,57 @@ bool FEditorSession::Redo()
 FEditorSession::FSnapshot FEditorSession::TakeSnapshot() const
 {
 	// Raw asset ids: they stay valid while the program runs, need no file access, and keep assets that have no path.
-	const FSceneSerializer Serializer(Types);
 	FSnapshot Snapshot;
-	Snapshot.Document = Serializer.SaveScene(*Scene, &Snapshot.Entities);
-	Snapshot.Selection = FindSelection(Snapshot.Entities);
+	Snapshot.Document = FSceneSerializer(Types, nullptr, GetPrefabs()).SaveScene(*Scene, &Snapshot.Saved);
+	Snapshot.Selection = FindSelection(Snapshot.Saved);
 	return Snapshot;
 }
 
 void FEditorSession::RestoreCurrent()
 {
+	Current.Saved = ReplaceScene(Current.Document, Current.Selection);
+	bUncommitted = false;
+	PendingDescription.clear();
+}
+
+FEntity FEditorSession::RebuildScene(const FJson& Document, const FSavedEntities& Saved, FEntity Entity)
+{
+	const std::string Reference = FindReference(Saved, Entity);
+	return FindReferenced(ReplaceScene(Document, FindSelection(Saved)), Reference);
+}
+
+FSavedEntities FEditorSession::ReplaceScene(const FJson& Document, std::span<const std::string> Selected)
+{
 	auto Restored = std::make_unique<FScene>();
 	// A game that plays on in it must not find other entities by handles it kept.
 	Restored->GetRegistry().InvalidateHandlesOf(Scene->GetRegistry());
-	const FSceneSerializer Serializer(Types);
-	const FSceneLoadResult Result = Serializer.Load(*Restored, Current.Document);
+	Restored->SetNextDocumentId(Scene->GetNextDocumentId());
+	FSceneLoadResult Result = FSceneSerializer(Types, nullptr, GetPrefabs()).Load(*Restored, Document);
 	// The session wrote the document itself, from a valid scene.
-	PP_CHECKF(Result.bSuccess && Result.Entities.size() == Current.Document["Entities"].size(),
-			  "An undo snapshot did not load back");
+	PP_CHECKF(Result.bSuccess, "A document of the session did not load back");
 	Scene = std::move(Restored);
-	Current.Entities = Result.Entities;
-	Selection.clear();
-	for (size_t Index : Current.Selection)
+	std::unordered_map<std::string_view, FEntity> Places;
+	for (size_t Index = 0; Index < Result.Entities.size(); ++Index)
 	{
-		Selection.push_back(Result.Entities[Index]);
+		Places.emplace(Result.References[Index], Result.Entities[Index]);
 	}
-	bUncommitted = false;
-	PendingDescription.clear();
+	Selection.clear();
+	for (const std::string& Reference : Selected)
+	{
+		// A prefab may have lost a part meanwhile.
+		if (const auto Found = Places.find(Reference); Found != Places.end())
+		{
+			Selection.push_back(Found->second);
+		}
+	}
+	return FSavedEntities{std::move(Result.Entities), std::move(Result.References), {}};
 }
 
 void FEditorSession::ResetHistory()
 {
 	bPlaying = false;
 	bPlayingOtherScene = false;
+	AssignDocumentIds(*Scene);
 	Current = TakeSnapshot();
 	Current.Version = NextVersion++;
 	SavedVersion = Current.Version;
@@ -675,7 +1137,7 @@ void FEditorSession::BeginEdit()
 	// before the group (Current no longer describes the scene after the group's first edit).
 	if (!bPlaying && !bUncommitted)
 	{
-		Current.Selection = FindSelection(Current.Entities);
+		Current.Selection = FindSelection(Current.Saved);
 	}
 }
 
@@ -695,13 +1157,15 @@ void FEditorSession::Record(std::string_view Description)
 	}
 	// Copied first: Description may view PendingDescription, which is cleared next.
 	std::string Name(Description);
+	AssignDocumentIds(*Scene);
 	FSnapshot Next = TakeSnapshot();
 	bUncommitted = false;
 	PendingDescription.clear();
+	Next.Prefabs = std::exchange(PendingPrefabs, {});
 	if (Next.Document == Current.Document)
 	{
 		// Nothing to undo; the handles and selection still describe the scene as it is.
-		Current.Entities = std::move(Next.Entities);
+		Current.Saved = std::move(Next.Saved);
 		Current.Selection = Next.Selection;
 		return;
 	}
@@ -716,27 +1180,27 @@ void FEditorSession::Record(std::string_view Description)
 	Current = std::move(Next);
 }
 
-std::vector<size_t> FEditorSession::FindSelection(const std::vector<FEntity>& Entities) const
+std::vector<std::string> FEditorSession::FindSelection(const FSavedEntities& Saved) const
 {
-	std::vector<size_t> Indices;
+	std::vector<std::string> References;
 	const std::vector<FEntity> Selected = GetSelectedEntities();
 	if (Selected.empty())
 	{
-		return Indices;
+		return References;
 	}
 	std::unordered_map<FEntity, size_t> Places;
-	for (size_t Index = 0; Index < Entities.size(); ++Index)
+	for (size_t Index = 0; Index < Saved.Entities.size(); ++Index)
 	{
-		Places.emplace(Entities[Index], Index);
+		Places.emplace(Saved.Entities[Index], Index);
 	}
 	for (FEntity Entity : Selected)
 	{
 		if (const auto Found = Places.find(Entity); Found != Places.end())
 		{
-			Indices.push_back(Found->second);
+			References.push_back(Saved.References[Found->second]);
 		}
 	}
-	return Indices;
+	return References;
 }
 
 // ---- Play mode ----
@@ -747,8 +1211,9 @@ bool FEditorSession::BeginPlay()
 	{
 		return false;
 	}
+	RefreshPrefabs();
 	Commit();
-	Current.Selection = FindSelection(Current.Entities);
+	Current.Selection = FindSelection(Current.Saved);
 	bPlaying = true;
 	return true;
 }
@@ -789,8 +1254,8 @@ void FEditorSession::KeepPlaySelection()
 	{
 		return;
 	}
-	// Current.Entities still names the entities that existed before playing, by the handles they have kept since.
-	std::vector<size_t> Live = FindSelection(Current.Entities);
+	// Current.Saved still names the entities that existed before playing, by the handles they have kept since.
+	std::vector<std::string> Live = FindSelection(Current.Saved);
 	if (!Live.empty() || GetSelection().IsNull())
 	{
 		Current.Selection = std::move(Live);
@@ -811,6 +1276,11 @@ bool FEditorSession::OpenScene(const std::filesystem::path& Path,
 							   std::string& OutError,
 							   std::vector<std::string>& OutWarnings)
 {
+	// The scene that is open needs its prefabs as they were, until it has the changed ones or is gone.
+	if (!bPlaying)
+	{
+		RefreshPrefabs();
+	}
 	// Load into a new scene, so a file that fails to load leaves the current one untouched.
 	auto Loaded = std::make_unique<FScene>();
 	const FSceneSerializer Serializer(Types, Assets);

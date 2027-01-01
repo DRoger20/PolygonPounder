@@ -1524,6 +1524,14 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		RebuildBindingSets(BoundEnvironment);
 	}
 	ViewData.LocalLightParams = LocalLighting->GetViewParams();
+	if (ViewOverride != nullptr && ViewOverride->bWorkLight && !bFoundLight && ActiveEnvironment == nullptr &&
+		LocalLighting->GetNumLights() == 0)
+	{
+		constexpr glm::vec3 WorkLightTravel(0.4f, -0.5f, -1.0f);
+		constexpr float WorkLightIntensity = 2.0f;
+		ViewData.LightDirection = glm::vec4(glm::normalize(glm::mat3(CameraToWorld) * WorkLightTravel), 0.0f);
+		ViewData.LightColor = glm::vec4(glm::vec3(WorkLightIntensity), 1.0f);
+	}
 
 	// ---- What there is to draw ----
 	if (!GatherDraws(Scene))

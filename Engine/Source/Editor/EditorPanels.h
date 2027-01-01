@@ -40,12 +40,31 @@ inline constexpr const char* ViewportPanelName = "Viewport";
 inline constexpr const char* OutputLogPanelName = "Output Log";
 inline constexpr const char* PlaceActorsPanelName = "Place Actors";
 
+/** What the colour of a setting's name says. */
+enum class EPropertyMark : uint8
+{
+	None,
+	/** The value is only that of one of several entities, and others have another. */
+	Mixed,
+	/** The value is not that of the prefab that the entity is an instance of. There is room for a button after it. */
+	Changed,
+};
+
 /**
  * Starts a row of a table with two columns: the name of a setting in the first, with its description as a tooltip, and
- * room for the widget that follows in the second, all of its width. The name is coloured if bMixed: the value is only
- * that of one of several entities, and others have another.
+ * room for the widget that follows in the second, all of its width.
  */
-void BeginPropertyRow(const char* Name, const std::string& Description, bool bMixed = false);
+void BeginPropertyRow(const char* Name, const std::string& Description, EPropertyMark Mark = EPropertyMark::None);
+
+/** What a panel asks of the editor about the prefab of the entity that is selected then. */
+enum class EPrefabRequest : uint8
+{
+	None,
+	/** To ask for a file, and save the entity there as a prefab. */
+	SaveAs,
+	/** To open the prefab that it is an instance of. */
+	Open,
+};
 
 /** ImGui::InputText over a std::string, which grows as needed. Hint is shown greyed while it is empty. */
 bool EditorInputText(const char* Label,
@@ -80,10 +99,12 @@ bool EditorInputBits(const char* Label, uint32& Bits);
  * from the content browser to instantiate it, and use the context menus to create, duplicate, group and delete.
  * Problems (a prefab that fails to load) are logged. Dropped paths are relative to the root of Assets (or to the
  * working directory without one). Renderer, when given, knows how large things are, for where a group stands
- * (GroupSelection). Returns true when the entity that is selected then is to be saved as a prefab: asking for a file is
- * the caller's.
+ * (GroupSelection).
+ *
+ * Instances of prefabs have a colour of their own, and their menus what can be done with them (FEditorSession).
  */
-bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets, const FRenderer* Renderer = nullptr);
+EPrefabRequest
+DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets, const FRenderer* Renderer = nullptr);
 
 /**
  * The Details panel: the selected entity's name and components, every reflected property editable with a widget for its
@@ -95,11 +116,14 @@ bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets, con
  * With several entities selected it shows the components they all have, with the values of the one selected last. The
  * names of values that are not the same in all are coloured. What is changed is changed in all of them
  * (ApplyPropertyChange), and so are components that are added or removed.
+ *
+ * For a part of an instance of a prefab it names the prefab, marks what the entity changes of it, and gives single
+ * properties and components the prefab's values again.
  */
-void DrawDetailsPanel(FEditorSession& Session,
-					  FAssetManager* Assets,
-					  IEditorScripting* Scripting = nullptr,
-					  IEditorScripting* Gameplay = nullptr);
+EPrefabRequest DrawDetailsPanel(FEditorSession& Session,
+								FAssetManager* Assets,
+								IEditorScripting* Scripting = nullptr,
+								IEditorScripting* Gameplay = nullptr);
 
 /** How a field of a script entry shows in the inspector. */
 struct FScriptFieldRow
@@ -200,6 +224,8 @@ public:
 	void RequestFocus() { bFocusRequested = true; }
 	/** While a game has the keys, the arrow keys and Space do not go through the viewport's buttons too. */
 	void SetGameHasKeys(bool bHasKeys) { bGameHasKeys = bHasKeys; }
+	/** Lights scenes without a light of their own (FRenderView::bWorkLight), but not through their own camera. */
+	void SetWorkLight(bool bLight) { bWorkLight = bLight; }
 	/** True when the last frame drawn had a left click on the scene's image, not on the toolbar or a gizmo handle. */
 	bool WasSceneClicked() const { return bSceneClicked; }
 
@@ -337,5 +363,6 @@ private:
 	bool bFocused = false;
 	bool bFocusRequested = false;
 	bool bGameHasKeys = false;
+	bool bWorkLight = false;
 	bool bSceneClicked = false;
 };

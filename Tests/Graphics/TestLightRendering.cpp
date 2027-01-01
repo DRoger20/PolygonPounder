@@ -433,3 +433,41 @@ TEST_CASE("Cutout meshes let a light through their holes, and light far too brig
 	CHECK(PixelNear(Fixture.At(32, 32), 255, 255, 255));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+TEST_CASE("A view's work light shines on scenes without a light of their own, from wherever they are seen")
+{
+	FRenderFixture Fixture;
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	const FEntity Camera = Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 3.0f));
+	Fixture.AddBox(glm::vec3(0.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+	const auto GetMiddle = [&](bool bWorkLight)
+	{
+		FRenderView View;
+		static_cast<FCameraView&>(View) = *Fixture.Scene.GetCameraView();
+		View.bWorkLight = bWorkLight;
+		REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &View));
+		REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+		Fixture.Device->EndOffscreenFrame();
+		return static_cast<int32>(Fixture.Pixels[(Size / 2 * Size + Size / 2) * 4]);
+	};
+	const int32 Dark = GetMiddle(false);
+	const int32 Lit = GetMiddle(true);
+	CHECK(Lit > Dark + 40);
+
+	// From behind it is as bright.
+	FTransformComponent& Transform = Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Camera);
+	Transform.Position.z = -3.0f;
+	Transform.Rotation = glm::angleAxis(glm::radians(180.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+	CHECK(std::abs(GetMiddle(true) - Lit) <= 1);
+
+	// A light of the scene's own is the only one, also if it shines elsewhere.
+	const FEntity Sun = Fixture.AddLight();
+	CHECK(GetMiddle(true) == GetMiddle(false));
+	Fixture.Scene.DestroyEntity(Sun);
+	CHECK(std::abs(GetMiddle(true) - Lit) <= 1);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

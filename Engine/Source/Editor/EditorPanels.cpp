@@ -29,6 +29,33 @@
 
 namespace
 {
+// ---- Prefabs ----
+
+/** Instances of prefabs, and what they change. */
+constexpr ImVec4 InstanceColor(0.40f, 0.70f, 1.0f, 1.0f);
+/** An instance whose prefab cannot be read. */
+constexpr ImVec4 MissingPrefabColor(1.0f, 0.45f, 0.40f, 1.0f);
+
+bool IsPrefabMissing(const FScene& Scene, FEntity Instance)
+{
+	const FPrefabLinksComponent* const Links = Scene.GetRegistry().FindComponent<FPrefabLinksComponent>(Instance);
+	return Links != nullptr && Links->Kept.has_value();
+}
+
+void ApplyPrefabAndLog(FEditorSession& Session, FEntity Entity)
+{
+	const std::string Prefab = Session.GetPrefab(Entity);
+	std::string Error;
+	if (Session.ApplyPrefab(Entity, Error))
+	{
+		PP_LOG(Editor, Log, "Saved the prefab %s", Prefab.c_str());
+	}
+	else
+	{
+		PP_LOG(Editor, Error, "Cannot apply it to the prefab %s: %s", Prefab.c_str(), Error.c_str());
+	}
+}
+
 // ---- Hierarchy ----
 
 std::string GetEntityLabel(const FScene& Scene, FEntity Entity)
@@ -51,7 +78,12 @@ struct FHierarchyAction
 		Group,
 		Ungroup,
 		Instantiate,
+		/** These are about the prefab of the one that is selected. */
 		SavePrefab,
+		OpenPrefab,
+		ApplyPrefab,
+		RevertPrefab,
+		BreakPrefabLink,
 	};
 	EKind Kind = EKind::Create;
 	std::vector<FEntity> Entities;
@@ -169,6 +201,26 @@ void DrawEntityMenu(FEditorSession& Session, FEntity Entity, std::vector<FHierar
 	{
 		Actions.push_back({EKind::SavePrefab, {}, NullEntity, {}});
 	}
+	if (bOne && !Session.GetPrefabInstance(Entity).IsNull() && ImGui::BeginMenu("Prefab", !Session.IsPlaying()))
+	{
+		if (ImGui::MenuItem("Open Prefab"))
+		{
+			Actions.push_back({EKind::OpenPrefab, {}, NullEntity, {}});
+		}
+		if (ImGui::MenuItem("Apply to Prefab"))
+		{
+			Actions.push_back({EKind::ApplyPrefab, {}, NullEntity, {}});
+		}
+		if (ImGui::MenuItem("Revert to Prefab"))
+		{
+			Actions.push_back({EKind::RevertPrefab, {}, NullEntity, {}});
+		}
+		if (ImGui::MenuItem("Break Prefab Link"))
+		{
+			Actions.push_back({EKind::BreakPrefabLink, {}, NullEntity, {}});
+		}
+		ImGui::EndMenu();
+	}
 	if (ImGui::MenuItem("Group", "Ctrl+G"))
 	{
 		Actions.push_back({EKind::Group, {}, NullEntity, {}});
@@ -210,7 +262,30 @@ void DrawEntityNode(FEditorSession& Session, FEntity Entity, FOutlinerRows& Rows
 	ImGui::PushID(static_cast<int>(Entity.Generation));
 	ImGui::SetNextItemSelectionUserData(ToSelectionItem(Entity));
 	Rows.Shown.push_back(Entity);
+	const FEntity Instance = Session.GetPrefabInstance(Entity);
+	if (!Instance.IsNull())
+	{
+		ImVec4 Color = IsPrefabMissing(Scene, Entity) ? MissingPrefabColor : InstanceColor;
+		// The parts are less bright than the instance itself.
+		Color.w = Instance == Entity ? 1.0f : 0.7f;
+		if (bSelected)
+		{
+			// Blue could not be read on the selection's blue.
+			Color = ImGui::GetStyleColorVec4(ImGuiCol_Text);
+		}
+		ImGui::PushStyleColor(ImGuiCol_Text, Color);
+	}
 	const bool bOpen = ImGui::TreeNodeEx("##Entity", Flags, "%s", Label.c_str());
+	if (!Instance.IsNull())
+	{
+		ImGui::PopStyleColor();
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_ForTooltip))
+		{
+			ImGui::SetTooltip("%s%s",
+							  IsPrefabMissing(Scene, Entity) ? "Cannot be read: " : "Prefab: ",
+							  Session.GetPrefab(Entity).c_str());
+		}
+	}
 	if (Entity == Rows.Reveal && !ImGui::IsItemVisible())
 	{
 		ImGui::SetScrollHereY();
@@ -258,13 +333,12 @@ std::filesystem::path MakeProjectPath(const FAssetManager* Assets, const std::st
 	return Assets != nullptr ? Assets->GetProjectRoot() / Relative : Relative;
 }
 
-/** Returns true if the selection is to be saved as a prefab (DrawOutlinerPanel). */
-bool ApplyHierarchyActions(FEditorSession& Session,
-						   const FAssetManager* Assets,
-						   const FRenderer* Renderer,
-						   const std::vector<FHierarchyAction>& Actions)
+EPrefabRequest ApplyHierarchyActions(FEditorSession& Session,
+									 const FAssetManager* Assets,
+									 const FRenderer* Renderer,
+									 const std::vector<FHierarchyAction>& Actions)
 {
-	bool bSavePrefab = false;
+	EPrefabRequest Request = EPrefabRequest::None;
 	for (const FHierarchyAction& Action : Actions)
 	{
 		switch (Action.Kind)
@@ -292,7 +366,19 @@ bool ApplyHierarchyActions(FEditorSession& Session,
 				Session.UngroupEntities(Session.GetSelectedEntities());
 				break;
 			case FHierarchyAction::EKind::SavePrefab:
-				bSavePrefab = true;
+				Request = EPrefabRequest::SaveAs;
+				break;
+			case FHierarchyAction::EKind::OpenPrefab:
+				Request = EPrefabRequest::Open;
+				break;
+			case FHierarchyAction::EKind::ApplyPrefab:
+				ApplyPrefabAndLog(Session, Session.GetSelection());
+				break;
+			case FHierarchyAction::EKind::RevertPrefab:
+				Session.RevertPrefab(Session.GetSelection());
+				break;
+			case FHierarchyAction::EKind::BreakPrefabLink:
+				Session.BreakPrefabLink(Session.GetSelection());
 				break;
 			case FHierarchyAction::EKind::Instantiate:
 			{
@@ -315,7 +401,7 @@ bool ApplyHierarchyActions(FEditorSession& Session,
 			}
 		}
 	}
-	return bSavePrefab;
+	return Request;
 }
 
 // ---- Log ----
@@ -803,25 +889,29 @@ bool EditProperty(const FEditorSession& Session,
 }
 } // namespace
 
-void BeginPropertyRow(const char* Name, const std::string& Description, bool bMixed)
+void BeginPropertyRow(const char* Name, const std::string& Description, EPropertyMark Mark)
 {
 	ImGui::TableNextRow();
 	ImGui::TableSetColumnIndex(0);
 	ImGui::AlignTextToFramePadding();
-	if (bMixed)
+	switch (Mark)
 	{
-		ImGui::TextColored(MixedColor, "%s", Name);
-	}
-	else
-	{
-		ImGui::TextUnformatted(Name);
+		case EPropertyMark::None:
+			ImGui::TextUnformatted(Name);
+			break;
+		case EPropertyMark::Mixed:
+			ImGui::TextColored(MixedColor, "%s", Name);
+			break;
+		case EPropertyMark::Changed:
+			ImGui::TextColored(InstanceColor, "%s", Name);
+			break;
 	}
 	if (!Description.empty() && ImGui::IsItemHovered())
 	{
 		ImGui::SetTooltip("%s", Description.c_str());
 	}
 	ImGui::TableSetColumnIndex(1);
-	ImGui::SetNextItemWidth(-FLT_MIN);
+	ImGui::SetNextItemWidth(Mark == EPropertyMark::Changed ? -SmallButtonWidth("R") : -FLT_MIN);
 }
 
 bool EditorInputText(const char* Label, std::string& Text, ImGuiInputTextFlags Flags, const char* Hint)
@@ -947,12 +1037,12 @@ bool EditorInputBits(const char* Label, uint32& Bits)
 	return Bits != Before;
 }
 
-bool DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets, const FRenderer* Renderer)
+EPrefabRequest DrawOutlinerPanel(FEditorSession& Session, const FAssetManager* Assets, const FRenderer* Renderer)
 {
 	if (!ImGui::Begin(OutlinerPanelName))
 	{
 		ImGui::End();
-		return false;
+		return EPrefabRequest::None;
 	}
 	FOutlinerRows Rows;
 	std::vector<FHierarchyAction>& Actions = Rows.Actions;
@@ -1110,15 +1200,89 @@ bool ResetScriptField(FScriptEntry& Entry, std::string_view Name)
 	return std::erase_if(Entry.Fields, [Name](const FScriptField& Field) { return Field.Name == Name; }) > 0;
 }
 
-void DrawDetailsPanel(FEditorSession& Session,
-					  FAssetManager* Assets,
-					  IEditorScripting* Scripting,
-					  IEditorScripting* Gameplay)
+namespace
+{
+/** What the Details panel does once its components are drawn. */
+struct FPrefabActions
+{
+	EPrefabRequest Request = EPrefabRequest::None;
+	bool bApply = false;
+	bool bRevert = false;
+	bool bBreak = false;
+	/** To give the prefab's value again; the whole component without a property. */
+	const FComponentTypeInfo* Component = nullptr;
+	std::string Property;
+};
+
+/** Which prefab the selected entity belongs to, and what can be done about it. */
+void DrawPrefabBar(const FEditorSession& Session, FEntity Entity, FPrefabActions& Actions)
+{
+	const FEntity Instance = Session.GetPrefabInstance(Entity);
+	if (Instance.IsNull())
+	{
+		return;
+	}
+	const bool bMissing = IsPrefabMissing(Session.GetScene(), Instance);
+	const std::string Prefab = Session.GetPrefab(Entity);
+	ImGui::PushID("Prefab");
+	ImGui::PushStyleColor(ImGuiCol_Text, bMissing ? MissingPrefabColor : InstanceColor);
+	ImGui::TextWrapped(bMissing ? "The prefab %s cannot be read" : "Prefab: %s", Prefab.c_str());
+	ImGui::PopStyleColor();
+	const auto Button = [](const char* Label, const char* Tooltip)
+	{
+		const bool bClicked = ImGui::Button(Label);
+		if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+		{
+			ImGui::SetTooltip("%s", Tooltip);
+		}
+		ImGui::SameLine();
+		return bClicked;
+	};
+	ImGui::BeginDisabled(Session.IsPlaying());
+	ImGui::BeginDisabled(bMissing);
+	if (Button("Open", "Open the prefab, to change it for all its instances"))
+	{
+		Actions.Request = EPrefabRequest::Open;
+	}
+	Actions.bApply = Button("Apply", "Make what this instance changes, and what was added to it, a part of the prefab");
+	Actions.bRevert = Button("Revert", "Make this instance as the prefab is, where it stands");
+	ImGui::EndDisabled();
+	Actions.bBreak = Button("Unlink", "Make this instance plain entities, which do not follow the prefab");
+	ImGui::EndDisabled();
+	ImGui::NewLine();
+	ImGui::PopID();
+}
+
+void RunPrefabActions(FEditorSession& Session, FEntity Entity, const FPrefabActions& Actions)
+{
+	if (Actions.bApply)
+	{
+		ApplyPrefabAndLog(Session, Entity);
+	}
+	else if (Actions.bRevert)
+	{
+		Session.RevertPrefab(Entity);
+	}
+	else if (Actions.bBreak)
+	{
+		Session.BreakPrefabLink(Entity);
+	}
+	else if (Actions.Component != nullptr)
+	{
+		Session.RevertToPrefab(Entity, Actions.Component->Name, Actions.Property);
+	}
+}
+} // namespace
+
+EPrefabRequest DrawDetailsPanel(FEditorSession& Session,
+								FAssetManager* Assets,
+								IEditorScripting* Scripting,
+								IEditorScripting* Gameplay)
 {
 	if (!ImGui::Begin(DetailsPanelName))
 	{
 		ImGui::End();
-		return;
+		return EPrefabRequest::None;
 	}
 	const FEntity Entity = Session.GetSelection();
 	std::vector<FEntity> Others = Session.GetSelectedEntities();
@@ -1127,7 +1291,7 @@ void DrawDetailsPanel(FEditorSession& Session,
 	{
 		ImGui::TextDisabled("Nothing selected");
 		ImGui::End();
-		return;
+		return EPrefabRequest::None;
 	}
 	FRegistry& Registry = Session.GetScene().GetRegistry();
 	if (Others.empty())
@@ -1150,6 +1314,16 @@ void DrawDetailsPanel(FEditorSession& Session,
 		ImGui::TextColored(MixedColor, "This colour: not the same in all");
 	}
 
+	FPrefabActions PrefabActions;
+	FJson PrefabChanges = FJson::object();
+	if (Others.empty())
+	{
+		DrawPrefabBar(Session, Entity, PrefabActions);
+		// What a game does to it while it plays is no change that could be kept.
+		PrefabChanges = Session.IsPlaying() ? FJson::object() : Session.GetPrefabChanges(Entity);
+	}
+	const FJson ChangedComponents = PrefabChanges.value("Components", FJson::object());
+
 	const FComponentTypeInfo* ToRemove = nullptr;
 	for (const std::unique_ptr<FComponentTypeInfo>& Type : Session.GetTypes().GetComponentTypes())
 	{
@@ -1170,9 +1344,26 @@ void DrawDetailsPanel(FEditorSession& Session,
 		{
 			ImGui::SetTooltip("%s", Type->Description.c_str());
 		}
-		if (Type->ComponentTypeId != GetComponentTypeId<FTransformComponent>() && ImGui::BeginPopupContextItem())
+		const auto Changed = ChangedComponents.find(Type->Name);
+		const bool bComponentChanged = Changed != ChangedComponents.end();
+		const auto IsChanged = [&](const FPropertyInfo& Property)
+		{ return bComponentChanged && Changed->contains(Property.Name); };
+		const auto DrawRevertButton = [&](const FPropertyInfo& Property)
 		{
-			if (ImGui::MenuItem("Remove Component"))
+			if (RowButton("R", "Give it the prefab's value again"))
+			{
+				PrefabActions.Component = Type.get();
+				PrefabActions.Property = Property.Name;
+			}
+		};
+		const bool bRemovable = Type->ComponentTypeId != GetComponentTypeId<FTransformComponent>();
+		if ((bRemovable || bComponentChanged) && ImGui::BeginPopupContextItem())
+		{
+			if (ImGui::MenuItem("Revert to Prefab", nullptr, false, bComponentChanged))
+			{
+				PrefabActions.Component = Type.get();
+			}
+			if (ImGui::MenuItem("Remove Component", nullptr, false, bRemovable))
 			{
 				ToRemove = Type.get();
 			}
@@ -1216,8 +1407,17 @@ void DrawDetailsPanel(FEditorSession& Session,
 					continue;
 				}
 				ImGui::PushID(Property.Name.c_str());
-				BeginPropertyRow(Property.Name.c_str(), Property.Description, IsMixed(Property));
+				const bool bChanged = IsChanged(Property);
+				BeginPropertyRow(Property.Name.c_str(),
+								 Property.Description,
+								 bChanged			 ? EPropertyMark::Changed
+								 : IsMixed(Property) ? EPropertyMark::Mixed
+													 : EPropertyMark::None);
 				EditOne(Property);
+				if (bChanged)
+				{
+					DrawRevertButton(Property);
+				}
 				ImGui::PopID();
 			}
 			ImGui::EndTable();
@@ -1242,8 +1442,24 @@ void DrawDetailsPanel(FEditorSession& Session,
 				ImGui::TextColored(MixedColor, "Not the same values in all of them");
 			}
 			ImGui::PushID(Property.Name.c_str());
+			if (IsChanged(Property))
+			{
+				ImGui::TextColored(InstanceColor, "Not as in the prefab");
+				DrawRevertButton(Property);
+			}
 			EditOne(Property);
 			ImGui::PopID();
+		}
+		ImGui::PopID();
+	}
+	for (const FJson& Removed : PrefabChanges.value("RemovedComponents", FJson::array()))
+	{
+		const std::string& Name = Removed.get_ref<const std::string&>();
+		ImGui::PushID(Name.c_str());
+		ImGui::TextColored(InstanceColor, "%s: removed", Name.c_str());
+		if (RowButton("R", "Have the prefab's again"))
+		{
+			PrefabActions.Component = Session.GetTypes().FindComponentType(Name);
 		}
 		ImGui::PopID();
 	}
@@ -1282,6 +1498,8 @@ void DrawDetailsPanel(FEditorSession& Session,
 		ImGui::EndPopup();
 	}
 	ImGui::End();
+	RunPrefabActions(Session, Entity, PrefabActions);
+	return PrefabActions.Request;
 }
 
 void DrawOutputLogPanel(FEditorLog& Log)
@@ -1419,7 +1637,7 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session,
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
 	{
 		const std::string Path = ReadAssetPayload(*Payload);
-		FPrefabDocumentResult Loaded = LoadPrefabDocument(
+		FPrefabDocumentResult Loaded = Session.LoadFile(
 			Assets != nullptr ? Assets->GetProjectRoot() : std::filesystem::path(), MakeProjectPath(Assets, Path));
 		for (const std::string& Warning : Loaded.Warnings)
 		{
@@ -1910,6 +2128,7 @@ void FViewportPanel::Draw(FEditorSession& Session,
 
 	// Through the scene's camera the editor's tools (gizmo, picking, camera controls) have no view to work in.
 	View.bDrawWidgets = bShowWidgets;
+	View.bWorkLight = bWorkLight && !bSceneCamera;
 	if (!bSceneCamera)
 	{
 		MoveSelection(Session, View);

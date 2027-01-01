@@ -5,7 +5,10 @@
 
 #include <vector>
 
-FAssetManager::FAssetManager(std::filesystem::path InProjectRoot) : ProjectRoot(std::move(InProjectRoot)) {}
+FAssetManager::FAssetManager(std::filesystem::path InProjectRoot)
+	: ProjectRoot(std::move(InProjectRoot)), Prefabs(ProjectRoot, *this)
+{
+}
 
 void FAssetManager::SetLoader(EAssetType Type, FAssetLoader Loader)
 {

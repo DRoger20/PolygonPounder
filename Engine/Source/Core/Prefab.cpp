@@ -2,6 +2,7 @@
 
 #include "Core/AssetManager.h"
 #include "Core/PathUtf8.h"
+#include "Core/PrefabLibrary.h"
 #include "Core/SceneSerializer.h"
 
 #include <algorithm>
@@ -321,4 +322,29 @@ FPrefabDocumentResult LoadPrefabDocument(const std::filesystem::path& ProjectRoo
 										  return std::filesystem::is_regular_file(ToFile(ProjectRoot, Path), Error);
 									  });
 	return Result;
+}
+
+bool IsPrefabFileName(std::string_view Name)
+{
+	return Name.ends_with(".prefab.json");
+}
+
+std::optional<FJson>
+MakeInstanceDocument(const FTypeRegistry& Types, FPrefabLibrary& Prefabs, const std::filesystem::path& File)
+{
+	const std::optional<std::string> Reference = Prefabs.GetReference(File);
+	const FPrefabBaseline* const Baseline =
+		Reference && !IsModelFileName(*Reference) ? Prefabs.FindBaseline(*Reference, Types) : nullptr;
+	if (Baseline == nullptr)
+	{
+		return std::nullopt;
+	}
+	FJson Document = FSceneSerializer::MakeInstanceDocument(*Reference);
+	FJson& Entity = Document["Entities"][0];
+	const auto NoEntities = [](FEntity) { return FJson(); };
+	FJson Transform = FSceneSerializer(Types).SaveComponents(Baseline->Scene, Baseline->Root, NoEntities)["Transform"];
+	Transform.erase("Scale");
+	Entity["Name"] = Baseline->Scene.GetRegistry().GetComponent<FNameComponent>(Baseline->Root).Name;
+	Entity["Components"]["Transform"] = std::move(Transform);
+	return Document;
 }

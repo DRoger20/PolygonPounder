@@ -1,12 +1,18 @@
 #include "Core/SceneSerializer.h"
 
+#include "Core/AssetManager.h"
 #include "Core/Components.h"
+#include "Core/PathUtf8.h"
+#include "Core/PrefabLibrary.h"
 
 #include <algorithm>
 #include <cmath>
 #include <limits>
+#include <set>
 #include <type_traits>
 #include <unordered_map>
+#include <unordered_set>
+#include <utility>
 
 namespace
 {
@@ -28,12 +34,11 @@ FJson FloatsToJson(const float* Values, int32 Count)
 	return Array;
 }
 
-/** What writing a value needs besides the value: document ids of the saved entities and the asset resolver. */
+/** What writing a value needs besides the value. */
 struct FWriteContext
 {
-	const std::unordered_map<FEntity, int64>& Ids;
 	IAssetResolver* Assets = nullptr;
-	/** Writes entity references in place of Ids when set. */
+	/** Writes references to entities, which are null without it. */
 	const FSceneSerializer::FEntityWriter* WriteEntity = nullptr;
 	bool bWithTransient = false;
 };
@@ -68,12 +73,7 @@ FJson WriteValue(EPropertyType Type, EAssetType AssetType, const void* Address, 
 		case EPropertyType::Entity:
 		{
 			const FEntity Entity = *static_cast<const FEntity*>(Address);
-			if (Context.WriteEntity != nullptr)
-			{
-				return Entity.IsNull() ? FJson(nullptr) : (*Context.WriteEntity)(Entity);
-			}
-			const auto Target = Context.Ids.find(Entity);
-			return Target != Context.Ids.end() ? FJson(Target->second) : FJson(nullptr);
+			return Entity.IsNull() || Context.WriteEntity == nullptr ? FJson(nullptr) : (*Context.WriteEntity)(Entity);
 		}
 		case EPropertyType::Asset:
 		{
@@ -117,23 +117,29 @@ auto GetValueAddress(TValue& Value, EAssetType& OutAssetType)
 		Value);
 }
 
-/** Script fields as { "Name": { "Type": "Float", "Value": 1.5 }, ... }, assets with an "AssetType" too. */
+/** A script's field as { "Type": "Float", "Value": 1.5 }, an asset with an "AssetType" too. */
+FJson WriteScriptField(const FScriptField& Field, const FWriteContext& Context)
+{
+	const EPropertyType Type = GetDynamicValueType(Field.Value);
+	EAssetType AssetType = EAssetType::Mesh;
+	const void* Address = GetValueAddress(Field.Value, AssetType);
+	FJson FieldJson = FJson::object();
+	FieldJson["Type"] = LexToString(Type);
+	if (Type == EPropertyType::Asset)
+	{
+		FieldJson["AssetType"] = LexToString(AssetType);
+	}
+	FieldJson["Value"] = WriteValue(Type, AssetType, Address, Context);
+	return FieldJson;
+}
+
+/** Script fields as { "Name": { "Type": "Float", "Value": 1.5 }, ... }. */
 FJson WriteScriptFields(const std::vector<FScriptField>& Fields, const FWriteContext& Context)
 {
 	FJson Json = FJson::object();
 	for (const FScriptField& Field : Fields)
 	{
-		const EPropertyType Type = GetDynamicValueType(Field.Value);
-		EAssetType AssetType = EAssetType::Mesh;
-		const void* Address = GetValueAddress(Field.Value, AssetType);
-		FJson FieldJson = FJson::object();
-		FieldJson["Type"] = LexToString(Type);
-		if (Type == EPropertyType::Asset)
-		{
-			FieldJson["AssetType"] = LexToString(AssetType);
-		}
-		FieldJson["Value"] = WriteValue(Type, AssetType, Address, Context);
-		Json[Field.Name] = std::move(FieldJson);
+		Json[Field.Name] = WriteScriptField(Field, Context);
 	}
 	return Json;
 }
@@ -153,6 +159,10 @@ FJson WriteScripts(const std::vector<FScriptEntry>& Scripts, const FWriteContext
 }
 
 // ---- Reading values ----
+
+constexpr int64 MinId = std::numeric_limits<int64>::min();
+/** One less than the largest, so that there is a next one. */
+constexpr int64 MaxId = std::numeric_limits<int64>::max() - 1;
 
 bool ReadInteger(const FJson& Json, int64 Min, int64 Max, int64& OutValue)
 {
@@ -251,7 +261,7 @@ const char* DescribeExpected(EPropertyType Type)
 		case EPropertyType::Enum:
 			return "the name of an entry";
 		case EPropertyType::Entity:
-			return "the Id of an entity in the document, or null";
+			return "the Id of an entity in the document (\"5/1\" for a part of an instance of a prefab), or null";
 		case EPropertyType::Asset:
 			return "an asset reference, an asset id, or null";
 		case EPropertyType::Scripts:
@@ -260,15 +270,17 @@ const char* DescribeExpected(EPropertyType Type)
 	return "a valid value";
 }
 
-/** What reading a value needs besides the JSON: the loaded entities by document id, assets, and the warnings. */
+/** What reading a value needs besides the JSON. */
 struct FReadContext
 {
-	const std::unordered_map<int64, size_t>& IndexById;
-	const std::vector<FEntity>& Entities;
 	IAssetResolver* Assets = nullptr;
 	std::vector<std::string>& Warnings;
-	/** Reads entity references in place of document ids when set. */
+	/** Reads references to entities, of which there are none without it. */
 	const FSceneSerializer::FEntityReader* ReadEntity = nullptr;
+	/** Of a part of an instance of a prefab, whose lists of scripts can be given as changes. */
+	bool bInstance = false;
+	/** Finds assets by path without Assets: what was kept of an instance has paths also where others have raw ids. */
+	IAssetResolver* PathAssets = nullptr;
 };
 
 /**
@@ -347,26 +359,13 @@ bool ReadValue(EPropertyType Type,
 				*static_cast<FEntity*>(Address) = NullEntity;
 				return true;
 			}
-			if (Context.ReadEntity != nullptr)
-			{
-				const std::optional<FEntity> Entity = (*Context.ReadEntity)(Json);
-				if (!Entity)
-				{
-					return false;
-				}
-				*static_cast<FEntity*>(Address) = *Entity;
-				return true;
-			}
-			if (!ReadInteger(Json, std::numeric_limits<int64>::min(), std::numeric_limits<int64>::max(), Integer))
+			const std::optional<FEntity> Entity =
+				Context.ReadEntity != nullptr ? (*Context.ReadEntity)(Json) : std::nullopt;
+			if (!Entity)
 			{
 				return false;
 			}
-			const auto Found = Context.IndexById.find(Integer);
-			if (Found == Context.IndexById.end())
-			{
-				return false;
-			}
-			*static_cast<FEntity*>(Address) = Context.Entities[Found->second];
+			*static_cast<FEntity*>(Address) = *Entity;
 			return true;
 		}
 		case EPropertyType::Asset:
@@ -379,13 +378,14 @@ bool ReadValue(EPropertyType Type,
 			{
 				const std::string& Path = Json.get_ref<const std::string&>();
 				uint32 Id = InvalidAssetId;
-				if (Context.Assets == nullptr)
+				IAssetResolver* const Assets = Context.Assets != nullptr ? Context.Assets : Context.PathAssets;
+				if (Assets == nullptr)
 				{
 					Context.Warnings.push_back(Where + ": no asset resolver to find \"" + Path + "\"");
 				}
 				else
 				{
-					Id = Context.Assets->ResolveAssetPath(AssetType, Path);
+					Id = Assets->ResolveAssetPath(AssetType, Path);
 					if (Id == InvalidAssetId)
 					{
 						Context.Warnings.push_back(Where + ": cannot find " + LexToString(AssetType) + " \"" + Path +
@@ -474,6 +474,52 @@ bool ReadScriptFields(const FJson& Json,
 }
 
 /**
+ * Reads what an instance of a prefab changes in the fields of the scripts it has from there (WriteScriptChanges).
+ * Returns false if Json is not an object.
+ */
+bool ReadScriptChanges(const FJson& Json,
+					   std::vector<FScriptEntry>& Scripts,
+					   FReadContext& Context,
+					   const std::string& Where)
+{
+	if (!Json.is_object())
+	{
+		return false;
+	}
+	for (const auto& [Class, FieldsJson] : Json.items())
+	{
+		const std::string ClassWhere = Where + "." + Class;
+		const auto Script =
+			std::find_if(Scripts.begin(),
+						 Scripts.end(),
+						 [&Name = Class](const FScriptEntry& Entry) { return Entry.ClassName == Name; });
+		if (Script == Scripts.end())
+		{
+			Context.Warnings.push_back(ClassWhere + " is not in the prefab; its changes were skipped");
+			continue;
+		}
+		if (!FieldsJson.is_object())
+		{
+			Context.Warnings.push_back(ClassWhere + " must be an object with the changed fields");
+			continue;
+		}
+		FJson Changed = FJson::object();
+		for (const auto& [Name, FieldJson] : FieldsJson.items())
+		{
+			std::erase_if(Script->Fields, [&Field = Name](const FScriptField& Saved) { return Saved.Name == Field; });
+			if (!FieldJson.is_null())
+			{
+				Changed[Name] = FieldJson;
+			}
+		}
+		std::vector<FScriptField> Fields;
+		ReadScriptFields(Changed, Fields, Context, ClassWhere);
+		std::move(Fields.begin(), Fields.end(), std::back_inserter(Script->Fields));
+	}
+	return true;
+}
+
+/**
  * Reads scripts written by WriteScripts. Returns false if Json is not an array. A script without a "Class" string is
  * skipped with a warning naming it (Where + "[index]"); malformed fields are reported by ReadScriptFields.
  */
@@ -551,6 +597,22 @@ FJson MigrateScriptsFromVersion1(const FJson& EntitiesJson)
 	return Migrated;
 }
 
+/** The value of any property of a component. */
+FJson WriteProperty(const FPropertyInfo& Property, const void* Component, const FWriteContext& Context)
+{
+	if (Property.Type == EPropertyType::Enum)
+	{
+		const int64 Raw = Property.GetEnumValue(Component);
+		const FEnumEntry* Entry = Property.Enum->FindByValue(Raw);
+		return Entry != nullptr ? FJson(Entry->Name) : FJson(Raw);
+	}
+	if (Property.Type == EPropertyType::Scripts)
+	{
+		return WriteScripts(Property.GetRef<std::vector<FScriptEntry>>(Component), Context);
+	}
+	return WriteValue(Property.Type, Property.AssetType, Property.Access(const_cast<void*>(Component)), Context);
+}
+
 /** An entity's reflected components as a "Components" object: every property but transient ones. */
 FJson WriteComponents(const FTypeRegistry& Types,
 					  const FRegistry& Registry,
@@ -572,22 +634,7 @@ FJson WriteComponents(const FTypeRegistry& Types,
 			{
 				continue;
 			}
-			FJson& Value = PropertiesJson[Property.Name];
-			if (Property.Type == EPropertyType::Enum)
-			{
-				const int64 Raw = Property.GetEnumValue(Component);
-				const FEnumEntry* Entry = Property.Enum->FindByValue(Raw);
-				Value = Entry != nullptr ? FJson(Entry->Name) : FJson(Raw);
-			}
-			else if (Property.Type == EPropertyType::Scripts)
-			{
-				Value = WriteScripts(Property.GetRef<std::vector<FScriptEntry>>(Component), Context);
-			}
-			else
-			{
-				Value = WriteValue(
-					Property.Type, Property.AssetType, Property.Access(const_cast<void*>(Component)), Context);
-			}
+			PropertiesJson[Property.Name] = WriteProperty(Property, Component, Context);
 		}
 		ComponentsJson[Type->Name] = std::move(PropertiesJson);
 	}
@@ -657,8 +704,9 @@ void ReadComponents(const FTypeRegistry& Types,
 			}
 			else if (Property->Type == EPropertyType::Scripts)
 			{
-				bValid =
-					ReadScripts(Value, Property->GetRef<std::vector<FScriptEntry>>(Component), Context, PropertyWhere);
+				std::vector<FScriptEntry>& Scripts = Property->GetRef<std::vector<FScriptEntry>>(Component);
+				bValid = ReadScripts(Value, Scripts, Context, PropertyWhere) ||
+						 (Context.bInstance && ReadScriptChanges(Value, Scripts, Context, PropertyWhere));
 			}
 			else
 			{
@@ -684,63 +732,653 @@ std::string DescribeEntity(const FJson& EntityJson, size_t Index)
 	}
 	return Description;
 }
+/**
+ * What differs between the fields of two lists with the same scripts: { "Game.Health": { "Max": { ... } } }, null for a
+ * field that only the prefab has a value of. Nothing if the lists themselves differ, or have a class twice.
+ */
+std::optional<FJson> WriteScriptChanges(const std::vector<FScriptEntry>& Scripts,
+										const std::vector<FScriptEntry>& Base,
+										const FWriteContext& Compared,
+										const FWriteContext& BaseCompared,
+										const FWriteContext& Context)
+{
+	if (Scripts.size() != Base.size())
+	{
+		return std::nullopt;
+	}
+	std::set<std::string> Classes;
+	FJson Json = FJson::object();
+	for (size_t Index = 0; Index < Scripts.size(); ++Index)
+	{
+		const FScriptEntry& Script = Scripts[Index];
+		if (Script.ClassName != Base[Index].ClassName || !Classes.insert(Script.ClassName).second)
+		{
+			return std::nullopt;
+		}
+		const FJson Before = WriteScriptFields(Base[Index].Fields, BaseCompared);
+		FJson Changed = FJson::object();
+		for (const FScriptField& Field : Script.Fields)
+		{
+			const auto Found = Before.find(Field.Name);
+			if (Found == Before.end() || *Found != WriteScriptField(Field, Compared))
+			{
+				Changed[Field.Name] = WriteScriptField(Field, Context);
+			}
+		}
+		for (const FScriptField& Field : Base[Index].Fields)
+		{
+			if (std::none_of(Script.Fields.begin(),
+							 Script.Fields.end(),
+							 [&Field](const FScriptField& Other) { return Other.Name == Field.Name; }))
+			{
+				Changed[Field.Name] = nullptr;
+			}
+		}
+		if (!Changed.empty())
+		{
+			Json[Script.ClassName] = std::move(Changed);
+		}
+	}
+	return Json;
+}
+
+/** Writes entities as a document, with what is part of an instance of a prefab in the entry of the instance. */
+class FDocumentWriter
+{
+public:
+	FDocumentWriter(const FTypeRegistry& InTypes,
+					IAssetResolver* InAssets,
+					FPrefabLibrary* InPrefabs,
+					const FScene& InScene,
+					const FSaveOptions& InOptions)
+		: Types(InTypes), Assets(InAssets), Prefabs(InPrefabs), Scene(InScene), Registry(InScene.GetRegistry()),
+		  Options(InOptions)
+	{
+	}
+
+	FJson Write(std::span<const FEntity> Roots, FSavedEntities* OutSaved)
+	{
+		const std::vector<FEntity> Ordered = Scene.GetSubtrees(Roots);
+		Saved.insert(Ordered.begin(), Ordered.end());
+		for (const FEntity Entity : Ordered)
+		{
+			FindInstance(Entity);
+		}
+		std::vector<FEntity> Entries;
+		for (const FEntity Entity : Ordered)
+		{
+			const auto Part = PartOf.find(Entity);
+			const bool bAdded = Scene.IsAncestorOf(Options.Reverted, Entity) &&
+								(Part == PartOf.end() || Part->second.Instance != Options.Reverted);
+			if (!bAdded && (Part == PartOf.end() || Part->second.Instance == Entity))
+			{
+				Entries.push_back(Entity);
+			}
+		}
+		ChooseReferences(Entries);
+
+		FJson EntitiesJson = FJson::array();
+		FSavedEntities Written;
+		for (const FEntity Entity : Entries)
+		{
+			EntitiesJson.push_back(WriteEntry(Entity));
+			Add(Written, Entity);
+			if (const auto Instance = Instances.find(Entity); Instance != Instances.end() && Instance->second.Baseline)
+			{
+				for (const std::string& Part : Instance->second.Baseline->Parts)
+				{
+					if (const auto Found = Instance->second.Parts.find(Part); Found != Instance->second.Parts.end())
+					{
+						Add(Written, Found->second);
+					}
+				}
+			}
+		}
+		FJson Document = FJson::object();
+		Document["Format"] = FSceneSerializer::FormatName;
+		Document["Version"] = FSceneSerializer::FormatVersion;
+		Document["Entities"] = std::move(EntitiesJson);
+		if (OutSaved != nullptr)
+		{
+			Written.Entries = std::move(Entries);
+			*OutSaved = std::move(Written);
+		}
+		return Document;
+	}
+
+	/** FSceneSerializer::GetPrefabChanges. */
+	FJson GetChanges(FEntity Entity)
+	{
+		const FEntity Roots[] = {FindPrefabInstance(Scene, Entity)};
+		const std::vector<FEntity> Ordered = Scene.GetSubtrees(Roots);
+		Saved.insert(Ordered.begin(), Ordered.end());
+		Saved.insert(Entity);
+		for (const FEntity Part : Saved)
+		{
+			FindInstance(Part);
+		}
+		ChooseReferences({Roots[0]});
+		const auto Part = PartOf.find(Entity);
+		if (Part == PartOf.end() || Instances.at(Part->second.Instance).Baseline == nullptr)
+		{
+			return FJson::object();
+		}
+		const FSceneSerializer::FEntityWriter WriteEntity = [this](FEntity Target) { return GetReference(Target); };
+		FJson Changes = WriteChanges(Entity,
+									 Instances.at(Part->second.Instance),
+									 Part->second.Part,
+									 FWriteContext{Assets, &WriteEntity},
+									 EPlace::Ignored);
+		return Changes;
+	}
+
+private:
+	/** What is written of where an instance stands, which is its own in any case. */
+	enum class EPlace
+	{
+		/** With all other changes. */
+		Written,
+		/** And nothing else. */
+		Only,
+		Ignored
+	};
+
+	struct FInstance
+	{
+		std::string Prefab;
+		/** Null for one whose prefab could not be read. */
+		const FPrefabBaseline* Baseline = nullptr;
+		const FJson* Kept = nullptr;
+		std::unordered_map<std::string, FEntity> Parts;
+	};
+
+	struct FPart
+	{
+		FEntity Instance;
+		std::string Part;
+	};
+
+	/** The link that says what the entity is in the document, or null for an entity of its own. */
+	const FPrefabLink* FindLink(FEntity Entity) const
+	{
+		const FPrefabLinksComponent* const Links = Registry.FindComponent<FPrefabLinksComponent>(Entity);
+		if (Links == nullptr || Prefabs == nullptr)
+		{
+			return nullptr;
+		}
+		const auto IsSaved = [this](const FPrefabLink& Link) { return Saved.contains(Link.Instance); };
+		auto First = Links->Links.begin();
+		if (First != Links->Links.end() && First->Instance == Options.PrefabOf)
+		{
+			++First;
+		}
+		const auto Found = std::find_if(First, Links->Links.end(), IsSaved);
+		return Found != Links->Links.end() ? &*Found : nullptr;
+	}
+
+	/** Notes what instance an entity is a part of, and whether the instance is there. */
+	void FindInstance(FEntity Entity)
+	{
+		const FPrefabLink* const Link = FindLink(Entity);
+		if (Link == nullptr)
+		{
+			return;
+		}
+		const FEntity Root = Link->Instance;
+		auto Instance = Instances.find(Root);
+		if (Instance == Instances.end())
+		{
+			const FPrefabLink* const Own = FindLink(Root);
+			if (Own == nullptr || Own->Instance != Root || Own->Prefab.empty())
+			{
+				return;
+			}
+			FInstance Made;
+			Made.Prefab = Own->Prefab;
+			const std::optional<FJson>& Kept = Registry.GetComponent<FPrefabLinksComponent>(Root).Kept;
+			if (Kept)
+			{
+				Made.Kept = &*Kept;
+			}
+			else
+			{
+				Made.Baseline =
+					Root == Options.Changed ? Options.ChangedBaseline : Prefabs->FindBaseline(Own->Prefab, Types);
+				if (Made.Baseline == nullptr)
+				{
+					return;
+				}
+			}
+			Instance = Instances.emplace(Root, std::move(Made)).first;
+		}
+		const bool bKnown = Root == Entity || (Instance->second.Baseline != nullptr &&
+											   Instance->second.Baseline->EntityByPart.contains(Link->Part));
+		if (bKnown && Instance->second.Parts.emplace(Link->Part, Entity).second)
+		{
+			PartOf.emplace(Entity, FPart{Root, Link->Part});
+		}
+	}
+
+	void ChooseReferences(const std::vector<FEntity>& Entries)
+	{
+		std::unordered_set<int64> Used;
+		std::unordered_map<FEntity, int64> Ids;
+		for (const FEntity Entity : Entries)
+		{
+			const FDocumentIdComponent* const Own = Registry.FindComponent<FDocumentIdComponent>(Entity);
+			const std::optional<int64> Id = Options.ChooseId ? Options.ChooseId(Entity)
+											: Own != nullptr ? std::optional<int64>(Own->Id)
+															 : std::nullopt;
+			if (Id && Used.insert(*Id).second)
+			{
+				Ids.emplace(Entity, *Id);
+			}
+		}
+		int64 Next = Options.ChooseId ? Options.NextId : Scene.GetNextDocumentId();
+		for (const FEntity Entity : Entries)
+		{
+			if (!Ids.contains(Entity))
+			{
+				while (!Used.insert(Next).second)
+				{
+					++Next;
+				}
+				Ids.emplace(Entity, Next);
+			}
+			References.emplace(Entity, FJson(Ids.at(Entity)));
+		}
+		for (const auto& [Entity, Part] : PartOf)
+		{
+			if (const auto Id = Ids.find(Part.Instance); Entity != Part.Instance && Id != Ids.end())
+			{
+				References.emplace(Entity, FJson(std::to_string(Id->second) + "/" + Part.Part));
+			}
+		}
+	}
+
+	FJson GetReference(FEntity Entity) const
+	{
+		const auto Found = References.find(Entity);
+		return Found != References.end() ? Found->second : FJson(nullptr);
+	}
+
+	void Add(FSavedEntities& Written, FEntity Entity) const
+	{
+		const FJson Reference = GetReference(Entity);
+		Written.Entities.push_back(Entity);
+		Written.References.push_back(Reference.is_string() ? Reference.get<std::string>()
+														   : std::to_string(Reference.get<int64>()));
+	}
+
+	std::string GetName(const FRegistry& Of, FEntity Entity) const
+	{
+		const FNameComponent* const Name = Of.FindComponent<FNameComponent>(Entity);
+		return Name != nullptr ? Name->Name : std::string();
+	}
+
+	FJson WriteEntry(FEntity Entity)
+	{
+		const FSceneSerializer::FEntityWriter WriteEntity = [this](FEntity Target) { return GetReference(Target); };
+		const FWriteContext Context{Assets, &WriteEntity};
+		FJson EntityJson = FJson::object();
+		EntityJson["Id"] = GetReference(Entity);
+		EntityJson["Name"] = GetName(Registry, Entity);
+		if (const FJson Parent = GetReference(Scene.GetParent(Entity)); !Parent.is_null())
+		{
+			EntityJson["Parent"] = Parent;
+		}
+		const auto Instance = Instances.find(Entity);
+		if (Instance == Instances.end())
+		{
+			EntityJson["Components"] = WriteComponents(Types, Registry, Entity, Context);
+			return EntityJson;
+		}
+		EntityJson["Prefab"] = Instance->second.Prefab;
+		if (Instance->second.Kept != nullptr)
+		{
+			const FJson& Kept = *Instance->second.Kept;
+			for (const auto& [Key, Value] : Kept.items())
+			{
+				if (!EntityJson.contains(Key) && Key != "Parent")
+				{
+					EntityJson[Key] = Value;
+				}
+			}
+			EntityJson["Components"]["Transform"] = WriteComponents(Types, Registry, Entity, Context)["Transform"];
+			return EntityJson;
+		}
+		WriteInstance(Entity, Instance->second, Context, EntityJson);
+		return EntityJson;
+	}
+
+	/** What an instance changes of its prefab. */
+	void WriteInstance(FEntity Root, const FInstance& Instance, const FWriteContext& Context, FJson& EntityJson) const
+	{
+		const bool bReverted = Root == Options.Reverted;
+		const FJson RootChanges =
+			WriteChanges(Root, Instance, std::string(), Context, bReverted ? EPlace::Only : EPlace::Written);
+		for (const auto& [Key, Value] : RootChanges.items())
+		{
+			EntityJson[Key] = Value;
+		}
+		if (bReverted)
+		{
+			return;
+		}
+		const FPrefabBaseline& Baseline = *Instance.Baseline;
+		FJson PartsJson = FJson::object();
+		FJson RemovedJson = FJson::array();
+		for (size_t Index = 0; Index < Baseline.Entities.size(); ++Index)
+		{
+			const std::string& Part = Baseline.Parts[Index];
+			const FEntity Above = Baseline.Scene.GetParent(Baseline.Entities[Index]);
+			const std::string& PartAbove = Baseline.PartByEntity.at(Above);
+			const auto Found = Instance.Parts.find(Part);
+			if (Found == Instance.Parts.end())
+			{
+				// What is below it has gone with it, or is written with another parent.
+				if (Instance.Parts.contains(PartAbove))
+				{
+					RemovedJson.push_back(Part);
+				}
+				continue;
+			}
+			FJson Changes = WriteChanges(Found->second, Instance, Part, Context, EPlace::Written);
+			const std::string Name = GetName(Registry, Found->second);
+			if (Name != GetName(Baseline.Scene.GetRegistry(), Baseline.Entities[Index]))
+			{
+				Changes["Name"] = Name;
+			}
+			const FEntity Parent = Scene.GetParent(Found->second);
+			const auto ParentPart = PartOf.find(Parent);
+			if (ParentPart == PartOf.end() || ParentPart->second.Instance != Root ||
+				ParentPart->second.Part != PartAbove)
+			{
+				Changes["Parent"] = GetReference(Parent);
+			}
+			if (!Changes.empty())
+			{
+				PartsJson[Part] = std::move(Changes);
+			}
+		}
+		if (!PartsJson.empty())
+		{
+			EntityJson["Parts"] = std::move(PartsJson);
+		}
+		if (!RemovedJson.empty())
+		{
+			EntityJson["RemovedParts"] = std::move(RemovedJson);
+		}
+	}
+
+	/** "Components" and "RemovedComponents" of a part of an instance, if there are any; where the root stands always.
+	 */
+	FJson WriteChanges(FEntity Entity,
+					   const FInstance& Instance,
+					   const std::string& Part,
+					   const FWriteContext& Context,
+					   EPlace Place) const
+	{
+		const FPrefabBaseline& Baseline = *Instance.Baseline;
+		const FRegistry& BaseRegistry = Baseline.Scene.GetRegistry();
+		const FEntity Base = Baseline.EntityByPart.at(Part);
+		const FEntity Root = Instance.Parts.at(std::string());
+		// References to entities of the same instance are compared by what those are in the prefab.
+		const FSceneSerializer::FEntityWriter WritePart = [this, Root](FEntity Target)
+		{
+			const auto Found = PartOf.find(Target);
+			return Found != PartOf.end() && Found->second.Instance == Root ? FJson("part " + Found->second.Part)
+																		   : GetReference(Target);
+		};
+		const FSceneSerializer::FEntityWriter WriteBasePart = [&Baseline](FEntity Target)
+		{
+			const auto Found = Baseline.PartByEntity.find(Target);
+			return Found != Baseline.PartByEntity.end() ? FJson("part " + Found->second) : FJson(nullptr);
+		};
+		// Raw ids of assets, which are the same for the same one.
+		const FWriteContext Compared{nullptr, &WritePart};
+		const FWriteContext BaseCompared{nullptr, &WriteBasePart};
+
+		FJson Components = FJson::object();
+		FJson Removed = FJson::array();
+		for (const std::unique_ptr<FComponentTypeInfo>& Type : Types.GetComponentTypes())
+		{
+			const void* const Component = Type->Find(Registry, Entity);
+			const void* const BaseComponent = Type->Find(BaseRegistry, Base);
+			if (Component == nullptr)
+			{
+				if (BaseComponent != nullptr)
+				{
+					Removed.push_back(Type->Name);
+				}
+				continue;
+			}
+			const bool bPlace = Part.empty() && Type->Name == "Transform";
+			FJson Properties = FJson::object();
+			for (const FPropertyInfo& Property : Type->Properties)
+			{
+				if (Property.HasFlag(EPropertyFlags::Transient))
+				{
+					continue;
+				}
+				const bool bOwn = bPlace && Property.Name != "Scale";
+				if (Place == (bOwn ? EPlace::Ignored : EPlace::Only))
+				{
+					continue;
+				}
+				if (!bOwn && BaseComponent != nullptr &&
+					WriteProperty(Property, Component, Compared) ==
+						WriteProperty(Property, BaseComponent, BaseCompared))
+				{
+					continue;
+				}
+				std::optional<FJson> Changes;
+				if (Property.Type == EPropertyType::Scripts && BaseComponent != nullptr)
+				{
+					Changes = WriteScriptChanges(Property.GetRef<std::vector<FScriptEntry>>(Component),
+												 Property.GetRef<std::vector<FScriptEntry>>(BaseComponent),
+												 Compared,
+												 BaseCompared,
+												 Context);
+				}
+				Properties[Property.Name] = Changes ? std::move(*Changes) : WriteProperty(Property, Component, Context);
+			}
+			if (!Properties.empty() || (BaseComponent == nullptr && Place != EPlace::Only))
+			{
+				Components[Type->Name] = std::move(Properties);
+			}
+		}
+		FJson Changes = FJson::object();
+		if (!Components.empty())
+		{
+			Changes["Components"] = std::move(Components);
+		}
+		if (!Removed.empty() && Place != EPlace::Only)
+		{
+			Changes["RemovedComponents"] = std::move(Removed);
+		}
+		return Changes;
+	}
+
+	const FTypeRegistry& Types;
+	IAssetResolver* Assets;
+	FPrefabLibrary* Prefabs;
+	const FScene& Scene;
+	const FRegistry& Registry;
+	const FSaveOptions& Options;
+	std::unordered_set<FEntity> Saved;
+	std::unordered_map<FEntity, FInstance> Instances;
+	std::unordered_map<FEntity, FPart> PartOf;
+	std::unordered_map<FEntity, FJson> References;
+};
+
+/** Makes loading a prefab fail, with nothing left of it, if it has not exactly one entity at its root. */
+void RequireOneRoot(FScene& Scene, FSceneLoadResult& Result)
+{
+	if (!Result.bSuccess || Result.Roots.size() == 1)
+	{
+		return;
+	}
+	for (const FEntity Root : Result.Roots)
+	{
+		Scene.DestroyEntity(Root);
+	}
+	FSceneLoadResult Failed;
+	Failed.Error = "a prefab has one entity at its root, and this has " + std::to_string(Result.Roots.size());
+	Failed.Warnings = std::move(Result.Warnings);
+	Result = std::move(Failed);
+}
 } // namespace
 
+/** What the documents that one call loads have in common. */
+struct FSceneSerializer::FLoading
+{
+	/** The prefabs whose documents are being loaded, each in the one before. */
+	std::vector<std::string> Opened;
+	/** Those whose warnings are already in the result: a scene has many instances of one. */
+	std::set<std::string> Reported;
+	/** The first of Opened has an instance of itself in it, however deep. */
+	bool bContainsItself = false;
+	/** The document is that of an instance, whose parts have no Ids in the scene. */
+	bool bInstance = false;
+};
+
 FSceneSerializer::FSceneSerializer(const FTypeRegistry& InTypes, IAssetResolver* InAssets)
-	: Types(InTypes), Assets(InAssets)
+	: FSceneSerializer(InTypes, InAssets, InAssets != nullptr ? InAssets->GetPrefabs() : nullptr)
 {
 }
 
-FJson FSceneSerializer::SaveScene(const FScene& Scene, std::vector<FEntity>* OutEntities) const
+FSceneSerializer::FSceneSerializer(const FTypeRegistry& InTypes, IAssetResolver* InAssets, FPrefabLibrary* InPrefabs)
+	: Types(InTypes), Assets(InAssets), Prefabs(InPrefabs)
 {
-	return SaveEntities(Scene, Scene.GetRoots(), OutEntities);
+}
+
+FJson FSceneSerializer::SaveScene(const FScene& Scene, FSavedEntities* OutSaved) const
+{
+	return SaveEntities(Scene, Scene.GetRoots(), OutSaved);
 }
 
 FJson FSceneSerializer::SaveEntities(const FScene& Scene,
 									 std::span<const FEntity> Roots,
-									 std::vector<FEntity>* OutEntities) const
+									 FSavedEntities* OutSaved,
+									 const FSaveOptions& Options) const
 {
 	// A listed entity that is a descendant of another listed one is saved as part of that one's subtree.
-	const std::vector<FEntity> Ordered = Scene.GetSubtrees(Scene.GetTopmost(Roots));
-	std::unordered_map<FEntity, int64> Ids;
-	for (size_t Index = 0; Index < Ordered.size(); ++Index)
-	{
-		Ids.emplace(Ordered[Index], static_cast<int64>(Index));
-	}
-	const FWriteContext Context{Ids, Assets};
+	return FDocumentWriter(Types, Assets, Prefabs, Scene, Options).Write(Scene.GetTopmost(Roots), OutSaved);
+}
 
-	const FRegistry& Registry = Scene.GetRegistry();
-	FJson EntitiesJson = FJson::array();
-	for (size_t Index = 0; Index < Ordered.size(); ++Index)
-	{
-		const FEntity Entity = Ordered[Index];
-		FJson EntityJson = FJson::object();
-		EntityJson["Id"] = static_cast<int64>(Index);
-		const FNameComponent* Name = Registry.FindComponent<FNameComponent>(Entity);
-		EntityJson["Name"] = Name != nullptr ? Name->Name : std::string();
-		const auto ParentId = Ids.find(Scene.GetParent(Entity));
-		if (ParentId != Ids.end())
-		{
-			EntityJson["Parent"] = ParentId->second;
-		}
+FJson FSceneSerializer::MakeInstanceDocument(std::string_view Reference)
+{
+	return FJson{{"Format", FormatName},
+				 {"Version", FormatVersion},
+				 {"Entities", FJson::array({FJson{{"Id", 0}, {"Prefab", std::string(Reference)}}})}};
+}
 
-		FJson ComponentsJson = WriteComponents(Types, Registry, Entity, Context);
-		EntityJson["Components"] = std::move(ComponentsJson);
-		EntitiesJson.push_back(std::move(EntityJson));
-	}
+FJson FSceneSerializer::GetPrefabChanges(const FScene& Scene, FEntity Entity) const
+{
+	const FSaveOptions Options;
+	return FDocumentWriter(Types, Assets, Prefabs, Scene, Options).GetChanges(Entity);
+}
 
-	FJson Document = FJson::object();
-	Document["Format"] = FormatName;
-	Document["Version"] = FormatVersion;
-	Document["Entities"] = std::move(EntitiesJson);
-	if (OutEntities != nullptr)
+void FSceneSerializer::SetNextId(FJson& Document, int64 NextId)
+{
+	int64 Largest = -1;
+	for (const FJson& Entity : Document["Entities"])
 	{
-		*OutEntities = Ordered;
+		Largest = std::max(Largest, Entity["Id"].get<int64>());
 	}
-	return Document;
+	if (NextId > Largest + 1)
+	{
+		Document["NextId"] = NextId;
+	}
 }
 
 FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FEntity Parent) const
+{
+	FLoading Loading;
+	return LoadDocument(Scene, Document, Parent, Loading);
+}
+
+FSceneLoadResult FSceneSerializer::LoadPrefab(FScene& Scene,
+											  const FJson& Document,
+											  std::string_view Reference,
+											  bool& bOutContainsItself) const
+{
+	FLoading Loading;
+	Loading.Opened.emplace_back(Reference);
+	FSceneLoadResult Result = LoadDocument(Scene, Document, NullEntity, Loading);
+	bOutContainsItself = Loading.bContainsItself;
+	RequireOneRoot(Scene, Result);
+	return Result;
+}
+
+bool FSceneSerializer::LoadInstance(FScene& Scene,
+									const std::string& Reference,
+									FLoading& Loading,
+									FSceneLoadResult& OutResult,
+									std::string& OutError) const
+{
+	if (Prefabs == nullptr)
+	{
+		OutError = "there is no project to find it in";
+		return false;
+	}
+	if (std::find(Loading.Opened.begin(), Loading.Opened.end(), Reference) != Loading.Opened.end())
+	{
+		Loading.bContainsItself |= Loading.Opened.front() == Reference;
+		OutError = "it is in itself";
+		return false;
+	}
+	const FJson* const Document = Prefabs->FindDocument(Reference, OutError);
+	if (Document == nullptr)
+	{
+		return false;
+	}
+	// Its assets are paths, also where those of the document that it is in are raw ids.
+	const FSceneSerializer Serializer(Types, Assets != nullptr ? Assets : &Prefabs->GetAssets(), Prefabs);
+	Loading.Opened.push_back(Reference);
+	const bool bOuterInstance = std::exchange(Loading.bInstance, true);
+	OutResult = Serializer.LoadDocument(Scene, *Document, NullEntity, Loading);
+	Loading.bInstance = bOuterInstance;
+	Loading.Opened.pop_back();
+	RequireOneRoot(Scene, OutResult);
+	if (!OutResult.bSuccess)
+	{
+		OutError = OutResult.Error;
+		return false;
+	}
+	if (!Loading.Reported.insert(Reference).second)
+	{
+		OutResult.Warnings.clear();
+	}
+	for (std::string& Warning : OutResult.Warnings)
+	{
+		Warning.insert(0, "Prefab \"" + Reference + "\": ");
+	}
+
+	// Its own entity first, and the others as they are.
+	const FEntity Root = OutResult.Roots.front();
+	const auto Place = std::find(OutResult.Entities.begin(), OutResult.Entities.end(), Root);
+	const auto Index = Place - OutResult.Entities.begin();
+	std::rotate(OutResult.Entities.begin(), Place, Place + 1);
+	std::rotate(
+		OutResult.References.begin(), OutResult.References.begin() + Index, OutResult.References.begin() + Index + 1);
+	FRegistry& Registry = Scene.GetRegistry();
+	for (size_t Part = 0; Part < OutResult.Entities.size(); ++Part)
+	{
+		const FEntity Entity = OutResult.Entities[Part];
+		FPrefabLinksComponent* const Found = Registry.FindComponent<FPrefabLinksComponent>(Entity);
+		std::vector<FPrefabLink>& Links =
+			Found != nullptr ? Found->Links : Registry.AddComponent<FPrefabLinksComponent>(Entity).Links;
+		Links.insert(Links.begin(),
+					 Entity == Root ? FPrefabLink{Root, {}, Reference}
+									: FPrefabLink{Root, OutResult.References[Part], {}});
+	}
+	return true;
+}
+
+FSceneLoadResult
+FSceneSerializer::LoadDocument(FScene& Scene, const FJson& Document, FEntity Parent, FLoading& Loading) const
 {
 	FSceneLoadResult Result;
 	const auto Fail = [&Result](std::string Error)
@@ -784,7 +1422,9 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 	}
 	const FJson& EntitiesJson = VersionNumber < 2 ? MigratedEntities : *EntitiesIt;
 
-	std::unordered_map<int64, size_t> IndexById;
+	std::unordered_set<int64> UsedIds;
+	std::vector<std::optional<int64>> Ids(EntitiesJson.size());
+	int64 NextId = 0;
 	for (size_t Index = 0; Index < EntitiesJson.size(); ++Index)
 	{
 		const FJson& EntityJson = EntitiesJson[Index];
@@ -798,16 +1438,27 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 			continue;
 		}
 		int64 IdValue = 0;
-		if (!ReadInteger(*Id, std::numeric_limits<int64>::min(), std::numeric_limits<int64>::max(), IdValue))
+		if (!ReadInteger(*Id, MinId, MaxId, IdValue))
 		{
 			return Fail(DescribeEntity(EntityJson, Index) + ": \"Id\" must be an integer");
 		}
-		if (!IndexById.emplace(IdValue, Index).second)
+		if (!UsedIds.insert(IdValue).second)
 		{
 			return Fail(DescribeEntity(EntityJson, Index) + ": Id " + std::to_string(IdValue) + " is used twice");
 		}
+		Ids[Index] = IdValue;
+		NextId = std::max(NextId, IdValue + 1);
 	}
-	if (!Parent.IsNull() && !Scene.GetRegistry().HasComponent<FHierarchyComponent>(Parent))
+	if (const auto Next = Document.find("NextId"); Next != Document.end())
+	{
+		int64 Value = 0;
+		if (ReadInteger(*Next, 0, MaxId, Value))
+		{
+			NextId = std::max(NextId, Value);
+		}
+	}
+	FRegistry& Registry = Scene.GetRegistry();
+	if (!Parent.IsNull() && !Registry.HasComponent<FHierarchyComponent>(Parent))
 	{
 		return Fail("the parent to load under is not a valid scene entity");
 	}
@@ -815,11 +1466,25 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 	// ---- Create entities, then link the hierarchy, then fill in components ----
 
 	Result.bSuccess = true;
-	Result.Entities.reserve(EntitiesJson.size());
+	const bool bKeepIds = Registry.Num() == 0 && !Loading.bInstance;
+	std::vector<FEntity> Entries;
+	std::vector<std::string> EntryReferences;
+	// Entities by what the document calls them, and the instances whose prefab could not be made.
+	std::unordered_map<std::string, FEntity> ByReference;
+	std::unordered_set<std::string> Unmade;
+	const auto AddEntity = [&](FEntity Entity, std::string Reference)
+	{
+		ByReference.emplace(Reference, Entity);
+		Result.Entities.push_back(Entity);
+		Result.References.push_back(std::move(Reference));
+	};
 	for (size_t Index = 0; Index < EntitiesJson.size(); ++Index)
 	{
 		const FJson& EntityJson = EntitiesJson[Index];
-		std::string Name = "Entity";
+		const int64 Id = Ids[Index] ? *Ids[Index] : NextId++;
+		const std::string Reference = std::to_string(Id);
+		EntryReferences.push_back(Reference);
+		std::optional<std::string> Name;
 		const auto NameIt = EntityJson.find("Name");
 		if (NameIt != EntityJson.end())
 		{
@@ -832,40 +1497,227 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 				Result.Warnings.push_back(DescribeEntity(EntityJson, Index) + ": \"Name\" must be a string");
 			}
 		}
-		Result.Entities.push_back(Scene.CreateEntity(std::move(Name)));
-	}
 
-	for (size_t Index = 0; Index < EntitiesJson.size(); ++Index)
-	{
-		const FJson& EntityJson = EntitiesJson[Index];
-		const FEntity Entity = Result.Entities[Index];
-		const auto ParentIt = EntityJson.find("Parent");
-		bool bHasParent = false;
-		if (ParentIt != EntityJson.end() && !ParentIt->is_null())
+		FEntity Entity = NullEntity;
+		const auto PrefabIt = EntityJson.find("Prefab");
+		if (PrefabIt != EntityJson.end())
 		{
-			int64 ParentId = 0;
-			const bool bIsInteger =
-				ReadInteger(*ParentIt, std::numeric_limits<int64>::min(), std::numeric_limits<int64>::max(), ParentId);
-			const auto Found = bIsInteger ? IndexById.find(ParentId) : IndexById.end();
-			if (Found == IndexById.end())
+			const std::optional<std::string> Prefab =
+				PrefabIt->is_string() ? FAssetManager::NormalizeReference(PrefabIt->get_ref<const std::string&>())
+									  : std::nullopt;
+			FSceneLoadResult Instance;
+			std::string Error = "it is not a path inside the project";
+			const bool bMade = Prefab && LoadInstance(Scene, *Prefab, Loading, Instance, Error);
+			Result.Warnings.insert(Result.Warnings.end(), Instance.Warnings.begin(), Instance.Warnings.end());
+			if (bMade)
 			{
-				Result.Warnings.push_back(DescribeEntity(EntityJson, Index) +
-										  ": \"Parent\" is not the Id of an entity in the document");
-			}
-			else if (!Scene.SetParent(Entity, Result.Entities[Found->second]))
-			{
-				Result.Warnings.push_back(DescribeEntity(EntityJson, Index) +
-										  ": \"Parent\" would create a cycle and was ignored");
+				Entity = Instance.Entities.front();
+				if (Name)
+				{
+					Registry.GetComponent<FNameComponent>(Entity).Name = *Name;
+				}
+				AddEntity(Entity, Reference);
+				for (size_t Part = 1; Part < Instance.Entities.size(); ++Part)
+				{
+					AddEntity(Instance.Entities[Part], Reference + "/" + Instance.References[Part]);
+				}
 			}
 			else
 			{
-				bHasParent = true;
+				const std::string Path = Prefab ? *Prefab : PrefabIt->is_string() ? PrefabIt->get<std::string>() : "";
+				Result.Warnings.push_back(DescribeEntity(EntityJson, Index) + ": cannot make an instance of \"" + Path +
+										  "\": " + Error);
+				Entity = Scene.CreateEntity(Name ? *Name : PathToUtf8(PathFromUtf8(Path).stem()));
+				FPrefabLinksComponent& Links = Registry.AddComponent<FPrefabLinksComponent>(Entity);
+				Links.Links.push_back({Entity, {}, Path});
+				Links.Kept = EntityJson;
+				Unmade.insert(Reference);
+				AddEntity(Entity, Reference);
 			}
 		}
-		if (!bHasParent)
+		else
 		{
-			Result.Roots.push_back(Entity);
+			Entity = Scene.CreateEntity(Name ? std::move(*Name) : std::string("Entity"));
+			AddEntity(Entity, Reference);
 		}
+		Entries.push_back(Entity);
+		if (bKeepIds)
+		{
+			Registry.AddComponent<FDocumentIdComponent>(Entity, FDocumentIdComponent{Id});
+		}
+	}
+	if (bKeepIds)
+	{
+		Scene.SetNextDocumentId(std::max(Scene.GetNextDocumentId(), NextId));
+	}
+
+	const FEntityReader ReadEntity = [&ByReference](const FJson& Json) -> std::optional<FEntity>
+	{
+		int64 Id = 0;
+		const auto Found = Json.is_string()						 ? ByReference.find(Json.get_ref<const std::string&>())
+						   : ReadInteger(Json, MinId, MaxId, Id) ? ByReference.find(std::to_string(Id))
+																 : ByReference.end();
+		return Found != ByReference.end() ? std::optional<FEntity>(Found->second) : std::nullopt;
+	};
+	// Puts an entity below another of the document, or says why it is not. False if it has no parent in the end.
+	const auto LinkToParent = [&](FEntity Entity, const FJson& ParentJson, const std::string& Where)
+	{
+		std::optional<FEntity> Above = ReadEntity(ParentJson);
+		if (!Above && ParentJson.is_string())
+		{
+			// What was below a part of an instance that could not be made stays with the instance.
+			const std::string& Reference = ParentJson.get_ref<const std::string&>();
+			const std::string InstanceId = Reference.substr(0, Reference.find('/'));
+			if (Unmade.contains(InstanceId))
+			{
+				Above = ByReference.at(InstanceId);
+			}
+		}
+		if (!Above)
+		{
+			Result.Warnings.push_back(Where + ": \"Parent\" is not the Id of an entity in the document");
+			return false;
+		}
+		if (!Scene.SetParent(Entity, *Above))
+		{
+			Result.Warnings.push_back(Where + ": \"Parent\" would create a cycle and was ignored");
+			return false;
+		}
+		return true;
+	};
+	for (size_t Index = 0; Index < EntitiesJson.size(); ++Index)
+	{
+		const auto ParentIt = EntitiesJson[Index].find("Parent");
+		if (ParentIt == EntitiesJson[Index].end() || ParentIt->is_null() ||
+			!LinkToParent(Entries[Index], *ParentIt, DescribeEntity(EntitiesJson[Index], Index)))
+		{
+			Result.Roots.push_back(Entries[Index]);
+		}
+	}
+
+	// ---- What instances of prefabs change ----
+
+	FReadContext Context{Assets, Result.Warnings, &ReadEntity};
+	Context.PathAssets = Prefabs != nullptr ? &Prefabs->GetAssets() : nullptr;
+	const auto RemoveComponents = [&](FEntity Entity, const FJson& Json, const std::string& Where)
+	{
+		const auto Names = Json.find("RemovedComponents");
+		if (Names == Json.end())
+		{
+			return;
+		}
+		if (!Names->is_array())
+		{
+			Result.Warnings.push_back(Where + ": \"RemovedComponents\" must be an array of names");
+			return;
+		}
+		for (const FJson& TypeName : *Names)
+		{
+			const FComponentTypeInfo* const Type =
+				TypeName.is_string() ? Types.FindComponentType(TypeName.get_ref<const std::string&>()) : nullptr;
+			if (Type == nullptr || Type->Name == "Transform")
+			{
+				Result.Warnings.push_back(Where + ": \"RemovedComponents\" has " + WriteJson(TypeName) +
+										  ", which is no component that can be removed");
+				continue;
+			}
+			Type->Remove(Registry, Entity);
+		}
+	};
+	struct FChanges
+	{
+		FEntity Entity;
+		const FJson* Json = nullptr;
+		std::string Where;
+	};
+	std::vector<FChanges> PartChanges;
+	std::vector<FEntity> RemovedParts;
+	for (size_t Index = 0; Index < EntitiesJson.size(); ++Index)
+	{
+		const FJson& EntityJson = EntitiesJson[Index];
+		if (!EntityJson.contains("Prefab") || Unmade.contains(EntryReferences[Index]))
+		{
+			continue;
+		}
+		const std::string Where = DescribeEntity(EntityJson, Index);
+		const auto FindPart = [&](const std::string& Part) -> FEntity
+		{
+			const auto Found = ByReference.find(EntryReferences[Index] + "/" + Part);
+			if (Found == ByReference.end())
+			{
+				Result.Warnings.push_back(Where + ": its prefab has no part \"" + Part + "\" any more");
+				return NullEntity;
+			}
+			return Found->second;
+		};
+		if (const auto Parts = EntityJson.find("Parts"); Parts != EntityJson.end() && Parts->is_object())
+		{
+			for (const auto& [Part, Json] : Parts->items())
+			{
+				const FEntity Entity = FindPart(Part);
+				if (Entity.IsNull() || !Json.is_object())
+				{
+					continue;
+				}
+				PartChanges.push_back({Entity, &Json, Where + ": part \"" + Part + "\""});
+				if (const auto NameIt = Json.find("Name"); NameIt != Json.end() && NameIt->is_string())
+				{
+					Registry.GetComponent<FNameComponent>(Entity).Name = NameIt->get<std::string>();
+				}
+				if (const auto ParentIt = Json.find("Parent"); ParentIt != Json.end())
+				{
+					if (ParentIt->is_null())
+					{
+						Scene.SetParent(Entity, NullEntity);
+						Result.Roots.push_back(Entity);
+					}
+					else
+					{
+						LinkToParent(Entity, *ParentIt, PartChanges.back().Where);
+					}
+				}
+			}
+		}
+		else if (Parts != EntityJson.end())
+		{
+			Result.Warnings.push_back(Where + ": \"Parts\" must be an object with the changes of each part");
+		}
+		if (const auto Removed = EntityJson.find("RemovedParts"); Removed != EntityJson.end() && Removed->is_array())
+		{
+			for (const FJson& Part : *Removed)
+			{
+				RemovedParts.push_back(FindPart(Part.is_string() ? Part.get<std::string>() : WriteJson(Part)));
+			}
+		}
+		else if (Removed != EntityJson.end())
+		{
+			Result.Warnings.push_back(Where + ": \"RemovedParts\" must be an array of parts");
+		}
+	}
+	if (!RemovedParts.empty())
+	{
+		for (const FEntity Part : RemovedParts)
+		{
+			if (Registry.IsValid(Part))
+			{
+				Scene.DestroyEntity(Part);
+			}
+		}
+		const auto IsGone = [&Registry](FEntity Entity) { return !Registry.IsValid(Entity); };
+		std::erase_if(ByReference, [&IsGone](const auto& Entry) { return IsGone(Entry.second); });
+		std::erase_if(PartChanges, [&IsGone](const FChanges& Part) { return IsGone(Part.Entity); });
+		std::erase_if(Result.Roots, IsGone);
+		size_t Kept = 0;
+		for (size_t Index = 0; Index < Result.Entities.size(); ++Index)
+		{
+			if (!IsGone(Result.Entities[Index]))
+			{
+				Result.Entities[Kept] = Result.Entities[Index];
+				std::swap(Result.References[Kept++], Result.References[Index]);
+			}
+		}
+		Result.Entities.resize(Kept);
+		Result.References.resize(Kept);
 	}
 	if (!Parent.IsNull())
 	{
@@ -875,42 +1727,67 @@ FSceneLoadResult FSceneSerializer::Load(FScene& Scene, const FJson& Document, FE
 		}
 	}
 
-	FReadContext Context{IndexById, Result.Entities, Assets, Result.Warnings};
-	FRegistry& Registry = Scene.GetRegistry();
 	for (size_t Index = 0; Index < EntitiesJson.size(); ++Index)
 	{
 		const FJson& EntityJson = EntitiesJson[Index];
+		const FEntity Entity = Entries[Index];
+		const bool bInstance = EntityJson.contains("Prefab");
 		const auto ComponentsIt = EntityJson.find("Components");
-		if (ComponentsIt == EntityJson.end())
+		// One that was below a part that is gone is gone with it.
+		if (!Registry.IsValid(Entity))
 		{
 			continue;
 		}
 		const std::string Where = DescribeEntity(EntityJson, Index);
+		Context.bInstance = bInstance;
+		if (bInstance)
+		{
+			RemoveComponents(Entity, EntityJson, Where);
+		}
+		if (ComponentsIt == EntityJson.end())
+		{
+			continue;
+		}
 		if (!ComponentsIt->is_object())
 		{
 			Result.Warnings.push_back(Where + ": \"Components\" must be an object");
 			continue;
 		}
-
-		ReadComponents(Types, Registry, Result.Entities[Index], *ComponentsIt, Context, Where);
+		if (Unmade.contains(EntryReferences[Index]))
+		{
+			// The rest are changes of components that it does not have. They are kept (FPrefabLinksComponent::Kept).
+			if (const auto Transform = ComponentsIt->find("Transform"); Transform != ComponentsIt->end())
+			{
+				ReadComponents(Types, Registry, Entity, FJson{{"Transform", *Transform}}, Context, Where);
+			}
+			continue;
+		}
+		ReadComponents(Types, Registry, Entity, *ComponentsIt, Context, Where);
+	}
+	Context.bInstance = true;
+	for (const FChanges& Part : PartChanges)
+	{
+		RemoveComponents(Part.Entity, *Part.Json, Part.Where);
+		if (const auto ComponentsIt = Part.Json->find("Components");
+			ComponentsIt != Part.Json->end() && ComponentsIt->is_object())
+		{
+			ReadComponents(Types, Registry, Part.Entity, *ComponentsIt, Context, Part.Where);
+		}
 	}
 	return Result;
 }
 
 FJson SaveValue(const FDynamicValue& Value, IAssetResolver* Assets)
 {
-	const std::unordered_map<FEntity, int64> NoIds;
 	EAssetType AssetType = EAssetType::Mesh;
 	const void* Address = GetValueAddress(Value, AssetType);
-	return WriteValue(GetDynamicValueType(Value), AssetType, Address, FWriteContext{NoIds, Assets});
+	return WriteValue(GetDynamicValueType(Value), AssetType, Address, FWriteContext{Assets});
 }
 
 std::string LoadValue(const FJson& Json, FDynamicValue& OutValue, IAssetResolver* Assets)
 {
-	const std::unordered_map<int64, size_t> NoIds;
-	const std::vector<FEntity> NoEntities;
 	std::vector<std::string> Warnings;
-	FReadContext Context{NoIds, NoEntities, Assets, Warnings};
+	FReadContext Context{Assets, Warnings};
 	const EPropertyType Type = GetDynamicValueType(OutValue);
 	FDynamicValue Value = OutValue;
 	EAssetType AssetType = EAssetType::Mesh;
@@ -932,8 +1809,7 @@ FJson FSceneSerializer::SaveComponents(const FScene& Scene,
 									   const FEntityWriter& WriteEntity,
 									   bool bWithTransient) const
 {
-	const std::unordered_map<FEntity, int64> NoIds;
-	FWriteContext Context{NoIds, Assets, &WriteEntity, bWithTransient};
+	const FWriteContext Context{Assets, &WriteEntity, bWithTransient};
 	return WriteComponents(Types, Scene.GetRegistry(), Entity, Context);
 }
 
@@ -954,16 +1830,16 @@ std::vector<std::string> FSceneSerializer::LoadComponents(FScene& Scene,
 		Warnings.push_back(Where + ": \"Components\" must be an object");
 		return Warnings;
 	}
-	const std::unordered_map<int64, size_t> NoIds;
-	const std::vector<FEntity> NoEntities;
-	FReadContext Context{NoIds, NoEntities, Assets, Warnings, &ReadEntity};
+	FReadContext Context{Assets, Warnings, &ReadEntity};
 	ReadComponents(Types, Scene.GetRegistry(), Entity, Components, Context, Where);
 	return Warnings;
 }
 
 bool FSceneSerializer::SaveSceneToFile(const FScene& Scene, const std::filesystem::path& Path) const
 {
-	return SaveJsonFile(Path, SaveScene(Scene));
+	FJson Document = SaveScene(Scene);
+	SetNextId(Document, Scene.GetNextDocumentId());
+	return SaveJsonFile(Path, Document);
 }
 
 FSceneLoadResult FSceneSerializer::LoadFromFile(FScene& Scene, const std::filesystem::path& Path, FEntity Parent) const

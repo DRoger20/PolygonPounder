@@ -130,7 +130,7 @@ TEST_CASE("An entity's menu in the Outliner asks to save it as a prefab, but not
 	Session.CreateEntity("Other");
 	int32 NumAsked = 0;
 	FPanelDriver Panel;
-	Panel.DrawPanel = [&] { NumAsked += DrawOutlinerPanel(Session, nullptr) ? 1 : 0; };
+	Panel.DrawPanel = [&] { NumAsked += DrawOutlinerPanel(Session, nullptr) == EPrefabRequest::SaveAs ? 1 : 0; };
 	Panel.Frame();
 
 	// Its row is where a click selects it, somewhere below the button that creates entities.

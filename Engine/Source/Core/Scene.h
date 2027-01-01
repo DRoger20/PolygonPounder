@@ -89,6 +89,13 @@ public:
 	/** What FindViewCamera sees, or nothing without a camera. */
 	std::optional<FCameraView> GetCameraView() const;
 
+	/**
+	 * The Id that the next entity without one gets in the scene's document (AssignDocumentIds). Ids are never used
+	 * again: an instance's changes to a part that its prefab has no more must not go to another one.
+	 */
+	int64 GetNextDocumentId() const { return NextDocumentId; }
+	void SetNextDocumentId(int64 Id) { NextDocumentId = Id; }
+
 	FRegistry& GetRegistry() { return Registry; }
 
 	const FRegistry& GetRegistry() const { return Registry; }
@@ -99,4 +106,5 @@ private:
 
 	FRegistry Registry;
 	FEntity ActiveCamera = NullEntity;
+	int64 NextDocumentId = 0;
 };

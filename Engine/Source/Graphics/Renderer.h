@@ -71,6 +71,11 @@ struct FRenderView : FCameraView
 	 * and those of outlined entities have the outline's colour.
 	 */
 	std::vector<FViewIcon> Icons;
+	/**
+	 * Lights a scene that has no light and no environment of its own, from over the viewer's shoulder and without
+	 * shadows: for tools that show things on their own.
+	 */
+	bool bWorkLight = false;
 };
 
 /**

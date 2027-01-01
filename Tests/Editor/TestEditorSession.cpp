@@ -816,7 +816,7 @@ TEST_CASE("Copied entities paste as a copy with their children, references and a
 	CHECK(Session.GetScene().GetParent(AtRoot).IsNull());
 }
 
-TEST_CASE("An entity is saved as a prefab that stands at the origin, and the scene stays as it is")
+TEST_CASE("An entity is saved as a prefab that stands at the origin, and stays where it is as an instance of it")
 {
 	const FTypeRegistry Types = MakeTypes();
 	const FScopedTempDir Project("pp_session_prefabs");
@@ -836,7 +836,6 @@ TEST_CASE("An entity is saved as a prefab that stands at the origin, and the sce
 	Session.MarkModified("Setup");
 	const std::filesystem::path SceneFile = Project.Path / "Level.scene.json";
 	REQUIRE(Session.SaveSceneAs(SceneFile));
-	const std::string Description = Session.GetUndoDescription();
 
 	// Its folder is made.
 	const std::filesystem::path ShelfFile = Project.Path / "Prefabs" / "Kitchen" / "Shelf.prefab.json";
@@ -845,9 +844,11 @@ TEST_CASE("An entity is saved as a prefab that stands at the origin, and the sce
 	REQUIRE_MESSAGE(Session.SavePrefab(Shelf, ShelfFile, Error), Error);
 	REQUIRE_MESSAGE(Session.SavePrefab(Crate, CrateFile, Error), Error);
 	CHECK(Error.empty());
-	CHECK_FALSE(Session.IsModified());
+	CHECK(Session.IsModified());
 	CHECK(Session.GetScenePath() == SceneFile);
-	CHECK(Session.GetUndoDescription() == Description);
+	CHECK(Session.GetUndoDescription() == "Create Prefab");
+	CHECK(Session.GetPrefab(Shelf) == "Prefabs/Kitchen/Shelf.prefab.json");
+	CHECK(Session.GetPrefab(Lid) == "Prefabs/Crate.prefab.json");
 	CHECK(ShelfTransform.Position == glm::vec3(4.0f, 1.5f, -3.0f));
 
 	// It keeps the height it has over the ground, and the way it is turned and scaled.

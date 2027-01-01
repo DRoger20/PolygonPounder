@@ -410,6 +410,77 @@ TEST_CASE("Edit > Project Settings... opens the project's settings, and who uses
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 
+TEST_CASE("A prefab is opened from an instance of it, and the way back leads to the scene with the changed prefab")
+{
+	REQUIRE_EDITOR_FIXTURE(Fixture);
+	FEditor& Editor = *Fixture.Editor;
+	FEditorSession& Session = Editor.GetSession();
+	REQUIRE(Editor.OpenScene("Level.scene.json"));
+	const auto Find = [&Session](const std::string& Name)
+	{
+		for (const FEntity Entity : Session.GetScene().GetRoots())
+		{
+			if (Session.GetScene().GetRegistry().GetComponent<FNameComponent>(Entity).Name == Name)
+			{
+				return Entity;
+			}
+		}
+		return NullEntity;
+	};
+	// Nothing to open, and nowhere to go back to.
+	Session.Select(Find("Box"));
+	Editor.OpenPrefab();
+	Editor.GoBack();
+	CHECK_FALSE(Editor.CanGoBack());
+	CHECK(Session.GetScenePath().filename() == "Level.scene.json");
+
+	std::string Error;
+	const std::filesystem::path File = Fixture.Project / "Prefabs" / "Box.prefab.json";
+	REQUIRE(Session.SavePrefab(Find("Box"), File, Error));
+	REQUIRE(Session.SaveScene());
+	Editor.GetViewport().GetCamera().Frame(glm::vec3(3.0f, 2.0f, 1.0f), 4.0f);
+	const glm::mat4 Camera = Editor.GetViewport().GetCamera().GetView().CameraToWorld;
+	Session.Select(Find("Box"));
+	Editor.OpenPrefab();
+	REQUIRE(Session.GetScenePath().filename() == "Box.prefab.json");
+	CHECK(Editor.CanGoBack());
+	CHECK(Session.GetSelection() == Session.GetScene().GetRoots().front());
+	CHECK(Editor.GetViewport().GetCamera().GetView().CameraToWorld != Camera);
+	Fixture.Frames(2);
+
+	Session.GetScene().GetRegistry().GetComponent<FMeshRendererComponent>(Session.GetSelection()).Roughness = 0.125f;
+	Session.MarkModified("Edit MeshRenderer");
+	REQUIRE(Session.SaveScene());
+	const ImGuiWindow* Toolbar = ImGui::FindWindowByName(MainToolbarName);
+	REQUIRE(Toolbar != nullptr);
+	ImGui::ActivateItemByID(ImHashStr(ToolbarBackId, 0, Toolbar->ID));
+	Fixture.Frames(3);
+	REQUIRE(Session.GetScenePath().filename() == "Level.scene.json");
+	CHECK_FALSE(Editor.CanGoBack());
+	CHECK(Editor.GetViewport().GetCamera().GetView().CameraToWorld == Camera);
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FMeshRendererComponent>(Find("Box")).Roughness == 0.125f);
+	CHECK_FALSE(Session.IsModified());
+
+	// Other programs change prefabs too, which the scene shows soon after.
+	std::optional<FJson> Document = LoadJsonFile(File);
+	REQUIRE(Document.has_value());
+	(*Document)["Entities"][0]["Components"]["MeshRenderer"]["Roughness"] = 0.75f;
+	const std::filesystem::file_time_type Time = std::filesystem::last_write_time(File);
+	REQUIRE(SaveJsonFile(File, *Document));
+	std::filesystem::last_write_time(File, Time + std::chrono::seconds(2));
+	Editor.Frame(FEditor::PrefabWatchSeconds, Fixture.Target);
+	Fixture.Device->EndOffscreenFrame();
+	CHECK(Session.GetScene().GetRegistry().GetComponent<FMeshRendererComponent>(Find("Box")).Roughness == 0.75f);
+
+	// Another scene is not where the prefab was opened from.
+	Session.Select(Find("Box"));
+	Editor.OpenPrefab();
+	REQUIRE(Editor.CanGoBack());
+	REQUIRE(Editor.OpenScene("Level.scene.json"));
+	CHECK_FALSE(Editor.CanGoBack());
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
 TEST_CASE("Quitting and opening ask first while there are unsaved changes")
 {
 	REQUIRE_EDITOR_FIXTURE(Fixture);

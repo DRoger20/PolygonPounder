@@ -74,7 +74,7 @@
 			}
 		},
 		{
-			"Id": 2,
+			"Id": 4,
 			"Name": "Well",
 			"Components": {
 				"Transform": {
@@ -98,9 +98,9 @@
 			}
 		},
 		{
-			"Id": 3,
+			"Id": 5,
 			"Name": "Back",
-			"Parent": 2,
+			"Parent": 4,
 			"Components": {
 				"Transform": {
 					"Position": [
@@ -159,9 +159,9 @@
 			}
 		},
 		{
-			"Id": 4,
+			"Id": 6,
 			"Name": "Left Wall",
-			"Parent": 2,
+			"Parent": 4,
 			"Components": {
 				"Transform": {
 					"Position": [
@@ -220,9 +220,9 @@
 			}
 		},
 		{
-			"Id": 5,
+			"Id": 7,
 			"Name": "Right Wall",
-			"Parent": 2,
+			"Parent": 4,
 			"Components": {
 				"Transform": {
 					"Position": [
@@ -281,9 +281,9 @@
 			}
 		},
 		{
-			"Id": 6,
+			"Id": 8,
 			"Name": "Floor",
-			"Parent": 2,
+			"Parent": 4,
 			"Components": {
 				"Transform": {
 					"Position": [
@@ -342,7 +342,7 @@
 			}
 		},
 		{
-			"Id": 7,
+			"Id": 9,
 			"Name": "Board",
 			"Components": {
 				"Transform": {

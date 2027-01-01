@@ -32,7 +32,6 @@
 namespace
 {
 constexpr std::string_view ImageSuffixes[] = {".png", ".jpg", ".jpeg", ".bmp", ".tga"};
-constexpr std::string_view PrefabSuffix = ".prefab.json";
 
 /** Whether a name ends so, in small or capital letters. Suffix has small ones. */
 bool HasSuffix(std::string_view Name, std::string_view Suffix)
@@ -195,7 +194,7 @@ struct FThumbnails::FContent
 class FThumbnails::FContentResolver final : public IAssetResolver
 {
 public:
-	FContentResolver(const FContent& InContent, FRenderer& Renderer) : Content(InContent)
+	FContentResolver(FContent& InContent, FRenderer& Renderer) : Content(InContent)
 	{
 		for (const FMeshData& Mesh : Content.Meshes)
 		{
@@ -208,6 +207,7 @@ public:
 	}
 
 	std::string GetAssetPath(EAssetType, uint32) const override { return std::string(); }
+	FPrefabLibrary* GetPrefabs() override { return Content.Assets.GetPrefabs(); }
 
 	uint32 ResolveAssetPath(EAssetType Type, std::string_view Path) override
 	{
@@ -230,7 +230,7 @@ public:
 	}
 
 private:
-	const FContent& Content;
+	FContent& Content;
 	std::vector<uint32> MeshIds;
 	std::vector<uint32> TextureIds;
 };
@@ -248,7 +248,7 @@ FThumbnails::~FThumbnails() = default;
 
 bool FThumbnails::HasPicture(std::string_view FileName)
 {
-	return IsImageFileName(FileName) || IsModelFileName(FileName) || HasSuffix(FileName, PrefabSuffix);
+	return IsImageFileName(FileName) || IsModelFileName(FileName) || IsPrefabFileName(FileName);
 }
 
 bool FThumbnails::IsWorking()

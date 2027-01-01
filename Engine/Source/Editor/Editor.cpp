@@ -234,6 +234,19 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 		}
 	}
 
+	// Prefabs may be changed by other programs too. Not while a drag holds on to an entity, which would be another
+	// then.
+	SecondsSincePrefabWatch += DeltaSeconds;
+	if (SecondsSincePrefabWatch >= PrefabWatchSeconds && !IsPlaying() && !Session->HasUncommittedChanges() &&
+		!IsGestureActive() && !ImGui::IsAnyMouseDown())
+	{
+		SecondsSincePrefabWatch = 0.0;
+		if (Session->RefreshPrefabs())
+		{
+			PP_LOG(Editor, Log, "Prefabs changed on disk: their instances follow");
+		}
+	}
+
 	// The systems run before the panels are built, so they show this frame's state.
 	if (PlayLoop != nullptr && (!bPaused || bStepRequested))
 	{
@@ -275,11 +288,22 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	DrawMenuBar();
 	DrawToolbar();
 	DrawDockSpace();
-	if (DrawOutlinerPanel(*Session, &Assets, Renderer.get()))
+	const EPrefabRequest FromOutliner = DrawOutlinerPanel(*Session, &Assets, Renderer.get());
+	const EPrefabRequest FromDetails = DrawDetailsPanel(*Session, &Assets, Scripting, &Gameplay);
+	for (const EPrefabRequest Request : {FromOutliner, FromDetails})
 	{
-		RequestSavePrefab();
+		switch (Request)
+		{
+			case EPrefabRequest::None:
+				break;
+			case EPrefabRequest::SaveAs:
+				RequestSavePrefab();
+				break;
+			case EPrefabRequest::Open:
+				OpenPrefab();
+				break;
+		}
 	}
-	DrawDetailsPanel(*Session, &Assets, Scripting, &Gameplay);
 	if (const std::optional<FJson> Clicked = PlaceActors.Draw(Gameplay.GetClasses()))
 	{
 		// Where the middle of the viewport looks.
@@ -299,6 +323,8 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 			Session->GetScene(), Session->GetSelection(), static_cast<float>(DeltaSeconds), UpdatePreviewPhysics());
 	}
 	Viewport.SetGameHasKeys(WantsGameInput());
+	// A prefab mostly has no light in it.
+	Viewport.SetWorkLight(!IsPlaying() && IsPrefabFileName(PathToUtf8(Session->GetScenePath().filename())));
 	Viewport.Draw(*Session, *Renderer, Device, &Assets, Navigation.get());
 	if (IsPlaying() && Viewport.IsUsingSceneCamera() && Viewport.WasSceneClicked())
 	{
@@ -737,6 +763,7 @@ bool FEditor::OpenScene(const std::filesystem::path& Path)
 		return false;
 	}
 	PP_LOG(Editor, Log, "Opened %s", PathToUtf8(File).c_str());
+	OpenedFrom.clear();
 	return true;
 }
 
@@ -917,6 +944,16 @@ void FEditor::DrawToolbar()
 	{
 		ImGui::SetTooltip("Save the scene (Ctrl+S)");
 	}
+	if (CanGoBack())
+	{
+		ImGui::SameLine();
+		const std::string Label = "Back to " + PathToUtf8(OpenedFrom.back().File.filename()) + ToolbarBackId;
+		if (ImGui::Button(Label.c_str()))
+		{
+			GoBack();
+		}
+		ImGui::SetItemTooltip("Close this prefab and go on with the scene that it was opened from");
+	}
 
 	// "###" keeps the button's id while its label changes.
 	const char* CompileLabel = IsCompiling() ? "Compiling...###Compile" : "Compile###Compile";
@@ -1032,6 +1069,18 @@ void FEditor::DrawPopups()
 	if (ImGui::BeginPopupModal(ConfirmPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 	{
 		ImGui::TextUnformatted("The scene has unsaved changes. Discard them?");
+		if (!Session->GetScenePath().empty() && !IsPlaying())
+		{
+			if (ImGui::Button("Save"))
+			{
+				ImGui::CloseCurrentPopup();
+				Save();
+				// What cannot be saved stays open.
+				RunAction(Session->IsModified() ? EPendingAction::None : PendingAction);
+				PendingAction = EPendingAction::None;
+			}
+			ImGui::SameLine();
+		}
 		if (ImGui::Button("Discard"))
 		{
 			ImGui::CloseCurrentPopup();
@@ -1184,10 +1233,37 @@ void FEditor::RunAction(EPendingAction Action)
 			break;
 		case EPendingAction::New:
 			Session->NewScene();
+			OpenedFrom.clear();
 			break;
 		case EPendingAction::Open:
 			OpenScene(SceneToOpen);
 			break;
+		case EPendingAction::OpenPrefab:
+		{
+			std::vector<FOpenedFrom> Before = OpenedFrom;
+			if (!Session->GetScenePath().empty())
+			{
+				Before.push_back({Session->GetScenePath(), Viewport.GetCamera()});
+			}
+			if (OpenScene(SceneToOpen))
+			{
+				OpenedFrom = std::move(Before);
+				Session->SetSelection(Session->GetScene().GetRoots());
+				Viewport.FrameSelection(*Session, *Renderer);
+			}
+			break;
+		}
+		case EPendingAction::Back:
+		{
+			std::vector<FOpenedFrom> Before = OpenedFrom;
+			if (!Before.empty() && OpenScene(Before.back().File))
+			{
+				Viewport.GetCamera() = Before.back().Camera;
+				Before.pop_back();
+				OpenedFrom = std::move(Before);
+			}
+			break;
+		}
 		case EPendingAction::Quit:
 			bWantsToQuit = true;
 			break;
@@ -1269,6 +1345,24 @@ void FEditor::RequestSavePrefab()
 	if (!IsPlaying() && Session->GetSelectedEntities().size() == 1)
 	{
 		RequestFile(EFileRequest::SavePrefab);
+	}
+}
+
+void FEditor::OpenPrefab()
+{
+	const std::string Prefab = Session->GetPrefab(Session->GetSelection());
+	if (!Prefab.empty() && !IsPlaying())
+	{
+		SceneToOpen = Assets.GetProjectRoot() / PathFromUtf8(Prefab);
+		RunOrConfirm(EPendingAction::OpenPrefab);
+	}
+}
+
+void FEditor::GoBack()
+{
+	if (CanGoBack())
+	{
+		RunOrConfirm(EPendingAction::Back);
 	}
 }
 

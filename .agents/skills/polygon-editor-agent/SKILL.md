@@ -99,6 +99,13 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - What the game spawns, such as that explosion (with `"DestroyWhenFinished": true`), a bullet or an enemy, is a prefab:
   build it in the scene, `SavePrefab { "Entity": "Explosion", "Path": "Prefabs/Explosion.prefab.json" }`, and
   `DestroyEntity` what the scene does not need.
+- What a scene has several of, such as enemies, lamps or trees, is a prefab with an instance each
+  (`InstantiatePrefab`), so that it can be changed in one place later. Edit an instance as any entity: the scene saves
+  what it changes only, and `GetEntity` lists that under `Prefab.Changes`. To change all of them, change one and
+  `ApplyPrefab` it, or edit the prefab's file: the next command sees it. `RevertPrefab` takes changes back, of the whole
+  instance, a `Component` or a `Property`. In a file, `{ "Id": 7, "Prefab": "Prefabs/Lamp.prefab.json", "Components": {
+  "Transform": { "Position": [2, 0, 0] } } }` is an instance that stands somewhere. Keep the ids of a prefab's entities
+  when you rewrite its file, since instances know its parts by them.
 - Players and creatures that walk have a `Character` next to a `Collider`, and no `RigidBody`: `"Collider": { "Shape":
   "Capsule", "HalfExtents": [0.3, 0.6, 0.3] }, "Character": {}` is a person of 1.8 m, whose position is 0.9 m above the
   feet. A script sets `Character.Move` to the velocity to walk with, adds to `Character.Velocity` to jump when

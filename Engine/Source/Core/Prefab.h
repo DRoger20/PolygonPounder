@@ -2,6 +2,8 @@
 
 #include "Core/Json.h"
 #include "Core/MeshImport.h"
+#include "Core/Reflection.h"
+#include "Core/SceneSerializer.h"
 
 #include <filesystem>
 #include <functional>
@@ -35,6 +37,9 @@ FJson MakeModelPrefab(const FModelData& Model,
 					  std::string_view ModelReference,
 					  const std::function<bool(std::string_view Reference)>& FileExists);
 
+/** True for the names that editors give prefab files: those that end in ".prefab.json". */
+bool IsPrefabFileName(std::string_view Name);
+
 /** What reading a prefab document gave. */
 struct FPrefabDocumentResult
 {
@@ -51,3 +56,11 @@ struct FPrefabDocumentResult
  * paths; they reach their material library and textures only inside the project too.
  */
 FPrefabDocumentResult LoadPrefabDocument(const std::filesystem::path& ProjectRoot, const std::filesystem::path& File);
+
+/**
+ * The document that adds an instance of a prefab file to a scene, linked to it (FSceneSerializer) and standing where
+ * the prefab does. Nothing if the file is no prefab of Prefabs' project: a model, a document with several entities at
+ * its root, or outside of it.
+ */
+std::optional<FJson>
+MakeInstanceDocument(const FTypeRegistry& Types, FPrefabLibrary& Prefabs, const std::filesystem::path& File);

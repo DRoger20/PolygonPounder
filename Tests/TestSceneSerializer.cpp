@@ -328,17 +328,19 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Saving reports which entity each document
 	const FEntity Child = Scene.CreateEntity("Child");
 	Scene.SetParent(Child, First);
 
-	std::vector<FEntity> Entities;
-	const FJson Saved = Serializer().SaveScene(Scene, &Entities);
-	REQUIRE(Entities.size() == 3);
-	for (size_t Index = 0; Index < Entities.size(); ++Index)
+	FSavedEntities Written;
+	const FJson Saved = Serializer().SaveScene(Scene, &Written);
+	REQUIRE(Written.Entities.size() == 3);
+	CHECK(Written.Entries == Written.Entities);
+	for (size_t Index = 0; Index < Written.Entities.size(); ++Index)
 	{
 		const FJson& Entity = Saved["Entities"][Index];
 		CHECK(Entity["Id"].get<int64>() == static_cast<int64>(Index));
+		CHECK(Written.References[Index] == std::to_string(Index));
 		CHECK(Entity["Name"].get<std::string>() ==
-			  Scene.GetRegistry().GetComponent<FNameComponent>(Entities[Index]).Name);
+			  Scene.GetRegistry().GetComponent<FNameComponent>(Written.Entities[Index]).Name);
 	}
-	CHECK(Entities == std::vector<FEntity>{First, Child, Second});
+	CHECK(Written.Entities == std::vector<FEntity>{First, Child, Second});
 
 	// Loading creates them in the same order.
 	FScene Loaded;
@@ -347,8 +349,8 @@ TEST_CASE_FIXTURE(FSerializerFixture, "Saving reports which entity each document
 	CHECK(Loaded.GetParent(Result.Entities[1]) == Result.Entities[0]);
 
 	const FEntity Subset[] = {Child, Second};
-	Serializer().SaveEntities(Scene, Subset, &Entities);
-	CHECK(Entities == std::vector<FEntity>{Child, Second});
+	Serializer().SaveEntities(Scene, Subset, &Written);
+	CHECK(Written.Entities == std::vector<FEntity>{Child, Second});
 }
 
 TEST_CASE_FIXTURE(FSerializerFixture, "Transient properties are neither saved nor loaded")

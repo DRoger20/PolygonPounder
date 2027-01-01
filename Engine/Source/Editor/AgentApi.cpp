@@ -364,9 +364,11 @@ FJson FAgentApi::Execute(const FJson& Request)
 		}
 	}
 
+	FEditorSession& Session = Editor.GetSession();
+	// Whoever writes prefab files between two commands finds them in the scene with the next one.
+	Session.RefreshPrefabs();
 	// No frame comes between commands, and what is on a bone is where the last command's scene has the bone.
 	Editor.UpdatePoses();
-	FEditorSession& Session = Editor.GetSession();
 	bool bOk = false;
 	if (Command->bEdits)
 	{
@@ -512,7 +514,7 @@ FJson FAgentApi::DescribeEntity(FEntity Entity)
 		Children.push_back(MakeEntityReference(Child));
 	}
 	const FSceneSerializer Serializer(Editor.GetTypes(), &Editor.GetAssets());
-	return FJson{
+	FJson Description{
 		{"Entity", MakeEntityReference(Entity)},
 		{"Name", GetName(Scene, Entity)},
 		{"Path", GetEntityPath(Scene, Entity)},
@@ -521,6 +523,13 @@ FJson FAgentApi::DescribeEntity(FEntity Entity)
 		{"Components",
 		 Serializer.SaveComponents(
 			 Scene, Entity, [](FEntity Target) { return FJson(MakeEntityReference(Target)); }, Editor.IsPlaying())}};
+	if (const FEntity Instance = Editor.GetSession().GetPrefabInstance(Entity); !Instance.IsNull())
+	{
+		Description["Prefab"] = FJson{{"File", Editor.GetSession().GetPrefab(Entity)},
+									  {"Instance", MakeEntityReference(Instance)},
+									  {"Changes", Editor.GetSession().GetPrefabChanges(Entity)}};
+	}
+	return Description;
 }
 
 FJson FAgentApi::FormatClasses(const std::vector<FScriptEntry>& Entries, bool bNative) const
@@ -565,8 +574,9 @@ void FAgentApi::AddSceneCommands()
 			}
 			Call.Result["Commands"] = std::move(List);
 			Call.Result["EntityReferences"] =
-				"\"#<index>.<generation>\" as responses give them (they change when undo, redo, opening a scene or "
-				"stopping play rebuilds the scene), or a path of names from a root such as \"Board/Row 2/Cell\" (the "
+				"\"#<index>.<generation>\" as responses give them (they change when undo, redo, opening a scene, "
+				"stopping play or changing a prefab rebuilds the scene), or a path of names from a root such as "
+				"\"Board/Row 2/Cell\" (the "
 				"first entity of each name)";
 			Call.Result["ComponentValues"] =
 				"The scene file format: numbers, true/false, strings, [x, y, z] vectors, [x, y, z, w] rotations, enum "
@@ -628,8 +638,9 @@ void FAgentApi::AddSceneCommands()
 		});
 
 	Add("GetScene",
-		"The scene's file, state and entity tree (each entity's reference, name, component names and children). While "
-		"the game plays another scene than the edited one, its entities, and PlayingScene names it",
+		"The scene's file, state and entity tree (each entity's reference, name, component names and children, and the "
+		"prefab that it is an instance of). While the game plays another scene than the edited one, its entities, and "
+		"PlayingScene names it",
 		Arguments(),
 		false,
 		[this](FAgentCall& Call)
@@ -650,6 +661,10 @@ void FAgentApi::AddSceneCommands()
 				FJson Node{{"Entity", MakeEntityReference(Entity)},
 						   {"Name", GetName(Scene, Entity)},
 						   {"Components", std::move(Components)}};
+				if (Session.GetPrefabInstance(Entity) == Entity)
+				{
+					Node["Prefab"] = Session.GetPrefab(Entity);
+				}
 				const std::vector<FEntity>& Children = Scene.GetChildren(Entity);
 				if (!Children.empty())
 				{
@@ -933,18 +948,22 @@ void FAgentApi::AddEditCommands()
 		});
 
 	Add("InstantiatePrefab",
-		"Adds a copy of a prefab (or scene) file's entities under Parent, or at the root, and selects the first; a "
-		"model file (.fbx, .obj) in the project adds an entity per node, with its parts' meshes and materials, or for "
-		"one with bones or animations an entity per part below one with an AnimationPlayer",
+		"Adds an instance of a prefab file under Parent, or at the root, and selects it. It is linked: the scene saves "
+		"what it changes only, and changes of the file reach it (see ApplyPrefab). Scene files add copies of their "
+		"entities; a model file (.fbx, .obj) in the project adds an entity per node, with its parts' meshes and "
+		"materials, or for one with bones or animations an entity per part below one with an AnimationPlayer",
 		Arguments({{"Path", Property("string", "The file, relative to the project folder or absolute")},
-				   {"Parent", EntityProperty("The entity to add it under (default: none, at the root)")}},
+				   {"Parent", EntityProperty("The entity to add it under (default: none, at the root)")},
+				   {"Linked", Property("boolean", "False for a copy without a link to the prefab (default: true)")}},
 				  {"Path"}),
 		true,
 		[this](FAgentCall& Call)
 		{
 			std::string Path;
 			FEntity Parent;
-			if (!ReadString(Call, "Path", Path, true) || !ReadEntity(Call, "Parent", Parent, true))
+			bool bLinked = true;
+			if (!ReadString(Call, "Path", Path, true) || !ReadEntity(Call, "Parent", Parent, true) ||
+				!ReadBool(Call, "Linked", bLinked))
 			{
 				return false;
 			}
@@ -957,21 +976,25 @@ void FAgentApi::AddEditCommands()
 			{
 				return Call.Fail("Cannot instantiate \"" + Path + "\": " + Error);
 			}
+			if (!bLinked)
+			{
+				Editor.GetSession().BreakPrefabLink(Root);
+			}
 			Call.Result["Entity"] = Root.IsNull() ? FJson(nullptr) : FJson(MakeEntityReference(Root));
 			return true;
 		});
 
 	Add("SavePrefab",
 		"Saves an entity with those below it as a prefab file (folders are created), for InstantiatePrefab, "
-		"SpawnPrefab in "
-		"C++ and Scene.Instantiate in C#. The prefab stands at the origin; the scene stays as it is",
+		"SpawnPrefab in C++ and Scene.Instantiate in C#. The prefab stands at the origin, and the entity becomes its "
+		"first instance, in the same place",
 		Arguments({{"Entity", EntityProperty("The entity to save")},
 				   {"Path",
 					Property("string",
 							 "Where to save, relative to the project folder or absolute, such as "
 							 "\"Prefabs/Explosion.prefab.json\"")}},
 				  {"Entity", "Path"}),
-		false,
+		true,
 		[this](FAgentCall& Call)
 		{
 			std::string Path;
@@ -982,13 +1005,90 @@ void FAgentApi::AddEditCommands()
 			}
 			const std::filesystem::path File = ResolvePath(Path);
 			std::string Error;
-			if (!Editor.GetSession().SavePrefab(Entity, File, Error))
+			if (!Editor.GetSession().SavePrefab(Entity, File, Error, &Entity))
 			{
 				return Call.Fail("Cannot save \"" + PathToUtf8(File) + "\": " + Error);
 			}
 			Editor.GetContentBrowser().Refresh();
 			Call.Result["File"] = PathToUtf8(File);
+			Call.Result["Entity"] = MakeEntityReference(Entity);
 			return true;
+		});
+
+	Add("ApplyPrefab",
+		"Writes what an instance of a prefab changes (GetEntity's Prefab), and what was added below it, to the "
+		"prefab's file, and so to all its other instances, except where those have changes of their own. Entity "
+		"references are new ones afterwards",
+		Arguments({{"Entity", EntityProperty("The instance, or a part of it")}}, {"Entity"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			std::string Error;
+			if (!ReadEntity(Call, "Entity", Entity))
+			{
+				return false;
+			}
+			if (!Editor.GetSession().ApplyPrefab(Entity, Error, &Entity))
+			{
+				return Call.Fail("Cannot apply it to its prefab: " + Error);
+			}
+			Editor.GetContentBrowser().Refresh();
+			Call.Result["Entity"] = MakeEntityReference(Entity);
+			Call.Result["Prefab"] = Editor.GetSession().GetPrefab(Entity);
+			return true;
+		});
+
+	Add("RevertPrefab",
+		"Makes an instance of a prefab as the prefab is, where it stands: its changes go, and what was added below it. "
+		"Entity references are new ones afterwards. With a Component, only that one of the Entity gets the prefab's "
+		"values again, or with a Property too, only that property",
+		Arguments({{"Entity", EntityProperty("The instance, or a part of it")},
+				   {"Component", Property("string", "A component type, to revert no more than that one of the entity")},
+				   {"Property", Property("string", "A property of the component, to revert no more than that")}},
+				  {"Entity"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			std::string Component;
+			std::string PropertyName;
+			if (!ReadEntity(Call, "Entity", Entity) || !ReadString(Call, "Component", Component, false) ||
+				!ReadString(Call, "Property", PropertyName, false))
+			{
+				return false;
+			}
+			if (Component.empty() && !PropertyName.empty())
+			{
+				return Call.Fail("\"Property\" needs a \"Component\"");
+			}
+			FEditorSession& Session = Editor.GetSession();
+			if (Session.GetPrefabInstance(Entity).IsNull())
+			{
+				return Call.Fail("It is no instance of a prefab");
+			}
+			if (Component.empty() ? !Session.RevertPrefab(Entity, &Entity)
+								  : !Session.RevertToPrefab(Entity, Component, PropertyName))
+			{
+				return Call.Fail(Component.empty() ? "The prefab cannot be read"
+												   : "There is no such component or property in the prefab");
+			}
+			Call.Result["Entity"] = MakeEntityReference(Entity);
+			return true;
+		});
+
+	Add("BreakPrefabLink",
+		"Makes an instance of a prefab plain entities, as they are: changes of the prefab do not reach them any more",
+		Arguments({{"Entity", EntityProperty("The instance, or a part of it")}}, {"Entity"}),
+		true,
+		[this](FAgentCall& Call)
+		{
+			FEntity Entity;
+			if (!ReadEntity(Call, "Entity", Entity))
+			{
+				return false;
+			}
+			return Editor.GetSession().BreakPrefabLink(Entity) || Call.Fail("It is no instance of a prefab");
 		});
 
 	Add("DescribeModel",

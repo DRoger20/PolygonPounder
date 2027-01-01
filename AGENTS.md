@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems and trails (`UpdateParticles`, `UpdateTrails`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), instances that are linked to their prefab (`FPrefabLibrary`, `FPrefabLinksComponent`; see Scenes and prefabs), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems and trails (`UpdateParticles`, `UpdateTrails`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`), putting an icon into an executable (`SetExecutableIcon`), the Vulkan driver a program brings along (`UseOwnVulkanDriver`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles and trails (`FParticleRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
@@ -323,6 +323,19 @@ is not where it was. Libraries of the editor, the tests and the build are not in
   beside the model. A model with a skin or animations (`FModelData::IsAnimated`) has its bones in the AnimationPlayer
   of its root instead, and an entity per part below that (see Animation). The editor's hierarchy, the agent API's `InstantiatePrefab` and C#
   `Scene.Instantiate` all use it, so a model instantiates alike in each.
+- Linked prefabs (`Core/PrefabLibrary.h`): an entity of a document with a `Prefab` is an instance of that file. The
+  document has what the instance changes only: components and properties, script fields, parts that are removed, moved
+  elsewhere or added. What is not written comes from the prefab at each load, so a changed prefab is changed in every
+  scene. Parts are known by the ids of their entities in the prefab's document, never by name or order, which is why a
+  file that is written again has to keep its ids (`FSaveOptions::ChooseId`, `FDocumentIdComponent`, the document's
+  `NextId`: an id that was deleted is never given again). A prefab can have instances of others, and an instance inside
+  an instance has a list of links, outermost first. A prefab that contains itself is loaded without the inner one, with
+  a warning.
+- At run time an instance is plain entities with an `FPrefabLinksComponent` each, which games ignore. What changes is
+  found when it is saved, by comparing with the prefab as it loads (`FPrefabBaseline`, kept in the `FPrefabLibrary` of
+  the `FAssetManager`), so nothing that edits a component has to know of prefabs. A value that is the prefab's is no
+  change, also if somebody typed it. A prefab that cannot be read keeps what the scene had of it (`Kept`) and is written
+  back as it was.
 - Documents are written by hand and by AI agents too, so loading only fails for structural problems (wrong format or
   version, malformed entity list, duplicate ids) and creates nothing in that case. Everything else (unknown
   components or properties, bad values, missing assets, parent cycles) becomes a warning that names the entity and
@@ -918,8 +931,16 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   descendants are outlined, F frames their meshes (`FRenderer::GetWorldBounds`), and End puts them on what is below.
 - Prefabs are saved from the Outliner (Save as Prefab... in an entity's menu) or the File menu, through
   `FEditorSession::SavePrefab`: the entity with all below it, standing at the origin, at its own height if it is a root,
-  so that copies are where they are put. The scene keeps no link to the file, and no undo step. Files are asked for in
+  so that copies are where they are put. The entity becomes the first instance. Files are asked for in
   one way (`FEditor::RequestFile`, `EFileRequest`), whatever they are for.
+- Instances of prefabs (see Scenes and prefabs) are blue in the Outliner and have a Prefab menu there and buttons in the
+  Details panel: open the prefab, apply the instance's changes to it, revert them, or unlink. What an instance changes is
+  blue in the Details panel, with an R to have the prefab's again (`FEditorSession::GetPrefabChanges`, `RevertToPrefab`).
+  Applying writes the file and is an undo step all the same: undo writes the file as it was, unless something else has
+  changed it since (`FPrefabChange`). Whatever changes a prefab makes the scene anew from a document, so entity handles
+  change as on undo. The editor looks once a second whether files of prefabs changed (`RefreshPrefabs`), not while a game
+  plays or a drag goes on. Opening a prefab from its instance remembers the scene for the toolbar's Back button
+  (`FEditor::OpenPrefab`, `GoBack`), and a prefab without lights is lit for editing (`FRenderView::bWorkLight`).
 - The Animation panel (`Editor/AnimationPanel.h`) shows the selected player's or layer's animation along a timeline, plays
   it without touching the scene (`FAnimationPanel::UpdatePoses` poses it at a time of the panel's own), and edits its
   events, which are saved at once (`SaveAnimationEventsOf`) and are in no undo history. `Editor/Timeline.h` has the
@@ -1040,7 +1061,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), save prefabs (`SavePrefab`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  (`SetInput`), save prefabs (`SavePrefab`) and change them through their instances (`ApplyPrefab`, `RevertPrefab`, `BreakPrefabLink`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
   `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The

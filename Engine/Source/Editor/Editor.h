@@ -49,6 +49,7 @@ using FPlaySystemsFactory = std::function<void(FScene& Scene, FEngineLoop& Loop)
  * playing Pause (Resume while paused), Step and Stop.
  */
 inline constexpr const char* MainToolbarName = "##MainToolbar";
+inline constexpr const char* ToolbarBackId = "###Back";
 inline constexpr const char* ToolbarPlayId = "##Play";
 inline constexpr const char* ToolbarPauseId = "##Pause";
 inline constexpr const char* ToolbarResumeId = "##Resume";
@@ -251,6 +252,8 @@ public:
 
 	/** How often the editor looks whether the game's code changed on disk, in seconds. */
 	static constexpr double CodeWatchSeconds = 1.0;
+	/** How often it looks whether the files of prefabs have changed that the scene has instances of. */
+	static constexpr double PrefabWatchSeconds = 1.0;
 
 	/**
 	 * The command that builds the game's script assemblies, such as dotnet build on the project's script project
@@ -287,6 +290,16 @@ public:
 	 * or for a typed path. Does nothing without a selection or while playing.
 	 */
 	void RequestSavePrefab();
+
+	/**
+	 * Opens the prefab that the selected entity is an instance of, after asking about unsaved changes. GoBack comes
+	 * back to this scene, which has the changed prefab then.
+	 */
+	void OpenPrefab();
+
+	/** True while a prefab is open that was opened from a scene with a file. */
+	bool CanGoBack() const { return !OpenedFrom.empty() && !IsPlaying(); }
+	void GoBack();
 
 	// ---- Game export ----
 
@@ -353,6 +366,10 @@ private:
 		None,
 		New,
 		Open,
+		/** SceneToOpen is a prefab, which the editor comes back from. */
+		OpenPrefab,
+		/** To where the prefab was opened from. */
+		Back,
 		Quit,
 	};
 
@@ -444,6 +461,7 @@ private:
 	IEditorScripting* Scripting = nullptr;
 	FInputState GameInput;
 	double SecondsSinceCodeWatch = 0.0;
+	double SecondsSincePrefabWatch = 0.0;
 	FProcessDesc ScriptBuildCommand;
 	std::unique_ptr<FCodeBuild> CodeBuild;
 	std::optional<bool> bLastCompileSucceeded;
@@ -459,6 +477,13 @@ private:
 	EFileRequest PromptRequest = EFileRequest::OpenScene;
 	std::string PromptPath;
 	std::filesystem::path SceneToOpen;
+	/** A scene that a prefab was opened from, or a prefab that another was, and how it was looked at. */
+	struct FOpenedFrom
+	{
+		std::filesystem::path File;
+		FEditorCamera Camera;
+	};
+	std::vector<FOpenedFrom> OpenedFrom;
 	std::filesystem::path PlayerExecutable;
 	std::filesystem::path DotNetRoot;
 	/** The folder dialog for an export is shown after this frame. */

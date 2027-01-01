@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Core/PrefabLibrary.h"
 #include "Core/SceneSerializer.h"
 
 #include <filesystem>
@@ -94,6 +95,8 @@ public:
 	 */
 	static std::optional<std::string> NormalizeReference(std::string_view Reference);
 
+	FPrefabLibrary* GetPrefabs() override { return &Prefabs; }
+	const FPrefabLibrary& GetPrefabs() const { return Prefabs; }
 	std::string GetAssetPath(EAssetType Type, uint32 Id) const override;
 	uint32 ResolveAssetPath(EAssetType Type, std::string_view Path) override { return Load(Type, Path); }
 
@@ -112,4 +115,5 @@ private:
 
 	std::filesystem::path ProjectRoot;
 	FTypeTable Tables[NumAssetTypes];
+	FPrefabLibrary Prefabs;
 };

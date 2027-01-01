@@ -243,7 +243,7 @@ TEST_CASE("Agents select one entity, several or none")
 	CHECK(Scene["SelectedEntities"].empty());
 }
 
-TEST_CASE("Agents save entities as prefabs and make copies of them")
+TEST_CASE("Agents save entities as prefabs and make instances of them")
 {
 	FAgentFixture Fixture;
 	REQUIRE_AGENT_FIXTURE(Fixture);
@@ -256,8 +256,11 @@ TEST_CASE("Agents save entities as prefabs and make copies of them")
 		Fixture.Ok("SavePrefab", FJson{{"Entity", "Lamp"}, {"Path", "Prefabs/Lights/Lamp.prefab.json"}});
 	CHECK(Contains(Saved["File"].get<std::string>(), "Lamp.prefab.json"));
 	CHECK(std::filesystem::exists(Fixture.Project / "Prefabs" / "Lights" / "Lamp.prefab.json"));
-	// The scene has not changed.
-	CHECK(Fixture.Ok("Undo")["Undone"] == "CreateEntity");
+	// It is an instance of it now.
+	CHECK(Fixture.Ok("GetEntity", FJson{{"Entity", Saved["Entity"]}})["Prefab"]["File"] ==
+		  "Prefabs/Lights/Lamp.prefab.json");
+	CHECK(Fixture.Ok("Undo")["Undone"] == "SavePrefab");
+	CHECK_FALSE(Fixture.Ok("GetEntity", FJson{{"Entity", "Lamp"}}).contains("Prefab"));
 	Fixture.Ok("Redo");
 
 	const FJson Copy = Fixture.Ok("InstantiatePrefab", FJson{{"Path", "Prefabs/Lights/Lamp.prefab.json"}});
@@ -274,6 +277,77 @@ TEST_CASE("Agents save entities as prefabs and make copies of them")
 	Fixture.Ok("Play");
 	CHECK(Contains(Fixture.Error("SavePrefab", FJson{{"Entity", "Lamp"}, {"Path", "Prefabs/A.prefab.json"}}),
 				   "Stop playing"));
+}
+
+TEST_CASE("Agents change a prefab through an instance, and take changes of an instance back")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	const std::string File = "Prefabs/Lamp.prefab.json";
+	Fixture.Ok("CreateEntity", FJson{{"Name", "Lamp"}, {"Components", {{"PointLight", {{"Intensity", 12.0f}}}}}});
+	Fixture.Ok("SavePrefab", FJson{{"Entity", "Lamp"}, {"Path", File}});
+	const FJson Second = Fixture.Ok("InstantiatePrefab", FJson{{"Path", File}})["Entity"];
+	const FJson Plain = Fixture.Ok("InstantiatePrefab", FJson{{"Path", File}, {"Linked", false}})["Entity"];
+	CHECK_FALSE(Fixture.Ok("GetEntity", FJson{{"Entity", Plain}}).contains("Prefab"));
+	CHECK(Fixture.Ok("GetEntity", FJson{{"Entity", Second}})["Prefab"]["Changes"].empty());
+	const auto GetIntensity = [&Fixture](const FJson& Entity)
+	{
+		return Fixture.Ok("GetEntity", FJson{{"Entity", Entity}})["Components"]["PointLight"]["Intensity"].get<float>();
+	};
+	const auto SetLight = [&Fixture](const FJson& Entity, const char* Property, const FJson& Value)
+	{
+		FJson Light = FJson::object();
+		Light[Property] = Value;
+		FJson Components = FJson::object();
+		Components["PointLight"] = Light;
+		Fixture.Ok("SetComponents", FJson{{"Entity", Entity}, {"Components", Components}});
+	};
+
+	SetLight(Second, "Intensity", 20.0f);
+	SetLight(Second, "CastShadows", false);
+	const FJson Changes = Fixture.Ok("GetEntity", FJson{{"Entity", Second}})["Prefab"]["Changes"];
+	CHECK(Changes["Components"]["PointLight"] == FJson{{"Intensity", 20.0f}, {"CastShadows", false}});
+	Fixture.Ok("RevertPrefab", FJson{{"Entity", Second}, {"Component", "PointLight"}, {"Property", "Intensity"}});
+	CHECK(GetIntensity(Second) == 12.0f);
+	CHECK(Fixture.Ok("GetEntity", FJson{{"Entity", Second}})["Prefab"]["Changes"]["Components"]["PointLight"].size() ==
+		  1);
+	FJson Reverted = Fixture.Ok("RevertPrefab", FJson{{"Entity", Second}})["Entity"];
+	CHECK(Fixture.Ok("GetEntity", FJson{{"Entity", Reverted}})["Prefab"]["Changes"].empty());
+
+	SetLight(Reverted, "Intensity", 30.0f);
+	const FJson Applied = Fixture.Ok("ApplyPrefab", FJson{{"Entity", Reverted}});
+	CHECK(Applied["Prefab"] == File);
+	const FJson Roots = Fixture.Ok("GetScene")["Entities"];
+	std::vector<float> Intensities;
+	for (const FJson& Root : Roots)
+	{
+		if (Root["Name"] == "Lamp")
+		{
+			Intensities.push_back(GetIntensity(Root["Entity"]));
+		}
+	}
+	CHECK(Intensities == std::vector<float>{30.0f, 30.0f, 12.0f});
+	CHECK(Fixture.Ok("Undo")["Undone"] == "ApplyPrefab");
+	Fixture.Ok("Redo");
+
+	FJson Instance;
+	const FJson After = Fixture.Ok("GetScene");
+	for (const FJson& Root : After["Entities"])
+	{
+		if (Root.contains("Prefab"))
+		{
+			Instance = Root["Entity"];
+		}
+	}
+	CHECK(Contains(Fixture.Error("RevertPrefab", FJson{{"Entity", Instance}, {"Property", "Intensity"}}),
+				   "needs a \"Component\""));
+	CHECK(Contains(Fixture.Error("RevertPrefab", FJson{{"Entity", Instance}, {"Component", "Nothing"}}),
+				   "no such component"));
+	Fixture.Ok("BreakPrefabLink", FJson{{"Entity", Instance}});
+	for (const char* Command : {"ApplyPrefab", "RevertPrefab", "BreakPrefabLink"})
+	{
+		CHECK(Contains(Fixture.Error(Command, FJson{{"Entity", Instance}}), "no instance"));
+	}
 }
 
 TEST_CASE("Agents instantiate model files as an entity per node, with their parts' meshes and materials")
