@@ -452,7 +452,7 @@ std::optional<std::string> ChooseText(const std::string& Current, TGetChoices&& 
 	return Chosen;
 }
 
-/** The name of a bone of the model that an entity is attached to: typed, or chosen from the ones it has. */
+/** The name of a bone of the model that an entity is attached to, or has a layer on: typed, or chosen from its. */
 bool EditBone(const FEditorSession& Session, FEntity Entity, std::string& Bone)
 {
 	ReserveTextChooser();
@@ -460,7 +460,9 @@ bool EditBone(const FEditorSession& Session, FEntity Entity, std::string& Bone)
 	const auto GetBoneNames = [&Session, Entity]
 	{
 		const FScene& Scene = Session.GetScene();
-		const FEntity Player = Scene.FindAnimationPlayer(Scene.GetParent(Entity));
+		// What is attached to a model is below it, and a layer can be on the model's own entity.
+		const bool bLayer = Scene.GetRegistry().HasComponent<FAnimationLayerComponent>(Entity);
+		const FEntity Player = Scene.FindAnimationPlayer(bLayer ? Entity : Scene.GetParent(Entity));
 		std::vector<std::string> Names;
 		if (const FSkeleton* Skeleton =
 				Player.IsNull()

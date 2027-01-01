@@ -81,6 +81,11 @@ void URecorderComponent::NotifyJointBroken(AActor* Joint)
 	Record(*GetOwner(), GetName() + ".JointBroken " + Joint->GetName());
 }
 
+void URecorderComponent::NotifyAnimationEvent(const FString& Event, AActor* Model)
+{
+	Record(*GetOwner(), GetName() + "." + Event + " " + Model->GetName());
+}
+
 std::function<void(ATestActor&)> ATestActor::OnBeginPlay;
 
 ATestActor::ATestActor()
@@ -156,6 +161,15 @@ void ATestActor::NotifyJointBroken(AActor* Joint)
 	if (OnJointBroken)
 	{
 		OnJointBroken(*this);
+	}
+}
+
+void ATestActor::NotifyAnimationEvent(const FString& Event, AActor* Model)
+{
+	Record(*this, Event + " " + Model->GetName());
+	if (Event == "End")
+	{
+		Destroy();
 	}
 }
 

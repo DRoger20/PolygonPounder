@@ -1,6 +1,7 @@
 #include "Gameplay/CharacterAnimationComponent.h"
 
 #include "Gameplay/Actor.h"
+#include "Gameplay/World.h"
 
 #include <algorithm>
 #include <cmath>
@@ -38,11 +39,14 @@ void UCharacterAnimationComponent::TickComponent(float DeltaSeconds)
 		return;
 	}
 	// The game's code can also put another one on the player itself, which ends it too.
-	if (Playing.IsValid() && (Player->bFinished || Player->AnimationId != Playing.Id))
+	const FAnimationPlayback& Playback = PlayingLayer ? static_cast<const FAnimationPlayback&>(*PlayingLayer)
+													  : static_cast<const FAnimationPlayback&>(*Player);
+	if (Playing.IsValid() && (Playback.bFinished || Playback.AnimationId != Playing.Id))
 	{
 		Playing = FAnimationAsset();
+		PlayingLayer = {};
 	}
-	if (!Playing.IsValid())
+	if (!Playing.IsValid() || PlayingLayer)
 	{
 		PlayMovement(*Player, DeltaSeconds);
 	}
@@ -105,7 +109,7 @@ void UCharacterAnimationComponent::PlayMovement(FAnimationPlayerComponent& Playe
 	}
 }
 
-bool UCharacterAnimationComponent::PlayAnimation(FAnimationAsset Animation, float PlayRate)
+bool UCharacterAnimationComponent::PlayAnimation(FAnimationAsset Animation, float PlayRate, const FString& FromBone)
 {
 	const TComponentRef<FAnimationPlayerComponent> Player =
 		GetOwner()->FindComponentInChildren<FAnimationPlayerComponent>();
@@ -113,9 +117,33 @@ bool UCharacterAnimationComponent::PlayAnimation(FAnimationAsset Animation, floa
 	{
 		return false;
 	}
+	StopAnimation();
+	Playing = Animation;
+	if (!FromBone.empty())
+	{
+		AActor* const Model = GetOwner()->GetWorld()->GetActor(Player.GetEntity());
+		PlayingLayer = Model->FindComponent<FAnimationLayerComponent>();
+		if (!PlayingLayer)
+		{
+			PlayingLayer = Model->AddComponent<FAnimationLayerComponent>();
+		}
+		PlayingLayer->Bone = FromBone;
+		PlayingLayer->Play(Animation.Id, false);
+		PlayingLayer->PlayRate = PlayRate;
+		return true;
+	}
 	Player->Play(Animation.Id, false);
 	Player->PlayRate = PlayRate;
-	Playing = Animation;
 	bJumping = false;
 	return true;
+}
+
+void UCharacterAnimationComponent::StopAnimation()
+{
+	if (PlayingLayer && PlayingLayer->AnimationId == Playing.Id)
+	{
+		PlayingLayer->Stop();
+	}
+	PlayingLayer = {};
+	Playing = FAnimationAsset();
 }

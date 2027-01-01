@@ -523,6 +523,7 @@ void UWorld::RunFrame(double InDeltaSeconds, bool bGamePaused)
 	TimeSeconds += bGamePaused ? 0.0 : InDeltaSeconds;
 	FollowScene();
 	DeliverButtonEvents();
+	DeliverAnimationEvents();
 	// Input first, so that pawns move in the frame their keys are pressed.
 	const std::vector<APlayerController*> Players = PlayerControllers;
 	for (APlayerController* Player : Players)
@@ -1157,6 +1158,53 @@ void UWorld::DeliverButtonEvents()
 			case EButtonEvent::Clicked:
 				Button.OnClicked.Broadcast();
 				break;
+		}
+	}
+}
+
+void UWorld::DeliverAnimationEvents()
+{
+	// Found first: what hears of one may change what plays, and the scene.
+	std::vector<std::pair<FEntity, std::string>> Events;
+	const auto Gather = [&Events](FEntity Entity, const FAnimationPlayback& Playback)
+	{
+		for (const std::string& Event : Playback.Events)
+		{
+			Events.emplace_back(Entity, Event);
+		}
+	};
+	const FRegistry& Registry = Scene.GetRegistry();
+	Registry.ForEach<FAnimationPlayerComponent>(Gather);
+	Registry.ForEach<FAnimationLayerComponent>(Gather);
+	for (const auto& [Entity, Event] : Events)
+	{
+		std::vector<FEntity> Above;
+		for (FEntity Each = Registry.IsValid(Entity) ? Entity : NullEntity; !Each.IsNull();
+			 Each = Scene.GetParent(Each))
+		{
+			Above.push_back(Each);
+		}
+		for (const FEntity Each : Above)
+		{
+			const auto Found = ActorsByEntity.find(Each);
+			if (Found == ActorsByEntity.end() || Found->second->bPendingKill)
+			{
+				continue;
+			}
+			AActor& Actor = *Found->second;
+			AActor* const Model = GetActor(Entity);
+			if (Model == nullptr || Model->bPendingKill)
+			{
+				break;
+			}
+			Actor.NotifyAnimationEvent(Event, Model);
+			for (size_t Index = 0; Index < Actor.Components.size() && !Actor.bPendingKill; ++Index)
+			{
+				if (!Actor.Components[Index]->bPendingKill)
+				{
+					Actor.Components[Index]->NotifyAnimationEvent(Event, Model);
+				}
+			}
 		}
 	}
 }

@@ -1888,6 +1888,44 @@ struct FScriptHost::FImpl
 		}
 	}
 
+	/** The scripts of an animation's entity hear of its events, and then those of every entity above it. */
+	void DeliverAnimationEvents(FScene& Scene)
+	{
+		const FRegistry& Registry = Scene.GetRegistry();
+		std::vector<std::pair<FEntity, std::string>> Events;
+		const auto Gather = [&Events](FEntity Entity, const FAnimationPlayback& Playback)
+		{
+			for (const std::string& Event : Playback.Events)
+			{
+				Events.emplace_back(Entity, Event);
+			}
+		};
+		Registry.ForEach<FAnimationPlayerComponent>(Gather);
+		Registry.ForEach<FAnimationLayerComponent>(Gather);
+		for (const auto& [Model, Event] : Events)
+		{
+			std::vector<FEntity> Entities;
+			for (FEntity Entity = Registry.IsValid(Model) ? Model : NullEntity; !Entity.IsNull();
+				 Entity = Scene.GetParent(Entity))
+			{
+				Entities.push_back(Entity);
+			}
+			for (const FEntity Entity : Entities)
+			{
+				ForEachStarted(Scene,
+							   Entity,
+							   [&, &Event = Event, &Model = Model](intptr_t Handle)
+							   {
+								   ManagedApi.CallScriptWithText(Handle,
+																 static_cast<int32>(EScriptEvent::AnimationEvent),
+																 Event.data(),
+																 static_cast<int32>(Event.size()),
+																 ToHandle(Model));
+							   });
+			}
+		}
+	}
+
 	/**
 	 * Tells an entity's started scripts that it touches another one. Entities are as in
 	 * FScriptManagedApi::CallScriptWithCollision.
@@ -2066,6 +2104,7 @@ struct FScriptHost::FImpl
 		PublishTime(static_cast<float>(DeltaSeconds));
 		Sync(Scene);
 		DeliverButtonEvents(Scene);
+		DeliverAnimationEvents(Scene);
 		Broadcast(Scene, UpdateEvent, static_cast<float>(DeltaSeconds));
 		if (Context.Loop != nullptr && Context.MouseCaptured)
 		{

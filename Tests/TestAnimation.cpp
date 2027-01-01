@@ -5,16 +5,20 @@
 
 #include "Core/Animation.h"
 #include "Core/AnimationAssets.h"
+#include "Core/AnimationEvents.h"
 #include "Core/AnimationImport.h"
 #include "Core/MeshImport.h"
 #include "Core/Scene.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
+#include <cmath>
 #include <filesystem>
 #include <fstream>
 #include <limits>
 #include <string>
+#include <utility>
+#include <vector>
 
 namespace
 {
@@ -166,8 +170,8 @@ TEST_SUITE("Animation")
 		// A step longer than many loops still ends inside.
 		Player.bPlaying = true;
 		Player.PlayRate = 1.0f;
-		Library.Update(Scene, 1001.0f);
-		CHECK(Player.Position == doctest::Approx(0.0f).epsilon(0.001));
+		Library.Update(Scene, 1001.5f);
+		CHECK(Player.Position == doctest::Approx(0.5f).epsilon(0.001));
 	}
 
 	TEST_CASE_FIXTURE(FAnimationFixture, "An animation that does not loop finishes in its last pose")
@@ -311,6 +315,350 @@ TEST_SUITE("Animation")
 		Player.AnimationId = Wait;
 		System.OnPausedUpdate(Scene, 0.5);
 		CHECK(IsNear(GetBone(), glm::vec3(0.0f, 10.0f, 0.0f)));
+	}
+
+	TEST_CASE_FIXTURE(FAnimationFixture, "A player says which events its animation came to")
+	{
+		FAnimationClip Clip = MakeClip("Steps", 2.0f, glm::vec3(0.0f), glm::vec3(2.0f, 0.0f, 0.0f));
+		Clip.Events = {{1.5f, "Right"}, {0.5f, "Left"}, {0.0f, "Start"}, {9.0f, "End"}, {-1.0f, "Early"}};
+		const FAnimationId Steps = Library.AddAnimation(Clip);
+		// Put in order, and into the animation.
+		const std::vector<FAnimationEvent>& Kept = Library.FindAnimation(Steps)->Events;
+		REQUIRE(Kept.size() == 5);
+		CHECK(Kept[0].Name == "Start");
+		CHECK(Kept[1].Name == "Early");
+		CHECK(Kept[1].Time == 0.0f);
+		CHECK(Kept[4].Time == 2.0f);
+
+		using FNames = std::vector<std::string>;
+		FAnimationPlayerComponent& Player = Add(Steps);
+		const auto PlayOn = [&](float Seconds)
+		{
+			Library.Update(Scene, Seconds);
+			return Player.Events;
+		};
+		// Nothing comes while time stands still, and nothing is lost by that.
+		CHECK(PlayOn(0.0f).empty());
+		CHECK(PlayOn(0.25f) == FNames{"Start", "Early"});
+		CHECK(PlayOn(0.25f) == FNames{"Left"});
+		CHECK(PlayOn(0.25f).empty());
+		CHECK(PlayOn(1.25f) == FNames{"Right", "End"});
+		// It stands at the very end, and then begins again.
+		CHECK(Player.Position == 2.0f);
+		CHECK(PlayOn(0.5f) == FNames{"Start", "Early", "Left"});
+		CHECK(Player.Position == 0.5f);
+		CHECK(PlayOn(2.0f) == FNames{"Right", "End", "Start", "Early", "Left"});
+		// A long wait says them a few times, not a thousand.
+		const size_t NumAfterLong = PlayOn(2000.0f).size();
+		CHECK(NumAfterLong == 15);
+		CHECK(Player.Position == doctest::Approx(0.5f));
+
+		// A jump passes over what is between, but not over what is there.
+		Player.Position = 1.5f;
+		CHECK(PlayOn(0.25f) == FNames{"Right"});
+		// Backwards.
+		Player.PlayRate = -2.0f;
+		CHECK(PlayOn(0.25f) == FNames{"Right"});
+		CHECK(PlayOn(1.0f) == FNames{"Left", "Early", "Start", "End", "Right"});
+		CHECK(Player.Position == doctest::Approx(1.25f));
+
+		// What fades out is silent, and so is what does not play.
+		Player.PlayRate = 1.0f;
+		Player.Play(Walk);
+		CHECK(PlayOn(0.1f).empty());
+		Player.Play(Steps, false);
+		Player.bPlaying = false;
+		CHECK(PlayOn(1.0f).empty());
+		Player.bPlaying = true;
+		CHECK(PlayOn(5.0f) == FNames{"Start", "Early", "Left", "Right", "End"});
+		CHECK(Player.bFinished);
+		CHECK(PlayOn(1.0f).empty());
+
+		// Of a pose they come once, when it is taken.
+		FAnimationClip Pose = MakeClip("Pose", 0.0f, glm::vec3(0.0f), glm::vec3(0.0f));
+		Pose.Events = {{0.0f, "Posed"}};
+		Player.Play(Library.AddAnimation(Pose));
+		CHECK(PlayOn(0.1f) == FNames{"Posed"});
+		CHECK(PlayOn(0.1f).empty());
+		Library.SetEvents(Steps, {{0.1f, "Other"}});
+		Player.Play(Steps);
+		CHECK(PlayOn(0.2f) == FNames{"Other"});
+		Library.SetEvents(InvalidAnimationId, {});
+	}
+
+	TEST_CASE("A layer moves its bone and those that hang from it, and fades in and out")
+	{
+		// Hips with a leg and a spine, which has an arm.
+		FAnimationLibrary Library;
+		std::vector<FSkeletonBone> Bones(4);
+		const char* const Names[] = {"Hips", "Leg", "Spine", "Arm"};
+		const int32 Parents[] = {-1, 0, 0, 2};
+		for (size_t Index = 0; Index < Bones.size(); ++Index)
+		{
+			Bones[Index].Name = Names[Index];
+			Bones[Index].Parent = Parents[Index];
+		}
+		const FSkeletonId Skeleton = Library.AddSkeleton(FSkeleton(Bones));
+		const auto MakePose = [&](const char* Name, float X)
+		{
+			FAnimationClip Clip;
+			Clip.Name = Name;
+			Clip.Duration = 1.0f;
+			for (const char* Bone : Names)
+			{
+				FAnimationTrack Track;
+				Track.Bone = Bone;
+				Track.Positions = {{0.0f, glm::vec3(X, 0.0f, 0.0f)}, {1.0f, glm::vec3(X, 1.0f, 0.0f)}};
+				Clip.Tracks.push_back(Track);
+			}
+			return Library.AddAnimation(Clip);
+		};
+		const FAnimationId Run = MakePose("Run", 1.0f);
+		const FAnimationId Reload = MakePose("Reload", 10.0f);
+		const FAnimationId Wave = MakePose("Wave", 20.0f);
+
+		FScene Scene;
+		FRegistry& Registry = Scene.GetRegistry();
+		const FEntity Model = Scene.CreateEntity("Model");
+		FAnimationPlayerComponent& Player = Registry.AddComponent<FAnimationPlayerComponent>(Model);
+		Player.SkeletonId = Skeleton;
+		Player.AnimationId = Run;
+		Player.bPlaying = false;
+		FAnimationLayerComponent& Layer = Registry.AddComponent<FAnimationLayerComponent>(Model);
+		Layer.Bone = "Spine";
+		Layer.BlendTime = 0.5f;
+		const auto GetBone = [&](const char* Name) { return glm::vec3((*Player.Pose.FindBone(Name))[3]); };
+
+		// Without an animation it does nothing.
+		Library.Update(Scene, 0.1f);
+		CHECK(GetBone("Arm").x == doctest::Approx(3.0f));
+		Layer.Play(Reload);
+		Library.Update(Scene, 0.25f);
+		CHECK(Layer.Fade == doctest::Approx(0.5f));
+		CHECK(Layer.Duration == 1.0f);
+		// Halfway from 1 to 10, for the spine and for the arm, and the legs run on.
+		CHECK(GetBone("Hips").x == doctest::Approx(1.0f));
+		CHECK(GetBone("Leg").x == doctest::Approx(2.0f));
+		CHECK(GetBone("Spine").x == doctest::Approx(1.0f + 5.5f));
+		CHECK(GetBone("Arm").x == doctest::Approx(1.0f + 11.0f));
+		Library.Update(Scene, 0.25f);
+		CHECK(GetBone("Arm").x == doctest::Approx(21.0f));
+		CHECK(GetBone("Spine").y == doctest::Approx(0.5f));
+		Layer.Weight = 0.5f;
+		Library.Update(Scene, 0.0f);
+		CHECK(GetBone("Spine").x == doctest::Approx(6.5f));
+		Layer.Weight = 1.0f;
+
+		// Another one blends over from it.
+		Layer.Play(Wave);
+		Library.Update(Scene, 0.25f);
+		CHECK(Layer.Fade == 1.0f);
+		CHECK(GetBone("Spine").x == doctest::Approx(1.0f + 15.0f));
+		Library.Update(Scene, 0.75f);
+		CHECK(Layer.bFinished);
+		CHECK(Layer.Fade == 0.0f);
+		// Once it has come to its end, it fades out.
+		CHECK(GetBone("Arm").x == doctest::Approx(3.0f));
+		// The same one again, and after that the other, from its beginning and at once.
+		Layer.Play(Wave);
+		Layer.BlendTime = 0.0f;
+		Library.Update(Scene, 0.25f);
+		CHECK(Layer.Position == doctest::Approx(0.25f));
+		CHECK(GetBone("Spine").x == doctest::Approx(21.0f));
+		Layer.AnimationId = Reload;
+		Library.Update(Scene, 0.5f);
+		CHECK(Layer.Position == doctest::Approx(0.5f));
+		CHECK(GetBone("Spine").x == doctest::Approx(11.0f));
+		Layer.BlendTime = 0.5f;
+		Layer.Stop();
+		Library.Update(Scene, 0.25f);
+		CHECK(GetBone("Spine").x == doctest::Approx(6.5f));
+		CHECK(Layer.Duration == 0.0f);
+		Library.Update(Scene, 0.5f);
+		CHECK(GetBone("Spine").x == doctest::Approx(2.0f));
+		CHECK_FALSE(Layer.Current.has_value());
+		CHECK(Layer.Position == 0.0f);
+
+		// Later ones in the Outliner lie over those before, whenever they were made.
+		const FEntity Second = Scene.CreateEntity("Second");
+		const FEntity First = Scene.CreateEntity("First");
+		const FEntity Folder = Scene.CreateEntity("Folder");
+		REQUIRE(Scene.SetParent(Folder, Model));
+		REQUIRE(Scene.SetParent(First, Folder));
+		REQUIRE(Scene.SetParent(Second, Model));
+		for (const auto& [Entity, Animation] : {std::pair(Second, Wave), std::pair(First, Reload)})
+		{
+			FAnimationLayerComponent& Each = Registry.AddComponent<FAnimationLayerComponent>(Entity);
+			Each.BlendTime = 0.0f;
+			Each.Play(Animation, true);
+		}
+		Library.Update(Scene, 0.1f);
+		CHECK(GetBone("Hips").x == doctest::Approx(20.0f));
+		REQUIRE(Scene.SetParent(First, Model));
+		Library.Update(Scene, 0.1f);
+		CHECK(GetBone("Hips").x == doctest::Approx(10.0f));
+		// The editor shows them too, where their Position is.
+		Registry.GetComponent<FAnimationLayerComponent>(First).Position = 0.75f;
+		Library.UpdatePoses(Scene);
+		CHECK(GetBone("Hips").x == doctest::Approx(10.0f));
+		CHECK(GetBone("Hips").y == doctest::Approx(0.75f));
+		CHECK(Registry.GetComponent<FAnimationLayerComponent>(First).Duration == 1.0f);
+	}
+
+	TEST_CASE("An additive layer adds what its animation does since its first frame")
+	{
+		FAnimationLibrary Library;
+		FSkeletonBone Bone;
+		Bone.Name = "Head";
+		const FSkeletonId Skeleton = Library.AddSkeleton(FSkeleton({Bone}));
+		const auto MakeTurn = [&](const char* Name, float FromDegrees, float ToDegrees, float Height, float Scale)
+		{
+			const glm::vec3 Up(0.0f, 1.0f, 0.0f);
+			FAnimationClip Clip;
+			Clip.Name = Name;
+			Clip.Duration = 1.0f;
+			FAnimationTrack Track;
+			Track.Bone = "Head";
+			Track.Positions = {{0.0f, glm::vec3(0.0f, 5.0f, 0.0f)}, {1.0f, glm::vec3(0.0f, 5.0f + Height, 0.0f)}};
+			Track.Rotations = {{0.0f, glm::angleAxis(glm::radians(FromDegrees), Up)},
+							   {1.0f, glm::angleAxis(glm::radians(ToDegrees), Up)}};
+			Track.Scales = {{0.0f, glm::vec3(2.0f, 0.0f, 2.0f)}, {1.0f, glm::vec3(2.0f * Scale, 3.0f, 2.0f * Scale)}};
+			Clip.Tracks.push_back(Track);
+			return Library.AddAnimation(Clip);
+		};
+		FScene Scene;
+		const FEntity Model = Scene.CreateEntity("Model");
+		FAnimationPlayerComponent& Player = Scene.GetRegistry().AddComponent<FAnimationPlayerComponent>(Model);
+		Player.SkeletonId = Skeleton;
+		Player.AnimationId = MakeTurn("Look", 30.0f, 30.0f, 0.0f, 1.0f);
+		Player.bPlaying = false;
+		FAnimationLayerComponent& Layer = Scene.GetRegistry().AddComponent<FAnimationLayerComponent>(Model);
+		Layer.bAdditive = true;
+		Layer.AnimationId = MakeTurn("Nod", 50.0f, 90.0f, 2.0f, 3.0f);
+		Layer.bPlaying = false;
+		Layer.BlendTime = 0.0f;
+		const auto CheckPose = [&](float Degrees, float Height, float Width)
+		{
+			Library.Update(Scene, 0.1f);
+			const glm::mat4 Pose = *Player.Pose.FindBone("Head");
+			CHECK(Pose[3].y == doctest::Approx(Height));
+			const glm::vec3 Side(Pose[0]);
+			CHECK(glm::length(Side) == doctest::Approx(Width));
+			CHECK(glm::degrees(std::atan2(-Side.z, Side.x)) == doctest::Approx(Degrees));
+		};
+		// At its beginning it adds nothing, wherever it looks itself.
+		CheckPose(30.0f, 5.0f, 2.0f);
+		Layer.Position = 1.0f;
+		CheckPose(30.0f + 40.0f, 7.0f, 6.0f);
+		Layer.Weight = 0.5f;
+		CheckPose(30.0f + 20.0f, 6.0f, 4.0f);
+		Layer.Weight = std::numeric_limits<float>::quiet_NaN();
+		CheckPose(30.0f, 5.0f, 2.0f);
+	}
+
+	TEST_CASE_FIXTURE(FAnimationFixture, "Layers without a bone or a player do nothing, and say why once")
+	{
+		const FScopedLogCapture Log(ELogVerbosity::Warning);
+		Add(Wait);
+		const FEntity Alone = Scene.CreateEntity("Alone");
+		Scene.GetRegistry().AddComponent<FAnimationLayerComponent>(Alone).Bone = "Spine";
+		FAnimationLayerComponent& Layer = Scene.GetRegistry().AddComponent<FAnimationLayerComponent>(Entity);
+		Layer.Bone = "Wing";
+		Layer.Play(Walk, true);
+		Library.Update(Scene, 1.0f);
+		Library.Update(Scene, 0.1f);
+		CHECK(IsNear(GetBone(), glm::vec3(0.0f, 10.0f, 0.0f)));
+		CHECK(Log.Count("'Player' has an animation layer from the bone 'Wing', which its model does not have") == 1);
+		CHECK(Log.Count("'Alone' has an animation layer from the bone 'Spine', but no entity above it") == 1);
+		// Its time passes all the same, so events come.
+		CHECK(Layer.Position > 1.0f);
+	}
+
+	TEST_CASE("The events of a model's animations are in a file beside it")
+	{
+		const std::filesystem::path Root = std::filesystem::temp_directory_path() / "PolygonPounderAnimationEvents";
+		std::filesystem::remove_all(Root);
+		std::filesystem::create_directories(Root);
+		const std::filesystem::path Model = Root / "Pole.fbx";
+		std::ofstream(Model, std::ios::binary) << MakePoleFbx();
+		const std::filesystem::path File = Root / "Pole.fbx.events.json";
+		CHECK(GetAnimationEventsFile(Model) == File);
+		CHECK(LoadAnimationEvents(Model).value().empty());
+
+		FAnimationEvents Events;
+		Events["Bend"] = {{0.25f, "Creak"}, {0.5f, "Snap"}};
+		Events["Slide"] = {};
+		std::string Error;
+		REQUIRE(SaveAnimationEvents(Model, Events, Error));
+		FAnimationEvents Loaded = LoadAnimationEvents(Model).value();
+		REQUIRE(Loaded.size() == 1);
+		REQUIRE(Loaded["Bend"].size() == 2);
+		CHECK(Loaded["Bend"][0].Time == 0.25f);
+		CHECK(Loaded["Bend"][1].Name == "Snap");
+
+		FAnimationLibrary Library;
+		FAssetManager Assets(Root);
+		RegisterAnimationAssets(Assets, Library);
+		for (const char* Reference : {"Pole.fbx", "Pole.fbx#Bend"})
+		{
+			const FAnimationClip* Clip = Library.FindAnimation(Assets.Load(EAssetType::Animation, Reference));
+			REQUIRE(Clip != nullptr);
+			REQUIRE(Clip->Events.size() == 2);
+			CHECK(Clip->Events[0].Name == "Creak");
+		}
+		CHECK(Library.FindAnimation(Assets.Load(EAssetType::Animation, "Pole.fbx#Slide"))->Events.empty());
+
+		// Without events there is no file.
+		REQUIRE(SaveAnimationEvents(Model, {}, Error));
+		CHECK_FALSE(std::filesystem::exists(File));
+		REQUIRE(SaveAnimationEvents(Model, {}, Error));
+		CHECK_FALSE(SaveAnimationEvents(Root / "Nowhere" / "Pole.fbx", Events, Error));
+		CHECK(Error.find("Cannot write") != std::string::npos);
+
+		// People and agents write it too: what is wrong is said, and the rest counts.
+		const auto Load = [&](const std::string& Text)
+		{
+			std::ofstream(File, std::ios::binary) << Text;
+			return LoadAnimationEvents(Model);
+		};
+		const std::string Head = R"({ "Format": "PolygonPounder.AnimationEvents", "Version": 1)";
+		const FScopedLogCapture Log(ELogVerbosity::Warning);
+		Loaded = Load(Head + R"(, "Animations": { "Bend": [{ "Time": 1, "Name": "Good" }, { "Time": -1, "Name": "Bad" },
+			{ "Time": 1 }, { "Name": "Never" }, 7], "Slide": 3 } })")
+					 .value();
+		REQUIRE(Loaded.size() == 1);
+		REQUIRE(Loaded["Bend"].size() == 1);
+		CHECK(Loaded["Bend"][0].Name == "Good");
+		CHECK(Log.Count("Pole.fbx.events.json: 'Bend': the event 'Bad' needs a Time") == 1);
+		CHECK(Log.Count("'Bend': an event needs a Name") == 1);
+		CHECK(Log.Count("the event 'Never' needs a Time") == 1);
+		CHECK(Log.Count("an event is an object") == 1);
+		CHECK(Log.Count("the events of 'Slide' are not a list") == 1);
+		CHECK_FALSE(Load(Head + "}").has_value());
+		CHECK(Log.Count("\"Animations\" is not an object") == 1);
+		CHECK_FALSE(Load("[1, 2]").has_value());
+		CHECK_FALSE(
+			Load(R"({ "Format": "PolygonPounder.AnimationEvents", "Version": 2, "Animations": {} })").has_value());
+		CHECK(Log.Count("not \"Format\"") == 2);
+		CHECK_FALSE(Load("{ Nonsense").has_value());
+
+		// What the editor saves for one animation leaves the others alone, and a file with a mistake in it too.
+		const FAnimationId Bend = Assets.Find(EAssetType::Animation, "Pole.fbx#Bend");
+		CHECK_FALSE(SaveAnimationEventsOf(Assets, Library, Bend, {{0.1f, "New"}}, Error));
+		CHECK(Error.find("Pole.fbx.events.json cannot be read") != std::string::npos);
+		CHECK(Library.FindAnimation(Bend)->Events.size() == 2);
+		REQUIRE(SaveAnimationEvents(Model, {{"Slide", {{0.0f, "Scrape"}}}}, Error));
+		REQUIRE(SaveAnimationEventsOf(Assets, Library, Bend, {{0.1f, "New"}}, Error));
+		Loaded = LoadAnimationEvents(Model).value();
+		CHECK(Loaded["Slide"].size() == 1);
+		REQUIRE(Loaded["Bend"].size() == 1);
+		CHECK(Loaded["Bend"][0].Name == "New");
+		for (const char* Reference : {"Pole.fbx", "Pole.fbx#Bend"})
+		{
+			CHECK(Library.FindAnimation(Assets.Find(EAssetType::Animation, Reference))->Events.size() == 1);
+		}
+		CHECK_FALSE(SaveAnimationEventsOf(Assets, Library, Library.AddAnimation({}), {}, Error));
+		std::filesystem::remove_all(Root);
 	}
 
 	TEST_CASE_FIXTURE(FAnimationFixture, "Entities attached to a bone follow it")

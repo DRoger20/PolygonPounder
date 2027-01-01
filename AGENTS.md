@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`; see Animation), particle systems (`UpdateParticles`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems (`UpdateParticles`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`), putting an icon into an executable (`SetExecutableIcon`), the Vulkan driver a program brings along (`UseOwnVulkanDriver`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles (`FParticleRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
@@ -384,6 +384,15 @@ is not where it was. Libraries of the editor, the tests and the build are not in
   `BlendTime`; changing it again meanwhile blends from all that still shows. `Play` starts an animation anew, also the
   one that plays. `Duration` and `bFinished` are the engine's to write. Animations fit any skeleton with bones of the
   same names, whichever file they are from; what an animation does not move stays as in the skeleton.
+- `FAnimationLayerComponent` ("AnimationLayer"), on the model's entity or below it, plays an animation of its own over the
+  player's, from `Bone` on up the limb (empty: all of it), for reloading while running. It is an `FAnimationPlayback` as
+  the player is, so it blends and finishes alike; several are put on in the Outliner's order, `Weight` and `BlendTime`
+  fade them, and `bAdditive` ones add what moves from their first frame on. A layer that is over lets go of its bones.
+- Events (`FAnimationClip::Events`) are names at times of an animation, as Unreal's notifies. They are in a file beside
+  the model, `Hero.fbx.events.json` (`Core/AnimationEvents.h`), since exporters overwrite the model. `PlayOn` finds
+  those on a player's way, in order, also backwards and over loops, and leaves their names in `Events` until the next
+  update. Whoever runs the game's code passes them on in its next update: `UWorld` as `NotifyAnimationEvent` and the
+  script host as `OnAnimationEvent`, to the model's entity and to all above it, with the model's.
 - Import (`Core/AnimationImport.h`): every way FBX moves nodes is turned into position, rotation and scale keys by
   ufbx and those that a straight line gives anyway are left out. Meshes and animations of a file are read separately
   but must agree about its nodes, so both use `Core/ModelScene.h`, the only header that shows ufbx. Animations that
@@ -391,7 +400,7 @@ is not where it was. Libraries of the editor, the tests and the build are not in
 - Physics knows no skins: a collider made from a skinned mesh has the shape in its file. Characters collide as a capsule,
   and what has to be hit on a limb gets colliders on its bones (see Physics), without bodies.
 - `UCharacterAnimationComponent` shows how a character moves with `Idle`, `Walk`, `Run`, `Jump` and `Fall`, as a
-  simple animation blueprint would, and `PlayAnimation` puts an attack over that.
+  simple animation blueprint would, and `PlayAnimation` puts an attack over that, from a bone on with a layer.
 - Tests: `Tests/AnimatedFbx.h` writes FBX files with bones, skins and animations (`MakePoleFbx`); `TestAnimation.cpp`,
   `TestAnimationImport.cpp`, `Gameplay/TestCharacterAnimation.cpp`, and `Graphics/TestSkinnedMeshes.cpp`, which looks
   at pixels, shadows, clicks and outlines of the bent pole.
@@ -633,6 +642,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   OnUpdate, to the scripts of the button's entity and then of every entity above it (OnButtonClicked, OnButtonPressed,
   OnButtonReleased, OnButtonHovered, OnButtonUnhovered, with the button's entity), so a menu's script hears of all its
   buttons. Events about another entity, these and the collisions, go through `CallScriptWithEntity`.
+- Animation events go the same way, as OnAnimationEvent with the event's name and the model's entity
+  (`CallScriptWithText`).
 - A host outlives play sessions (the runtime starts once): `FScriptSessionSystem` runs one session's scripts, connects
   the host to what the session has (`FScriptSessionDesc`: physics, audio, input, buttons), and when destroyed runs every
   OnDestroy and disconnects it. Add it after the systems of those so `FEngineLoop` destroys it first. Given the loop it
@@ -843,7 +854,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   the viewport in the middle with Place Actors left of it, and the main toolbar (Save, Compile, and icon buttons to
   play, pause, step and stop) below the menus. `Editor/EditorStyle.h` gives ImGui Unreal's dark greys with a blue accent, and the
   engine's font, Roboto. The dock space is named after the
-  default layout's version (`EditorLayout.3`): change the name with the layout, or ini files keep the old one.
+  default layout's version (`EditorLayout.4`): change the name with the layout, or ini files keep the old one.
 - Place Actors (`Editor/PlaceActors.h`) offers the engine's entities by Unreal's categories (an empty actor, a camera, a
   player start, lights, the built-in shapes with colliders, effects from fire to rain, trigger volumes, an ambient sound, the widgets of a user
   interface) and every placeable actor class under All Classes (`GetPlaceableActors`), each a prefab document (`MakePlaceableDocument`). A click places
@@ -895,6 +906,10 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `FEditorSession::SavePrefab`: the entity with all below it, standing at the origin, at its own height if it is a root,
   so that copies are where they are put. The scene keeps no link to the file, and no undo step. Files are asked for in
   one way (`FEditor::RequestFile`, `EFileRequest`), whatever they are for.
+- The Animation panel (`Editor/AnimationPanel.h`) shows the selected player's or layer's animation along a timeline, plays
+  it without touching the scene (`FAnimationPanel::UpdatePoses` poses it at a time of the panel's own), and edits its
+  events, which are saved at once (`SaveAnimationEventsOf`) and are in no undo history. `Editor/Timeline.h` has the
+  times, the head and the marks that the mouse drags, for any panel with a timeline.
 - The nav mesh in the viewport: P and the Nav Mesh button show it, as in Unreal, and so does selecting an entity with a
   NavMeshBounds. The editor has a navigation system of its own (`FEditorDesc::Navigation`, `GetNavigation`), which follows
   the scene while it is shown or asked (`UpdateNow`); a game that plays has another one.
@@ -1011,7 +1026,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), save prefabs (`SavePrefab`), list what is in a model file (`DescribeModel`), find ways over the nav mesh (`FindPath`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  (`SetInput`), save prefabs (`SavePrefab`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
   `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The

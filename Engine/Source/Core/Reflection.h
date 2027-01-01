@@ -385,7 +385,7 @@ FPropertyInfo&
 TComponentTypeBuilder<TComponent>::AddProperty(std::string&& Name, std::string&& Description, EPropertyFlags Flags)
 {
 	using FTraits = TMemberPointerTraits<decltype(Member)>;
-	static_assert(std::is_same_v<typename FTraits::FClass, TComponent>, "Member belongs to another type");
+	static_assert(std::is_base_of_v<typename FTraits::FClass, TComponent>, "Member belongs to another type");
 
 	PP_CHECKF(!Name.empty(), "Property names cannot be empty");
 	PP_CHECKF(Info.FindProperty(Name) == nullptr, "Duplicate property name");

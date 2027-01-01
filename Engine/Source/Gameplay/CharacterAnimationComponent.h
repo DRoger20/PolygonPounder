@@ -2,6 +2,7 @@
 
 #include "Core/Components.h"
 #include "Gameplay/ActorComponent.h"
+#include "Gameplay/ComponentRef.h"
 #include "Gameplay/GameTypes.h"
 
 #include "Gameplay/CharacterAnimationComponent.generated.h"
@@ -44,11 +45,13 @@ public:
 
 	/**
 	 * Plays an animation once over all that, such as an attack, and then goes on with what the character does. Called
-	 * again it starts anew. False if there is no such animation, or no model to play it on.
+	 * again it starts anew. With a bone, such as the lowest one of the spine, it only moves that and all that hangs
+	 * from it, and the legs go on walking: reloading, waving (an AnimationLayer on the model's entity, which is added
+	 * if it has none). False if there is no such animation, or no model to play it on.
 	 */
-	bool PlayAnimation(FAnimationAsset Animation, float PlayRate = 1.0f);
+	bool PlayAnimation(FAnimationAsset Animation, float PlayRate = 1.0f, const FString& FromBone = FString());
 	/** Ends what PlayAnimation started. */
-	void StopAnimation() { Playing = FAnimationAsset(); }
+	void StopAnimation();
 	/** What PlayAnimation started has not come to its end. */
 	bool IsPlayingAnimation() const { return Playing.IsValid(); }
 
@@ -57,6 +60,8 @@ private:
 	void PlayMovement(FAnimationPlayerComponent& Player, float DeltaSeconds);
 
 	FAnimationAsset Playing;
+	/** Where Playing plays, if that is only on some bones. */
+	TComponentRef<FAnimationLayerComponent> PlayingLayer;
 	float SecondsInAir = 0.0f;
 	/** It left the ground by itself, and Jump has not come to its end. */
 	bool bJumping = false;

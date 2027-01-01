@@ -8,7 +8,9 @@
 #include <map>
 #include <memory>
 #include <set>
+#include <span>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -38,6 +40,17 @@ struct FAnimationTrack
 	void Sample(float Time, FTransformComponent& InOutTransform) const;
 };
 
+/**
+ * Something that the game's code hears of when an animation comes to it: a foot is on the ground, a hand is at the
+ * sword. Unreal's animation notifies.
+ */
+struct FAnimationEvent
+{
+	/** Seconds from the animation's beginning. */
+	float Time = 0.0f;
+	std::string Name;
+};
+
 /** One animation: a walk, a jump, a door that opens. */
 struct FAnimationClip
 {
@@ -46,6 +59,11 @@ struct FAnimationClip
 	float Duration = 0.0f;
 	/** The bones it moves. It leaves all others as they are in the skeleton. */
 	std::vector<FAnimationTrack> Tracks;
+	/** In order of time, and none after Duration. Model files have none: Core/AnimationEvents.h. */
+	std::vector<FAnimationEvent> Events;
+
+	/** Puts events in order, and those before the beginning or after the end to there. */
+	void SetEvents(std::vector<FAnimationEvent> InEvents);
 };
 
 /**
@@ -59,41 +77,80 @@ public:
 	/** Keeps a skeleton for good. */
 	FSkeletonId AddSkeleton(FSkeleton Skeleton);
 	FAnimationId AddAnimation(FAnimationClip Clip);
+	/** Changes the events of an animation, for tools. */
+	void SetEvents(FAnimationId Id, std::vector<FAnimationEvent> Events);
 
 	/** Null for ids that are none. */
 	const FSkeleton* FindSkeleton(FSkeletonId Id) const;
 	const FAnimationClip* FindAnimation(FAnimationId Id) const;
 
 	/**
-	 * Plays the animations of all the scene's players on by DeltaSeconds, and poses their skeletons. With 0 only what
-	 * the game changed counts. Logs attachments to bones that are not there (FBoneAttachmentComponent), each once.
+	 * Plays the animations of all the scene's players and layers on by DeltaSeconds, and poses the skeletons. With 0
+	 * only what the game changed counts. What events came is in FAnimationPlayback::Events then, for the next frame's
+	 * code. Logs bones that are not there (FBoneAttachmentComponent, FAnimationLayerComponent), each once.
 	 */
 	void Update(FScene& Scene, float DeltaSeconds);
 
 	/**
-	 * Poses the skeletons where the players' Position says, without any blending or time: how the editor shows a scene
-	 * that is not playing. The only other thing it writes is Duration.
+	 * Poses the skeletons where the players' and the layers' Position says, without any blending or time: how the
+	 * editor shows a scene that is not playing. The only other thing it writes is Duration.
 	 */
 	void UpdatePoses(FScene& Scene);
 
 private:
+	/** The layers of each player that has any, in the order in which they lie over each other. */
+	using FPlayerLayers = std::unordered_map<FEntity, std::vector<FEntity>>;
+
+	static FPlayerLayers FindLayers(const FScene& Scene);
+
 	/** The bone each of a clip's tracks moves in a skeleton, -1 for none. */
 	const std::vector<int32>& GetTrackBones(FSkeletonId Skeleton, FAnimationId Animation);
 
 	void ReportMissingBones(const FScene& Scene);
 
-	/** Poses a skeleton with animations blended over each other, each by its weight. */
-	void Evaluate(FAnimationPlayerComponent& Player, const FAnimationLayer* Layers, size_t NumLayers);
+	/** Plays on by DeltaSeconds, what fades out too, and finds the events on the way. */
+	void Advance(FAnimationPlayback& Playback, float DeltaSeconds) const;
+	void AdvanceLayer(FAnimationLayerComponent& Layer, float DeltaSeconds) const;
+
+	/** Poses bones as an animation does at a time; what it does not move, as in the skeleton. */
+	void
+	SamplePose(FSkeletonId Skeleton, FAnimationId Animation, float Position, std::vector<FTransformComponent>& Out);
+
+	/**
+	 * Mixes animations over each other, each by its weight, as poses or, with bAdditive, as what they add to one:
+	 * positions to add, and rotations and scales to multiply with.
+	 */
+	void MixLayers(FSkeletonId Skeleton,
+				   std::span<const FAnimationLayer> Layers,
+				   bool bAdditive,
+				   std::vector<FTransformComponent>& Out);
+
+	/** Puts a layer that counts Alpha over BlendedPose. */
+	void ApplyLayer(FSkeletonId Skeleton,
+					const FAnimationLayerComponent& Layer,
+					std::span<const FAnimationLayer> Mixed,
+					float Alpha);
+
+	/** The layers of a playback as they are mixed: what fades out first. */
+	std::span<const FAnimationLayer> GatherMixed(const FAnimationPlayback& Playback);
+
+	/** Begins a pose with what the player plays. False if there is no skeleton. */
+	bool BeginPose(FAnimationPlayerComponent& Player, std::span<const FAnimationLayer> Mixed);
+	/** Gives BlendedPose to the player. */
+	void EndPose(FAnimationPlayerComponent& Player) const;
 
 	std::vector<std::shared_ptr<const FSkeleton>> Skeletons;
-	std::vector<std::unique_ptr<const FAnimationClip>> Animations;
+	std::vector<std::unique_ptr<FAnimationClip>> Animations;
 	std::map<std::pair<FSkeletonId, FAnimationId>, std::vector<int32>> TrackBones;
-	/** The bones that attachments were looking for in vain, with the skeleton that does not have them, if any. */
+	/** The bones that something was looking for in vain, with the skeleton that does not have them, if any. */
 	std::set<std::pair<const FSkeleton*, std::string>> MissingBones;
 	/** Kept between calls for their memory. */
 	std::vector<FTransformComponent> BlendedPose;
 	std::vector<FTransformComponent> LayerPose;
-	std::vector<FAnimationLayer> BlendedLayers;
+	std::vector<FTransformComponent> SampledPose;
+	std::vector<FTransformComponent> FirstPose;
+	std::vector<uint8> LayerBones;
+	std::vector<FAnimationLayer> MixedLayers;
 };
 
 /**

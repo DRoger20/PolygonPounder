@@ -85,6 +85,11 @@ public:
 
 	/** A joint that held the actor broke: see AActor. */
 	virtual void NotifyJointBroken(AActor* Joint) { (void)Joint; }
+	virtual void NotifyAnimationEvent(const FString& Event, AActor* Model)
+	{
+		(void)Event;
+		(void)Model;
+	}
 
 	/** The actor it is part of. Null in its constructor. */
 	AActor* GetOwner() const { return Owner; }

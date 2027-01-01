@@ -77,6 +77,17 @@ public:
 	 */
 	virtual void NotifyJointBroken(AActor* Joint) { (void)Joint; }
 
+	/**
+	 * An animation came to one of its events, such as a foot on the ground (FAnimationClip::Events), which are set in
+	 * the editor's Animation panel. Model is the actor with the AnimationPlayer or AnimationLayer, this one or one
+	 * below it: all actors above hear of it too. It comes in the frame after the one that showed it.
+	 */
+	virtual void NotifyAnimationEvent(const FString& Event, AActor* Model)
+	{
+		(void)Event;
+		(void)Model;
+	}
+
 	// ---- The player on its button, after Unreal's UButton ----
 
 	/**

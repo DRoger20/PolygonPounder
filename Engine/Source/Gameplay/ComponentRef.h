@@ -19,6 +19,9 @@ public:
 
 	explicit operator bool() const { return Get() != nullptr; }
 
+	/** The entity that has it, or had it. */
+	FEntity GetEntity() const { return Entity; }
+
 	T* operator->() const { return &**this; }
 
 	T& operator*() const

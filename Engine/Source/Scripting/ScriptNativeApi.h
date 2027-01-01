@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 13;
+	static constexpr uint32 CurrentVersion = 14;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -224,6 +224,8 @@ enum class EScriptEvent : int32
 	PausedUpdate = 14,
 	/** A joint broke, passed to CallScriptWithEntity with the joint's entity. */
 	JointBroken = 15,
+	/** An animation came to one of its events, passed to CallScriptWithText. */
+	AnimationEvent = 16,
 };
 
 /**
@@ -238,7 +240,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 13;
+	static constexpr uint32 CurrentVersion = 14;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;
@@ -289,6 +291,9 @@ struct FScriptManagedApi
 	 * CallScript does.
 	 */
 	int32 (*CallScriptWithCollision)(intptr_t Script, const uint64* Entities, const float* Hit) = nullptr;
+
+	/** Calls an event that comes with a text, in UTF-8, and an entity. */
+	int32 (*CallScriptWithText)(intptr_t Script, int32 Event, const char* Text, int32 Length, uint64 Entity) = nullptr;
 	/**
 	 * Calls AddField for every script field of a live instance with its current value, as DescribeScript does for a
 	 * class. Returns 0 on success, negative for an unknown script or a getter that threw (logged).

@@ -1,5 +1,6 @@
 #include "Core/AnimationAssets.h"
 
+#include "Core/AnimationEvents.h"
 #include "Core/AnimationImport.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
@@ -81,6 +82,17 @@ uint32 LoadSkeleton(FAnimationLibrary& Library, FLastFile& Last, const std::file
 	return Library.AddSkeleton(Data->Skeleton);
 }
 
+/** Adds an animation of a file with the events that it has. */
+uint32 AddWithEvents(FAnimationLibrary& Library, const std::filesystem::path& File, FAnimationClip Clip)
+{
+	FAnimationEvents Events = LoadAnimationEvents(File).value_or(FAnimationEvents());
+	if (const auto Found = Events.find(Clip.Name); Found != Events.end())
+	{
+		Clip.Events = std::move(Found->second);
+	}
+	return Library.AddAnimation(std::move(Clip));
+}
+
 /** Loads the animation with a name, or the first one when Name is empty. */
 uint32
 LoadAnimation(FAnimationLibrary& Library, FLastFile& Last, const std::filesystem::path& File, std::string_view Name)
@@ -109,7 +121,7 @@ LoadAnimation(FAnimationLibrary& Library, FLastFile& Last, const std::filesystem
 				   ListNames(*Data).c_str());
 			return InvalidAssetId;
 		}
-		return Library.AddAnimation(*Found);
+		return AddWithEvents(Library, File, *Found);
 	}
 	if (Data->Animations.size() > 1)
 	{
@@ -120,7 +132,7 @@ LoadAnimation(FAnimationLibrary& Library, FLastFile& Last, const std::filesystem
 			   ListNames(*Data).c_str(),
 			   FileName.c_str());
 	}
-	return Library.AddAnimation(Data->Animations.front());
+	return AddWithEvents(Library, File, Data->Animations.front());
 }
 } // namespace
 
@@ -150,4 +162,44 @@ void RegisterAnimationAssets(FAssetManager& Assets, FAnimationLibrary& Library)
 			}
 			return Names;
 		});
+}
+
+bool SaveAnimationEventsOf(const FAssetManager& Assets,
+						   FAnimationLibrary& Library,
+						   FAnimationId Id,
+						   const std::vector<FAnimationEvent>& Events,
+						   std::string& OutError)
+{
+	const FAnimationClip* const Clip = Library.FindAnimation(Id);
+	const std::string Reference = Assets.GetAssetPath(EAssetType::Animation, Id);
+	if (Clip == nullptr || Reference.empty())
+	{
+		OutError = "The animation is from no file of the project";
+		return false;
+	}
+	const std::string Name = Clip->Name;
+	const std::string FileReference = Reference.substr(0, Reference.find('#'));
+	const std::filesystem::path File = Assets.GetProjectRoot() / PathFromUtf8(FileReference);
+	std::optional<FAnimationEvents> All = LoadAnimationEvents(File);
+	if (!All)
+	{
+		// Written by hand, and with a mistake in it, which is no reason to lose the rest.
+		OutError = PathToUtf8(GetAnimationEventsFile(File).filename()) + " cannot be read: the log says why";
+		return false;
+	}
+	(*All)[Name] = Events;
+	if (!SaveAnimationEvents(File, *All, OutError))
+	{
+		return false;
+	}
+	// It may be loaded by its name and as the first one of its file.
+	for (const std::string& Each : {FileReference, FileReference + "#" + Name})
+	{
+		const FAnimationId Loaded = Assets.Find(EAssetType::Animation, Each);
+		if (const FAnimationClip* Found = Library.FindAnimation(Loaded); Found != nullptr && Found->Name == Name)
+		{
+			Library.SetEvents(Loaded, Events);
+		}
+	}
+	return true;
 }

@@ -296,6 +296,30 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 			"Finished", "Whether it has come to its end, without Loop", EPropertyFlags::Transient);
 
 	Types
+		.RegisterComponent<FAnimationLayerComponent>(
+			"AnimationLayer",
+			"Plays another animation over that of the closest AnimationPlayer, "
+			"here or above, on some of its bones")
+		.AssetProperty<&FAnimationLayerComponent::AnimationId>(
+			"Animation",
+			EAssetType::Animation,
+			"Fades in, and out again at its end without Loop, or when there is none")
+		.Property<&FAnimationLayerComponent::Bone>(
+			"Bone", "It moves this bone and those that hang from it; all if empty", EPropertyFlags::Bone)
+		.Property<&FAnimationLayerComponent::Weight>("Weight", "How much it counts, from 0 to 1")
+		.Property<&FAnimationLayerComponent::bAdditive>(
+			"Additive", "Adds how the animation moves since its first frame to what the bones do anyway")
+		.Property<&FAnimationLayerComponent::bPlaying>("Playing")
+		.Property<&FAnimationLayerComponent::bLoop>("Loop", "Starts again at the end")
+		.Property<&FAnimationLayerComponent::PlayRate>("PlayRate", "2 is twice as fast, negative plays backwards")
+		.Property<&FAnimationLayerComponent::Position>("Position", "Seconds into the animation; setting it jumps")
+		.Property<&FAnimationLayerComponent::BlendTime>("BlendTime", "Seconds to fade in, out and to another animation")
+		.Property<&FAnimationLayerComponent::Duration>(
+			"Duration", "How long the animation is, in seconds", EPropertyFlags::Transient)
+		.Property<&FAnimationLayerComponent::bFinished>(
+			"Finished", "Whether it has come to its end, without Loop", EPropertyFlags::Transient);
+
+	Types
 		.RegisterComponent<FBoneAttachmentComponent>("BoneAttachment",
 													 "Attaches the entity to a bone of the closest AnimationPlayer "
 													 "above it: its Transform is relative to the bone")

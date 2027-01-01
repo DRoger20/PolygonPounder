@@ -383,6 +383,19 @@ public sealed class ApiCoverage : Script
 		Check(player.PlayRate == 2 && player.BlendTime == 0.5f && player.Duration == 0, "animation properties");
 		Throws<ArgumentException>(() => player.Play(Assets.Load(AssetType.Mesh, "builtin:Cube")), "Play of a mesh");
 
+		AnimationLayer layer = player.Entity.AddComponent<AnimationLayer>();
+		Check(layer.Bone == "" && layer.Weight == 1 && !layer.Additive && !layer.Animation.IsValid, "a new layer");
+		layer.Bone = "Spine";
+		layer.Position = 2;
+		layer.Play(walk);
+		Check(layer.Animation == walk && !layer.Loop && layer.Playing && layer.Position == 0, "Play on a layer");
+		layer.Play(walk, loop: true);
+		layer.Weight = 0.5f;
+		layer.Additive = true;
+		Check(layer.Loop && layer.Weight == 0.5f && layer.Additive && layer.Bone == "Spine", "layer properties");
+		layer.Stop();
+		Check(!layer.Animation.IsValid, "Stop of a layer");
+
 		Scene.FindEntity("Hat").AddComponent<BoneAttachment>().Bone = "Head";
 		Check(Scene.FindEntity("Hat").GetComponent<BoneAttachment>().Bone == "Head", "attaching to a bone");
 	}

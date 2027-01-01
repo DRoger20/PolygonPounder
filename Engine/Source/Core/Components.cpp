@@ -74,7 +74,7 @@ const glm::mat4* FSkeletonPose::FindBone(std::string_view Name) const
 																	   : nullptr;
 }
 
-void FAnimationPlayerComponent::Play(FAnimationId InAnimationId, bool bInLoop)
+void FAnimationPlayback::Play(FAnimationId InAnimationId, bool bInLoop)
 {
 	AnimationId = InAnimationId;
 	bLoop = bInLoop;

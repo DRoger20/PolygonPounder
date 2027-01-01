@@ -204,6 +204,10 @@ public:
   faces +Z by a yaw of 180. `FindComponentByClass<UCharacterAnimationComponent>()->PlayAnimation(Attack)` plays one once
   over that. Without it, play animations yourself: `FindComponentInChildren<FAnimationPlayerComponent>()->Play(Open.Id,
   false)`, with `UPROPERTY(EditAnywhere) FAnimationAsset Open;`, and `bFinished` says when it is over.
+- Reloading while running: `PlayAnimation(Reload, 1.0f, "Spine")` moves only that bone and those after it. Other models
+  get an AnimationLayer component, with its `Bone`, and `FAnimationLayerComponent::Play`.
+- Footsteps: set events on the walk in the editor's Animation panel, and override `NotifyAnimationEvent(const FString&
+  Event, AActor* Model)` of the character or of a component of its, where `Event == "Footstep"`.
 - A sword in a hand is an entity below the model with a BoneAttachment component that names the bone; its Transform is
   then relative to the bone. With a kinematic RigidBody and a trigger Collider it hears what it hits.
 - Timers: `GetWorld()->GetTimerManager().SetTimer(Handle, this, &AHero::Reload, 2.0f)` calls a function in game time

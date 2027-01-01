@@ -398,6 +398,8 @@ private:
 
 	/** Calls the events of the actors whose buttons the mouse used in this frame. */
 	void DeliverButtonEvents();
+	/** Tells actors what their animations came to in the last frame (FAnimationPlayback::Events). */
+	void DeliverAnimationEvents();
 
 	/** Logs a warning unless the world has logged it before. */
 	void WarnOnce(std::string Message);

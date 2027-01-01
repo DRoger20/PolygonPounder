@@ -337,7 +337,26 @@ TEST_CASE("Agents see what is in a model file, and put one that can move in the 
 	const FJson One = Fixture.Ok("DescribeModel", FJson{{"Path", "Models/One.obj"}});
 	CHECK(One["Meshes"] == FJson::array({{{"Mesh", "Models/One.obj#One"}, {"Skinned", false}}}));
 	CHECK(One["Animations"].empty());
+	CHECK_FALSE(Pole["Animations"][1].contains("Events"));
 	CHECK(Contains(Fixture.Error("DescribeModel", FJson{{"Path", "../Pole.fbx"}}), "inside the project"));
+
+	// Events of an animation, which the one that is loaded gets at once.
+	const FJson Events = FJson::array({{{"Time", 0.25f}, {"Name", "Creak"}}, {{"Time", 9.0f}, {"Name", "Late"}}});
+	const FJson Set =
+		Fixture.Run("SetAnimationEvents", FJson{{"Animation", "Models/Pole.fbx#Slide"}, {"Events", Events}});
+	CHECK(Set["Ok"] == true);
+	REQUIRE(Set["Warnings"].size() == 1);
+	CHECK(Contains(Set["Warnings"][0].get<std::string>(), "\"Late\" is after"));
+	CHECK(Fixture.Ok("DescribeModel", FJson{{"Path", "Models/Pole.fbx"}})["Animations"][1]["Events"] == Events);
+	const FAnimationClip* Slide = Fixture.Editor->GetAnimations().FindAnimation(
+		Fixture.Editor->GetAssets().Find(EAssetType::Animation, "Models/Pole.fbx#Slide"));
+	REQUIRE(Slide != nullptr);
+	CHECK(Slide->Events.size() == 2);
+	const auto GetEventsError = [&Fixture](const char* Animation, FJson List)
+	{ return Fixture.Error("SetAnimationEvents", FJson{{"Animation", Animation}, {"Events", std::move(List)}}); };
+	CHECK(Contains(GetEventsError("Models/Pole.fbx#Nod", FJson::array()), "no animation"));
+	CHECK(Contains(GetEventsError("Models/Pole.fbx#Slide", 3), "must be a list"));
+	CHECK(Contains(GetEventsError("Models/Pole.fbx#Slide", FJson::array({{{"Time", 1}}})), "needs a Name"));
 	CHECK(Contains(Fixture.Error("DescribeModel", FJson{{"Path", "Prefabs/Crate.prefab.json"}}), "model file"));
 	CHECK(Contains(Fixture.Error("DescribeModel", FJson{{"Path", "Models/Bad.fbx"}}), "Cannot read"));
 	CHECK(Contains(Fixture.Error("DescribeModel", FJson{{"Path", "Models/None.fbx"}}), "Cannot read"));

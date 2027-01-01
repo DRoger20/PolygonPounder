@@ -1,5 +1,7 @@
 #include "Editor/AgentApi.h"
 
+#include "Core/AnimationAssets.h"
+#include "Core/AnimationEvents.h"
 #include "Core/AnimationImport.h"
 #include "Core/Components.h"
 #include "Core/ImageIO.h"
@@ -1035,11 +1037,17 @@ void FAgentApi::AddEditCommands()
 			}
 			FJson Clips = FJson::array();
 			FJson Bones = FJson::array();
+			FAnimationEvents Events = LoadAnimationEvents(ResolvePath(*Reference)).value_or(FAnimationEvents());
 			if (Animations.Data)
 			{
 				for (const FAnimationClip& Clip : Animations.Data->Animations)
 				{
-					Clips.push_back({{"Animation", *Reference + "#" + Clip.Name}, {"Seconds", Clip.Duration}});
+					FJson Described{{"Animation", *Reference + "#" + Clip.Name}, {"Seconds", Clip.Duration}};
+					for (const FAnimationEvent& Event : Events[Clip.Name])
+					{
+						Described["Events"].push_back({{"Time", Event.Time}, {"Name", Event.Name}});
+					}
+					Clips.push_back(std::move(Described));
 				}
 				for (const FSkeletonBone& Bone : Animations.Data->Skeleton.GetBones())
 				{
@@ -1051,6 +1059,62 @@ void FAgentApi::AddEditCommands()
 								{"Animations", std::move(Clips)},
 								{"Bones", std::move(Bones)}};
 			return true;
+		});
+
+	Add("SetAnimationEvents",
+		"Sets the events of an animation, in place of those it has: the game's code hears of each when the animation "
+		"comes to its time (NotifyAnimationEvent in C++, OnAnimationEvent in C#), for footsteps, hits and the like. "
+		"They "
+		"are saved beside the model file",
+		Arguments({{"Animation", Property("string", "The animation, such as \"Models/Hero.fbx#Walk\" (DescribeModel)")},
+				   {"Events",
+					FJson{{"type", "array"},
+						  {"description", "Each with a Time, in seconds from the animation's beginning, and a Name"},
+						  {"items",
+						   {{"type", "object"},
+							{"properties", {{"Time", {{"type", "number"}}}, {"Name", {{"type", "string"}}}}},
+							{"required", FJson::array({"Time", "Name"})}}}}}},
+				  {"Animation", "Events"}),
+		false,
+		[this](FAgentCall& Call)
+		{
+			std::string Reference;
+			if (!ReadString(Call, "Animation", Reference, true))
+			{
+				return false;
+			}
+			const auto List = Call.Args.find("Events");
+			if (List == Call.Args.end() || !List->is_array())
+			{
+				return Call.Fail("\"Events\" must be a list of events");
+			}
+			std::vector<FAnimationEvent> Events;
+			for (const FJson& Json : *List)
+			{
+				FAnimationEvent Event;
+				std::string Error;
+				if (!ReadAnimationEvent(Json, Event, Error))
+				{
+					return Call.Fail("\"Events\": " + Error);
+				}
+				Events.push_back(std::move(Event));
+			}
+			const FAnimationId Id = Editor.GetAssets().Load(EAssetType::Animation, Reference);
+			const FAnimationClip* const Clip = Editor.GetAnimations().FindAnimation(Id);
+			if (Clip == nullptr)
+			{
+				return Call.Fail("There is no animation \"" + Reference + "\"");
+			}
+			for (const FAnimationEvent& Event : Events)
+			{
+				if (Event.Time > Clip->Duration)
+				{
+					Call.Warnings.push_back("\"" + Event.Name + "\" is after the animation's end, and comes there");
+				}
+			}
+			std::string Error;
+			return SaveAnimationEventsOf(Editor.GetAssets(), Editor.GetAnimations(), Id, Events, Error) ||
+				   Call.Fail(Error);
 		});
 
 	Add("Select",

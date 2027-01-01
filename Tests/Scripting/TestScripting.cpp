@@ -1245,6 +1245,38 @@ TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collision and trigger callbacks reach 
 	CHECK(CountErrors() == 0);
 }
 
+TEST_CASE_FIXTURE(FScriptFixture, "Scripts hear of animation events below them, and play layers")
+{
+	FRegistry& Registry = Scene.GetRegistry();
+	const FEntity Hero = AddScripted("Hero", "TestScripts.AnimationListener");
+	const FEntity Model = AddScripted("Model", "TestScripts.AnimationListener");
+	REQUIRE(Scene.SetParent(Model, Hero));
+	ScriptOf(Model).Fields.push_back({"Wave", FDynamicValue(FAssetRef{EAssetType::Animation, 7})});
+	Registry.AddComponent<FAnimationPlayerComponent>(Model);
+	FAnimationLayerComponent& Layer = Registry.AddComponent<FAnimationLayerComponent>(Model);
+	Layer.Position = 3.0f;
+	Layer.bFinished = true;
+	Host->Update(Scene, 0.1);
+	CHECK(Layer.AnimationId == 7);
+	CHECK_FALSE(Layer.bLoop);
+	CHECK(Layer.Position == 0.0f);
+	CHECK_FALSE(Layer.bFinished);
+
+	Registry.GetComponent<FAnimationPlayerComponent>(Model).Events = {"Sch\xc3\xb6n", "Right"};
+	Host->Update(Scene, 0.1);
+	Registry.GetComponent<FAnimationPlayerComponent>(Model).Events.clear();
+	Host->Update(Scene, 0.1);
+	// The first script had named its entity anew when the second one heard of it.
+	CHECK(NameOf(Scene, Model) == "Model, Sch\xc3\xb6n from Model, Right from Model, Sch\xc3\xb6n from Model");
+	CHECK(CountErrors() == 0);
+
+	// In a paused frame too, and what one throws stops nothing.
+	Layer.Events = {"Stop"};
+	Host->UpdatePaused(Scene, 0.1);
+	CHECK(Layer.AnimationId == InvalidAnimationId);
+	CHECK(CountLog(ELogVerbosity::Error, "threw in OnAnimationEvent") == 2);
+}
+
 TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Scripts read how hard bodies met, and hear of joints that break")
 {
 	FRegistry& Registry = Scene.GetRegistry();

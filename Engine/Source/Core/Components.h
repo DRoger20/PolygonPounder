@@ -485,17 +485,13 @@ struct FAnimationLayer
 };
 
 /**
- * Moves the bones of a skeleton: plays an animation on the meshes skinned to it, after Unreal's skeletal mesh
- * component. It is on the entity at the top of a model, and the meshes are on it or on entities below it, where those
- * that are skinned (FMeshData::IsSkinned) take the bones' pose from the closest player above them. Without an animation
- * the skeleton stands as its file has it.
+ * How an animation is played, by an FAnimationPlayerComponent or on an FAnimationLayerComponent.
  *
  * Game code changes these members, and FAnimationLibrary::Update does the rest once a frame. Another AnimationId plays
  * that animation from its beginning (or from Position, if that is set too), blending over from what played before.
  */
-struct FAnimationPlayerComponent
+struct FAnimationPlayback
 {
-	FSkeletonId SkeletonId = InvalidSkeletonId;
 	/** Any animation that moves bones with the skeleton's names, whichever file it is from. */
 	FAnimationId AnimationId = InvalidAnimationId;
 	bool bPlaying = true;
@@ -517,13 +513,58 @@ struct FAnimationPlayerComponent
 
 	// ---- What the engine keeps (not reflected, so neither saved nor seen by scripts) ----
 
-	FSkeletonPose Pose;
 	/** What was played in the last update, with its weight; unset before the first one. */
 	std::optional<FAnimationLayer> Current;
 	/** The animations that fade out, the oldest first. */
 	std::vector<FAnimationLayer> Previous;
+	/** The animation's events that came in the last update (FAnimationClip::Events), for the game's code to hear of. */
+	std::vector<std::string> Events;
 	/** Play was called since the last update. */
 	bool bRestart = false;
+	/** It was put where it is, rather than played there, so events at that very time are still to come. */
+	bool bJumped = true;
+};
+
+/**
+ * Moves the bones of a skeleton: plays an animation on the meshes skinned to it, after Unreal's skeletal mesh
+ * component. It is on the entity at the top of a model, and the meshes are on it or on entities below it, where those
+ * that are skinned (FMeshData::IsSkinned) take the bones' pose from the closest player above them. Without an animation
+ * the skeleton stands as its file has it.
+ */
+struct FAnimationPlayerComponent : FAnimationPlayback
+{
+	FSkeletonId SkeletonId = InvalidSkeletonId;
+
+	/** Written by the engine, and neither saved nor seen by scripts. */
+	FSkeletonPose Pose;
+};
+
+/**
+ * Plays another animation over what the closest FAnimationPlayerComponent plays, on its entity or above it, on a part
+ * of the skeleton: reloading with the arms while the legs run, as a slot with a layered blend does in Unreal. It fades
+ * in when an animation begins, within BlendTime, and out again when one without bLoop has come to its end, or when it
+ * has none (Stop). A player with several layers has them on several entities below it: the later ones in the Outliner
+ * lie over those before.
+ */
+struct FAnimationLayerComponent : FAnimationPlayback
+{
+	/** It moves this bone and all that hang from it; all bones if empty. */
+	std::string Bone;
+	/** How much it counts when it has faded in: 0 to 1. */
+	float Weight = 1.0f;
+	/**
+	 * Adds what its animation does, compared with its own first frame, to what the bones do anyway, rather than
+	 * putting its pose in the place of theirs: breathing, a recoil, looking up and down.
+	 */
+	bool bAdditive = false;
+
+	/** Plays an animation from its beginning, once by default, after which the layer fades out. */
+	void Play(FAnimationId InAnimationId, bool bInLoop = false) { FAnimationPlayback::Play(InAnimationId, bInLoop); }
+	/** Fades out. */
+	void Stop() { AnimationId = InvalidAnimationId; }
+
+	/** How far it has faded in: 0 to 1. Written by the engine. */
+	float Fade = 0.0f;
 };
 
 /**

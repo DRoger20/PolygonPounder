@@ -15,4 +15,23 @@ public static class AnimationPlayerExtensions
 		player.Position = 0.0f;
 		player.Finished = false;
 	}
+
+	/// <summary>
+	/// Plays an animation from its beginning over what the <see cref="AnimationPlayer"/> plays, on the layer's bones.
+	/// It fades in, and out again at its end unless it loops.
+	/// </summary>
+	public static void Play(this AnimationLayer layer, Asset animation, bool loop = false)
+	{
+		layer.Animation = animation;
+		layer.Loop = loop;
+		layer.Playing = true;
+		layer.Position = 0.0f;
+		layer.Finished = false;
+	}
+
+	/// <summary>Fades out what the layer plays.</summary>
+	public static void Stop(this AnimationLayer layer)
+	{
+		layer.Animation = default;
+	}
 }

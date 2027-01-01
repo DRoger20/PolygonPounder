@@ -175,7 +175,7 @@ void FEditor::UpdatePoses()
 	// The play systems have their own (FAnimationSystem).
 	if (!IsPlaying())
 	{
-		Animations.UpdatePoses(Session->GetScene());
+		AnimationPanel.UpdatePoses(Session->GetScene(), Animations);
 	}
 }
 
@@ -268,6 +268,7 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	{
 		ProjectChanged(ProjectSettings.GetSettings().Get());
 	}
+	AnimationPanel.Draw(*Session, Assets, Animations, IsPlaying(), DeltaSeconds);
 	// After the panels, so that what they changed shows at once.
 	UpdatePoses();
 	if (!IsPlaying())
@@ -947,7 +948,7 @@ void FEditor::DrawDockSpace()
 {
 	const ImGuiViewport* MainViewport = ImGui::GetMainViewport();
 	// Named after the default layout's version, so that ini files saved with an older layout get this one.
-	const ImGuiID DockSpaceId = ImHashStr("EditorLayout.3");
+	const ImGuiID DockSpaceId = ImHashStr("EditorLayout.4");
 	// The default layout, unless the ini file brought one. Unreal's: the Outliner top right with the Details below it,
 	// the Content Browser and the log along the bottom, the viewport in the middle.
 	if (ImGui::DockBuilderGetNode(DockSpaceId) == nullptr)
@@ -963,6 +964,7 @@ void FEditor::DrawDockSpace()
 		ImGui::DockBuilderDockWindow(PlaceActorsPanelName, Left);
 		ImGui::DockBuilderDockWindow(OutlinerPanelName, Outliner);
 		ImGui::DockBuilderDockWindow(DetailsPanelName, Details);
+		ImGui::DockBuilderDockWindow(AnimationPanelName, Bottom);
 		ImGui::DockBuilderDockWindow(ContentBrowserPanelName, Bottom);
 		ImGui::DockBuilderDockWindow(OutputLogPanelName, Bottom);
 		ImGui::DockBuilderDockWindow(ViewportPanelName, Center);

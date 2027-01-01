@@ -518,6 +518,42 @@ TEST_CASE("Actors hear once that a joint of theirs broke, and may end at it")
 		  FEvents{"Rope JointBroken Rope", "Rope EndPlay Destroyed", "Rope Recorder.EndPlay Destroyed"});
 }
 
+TEST_CASE("The actors of a model and those above it hear of its animations' events")
+{
+	FWorldFixture Fixture;
+	const FEntity Hero = Fixture.AddEntity("Hero", {{"TestActor", {}}});
+	const FEntity Model = Fixture.AddEntity("Model", {{"RecorderComponent", {}}});
+	const FEntity Arms = Fixture.Scene.CreateEntity("Arms");
+	REQUIRE(Fixture.Scene.SetParent(Model, Hero));
+	REQUIRE(Fixture.Scene.SetParent(Arms, Model));
+	Fixture.AddEntity("Bystander", {{"TestActor", {}}});
+	Fixture.Scene.GetRegistry().AddComponent<FAnimationPlayerComponent>(Model).Events = {"Left", "Right"};
+	Fixture.Scene.GetRegistry().AddComponent<FAnimationLayerComponent>(Arms).Events = {"Loaded"};
+	Fixture.Start();
+	Fixture.World->FixedUpdate(1.0 / 60.0);
+	TakeGameplayEvents();
+	Fixture.Tick();
+	CHECK(TakeGameplayEvents() == FEvents{"Model RecorderComponent.Left Model",
+										  "Hero Left Model",
+										  "Hero Recorder.Left Model",
+										  "Model RecorderComponent.Right Model",
+										  "Hero Right Model",
+										  "Hero Recorder.Right Model",
+										  "Model RecorderComponent.Loaded Arms",
+										  "Hero Loaded Arms",
+										  "Hero Recorder.Loaded Arms"});
+
+	// An actor that ends at one hears of no more, and neither does what goes with it.
+	Fixture.Scene.GetRegistry().GetComponent<FAnimationPlayerComponent>(Model).Events = {"End", "Left"};
+	Fixture.Scene.GetRegistry().GetComponent<FAnimationLayerComponent>(Arms).Events.clear();
+	Fixture.Tick();
+	const FEvents Ended = TakeGameplayEvents();
+	REQUIRE(Ended.size() >= 2);
+	CHECK(Ended[0] == "Model RecorderComponent.End Model");
+	CHECK(Ended[1] == "Hero End Model");
+	CHECK(std::count(Ended.begin(), Ended.end(), "Hero Left Model") == 0);
+}
+
 TEST_CASE("Traces, overlaps and pushes go to the physics world")
 {
 	FWorldFixture Fixture;

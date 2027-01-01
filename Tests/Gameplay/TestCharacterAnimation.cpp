@@ -225,6 +225,31 @@ TEST_CASE("An attack plays once over what a character's model does, unless somet
 	CHECK(Fixture.Move(FVector(0.0f)) == "Idle");
 	CHECK_FALSE(Fixture.Component->IsPlayingAnimation());
 
+	// With a bone it plays on a layer, over the walk.
+	CHECK(Fixture.Component->PlayAnimation(Attack, 2.0f, "Spine"));
+	CHECK(Fixture.Move(FVector(1.5f, 0.0f, 0.0f), true, 0.25) == "Walk");
+	CHECK(Fixture.Component->IsPlayingAnimation());
+	const FEntity Model = Fixture.Scene.GetChildren(Fixture.Hero).front();
+	FAnimationLayerComponent& Layer = Fixture.Scene.GetRegistry().GetComponent<FAnimationLayerComponent>(Model);
+	CHECK(Layer.AnimationId == Attack.Id);
+	CHECK(Layer.Bone == "Spine");
+	CHECK_FALSE(Layer.bLoop);
+	CHECK(Layer.Position == doctest::Approx(0.5f));
+	CHECK(Layer.Fade == 1.0f);
+	CHECK(Fixture.Move(FVector(1.5f, 0.0f, 0.0f), true, 0.3) == "Walk");
+	CHECK(Fixture.Move(FVector(0.0f)) == "Idle");
+	CHECK_FALSE(Fixture.Component->IsPlayingAnimation());
+	CHECK(Fixture.Component->PlayAnimation(Attack, 1.0f, "Arm"));
+	CHECK(Layer.Bone == "Arm");
+	Fixture.Component->StopAnimation();
+	CHECK_FALSE(Fixture.Component->IsPlayingAnimation());
+	CHECK(Layer.AnimationId == InvalidAnimationId);
+	// One that plays on all of it ends the one on the layer.
+	CHECK(Fixture.Component->PlayAnimation(Attack, 1.0f, "Arm"));
+	CHECK(Fixture.Component->PlayAnimation(Attack));
+	CHECK(Layer.AnimationId == InvalidAnimationId);
+	CHECK(Fixture.Move(FVector(0.0f)) == "Attack");
+
 	// Without a model there is nothing to play it on.
 	Fixture.Scene.DestroyEntity(Fixture.Scene.GetChildren(Fixture.Hero).front());
 	CHECK_FALSE(Fixture.Component->PlayAnimation(Attack));

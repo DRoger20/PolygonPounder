@@ -6,6 +6,7 @@
 #include "Core/NavigationTypes.h"
 #include "Core/Reflection.h"
 #include "Core/System.h"
+#include "Editor/AnimationPanel.h"
 #include "Editor/CodeBuild.h"
 #include "Editor/EditorGameplay.h"
 #include "Editor/EditorLog.h"
@@ -323,6 +324,7 @@ public:
 	const FTypeRegistry& GetTypes() const { return Types; }
 	FViewportPanel& GetViewport() { return Viewport; }
 	FContentBrowser& GetContentBrowser() { return ContentBrowser; }
+	FAnimationPanel& GetAnimationPanel() { return AnimationPanel; }
 	FThumbnails& GetThumbnails() { return Thumbnails; }
 	FPlaceActorsPanel& GetPlaceActors() { return PlaceActors; }
 	FUiContext& GetUi() { return *Ui; }
@@ -408,6 +410,7 @@ private:
 	std::filesystem::path GameModuleFile;
 	std::unique_ptr<FEditorSession> Session;
 	FViewportPanel Viewport;
+	FAnimationPanel AnimationPanel;
 	FContentBrowser ContentBrowser;
 	FThumbnails Thumbnails;
 	FPlaceActorsPanel PlaceActors;

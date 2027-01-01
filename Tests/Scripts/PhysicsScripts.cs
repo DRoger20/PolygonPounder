@@ -60,6 +60,30 @@ public sealed class ImpactReader : Script
 	}
 }
 
+/// <summary>Names its entity after the animation events it hears of, and plays and stops a layer.</summary>
+public sealed class AnimationListener : Script
+{
+	public Asset Wave;
+
+	protected override void OnStart()
+	{
+		if (Entity.HasComponent<AnimationLayer>())
+		{
+			Entity.GetComponent<AnimationLayer>().Play(Wave);
+		}
+	}
+
+	protected override void OnAnimationEvent(string name, Entity model)
+	{
+		Entity.Name += $", {name} from {model.Name}";
+		if (name == "Stop")
+		{
+			model.GetComponent<AnimationLayer>().Stop();
+			throw new InvalidOperationException("Stopped");
+		}
+	}
+}
+
 /// <summary>Destroys every entity that touches it.</summary>
 public sealed class Destroyer : Script
 {

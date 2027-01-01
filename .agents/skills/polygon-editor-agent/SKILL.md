@@ -194,6 +194,11 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   `"AnimationPlayer": { "Animation": "Models/Hero.fbx#Walk" }`; a `Screenshot` while not playing shows the pose at its
   `Position` (seconds). Put things in a hand with `"BoneAttachment": { "Bone": "Hand_R" }` on an entity below the root.
   For a player that walks, see Animated characters in the `polygon-gameplay` skill.
+- Footsteps and hits: `SetAnimationEvents { "Animation": "Models/Hero.fbx#Walk", "Events": [{ "Time": 0.2, "Name":
+  "Footstep" }] }` replaces an animation's events, and `DescribeModel` lists them. Find the times with `Screenshot`s at
+  several `Position`s.
+- `"AnimationLayer": { "Animation": "Models/Hero.fbx#Reload", "Bone": "Spine" }` on the model plays another animation
+  from that bone on, over what the player plays.
 - `InstantiatePrefab { "Path": "Models/Ship.fbx" }` adds a model (.fbx, .obj) as entities: a root named after the
   file, an entity per node (an OBJ's `o` objects), and the meshes as parts, `"Mesh": "Models/Ship.fbx#Hull"`, with
   their materials' colours and textures. For colours, give an .obj a material library: `mtllib Rock.mtl` and

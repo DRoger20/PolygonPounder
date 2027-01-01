@@ -125,6 +125,18 @@ public abstract class Script
 	}
 
 	/// <summary>
+	/// Called when an animation comes to one of its events, such as a foot on the ground. Events are set in the editor's
+	/// Animation panel. They go to the scripts of the entity with the <see cref="AnimationPlayer"/> or
+	/// <see cref="AnimationLayer"/> and then to those of the entities above it, in the frame after the one that showed
+	/// them, before <see cref="OnUpdate"/>.
+	/// </summary>
+	/// <param name="name">The event's name.</param>
+	/// <param name="model">The entity whose animation it is.</param>
+	protected internal virtual void OnAnimationEvent(string name, Entity model)
+	{
+	}
+
+	/// <summary>
 	/// Called when a button of the user interface is clicked: the left mouse button went down on it and up again, or it
 	/// was pressed with a gamepad or the keys (<see cref="Button.DefaultFocus"/>).
 	/// A button's events go to the scripts of its own entity and then to those of the entities above it, so one script

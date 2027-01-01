@@ -29,6 +29,7 @@ public:
 	void NotifyHit(AActor* Other) override;
 	void NotifyActorBeginOverlap(AActor* Other) override;
 	void NotifyJointBroken(AActor* Joint) override;
+	void NotifyAnimationEvent(const FString& Event, AActor* Model) override;
 
 	UPROPERTY(EditAnywhere)
 	int32 Amount = 5;
@@ -56,6 +57,7 @@ public:
 	void NotifyActorBeginOverlap(AActor* Other) override;
 	void NotifyActorEndOverlap(AActor* Other) override;
 	void NotifyJointBroken(AActor* Joint) override;
+	void NotifyAnimationEvent(const FString& Event, AActor* Model) override;
 
 	/** Whether it is open. */
 	UPROPERTY(EditAnywhere, Category = "Test")
