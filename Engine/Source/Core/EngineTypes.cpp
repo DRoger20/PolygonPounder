@@ -57,6 +57,11 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		"ParticleBlend", {{"Translucent", EParticleBlend::Translucent}, {"Additive", EParticleBlend::Additive}});
 	Types.RegisterEnum<EParticleImages>("ParticleImages",
 										{{"Random", EParticleImages::Random}, {"OverLife", EParticleImages::OverLife}});
+	Types.RegisterEnum<EParticleCollision>(
+		"ParticleCollision",
+		{{"None", EParticleCollision::None}, {"Bounce", EParticleCollision::Bounce}, {"End", EParticleCollision::End}});
+	Types.RegisterEnum<ETrailFacing>("TrailFacing",
+									 {{"Camera", ETrailFacing::Camera}, {"Entity", ETrailFacing::Entity}});
 
 	Types.RegisterEnum<ETextJustify>("TextJustify",
 									 {
@@ -352,6 +357,8 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FParticleSystemComponent::bLocalSpace>("LocalSpace", "They move with the entity")
 		.Property<&FParticleSystemComponent::Size>("Size", "At the beginning, metres, from and to")
 		.Property<&FParticleSystemComponent::EndScale>("EndScale", "The size at the end, times that at the beginning")
+		.Property<&FParticleSystemComponent::ScaleDelay>(
+			"ScaleDelay", "The part of its life in which one keeps its size before that changes, 0 to 1")
 		.Property<&FParticleSystemComponent::Rotation>("Rotation", "At the beginning, degrees, from and to")
 		.Property<&FParticleSystemComponent::RotationRate>("RotationRate", "Degrees per second, from and to")
 		.Property<&FParticleSystemComponent::Stretch>(
@@ -367,12 +374,50 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FParticleSystemComponent::ImageColumns>("ImageColumns", "Into how many images the texture is cut")
 		.Property<&FParticleSystemComponent::ImageRows>("ImageRows", "Into how many images the texture is cut")
 		.Property<&FParticleSystemComponent::Images>("Images", "Which of them a particle shows")
+		.AssetProperty<&FParticleSystemComponent::MeshId>(
+			"Mesh", EAssetType::Mesh, "They are copies of it, solid and lit, rather than pictures: debris, shells")
+		.Property<&FParticleSystemComponent::Metallic>("Metallic", "Of the mesh, 0 to 1")
+		.Property<&FParticleSystemComponent::Roughness>("Roughness", "Of the mesh, 0 to 1")
+		.Property<&FParticleSystemComponent::Collision>("Collision", "What becomes of those that hit a collider")
+		.Property<&FParticleSystemComponent::Bounce>("Bounce", "How much of their speed they keep when they bounce")
+		.Property<&FParticleSystemComponent::Friction>("Friction", "How much surfaces slow down what slides on them")
+		.Property<&FParticleSystemComponent::CollisionRadius>(
+			"CollisionRadius", "How far from its middle one touches things, times its size")
+		.Property<&FParticleSystemComponent::CollisionLayers>(
+			"CollisionLayers", "They collide with what is in one of these layers", EPropertyFlags::Bits)
+		.Property<&FParticleSystemComponent::TrailTime>(
+			"TrailTime", "Each draws the way it came in so many seconds behind it, as a ribbon")
+		.Property<&FParticleSystemComponent::TrailWidth>("TrailWidth", "Of that ribbon, times the particle's size")
 		.Property<&FParticleSystemComponent::Time>(
 			"Time", "Seconds since it began; setting it to 0 begins anew", EPropertyFlags::Transient)
 		.Property<&FParticleSystemComponent::NumParticles>(
 			"NumParticles", "How many there are", EPropertyFlags::Transient)
 		.Property<&FParticleSystemComponent::bFinished>(
 			"Finished", "It makes no more and the last one has gone", EPropertyFlags::Transient);
+
+	Types
+		.RegisterComponent<FTrailComponent>("Trail",
+											"Draws the way the entity has come behind it, as a ribbon that fades: a "
+											"sword's swing, a rocket's smoke")
+		.Property<&FTrailComponent::bEmitting>("Emitting", "Goes on from where the entity is now")
+		.Property<&FTrailComponent::Lifetime>("Lifetime", "Seconds that each piece of it stays")
+		.Property<&FTrailComponent::Width>("Width", "Across at the entity, metres")
+		.Property<&FTrailComponent::EndScale>("EndScale", "The width at the end, times that at the entity")
+		.Property<&FTrailComponent::Facing>("Facing",
+											"Camera turns it to the camera, Entity lays its width along the entity's Y "
+											"axis, as a sword's blade")
+		.Property<&FTrailComponent::MinDistance>("MinDistance", "It gets a point each time the entity moved as far")
+		.Property<&FTrailComponent::StartColor>("StartColor", "Times the texture", EPropertyFlags::Color)
+		.Property<&FTrailComponent::EndColor>("EndColor", "Times the texture", EPropertyFlags::Color)
+		.Property<&FTrailComponent::Intensity>("Intensity", "Times the colours, above 1 for what glows")
+		.Property<&FTrailComponent::Blend>("Blend", "Additive for light")
+		.Property<&FTrailComponent::bLit>("Lit", "The scene's lights shine on it, as on smoke")
+		.AssetProperty<&FTrailComponent::TextureId>(
+			"Texture", EAssetType::Texture, "Its top is at the entity; without one the trail is soft at its edges")
+		.Property<&FTrailComponent::TextureLength>(
+			"TextureLength", "Metres after which the texture is repeated; 0 stretches it over all of the trail")
+		.Property<&FTrailComponent::bDestroyWhenFinished>(
+			"DestroyWhenFinished", "In a game, destroys the entity once it is not Emitting and the trail has gone");
 
 	Types.RegisterComponent<FAudioSourceComponent>("AudioSource", "Plays a sound from the entity")
 		.AssetProperty<&FAudioSourceComponent::SoundId>("Sound", EAssetType::Sound)

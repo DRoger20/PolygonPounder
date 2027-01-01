@@ -102,6 +102,8 @@ TEST_CASE("The Place Actors panel offers the engine's entities and the placeable
 							 "Smoke",
 							 "Sparks",
 							 "Explosion",
+							 "Debris",
+							 "Trail",
 							 "Rain"})
 	{
 		CHECK_MESSAGE(FindActor(Actors, Name) != nullptr, Name);
@@ -226,9 +228,10 @@ TEST_CASE(
 	CHECK(Registry.HasComponent<FPointLightComponent>(Scene.GetChildren(Fire)[2]));
 	// All of an explosion plays once, and then it goes as a whole.
 	const FEntity Explosion = Scene.FindEntityByName("Explosion");
-	REQUIRE(Scene.GetChildren(Explosion).size() == 2);
+	REQUIRE(Scene.GetChildren(Explosion).size() == 3);
 	CHECK(Registry.GetComponent<FParticleSystemComponent>(Explosion).bDestroyWhenFinished);
-	for (const FEntity Part : {Explosion, Scene.GetChildren(Explosion)[0], Scene.GetChildren(Explosion)[1]})
+	for (const FEntity Part :
+		 {Explosion, Scene.GetChildren(Explosion)[0], Scene.GetChildren(Explosion)[1], Scene.GetChildren(Explosion)[2]})
 	{
 		CHECK_FALSE(Registry.GetComponent<FParticleSystemComponent>(Part).bLoop);
 		CHECK(Registry.GetComponent<FParticleSystemComponent>(Part).SpawnRate == 0.0f);

@@ -606,6 +606,17 @@ enum class EParticleImages : uint8
 	OverLife,
 };
 
+/** What becomes of a particle that hits a collider. */
+enum class EParticleCollision : uint8
+{
+	/** It goes through everything. */
+	None,
+	/** It bounces off, slides and comes to rest: sparks on the floor, shells, debris. */
+	Bounce,
+	/** It is gone: rain. */
+	End,
+};
+
 /** One particle of an FParticleSystemComponent, in the world, or in the space of its entity with bLocalSpace. */
 struct FParticle
 {
@@ -624,6 +635,10 @@ struct FParticle
 	float RotationRate = 0.0f;
 	/** Which of the images it shows, from 0 up to 1. */
 	float Image = 0.0f;
+	/** What it is turned around, for those that are meshes. */
+	glm::vec3 Axis{0.0f, 1.0f, 0.0f};
+	/** Where up is on the surface that it lies on or slides along; 0 in the air. */
+	glm::vec3 Ground{0.0f};
 };
 
 /**
@@ -632,7 +647,7 @@ struct FParticle
  * entities, one below the other. Where two numbers are given for something, each particle gets one between them.
  *
  * Distances are metres and angles degrees. The entity's scale makes the shape larger, and particles faster and larger
- * with it. Particles neither cast shadows nor collide.
+ * with it. Particles that are pictures cast no shadows; those that are meshes do.
  *
  * Game code changes these members, and UpdateParticles (Core/Particles.h) does the rest once a frame, in games
  * FParticleUpdateSystem.
@@ -680,6 +695,8 @@ struct FParticleSystemComponent
 	glm::vec2 Size{0.1f, 0.2f};
 	/** The size at the end, times that at the beginning. */
 	float EndScale = 1.0f;
+	/** The part of its life, from 0 to 1, in which it keeps its size before that changes. */
+	float ScaleDelay = 0.0f;
 	/** How far it is turned at the beginning, in degrees. */
 	glm::vec2 Rotation{0.0f, 360.0f};
 	/** Degrees per second. */
@@ -707,6 +724,33 @@ struct FParticleSystemComponent
 	int32 ImageRows = 1;
 	EParticleImages Images = EParticleImages::Random;
 
+	/**
+	 * Particles are copies of this mesh rather than pictures, turned around a random axis: debris, shells, leaves. Size
+	 * is then how many times as large as in its file they are. They are solid, lit and cast shadows, so Blend, bLit,
+	 * Images, Stretch, FadeIn and the colours' alpha mean nothing to them: an EndScale of 0 with a ScaleDelay of 0.9
+	 * lets them go quietly.
+	 */
+	FMeshId MeshId = InvalidMeshId;
+	/** Of the mesh, from 0 to 1. */
+	float Metallic = 0.0f;
+	float Roughness = 0.8f;
+
+	/** What becomes of those that hit a collider, in games. With bLocalSpace they go through everything. */
+	EParticleCollision Collision = EParticleCollision::None;
+	/** With how much of the speed at which it came it leaves a surface again, from 0 to 1. */
+	float Bounce = 0.3f;
+	/** How much surfaces slow down what slides along them: 0 is ice, 1 rubber. */
+	float Friction = 0.5f;
+	/** How far from its middle a particle touches things, times its size. */
+	float CollisionRadius = 0.5f;
+	/** It collides with what is in one of these layers (FColliderComponent::Layers). */
+	uint32 CollisionLayers = AllCollisionLayers;
+
+	/** Seconds: each particle draws the way that it has come in this time behind it, as a ribbon. 0 for none. */
+	float TrailTime = 0.0f;
+	/** How wide the ribbon is at the particle, times its size. It gets narrower and fainter from there. */
+	float TrailWidth = 1.0f;
+
 	/** Seconds since it began, up to Duration. Setting it to 0 begins anew. Written by the engine, as are the next. */
 	float Time = 0.0f;
 	/** How many particles there are. */
@@ -722,6 +766,10 @@ struct FParticleSystemComponent
 	// ---- What the engine keeps (not reflected, so neither saved nor seen by scripts) ----
 
 	std::vector<FParticle> Particles;
+	/** Where each has been, the newest first: NumParticleTrailPoints for each with a TrailTime, else none. */
+	std::vector<glm::vec3> TrailPoints;
+	/** TrailTime in the last update. */
+	float PointsTrailTime = 0.0f;
 	/** The part of the next particle that is due already, from 0 to 1. */
 	float SpawnDebt = 0.0f;
 	/** Where the entity was in the last update. */
@@ -734,6 +782,84 @@ struct FParticleSystemComponent
 
 /** The most particles one system has at once, whatever its MaxParticles. */
 inline constexpr int32 MaxParticlesPerSystem = 100000;
+
+/** How many places the trail of a particle goes through. */
+inline constexpr int32 NumParticleTrailPoints = 13;
+
+/** How the ribbon of a trail lies in the world. */
+enum class ETrailFacing : uint8
+{
+	/** It turns to face the camera: smoke behind a rocket, light behind a bullet. */
+	Camera,
+	/** Its width is along the entity's Y axis, as if that had painted it: the way of a sword's blade. */
+	Entity,
+};
+
+/** A place on the way of an entity with an FTrailComponent. */
+struct FTrailPoint
+{
+	glm::vec3 Position{0.0f};
+	/** The entity's Y axis there, as long as its scale. */
+	glm::vec3 Side{0.0f, 1.0f, 0.0f};
+	/** Seconds since the entity left it. */
+	float Age = 0.0f;
+	/** Metres along the way from where it began. */
+	float Distance = 0.0f;
+	/** A trail begins here, rather than that it goes on from the point before. */
+	bool bBegins = false;
+};
+
+/**
+ * Draws the way that its entity has come in the last seconds behind it, as a ribbon that fades: the swing of a sword,
+ * the smoke of a rocket, the light of a bullet. Put it on an entity of its own at the place that it should come from,
+ * below the one that moves: then, when that is destroyed, the trail can be left behind (FScene::SetParent, with
+ * bEmitting off and bDestroyWhenFinished on).
+ *
+ * Game code changes these members, and UpdateTrails (Core/Trails.h) does the rest once a frame, in games
+ * FParticleUpdateSystem.
+ */
+struct FTrailComponent
+{
+	/** Whether it goes on from where the entity is now. What there is stays for its Lifetime without. */
+	bool bEmitting = true;
+	/** Seconds that each piece of it stays. */
+	float Lifetime = 0.5f;
+	/** Across, where the entity is, in metres, times its scale. */
+	float Width = 0.2f;
+	/** The width at its end, times that at the entity. */
+	float EndScale = 0.0f;
+	ETrailFacing Facing = ETrailFacing::Camera;
+	/** It gets a point whenever the entity has moved as far, in metres. */
+	float MinDistance = 0.05f;
+
+	/** The colour at the entity and at the end, times the texture's. Alpha is how much of it there is. */
+	glm::vec4 StartColor{1.0f};
+	glm::vec4 EndColor{1.0f, 1.0f, 1.0f, 0.0f};
+	/** Times the colours: above 1 for what glows. */
+	float Intensity = 1.0f;
+	EParticleBlend Blend = EParticleBlend::Translucent;
+	/** The scene's lights shine on it. */
+	bool bLit = false;
+	/** Its top is at the entity and its bottom at the end. Without one, the trail is soft at its edges. */
+	FTextureId TextureId = InvalidTextureId;
+	/** The texture is repeated each time after so many metres; 0 stretches it over all of the trail. */
+	float TextureLength = 0.0f;
+	/** In a game, destroys its entity with all below once it is not bEmitting and the last piece of it has gone. */
+	bool bDestroyWhenFinished = false;
+
+	/** Takes the trail away. It begins anew from where the entity is next: for one that is put somewhere else. */
+	void Clear()
+	{
+		Points.clear();
+		bFollows = false;
+	}
+
+	// ---- What the engine keeps (not reflected, so neither saved nor seen by scripts) ----
+
+	/** The oldest first. The last one is where the entity is while bFollows. */
+	std::vector<FTrailPoint> Points;
+	bool bFollows = false;
+};
 
 /** Identifies a sound loaded into the audio engine. Ids are never reused, so a stale id stays invalid. */
 using FSoundId = uint32;

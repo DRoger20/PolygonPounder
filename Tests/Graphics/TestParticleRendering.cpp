@@ -1,6 +1,7 @@
 #include "RenderFixture.h"
 
 #include "Core/Particles.h"
+#include "Core/Trails.h"
 
 #include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
@@ -515,4 +516,174 @@ TEST_CASE("Thousands of particles are drawn with one call for each system")
 	Room.Render();
 	CHECK(Fixture.Renderer->GetStats().NumParticles == 15000);
 	CHECK(Fixture.Renderer->GetStats().NumParticleSystems == 3);
+}
+
+TEST_CASE("Trails are ribbons behind particles and entities")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FParticleRoom Room(Fixture);
+	FRegistry& Registry = Fixture.Scene.GetRegistry();
+	SUBCASE("Behind a particle, narrower and fainter away from it")
+	{
+		const FEntity Entity = Room.AddParticle(glm::vec3(2.0f, 0.0f, 0.0f), 2.0f, Red);
+		FParticleSystemComponent& System = Room.Get<FParticleSystemComponent>(Entity);
+		System.Particles[0].Lifetime = 1000.0f;
+		System.FadeIn = 0.0f;
+		System.TrailTime = System.PointsTrailTime = 1.2f;
+		for (int32 Index = 0; Index < NumParticleTrailPoints; ++Index)
+		{
+			System.TrailPoints.emplace_back(2.0f - 0.4f * static_cast<float>(Index), 0.0f, 0.0f);
+		}
+		System.Particles[0].Age = 24.0f;
+		Room.Render();
+		const FPixel Near = Room.At(0.5f, 0.0f);
+		const FPixel Far = Room.At(-1.6f, 0.0f);
+		CHECK(Near.R > 100);
+		CHECK(Far.R > 10);
+		CHECK(Near.R > Far.R + 40);
+		CHECK(Room.At(-3.5f, 0.0f).R == 0);
+		CHECK(Room.At(-1.0f, 0.9f).R == 0);
+		CHECK(Fixture.Renderer->GetStats().NumParticles == 1);
+		CHECK(Fixture.Renderer->GetStats().NumParticleSystems == 1);
+		CHECK(Fixture.Renderer->GetStats().NumTrailPieces == 12);
+	}
+	SUBCASE("Behind an entity, turned to the camera or as it was")
+	{
+		const FEntity Entity = Fixture.Scene.CreateEntity("Sword");
+		FTrailComponent& Trail = Registry.AddComponent<FTrailComponent>(Entity);
+		Trail.TextureId = Room.White;
+		Trail.StartColor = Trail.EndColor = Green;
+		Trail.EndScale = 1.0f;
+		Trail.Width = 2.0f;
+		Trail.Lifetime = 10.0f;
+		const auto Move = [&]
+		{
+			Trail.Clear();
+			for (int32 Step = 0; Step <= 8; ++Step)
+			{
+				Registry.GetComponent<FTransformComponent>(Entity).Position.x = -4.0f + static_cast<float>(Step);
+				UpdateTrails(Fixture.Scene, 0.1f);
+			}
+		};
+		Move();
+		Room.Render();
+		CHECK(PixelNear(Room.At(0.0f, 0.0f), 0, 255, 0));
+		CHECK(PixelNear(Room.At(-3.5f, 0.8f), 0, 255, 0));
+		CHECK(PixelNear(Room.At(3.5f, -0.8f), 0, 255, 0));
+		CHECK(PixelNear(Room.At(0.0f, 1.4f), 0, 0, 0));
+		CHECK(PixelNear(Room.At(4.6f, 0.0f), 0, 0, 0));
+		// Its Y axis points at the camera: the blade is seen from its edge.
+		Registry.GetComponent<FTransformComponent>(Entity).Rotation =
+			glm::angleAxis(glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+		Trail.Facing = ETrailFacing::Entity;
+		Move();
+		Room.Render();
+		CHECK(PixelNear(Room.At(0.0f, 0.5f), 0, 0, 0));
+		Registry.GetComponent<FTransformComponent>(Entity).Rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+		Move();
+		Room.Render();
+		CHECK(PixelNear(Room.At(0.0f, 0.5f), 0, 255, 0));
+		CHECK(PixelNear(Room.At(0.0f, 1.4f), 0, 0, 0));
+		// Something in front of it hides it.
+		Fixture.AddBox(glm::vec3(0.0f, 0.0f, 3.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+		Room.Render();
+		CHECK(Room.At(0.0f, 0.0f).G < 20);
+		CHECK(PixelNear(Room.At(3.0f, 0.0f), 0, 255, 0));
+	}
+	SUBCASE("With a texture that is repeated along it")
+	{
+		// Its upper half is white.
+		FImageData Halves = FImageData::CreateSolid(1, 2, FColor8{255, 255, 255, 255});
+		Halves.Pixels[4] = Halves.Pixels[5] = Halves.Pixels[6] = 0;
+		const FEntity Entity = Fixture.Scene.CreateEntity("Track");
+		FTrailComponent& Trail = Registry.AddComponent<FTrailComponent>(Entity);
+		Trail.TextureId = Fixture.Renderer->CreateTexture(Halves, false);
+		Trail.EndColor = Trail.StartColor;
+		Trail.EndScale = 1.0f;
+		Trail.Width = 2.0f;
+		Trail.Lifetime = 10.0f;
+		Trail.TextureLength = 4.0f;
+		for (int32 Step = 0; Step <= 8; ++Step)
+		{
+			Registry.GetComponent<FTransformComponent>(Entity).Position.x = -4.0f + static_cast<float>(Step);
+			UpdateTrails(Fixture.Scene, 0.1f);
+		}
+		Room.Render();
+		for (const float X : {3.0f, -1.0f})
+		{
+			CHECK(Room.At(X, 0.0f).R > 200);
+			CHECK(Room.At(X - 2.0f, 0.0f).R < 50);
+		}
+	}
+	SUBCASE("Lit by the scene")
+	{
+		const FEntity Entity = Fixture.Scene.CreateEntity("Smoke");
+		FTrailComponent& Trail = Registry.AddComponent<FTrailComponent>(Entity);
+		Trail.TextureId = Room.White;
+		Trail.EndColor = Trail.StartColor;
+		Trail.EndScale = 1.0f;
+		Trail.Width = 2.0f;
+		Trail.Lifetime = 10.0f;
+		Trail.bLit = true;
+		UpdateTrails(Fixture.Scene, 0.1f);
+		Registry.GetComponent<FTransformComponent>(Entity).Position.x = 2.0f;
+		UpdateTrails(Fixture.Scene, 0.1f);
+		Room.Render();
+		CHECK(Room.At(1.0f, 0.0f).R < 5);
+		Fixture.Renderer->SetAmbientColor(glm::vec3(0.5f));
+		Room.Render();
+		CHECK(Room.At(1.0f, 0.0f).R > 60);
+	}
+}
+
+TEST_CASE("Particles can be meshes, which are lit and cast shadows")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	const FParticleRoom Room(Fixture);
+	FRegistry& Registry = Fixture.Scene.GetRegistry();
+	const FEntity Entity = Room.AddParticle(glm::vec3(0.0f, 0.0f, 2.0f), 2.0f, Red);
+	FParticleSystemComponent& System = Room.Get<FParticleSystemComponent>(Entity);
+	System.MeshId = Fixture.BoxMesh;
+	System.TextureId = InvalidTextureId;
+	Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+	Room.Render();
+	const FPixel Middle = Room.At(0.0f, 0.0f);
+	CHECK(Middle.R > 100);
+	CHECK(Middle.G < 60);
+	CHECK(PixelNear(Room.At(2.0f, 0.0f), 0, 0, 0));
+	CHECK(Fixture.Renderer->GetStats().NumParticles == 0);
+	CHECK(Fixture.Renderer->GetStats().NumVisibleMeshes == 1);
+	// A click finds the system that it is of.
+	FRenderView View;
+	View.CameraToWorld = Fixture.Scene.GetWorldMatrix(Room.Camera);
+	CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, glm::uvec2(64), glm::vec2(32.0f)) == Entity);
+	CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, glm::uvec2(64), glm::vec2(5.0f)).IsNull());
+
+	// Hundreds of them are one call.
+	for (int32 Index = 0; Index < 300; ++Index)
+	{
+		FParticle Copy = System.Particles[0];
+		Copy.Position =
+			glm::vec3(static_cast<float>(Index % 20) * 0.3f - 3.0f, static_cast<float>(Index / 20) * 0.3f, 0.0f);
+		Copy.Size = 0.1f;
+		System.Particles.push_back(Copy);
+	}
+	Room.Render();
+	CHECK(Fixture.Renderer->GetStats().NumVisibleMeshes == 301);
+	// The depth pass and the colour pass.
+	CHECK(Fixture.Renderer->GetStats().NumDrawCalls == 2);
+	System.Particles.resize(1);
+
+	// Its shadow on a wall behind it, in the light that comes from the camera's upper right.
+	Fixture.AddBox(glm::vec3(0.0f, 0.0f, -2.5f), glm::vec3(20.0f, 20.0f, 1.0f), glm::vec4(1.0f));
+	const FEntity Sun = Fixture.Scene.CreateEntity("Sun");
+	Registry.AddComponent<FDirectionalLightComponent>(Sun);
+	Registry.GetComponent<FTransformComponent>(Sun).Rotation =
+		glm::quatLookAt(glm::normalize(glm::vec3(-1.0f, 0.0f, -1.0f)), glm::vec3(0.0f, 1.0f, 0.0f));
+	Fixture.Renderer->SetAmbientColor(glm::vec3(0.1f));
+	Room.Render();
+	// 4 m behind it and so 4 m to the left, seen from 12 m away.
+	const FPixel Shadow = Room.At(-4.0f * 10.0f / 12.0f, 0.0f);
+	const FPixel Bright = Room.At(4.0f * 10.0f / 12.0f, 0.0f);
+	CHECK(Bright.G > Shadow.G + 60);
 }

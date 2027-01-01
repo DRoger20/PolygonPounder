@@ -137,7 +137,30 @@ FJson MakeSparks()
 				 {"EndColor", FJson::array({1.0f, 0.2f, 0.03f, 1.0f})},
 				 {"FadeIn", 0.0f},
 				 {"Intensity", 8.0f},
-				 {"Blend", "Additive"}};
+				 {"Blend", "Additive"},
+				 {"Collision", "Bounce"}};
+}
+
+/** Pieces of something that broke, which fly up, fall, and lie there for a while. */
+FJson MakeDebris()
+{
+	return FJson{{"Loop", false},
+				 {"Duration", 0.1f},
+				 {"SpawnRate", 0.0f},
+				 {"BurstCount", 30},
+				 {"Lifetime", FJson::array({3.0f, 5.0f})},
+				 {"ShapeRadius", 0.2f},
+				 {"ConeAngle", 60.0f},
+				 {"Speed", FJson::array({2.0f, 6.0f})},
+				 {"Acceleration", FJson::array({0.0f, -9.81f, 0.0f})},
+				 {"Size", FJson::array({0.04f, 0.14f})},
+				 {"EndScale", 0.0f},
+				 {"ScaleDelay", 0.9f},
+				 {"RotationRate", FJson::array({-720.0f, 720.0f})},
+				 {"StartColor", FJson::array({0.35f, 0.33f, 0.3f, 1.0f})},
+				 {"EndColor", FJson::array({0.35f, 0.33f, 0.3f, 1.0f})},
+				 {"Mesh", "builtin:Cube"},
+				 {"Collision", "Bounce"}};
 }
 
 FPlaceableActor MakeFire()
@@ -231,13 +254,21 @@ FPlaceableActor MakeExplosion()
 								  {"ShapeRadius", 0.2f},
 								  {"Speed", FJson::array({5.0f, 14.0f})},
 								  {"Drag", 1.0f}});
-	return MakeEffect(
-		"Explosion",
-		"A burst of fire, smoke and sparks that plays once, and in a game goes when it is over. Save it as a prefab "
-		"for the game's code to spawn. The editor repeats it while it is selected",
-		std::move(Fireball),
-		0.5f,
-		{MakeEffect("Smoke", "", std::move(Smoke)), MakeEffect("Sparks", "", std::move(Sparks))});
+	FJson Debris = MakeDebris();
+	Debris.update(FJson{{"Speed", FJson::array({4.0f, 9.0f})},
+						{"StartColor", FJson::array({0.12f, 0.11f, 0.1f, 1.0f})},
+						{"EndColor", FJson::array({0.12f, 0.11f, 0.1f, 1.0f})},
+						{"TrailTime", 0.3f},
+						{"TrailWidth", 0.8f}});
+	return MakeEffect("Explosion",
+					  "A burst of fire, smoke, sparks and debris that plays once, and in a game goes when it is over. "
+					  "Save it as a prefab "
+					  "for the game's code to spawn. The editor repeats it while it is selected",
+					  std::move(Fireball),
+					  0.5f,
+					  {MakeEffect("Smoke", "", std::move(Smoke)),
+					   MakeEffect("Sparks", "", std::move(Sparks)),
+					   MakeEffect("Debris", "", std::move(Debris))});
 }
 
 /** A widget in the middle of the screen, or where Widget's values put it, with the components that fill it. */
@@ -336,8 +367,21 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 				   "Smoke that rises and thins out, lit by the scene. Lighter colours make it steam",
 				   MakeSmoke(),
 				   0.1f),
-		MakeEffect("Sparks", "Glowing sparks that fly up and fall, as from a broken cable", MakeSparks(), 0.1f),
+		MakeEffect("Sparks",
+				   "Glowing sparks that fly up, fall and bounce off what is there, as from a broken cable",
+				   MakeSparks(),
+				   0.1f),
+		MakeEffect("Debris",
+				   "Pieces that fly off once, bounce and come to rest, as when something breaks. They are copies of a "
+				   "Mesh: give it one of a stone, a splinter or a shell",
+				   MakeDebris(),
+				   0.2f),
 		MakeExplosion(),
+		{"Trail",
+		 "Visual Effects",
+		 "A ribbon that is left behind by what it is put on in the Outliner: a sword's swing, smoke behind a rocket",
+		 FJson{{"Trail", FJson::object()}},
+		 0.0f},
 		MakeEffect("Rain",
 				   "Rain on 20 x 20 m, from 8 m above: put it below the player's camera in the Outliner to have it "
 				   "everywhere",
@@ -352,7 +396,8 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 						 {"Stretch", 0.04f},
 						 {"StartColor", FJson::array({0.7f, 0.8f, 0.9f, 0.5f})},
 						 {"EndColor", FJson::array({0.7f, 0.8f, 0.9f, 0.5f})},
-						 {"Lit", true}},
+						 {"Lit", true},
+						 {"Collision", "End"}},
 				   8.0f),
 		{"Box Trigger",
 		 "Volumes",

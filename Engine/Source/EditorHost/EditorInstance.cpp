@@ -207,6 +207,7 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	};
 #endif
 	EditorDesc.Navigation = [](const FRenderer& Renderer) { return MakeNavigationSystem(&Renderer); };
+	EditorDesc.PreviewPhysics = [](const FRenderer& Renderer) { return MakePhysicsWorld(&Renderer); };
 	EditorDesc.GameBuild.bKeepBuildServers = Desc.bKeepBuildServers;
 	EditorDesc.ProjectChanged = [&State](const FProject& Project)
 	{ ApplyRenderingSettings(State.Editor->GetRenderer(), Project.Rendering); };

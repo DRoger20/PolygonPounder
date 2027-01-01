@@ -3,6 +3,7 @@
 #include "Core/Frustum.h"
 #include "Core/Log.h"
 #include "Core/ParticleImages.h"
+#include "Core/Particles.h"
 #include "Core/WidgetLayout.h"
 #include "Graphics/BindingConventions.h"
 #include "Graphics/BufferCapacity.h"
@@ -66,6 +67,8 @@ struct FMeshDraw
 	/** Around the mesh, in the entity's space. */
 	FBounds Bounds;
 	glm::mat4 World{1.0f};
+	/** Times the material's base colour. */
+	glm::vec4 Tint{1.0f};
 	bool bMirrored = false;
 	/** At least a part of it is in the image. */
 	bool bVisible = false;
@@ -237,7 +240,8 @@ FObjectData MakeObjectData(const FMeshDraw& Draw, bool bHasNormalMap)
 	FObjectData Object{};
 	Object.World = Draw.World;
 	// Not negative, so that a cutoff of 0 leaves out nothing.
-	Object.BaseColor = glm::vec4(glm::vec3(Material.BaseColor), std::max(Material.BaseColor.a, 0.0f));
+	const glm::vec4 BaseColor = Material.BaseColor * Draw.Tint;
+	Object.BaseColor = glm::vec4(glm::vec3(BaseColor), std::max(BaseColor.a, 0.0f));
 	Object.UVScale = Material.UVScale;
 	Object.Flags = PackMapChannels(Material) | (Draw.IsBlended() ? BlendedFlag : 0u);
 	Object.AlphaCutoff = Material.AlphaMode == EAlphaMode::Opaque ? 0.0f : Material.AlphaCutoff;
@@ -920,6 +924,8 @@ bool FRenderer::PrepareParticles(const FScene& Scene, const FFrustum& Frustum, c
 		bool bHasParticles = false;
 		Scene.GetRegistry().ForEach<FParticleSystemComponent>([&bHasParticles](FEntity, const FParticleSystemComponent&)
 															  { bHasParticles = true; });
+		Scene.GetRegistry().ForEach<FTrailComponent>([&bHasParticles](FEntity, const FTrailComponent&)
+													 { bHasParticles = true; });
 		if (!bHasParticles)
 		{
 			return true;
@@ -1160,6 +1166,28 @@ bool FRenderer::GatherDraws(const FScene& Scene)
 	};
 	std::vector<FSortKey> Keys;
 	bool bComplete = true;
+	const auto AddDraw = [&](FEntity Entity,
+							 const FMeshRendererComponent& Material,
+							 const FMaterialSet& MaterialSet,
+							 const FPosedMesh* Posed,
+							 const glm::mat4& World,
+							 const glm::vec4& Tint)
+	{
+		const uint32 Index = static_cast<uint32>(Draws.size());
+		FMeshDraw& Draw = Draws.emplace_back();
+		Draw.Entity = Entity;
+		Draw.Material = &Material;
+		Draw.Posed = Posed;
+		Draw.Bounds = Posed != nullptr ? Posed->Bounds : Meshes[Material.MeshId].Bounds;
+		Draw.World = World;
+		Draw.Tint = Tint;
+		Draw.bMirrored = IsMirrored(World);
+		Draw.MaterialSet = MaterialSet.Set;
+		const uint32 Kind = static_cast<uint32>(Material.AlphaMode) << 2 | (Material.bDoubleSided ? 2u : 0u) |
+							(Draw.bMirrored ? 1u : 0u);
+		const uint32 Pose = Posed != nullptr ? Posed->FirstVertex + 1 : 0u;
+		Keys.push_back({Kind, Material.MeshId, Pose, MaterialSet.Index, Index});
+	};
 	Scene.GetRegistry().ForEach<FMeshRendererComponent>(
 		[&](FEntity Entity, const FMeshRendererComponent& Material)
 		{
@@ -1173,19 +1201,39 @@ bool FRenderer::GatherDraws(const FScene& Scene)
 				bComplete = false;
 				return;
 			}
-			const uint32 Index = static_cast<uint32>(Draws.size());
-			FMeshDraw& Draw = Draws.emplace_back();
-			Draw.Entity = Entity;
-			Draw.Material = &Material;
-			Draw.Posed = Skinner->Find(Entity);
-			Draw.Bounds = Draw.Posed != nullptr ? Draw.Posed->Bounds : Meshes[Material.MeshId].Bounds;
-			Draw.World = Scene.GetWorldMatrix(Entity);
-			Draw.bMirrored = IsMirrored(Draw.World);
-			Draw.MaterialSet = MaterialSet->Set;
-			const uint32 Kind = static_cast<uint32>(Material.AlphaMode) << 2 | (Material.bDoubleSided ? 2u : 0u) |
-								(Draw.bMirrored ? 1u : 0u);
-			const uint32 Pose = Draw.Posed != nullptr ? Draw.Posed->FirstVertex + 1 : 0u;
-			Keys.push_back({Kind, Material.MeshId, Pose, MaterialSet->Index, Index});
+			AddDraw(
+				Entity, Material, *MaterialSet, Skinner->Find(Entity), Scene.GetWorldMatrix(Entity), glm::vec4(1.0f));
+		});
+	ParticleMaterials.clear();
+	Scene.GetRegistry().ForEach<FParticleSystemComponent>(
+		[&](FEntity Entity, const FParticleSystemComponent& System)
+		{
+			if (System.Particles.empty() || !IsValidMesh(System.MeshId))
+			{
+				return;
+			}
+			FMeshRendererComponent& Material = ParticleMaterials.emplace_back();
+			Material.MeshId = System.MeshId;
+			Material.TextureId = System.TextureId;
+			Material.Metallic = System.Metallic;
+			Material.Roughness = System.Roughness;
+			const FMaterialSet* MaterialSet = GetMaterialSet(Material);
+			if (MaterialSet == nullptr)
+			{
+				bComplete = false;
+				return;
+			}
+			const glm::mat4 World = Scene.GetWorldMatrix(Entity);
+			for (const FParticle& Particle : System.Particles)
+			{
+				const glm::vec3 Color = MakeParticleSprite(System, Particle, World).Color;
+				const glm::mat4 Matrix = MakeParticleMatrix(System, Particle, World);
+				// One that has shrunk to nothing has no normals either.
+				if (std::abs(glm::determinant(glm::mat3(Matrix))) > 1e-18f)
+				{
+					AddDraw(Entity, Material, *MaterialSet, nullptr, Matrix, glm::vec4(Color, 1.0f));
+				}
+			}
 		});
 	std::sort(Keys.begin(), Keys.end());
 	DrawOrder.reserve(Keys.size());
@@ -1686,10 +1734,11 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	Stats.NumShadowCascades = static_cast<uint32>(Shadows.Cascades.size());
 	Stats.NumLocalLights = LocalLighting->GetNumLights();
 	Stats.NumLightShadowFaces = static_cast<uint32>(LightShadowBatches.size());
-	Stats.NumParticleSystems = static_cast<uint32>(ParticleDraws.size());
 	for (const FParticleDraw& Particles : ParticleDraws)
 	{
-		Stats.NumParticles += Particles.NumParticles;
+		Stats.NumParticleSystems += Particles.bRibbon ? 0u : 1u;
+		Stats.NumParticles += Particles.bRibbon ? 0u : Particles.Num;
+		Stats.NumTrailPieces += Particles.bRibbon ? Particles.Num : 0u;
 	}
 	const auto CountBatches = [this](const std::vector<FMeshBatch>& Batches)
 	{

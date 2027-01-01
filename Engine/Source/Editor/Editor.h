@@ -4,6 +4,7 @@
 #include "Core/AssetManager.h"
 #include "Core/GameExport.h"
 #include "Core/NavigationTypes.h"
+#include "Core/PhysicsTypes.h"
 #include "Core/Reflection.h"
 #include "Core/System.h"
 #include "Editor/AnimationPanel.h"
@@ -83,6 +84,11 @@ struct FEditorDesc
 	 * once. Without it, or if it makes none, the editor shows no nav mesh and finds no paths.
 	 */
 	std::function<std::unique_ptr<INavigationSystem>(const FRenderer&)> Navigation;
+	/**
+	 * Makes what the particles of the edited scene collide with, with the shapes of the renderer's meshes; it is asked
+	 * for one once there are some that collide. It only ever follows the scene (IPhysicsWorld::Follow).
+	 */
+	std::function<std::unique_ptr<IPhysicsWorld>(const FRenderer&)> PreviewPhysics;
 	/** The Player app a game export copies (Core/GameExport.h); without one, games cannot be exported. */
 	std::filesystem::path PlayerExecutable;
 	/** The installed .NET, whose runtime exports of games with C# scripts get (FGameExportDesc::DotNetRoot). */
@@ -319,6 +325,8 @@ public:
 	 * scene only when asked to: call UpdateNow before asking it anything.
 	 */
 	INavigationSystem* GetNavigation() { return Navigation.get(); }
+	/** What the particles of the edited scene collide with, as the scene is now; null if none of them do. */
+	const IPhysicsWorld* UpdatePreviewPhysics();
 	FRenderDevice& GetDevice() { return Device; }
 	FAssetManager& GetAssets() { return Assets; }
 	const FTypeRegistry& GetTypes() const { return Types; }
@@ -403,6 +411,9 @@ private:
 	FAnimationLibrary Animations;
 	/** Of its own: a game that plays has another one. */
 	std::unique_ptr<INavigationSystem> Navigation;
+	/** FEditorDesc::PreviewPhysics, until it is made. */
+	std::function<std::unique_ptr<IPhysicsWorld>(const FRenderer&)> MakePreviewPhysics;
+	std::unique_ptr<IPhysicsWorld> PreviewPhysics;
 	std::unique_ptr<FUiContext> Ui;
 	FEditorGameplay Gameplay;
 	FGameBuildSettings GameBuild;

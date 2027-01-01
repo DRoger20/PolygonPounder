@@ -1,8 +1,10 @@
 #include "Core/EngineTypes.h"
 #include "Core/ParticleImages.h"
 #include "Core/Particles.h"
+#include "Core/PhysicsTypes.h"
 #include "Core/Scene.h"
 #include "Core/SceneSerializer.h"
+#include "Core/Trails.h"
 
 #include <doctest/doctest.h>
 #include <glm/gtc/constants.hpp>
@@ -755,6 +757,542 @@ TEST_CASE("In a game, effects that are finished go with their entities")
 		CHECK(Registry.GetComponent<FParticleSystemComponent>(Smoke).Particles.empty());
 		CHECK(Registry.GetComponent<FParticleSystemComponent>(Smoke).Time == 0.0f);
 	}
+}
+
+namespace
+{
+/** A floor at y = 0, which may slope up along X, and a wall at x = WallX that looks along -X. */
+class FTestGround final : public IPhysicsWorld
+{
+public:
+	bool Raycast(const glm::vec3& From,
+				 const glm::vec3& Direction,
+				 float MaxDistance,
+				 FRaycastHit& OutHit,
+				 FEntity,
+				 uint32 Layers) const override
+	{
+		++NumRays;
+		bool bFound = false;
+		const glm::vec3 Unit = glm::normalize(Direction);
+		const auto HitPlane = [&](const glm::vec3& Normal, const glm::vec3& Point)
+		{
+			const float Toward = glm::dot(Unit, Normal);
+			const float Distance = Toward < 0.0f ? glm::dot(Point - From, Normal) / Toward : -1.0f;
+			if (Distance >= 0.0f && Distance <= (bFound ? OutHit.Distance : MaxDistance))
+			{
+				bFound = true;
+				OutHit.Distance = Distance;
+				OutHit.Position = From + Unit * Distance;
+				OutHit.Normal = Normal;
+			}
+		};
+		if ((Layers & 1u) != 0)
+		{
+			HitPlane(glm::normalize(glm::vec3(-Slope, 1.0f, 0.0f)), glm::vec3(0.0f));
+			HitPlane(glm::vec3(-1.0f, 0.0f, 0.0f), glm::vec3(WallX, 0.0f, 0.0f));
+		}
+		return bFound;
+	}
+
+	void Follow(FScene&) override {}
+	std::vector<FEntity> OverlapSphere(const glm::vec3&, float, uint32) const override { return {}; }
+	bool AddForce(FEntity, const glm::vec3&) override { return false; }
+	bool AddImpulse(FEntity, const glm::vec3&) override { return false; }
+	bool AddTorque(FEntity, const glm::vec3&) override { return false; }
+	bool AddAngularImpulse(FEntity, const glm::vec3&) override { return false; }
+	void SetGravity(const glm::vec3&) override {}
+	glm::vec3 GetGravity() const override { return glm::vec3(0.0f); }
+	const std::vector<FCollisionEvent>& GetCollisionEvents() const override { return Events; }
+	const std::vector<FJointBreakEvent>& GetJointBreakEvents() const override { return Breaks; }
+	uint64 GetStepCount() const override { return 0; }
+
+	/** Metres up for each along X. */
+	float Slope = 0.0f;
+	float WallX = 1000.0f;
+	mutable int32 NumRays = 0;
+	std::vector<FCollisionEvent> Events;
+	std::vector<FJointBreakEvent> Breaks;
+};
+
+/** One ball of 0.2 m that begins at the origin, with what collides. */
+FParticleSystemComponent MakeBall(const glm::vec3& Acceleration)
+{
+	FParticleSystemComponent System = MakeBurst(1);
+	System.Size = glm::vec2(0.2f);
+	System.Acceleration = Acceleration;
+	System.Collision = EParticleCollision::Bounce;
+	System.Bounce = 0.5f;
+	System.Friction = 0.0f;
+	return System;
+}
+
+const glm::vec3 Fall(0.0f, -10.0f, 0.0f);
+
+glm::mat4 At(float X, float Y)
+{
+	return glm::translate(Origin, glm::vec3(X, Y, 0.0f));
+}
+
+/** Plays for some seconds. */
+void Play(FParticleSystemComponent& System,
+		  const glm::mat4& World,
+		  const IPhysicsWorld& Ground,
+		  float Seconds,
+		  float Rate = 60.0f)
+{
+	const int32 NumFrames = static_cast<int32>(std::lround(Seconds * Rate));
+	for (int32 Frame = 0; Frame < NumFrames; ++Frame)
+	{
+		UpdateParticles(System, World, 1.0f / Rate, &Ground);
+	}
+}
+} // namespace
+
+TEST_CASE("Particles bounce off the ground, as high as Bounce says, whatever the frame rate")
+{
+	const FTestGround Ground;
+	float Rate = 60.0f;
+	SUBCASE("60 frames per second") {}
+	SUBCASE("200 frames per second")
+	{
+		Rate = 200.0f;
+	}
+	SUBCASE("10 frames per second")
+	{
+		Rate = 10.0f;
+	}
+	// 1.8 m down to where its edge touches: 0.6 s, at 6 m/s. Up again at 3 m/s for 0.3 s, by 0.45 m.
+	FParticleSystemComponent System = MakeBall(Fall);
+	Play(System, At(0.0f, 1.9f), Ground, 0.5f, Rate);
+	REQUIRE(System.Particles.size() == 1);
+	CHECK(System.Particles[0].Position.y == doctest::Approx(1.9f - 1.25f).epsilon(0.01));
+	Play(System, At(0.0f, 1.9f), Ground, 0.4f, Rate);
+	CHECK(System.Particles[0].Position.y == doctest::Approx(0.55f).epsilon(0.1));
+	// At rest on the ground in the end, and never in it.
+	Play(System, At(0.0f, 1.9f), Ground, 5.0f, Rate);
+	CHECK(System.Particles[0].Position.y == doctest::Approx(0.1f).epsilon(0.01));
+	CHECK(glm::length(System.Particles[0].Velocity) < 0.01f);
+}
+
+TEST_CASE("Particles slide along the ground until friction has stopped them")
+{
+	FTestGround Ground;
+	FParticleSystemComponent System = MakeBall(Fall);
+	const auto Push = [&](const glm::vec3& Velocity)
+	{
+		Play(System, At(0.0f, 0.1f), Ground, 0.1f);
+		REQUIRE(System.Particles.size() == 1);
+		System.Particles[0].Velocity = Velocity;
+		System.Particles[0].RotationRate = 10.0f;
+	};
+	float Rate = 60.0f;
+	SUBCASE("60 frames per second") {}
+	SUBCASE("10 frames per second")
+	{
+		Rate = 10.0f;
+	}
+	SUBCASE("On ice")
+	{
+		Push(glm::vec3(2.0f, 0.0f, 0.0f));
+		Play(System, At(0.0f, 0.1f), Ground, 2.0f, Rate);
+		CHECK(IsNear(System.Particles[0].Position, glm::vec3(4.0f, 0.1f, 0.0f), 0.01f));
+		return;
+	}
+	SUBCASE("Against a wall")
+	{
+		Ground.WallX = 1.0f;
+		Push(glm::vec3(2.0f, 0.0f, 0.0f));
+		Play(System, At(0.0f, 0.1f), Ground, 1.45f, Rate);
+		// 0.45 s to the wall, and back at half the speed.
+		CHECK(IsNear(System.Particles[0].Position, glm::vec3(-0.1f, 0.1f, 0.0f), 0.05f));
+		return;
+	}
+	SUBCASE("Down a slope")
+	{
+		Ground.Slope = 1.0f;
+		Push(glm::vec3(0.0f));
+		const glm::vec3 Before = System.Particles[0].Position;
+		Play(System, At(0.0f, 0.1f), Ground, 1.0f, Rate);
+		// s = g sin(45) t^2 / 2
+		CHECK(glm::distance(System.Particles[0].Position, Before) == doctest::Approx(3.5355f).epsilon(0.03));
+		CHECK(System.Particles[0].Position.x < Before.x);
+		// And stays on one that is rough enough.
+		System.Friction = 1.1f;
+		System.Particles[0].Velocity = glm::vec3(0.0f);
+		const glm::vec3 Rest = System.Particles[0].Position;
+		Play(System, At(0.0f, 0.1f), Ground, 1.0f, Rate);
+		CHECK(IsNear(System.Particles[0].Position, Rest, 0.01f));
+		return;
+	}
+	// 2 m/s are gone at 5 m/s^2 after 0.4 s and 0.4 m.
+	System.Friction = 0.5f;
+	Push(glm::vec3(2.0f, 0.0f, 0.0f));
+	Play(System, At(0.0f, 0.1f), Ground, 2.0f, Rate);
+	CHECK(IsNear(System.Particles[0].Position, glm::vec3(0.4f, 0.1f, 0.0f), 0.03f));
+	CHECK(System.Particles[0].RotationRate == doctest::Approx(0.0f));
+}
+
+TEST_CASE("What particles collide with, and what they do then")
+{
+	FTestGround Ground;
+	FParticleSystemComponent System = MakeBall(Fall);
+	SUBCASE("Rain ends")
+	{
+		System.Collision = EParticleCollision::End;
+		Play(System, At(0.0f, 1.9f), Ground, 0.55f);
+		CHECK(System.Particles.size() == 1);
+		Play(System, At(0.0f, 1.9f), Ground, 0.1f);
+		CHECK(System.Particles.empty());
+		Play(System, At(0.0f, 1.9f), Ground, System.Duration);
+		CHECK(System.bFinished);
+	}
+	SUBCASE("One that is made late in its life ends as well")
+	{
+		System.Collision = EParticleCollision::End;
+		UpdateParticles(System, At(0.0f, 1.9f), 3.0f, &Ground);
+		CHECK(System.Particles.empty());
+	}
+	SUBCASE("Nothing by default")
+	{
+		System.Collision = EParticleCollision::None;
+		Play(System, At(0.0f, 1.9f), Ground, 1.0f);
+		CHECK(System.Particles[0].Position.y == doctest::Approx(1.9f - 5.0f).epsilon(0.01));
+		CHECK(Ground.NumRays == 0);
+	}
+	SUBCASE("Nothing in the space of the entity")
+	{
+		System.bLocalSpace = true;
+		Play(System, At(0.0f, 1.9f), Ground, 1.0f);
+		CHECK(System.Particles[0].Position.y == doctest::Approx(-5.0f).epsilon(0.01));
+	}
+	SUBCASE("Nothing in other layers")
+	{
+		System.CollisionLayers = 2;
+		Play(System, At(0.0f, 1.9f), Ground, 1.0f);
+		CHECK(System.Particles[0].Position.y < 0.0f);
+	}
+	SUBCASE("A larger one sooner")
+	{
+		System.CollisionRadius = 2.0f;
+		Play(System, At(0.0f, 1.9f), Ground, 6.0f);
+		CHECK(System.Particles[0].Position.y == doctest::Approx(0.4f).epsilon(0.01));
+	}
+	SUBCASE("Without weight it floats away from what it touches")
+	{
+		System.Acceleration = glm::vec3(0.0f);
+		Play(System, At(0.0f, 0.5f), Ground, 0.1f);
+		System.Particles[0].Velocity = glm::vec3(0.0f, -1.0f, 0.0f);
+		// 0.4 m down, and up again at half the speed.
+		Play(System, At(0.0f, 0.5f), Ground, 1.4f);
+		CHECK(System.Particles[0].Position.y == doctest::Approx(0.6f).epsilon(0.03));
+	}
+	SUBCASE("Thousands at once stay above the ground")
+	{
+		System = MakeBurst(2000);
+		System.Shape = EParticleShape::Sphere;
+		System.Speed = glm::vec2(1.0f, 20.0f);
+		System.Acceleration = Fall;
+		System.Collision = EParticleCollision::Bounce;
+		System.Size = glm::vec2(0.02f, 0.1f);
+		System.MaxParticles = 2000;
+		Play(System, At(0.0f, 1.0f), Ground, 3.0f, 30.0f);
+		REQUIRE(System.Particles.size() == 2000);
+		CHECK(std::all_of(System.Particles.begin(),
+						  System.Particles.end(),
+						  [](const FParticle& Particle) { return Particle.Position.y > 0.0f; }));
+	}
+}
+
+TEST_CASE("Particles draw the way they came behind them")
+{
+	FParticleSystemComponent System = MakeBurst(2);
+	System.Speed = glm::vec2(2.0f);
+	System.ConeAngle = 0.0f;
+	System.Size = glm::vec2(0.1f);
+	System.Lifetime = glm::vec2(10.0f);
+	System.StartColor = System.EndColor = glm::vec4(1.0f);
+	System.FadeIn = 0.0f;
+	System.TrailTime = 0.5f;
+	System.TrailWidth = 2.0f;
+	float Rate = 60.0f;
+	SUBCASE("60 frames per second") {}
+	SUBCASE("7 frames per second")
+	{
+		Rate = 7.0f;
+	}
+	std::vector<FRibbonPoint> Points;
+	UpdateTimes(System, Origin, 1.0f / Rate, static_cast<int32>(Rate * 2.0f));
+	REQUIRE(System.Particles.size() == 2);
+	REQUIRE(System.TrailPoints.size() == 2 * NumParticleTrailPoints);
+	AddParticleTrail(System, 1, Origin, Points);
+	REQUIRE(Points.size() > 10);
+	CHECK(Points.front().bBegins);
+	CHECK(IsNear(Points.front().Position, System.Particles[1].Position));
+	CHECK(Points.front().Width == doctest::Approx(0.2f));
+	CHECK(Points.front().Color.a == doctest::Approx(1.0f));
+	// A metre of it: half a second at 2 m/s.
+	CHECK(IsNear(Points.back().Position, System.Particles[1].Position - glm::vec3(0.0f, 1.0f, 0.0f), 0.01f));
+	CHECK(Points.back().Width == doctest::Approx(0.0f));
+	CHECK(Points.back().Color.a == doctest::Approx(0.0f));
+	CHECK(std::is_sorted(Points.begin(),
+						 Points.end(),
+						 [](const FRibbonPoint& A, const FRibbonPoint& B) { return A.Position.y > B.Position.y; }));
+	CHECK(std::count_if(Points.begin(), Points.end(), [](const FRibbonPoint& Point) { return Point.bBegins; }) == 1);
+	const FBounds Bounds = GetParticleBounds(System, Origin);
+	CHECK(Bounds.Min.y < 3.05f);
+	CHECK(Bounds.Max.y > 4.0f);
+
+	// The setting can change while it plays, and particles can go.
+	System.TrailTime = 1.0f;
+	UpdateParticles(System, Origin, 0.25f);
+	CHECK(System.TrailPoints.size() == 2 * NumParticleTrailPoints);
+	System.Particles[0].Lifetime = 0.1f;
+	const glm::vec3 Newest = System.TrailPoints[NumParticleTrailPoints];
+	UpdateParticles(System, Origin, 0.001f);
+	REQUIRE(System.TrailPoints.size() == NumParticleTrailPoints);
+	CHECK(IsNear(System.TrailPoints[0], Newest, 0.2f));
+	System.TrailTime = 0.0f;
+	UpdateParticles(System, Origin, 0.1f);
+	CHECK(System.TrailPoints.empty());
+	Points.clear();
+	AddParticleTrail(System, 0, Origin, Points);
+	CHECK(Points.empty());
+}
+
+TEST_CASE("The trail of a particle begins where the particle did, and turns where it bounced")
+{
+	const FTestGround Ground;
+	FParticleSystemComponent System = MakeBall(glm::vec3(0.0f));
+	System.TrailTime = 2.0f;
+	Play(System, At(0.0f, 1.1f), Ground, 0.1f);
+	System.Particles[0].Velocity = glm::vec3(1.0f, -2.0f, 0.0f);
+	std::vector<FRibbonPoint> Points;
+	AddParticleTrail(System, 0, Origin, Points);
+	CHECK(Points.size() <= 2);
+	Play(System, At(0.0f, 1.1f), Ground, 1.0f);
+	Points.clear();
+	AddParticleTrail(System, 0, Origin, Points);
+	REQUIRE(Points.size() >= 6);
+	CHECK(IsNear(Points.back().Position, glm::vec3(0.0f, 1.1f, 0.0f), 0.05f));
+	const auto Lowest =
+		std::min_element(Points.begin(),
+						 Points.end(),
+						 [](const FRibbonPoint& A, const FRibbonPoint& B) { return A.Position.y < B.Position.y; });
+	CHECK(Lowest->Position.y < 0.3f);
+	CHECK(Lowest->Position.y >= 0.099f);
+	CHECK(Lowest->Position.x == doctest::Approx(0.5f).epsilon(0.3));
+	CHECK(Points.front().Position.y > Lowest->Position.y + 0.1f);
+}
+
+TEST_CASE("Particles that are meshes turn around axes of their own, and keep their size for a while")
+{
+	FParticleSystemComponent System = MakeBurst(3);
+	System.MeshId = 0;
+	System.Rotation = glm::vec2(0.0f);
+	System.RotationRate = glm::vec2(90.0f);
+	System.Lifetime = glm::vec2(4.0f);
+	System.EndScale = 0.0f;
+	System.ScaleDelay = 0.5f;
+	UpdateParticles(System, At(3.0f, 0.0f), 1.0f);
+	REQUIRE(System.Particles.size() == 3);
+	CHECK_FALSE(IsNear(System.Particles[0].Axis, System.Particles[1].Axis, 0.01f));
+	const glm::mat4 Turned = MakeParticleMatrix(System, System.Particles[0], Origin);
+	CHECK(IsNear(glm::vec3(Turned[3]), glm::vec3(3.0f, 0.0f, 0.0f)));
+	CHECK(glm::determinant(glm::mat3(Turned)) == doctest::Approx(0.125f));
+	// By a quarter turn around its axis, which stays where it is.
+	const glm::vec3 Axis = System.Particles[0].Axis;
+	CHECK(IsNear(glm::mat3(Turned) * Axis, Axis * 0.5f));
+	const glm::vec3 Across = glm::normalize(glm::cross(Axis, glm::vec3(0.3f, 0.5f, 0.8f)));
+	CHECK(glm::dot(glm::mat3(Turned) * Across, Across) == doctest::Approx(0.0f));
+	// Half as large at three quarters of its life.
+	UpdateParticles(System, At(3.0f, 0.0f), 2.0f);
+	CHECK(glm::length(glm::vec3(MakeParticleMatrix(System, System.Particles[0], Origin)[0])) == doctest::Approx(0.25f));
+	// In the space of an entity twice as large.
+	System.bLocalSpace = true;
+	System.Play();
+	const glm::mat4 World = glm::scale(At(3.0f, 0.0f), glm::vec3(2.0f));
+	UpdateParticles(System, World, 1.0f);
+	REQUIRE_FALSE(System.Particles.empty());
+	const glm::mat4 Local = MakeParticleMatrix(System, System.Particles[0], World);
+	CHECK(IsNear(glm::vec3(Local[3]), glm::vec3(3.0f, 0.0f, 0.0f)));
+	CHECK(glm::length(glm::vec3(Local[0])) == doctest::Approx(1.0f));
+}
+
+TEST_CASE("A trail is the way of its entity in the last seconds")
+{
+	FTrailComponent Trail;
+	Trail.Lifetime = 0.5f;
+	Trail.Width = 0.4f;
+	Trail.EndScale = 0.5f;
+	std::vector<FRibbonPoint> Points;
+	const auto Get = [&]() -> const std::vector<FRibbonPoint>&
+	{
+		Points.clear();
+		AddTrailRibbon(Trail, Points);
+		return Points;
+	};
+	CHECK(Get().empty());
+	float Rate = 60.0f;
+	SUBCASE("60 frames per second") {}
+	SUBCASE("10 frames per second")
+	{
+		Rate = 10.0f;
+	}
+	// 4 m/s along X for a second.
+	for (int32 Frame = 0; Frame <= static_cast<int32>(Rate); ++Frame)
+	{
+		UpdateTrail(Trail, At(4.0f * static_cast<float>(Frame) / Rate, 0.0f), 1.0f / Rate);
+	}
+	REQUIRE(Get().size() >= 5);
+	CHECK(Points.front().bBegins);
+	CHECK(IsNear(Points.front().Position, glm::vec3(4.0f, 0.0f, 0.0f)));
+	CHECK(Points.front().Width == doctest::Approx(0.4f));
+	CHECK(Points.front().Color.a == doctest::Approx(1.0f));
+	CHECK(Points.front().Along == 0.0f);
+	CHECK(IsNear(Points.back().Position, glm::vec3(2.0f, 0.0f, 0.0f), 0.01f));
+	CHECK(Points.back().Width == doctest::Approx(0.2f));
+	CHECK(Points.back().Color.a == doctest::Approx(0.0f));
+	CHECK(Points.back().Along == doctest::Approx(1.0f));
+	CHECK(Points.front().Side == glm::vec3(0.0f));
+	const FBounds Bounds = GetRibbonBounds(Points);
+	CHECK(Bounds.Min.x < 2.0f);
+	CHECK(Bounds.Max.x > 4.0f);
+
+	SUBCASE("It catches up with an entity that stands still")
+	{
+		for (int32 Frame = 0; Frame < static_cast<int32>(Rate * 0.25f); ++Frame)
+		{
+			UpdateTrail(Trail, At(4.0f, 0.0f), 1.0f / Rate);
+		}
+		REQUIRE_FALSE(Get().empty());
+		CHECK(Points.back().Position.x > 2.7f);
+		for (int32 Frame = 0; Frame < static_cast<int32>(Rate); ++Frame)
+		{
+			UpdateTrail(Trail, At(4.0f, 0.0f), 1.0f / Rate);
+		}
+		Get();
+		CHECK(std::all_of(Points.begin(),
+						  Points.end(),
+						  [](const FRibbonPoint& Point)
+						  { return IsNear(Point.Position, glm::vec3(4.0f, 0.0f, 0.0f)); }));
+	}
+	SUBCASE("It stays behind when it is not bEmitting, and a new one begins somewhere else")
+	{
+		Trail.bEmitting = false;
+		UpdateTrail(Trail, At(100.0f, 0.0f), 0.1f);
+		REQUIRE_FALSE(Get().empty());
+		CHECK(Points.front().Position.x == doctest::Approx(4.0f));
+		CHECK(Points.front().Along == doctest::Approx(0.2f).epsilon(0.02));
+		Trail.bEmitting = true;
+		UpdateTrail(Trail, At(100.0f, 0.0f), 0.01f);
+		UpdateTrail(Trail, At(101.0f, 0.0f), 0.01f);
+		Get();
+		CHECK(std::count_if(Points.begin(), Points.end(), [](const FRibbonPoint& Point) { return Point.bBegins; }) ==
+			  2);
+		Trail.bEmitting = false;
+		UpdateTrail(Trail, Origin, 1.0f);
+		CHECK(Trail.Points.empty());
+	}
+	SUBCASE("It is taken away")
+	{
+		Trail.Clear();
+		UpdateTrail(Trail, At(50.0f, 0.0f), 0.1f);
+		UpdateTrail(Trail, At(51.0f, 0.0f), 0.1f);
+		CHECK(Get().back().Position.x == doctest::Approx(50.0f));
+	}
+	SUBCASE("Its texture lies on the way")
+	{
+		Trail.TextureLength = 2.0f;
+		// The same place has the same part of the texture, whole repetitions aside.
+		const auto GetAlong = [&](float X)
+		{
+			Get();
+			const auto Found = std::min_element(Points.begin(),
+												Points.end(),
+												[X](const FRibbonPoint& A, const FRibbonPoint& B)
+												{ return std::abs(A.Position.x - X) < std::abs(B.Position.x - X); });
+			const float Along = Found->Along + (Found->Position.x - X) / 2.0f;
+			return Along - std::floor(Along);
+		};
+		const float Before = GetAlong(3.5f);
+		UpdateTrail(Trail, At(4.5f, 0.0f), 0.1f);
+		CHECK(GetAlong(3.5f) == doctest::Approx(Before).epsilon(0.02));
+	}
+	SUBCASE("Numbers that are none do nothing")
+	{
+		const float NaN = std::numeric_limits<float>::quiet_NaN();
+		const size_t Before = Trail.Points.size();
+		UpdateTrail(Trail, At(5.0f, 0.0f), NaN);
+		UpdateTrail(Trail, At(5.0f, 0.0f), 0.0f);
+		CHECK(Trail.Points.size() == Before);
+		UpdateTrail(Trail, At(NaN, 0.0f), 0.01f);
+		CHECK(Get().size() >= 2);
+		Trail.Lifetime = 0.0f;
+		UpdateTrail(Trail, At(5.0f, 0.0f), 0.01f);
+		CHECK(Get().empty());
+	}
+}
+
+TEST_CASE("The trail of a blade is as wide as the blade where it was, and round in few frames")
+{
+	FTrailComponent Trail;
+	Trail.Facing = ETrailFacing::Entity;
+	Trail.Width = 1.0f;
+	Trail.Lifetime = 1.0f;
+	// A quarter turn around Z in 0.2 s, at 20 frames per second: the blade's middle is 1 m from the hand.
+	for (int32 Frame = 0; Frame <= 4; ++Frame)
+	{
+		const float Angle = glm::radians(22.5f * static_cast<float>(Frame));
+		const glm::mat4 World =
+			glm::translate(glm::rotate(Origin, Angle, glm::vec3(0.0f, 0.0f, 1.0f)), glm::vec3(0.0f, 1.0f, 0.0f));
+		UpdateTrail(Trail, World, 0.05f);
+	}
+	std::vector<FRibbonPoint> Points;
+	AddTrailRibbon(Trail, Points);
+	REQUIRE(Points.size() > 12);
+	for (const FRibbonPoint& Point : Points)
+	{
+		CHECK(glm::length(Point.Position) == doctest::Approx(1.0f).epsilon(0.02));
+		CHECK(IsNear(Point.Side, glm::normalize(Point.Position), 0.06f));
+	}
+	// One that turns on the spot leaves a trail as well, unless it faces the camera.
+	for (const ETrailFacing Facing : {ETrailFacing::Entity, ETrailFacing::Camera})
+	{
+		Trail.Clear();
+		Trail.Facing = Facing;
+		for (int32 Frame = 0; Frame <= 10; ++Frame)
+		{
+			const float Angle = glm::radians(9.0f * static_cast<float>(Frame));
+			UpdateTrail(Trail, glm::rotate(Origin, Angle, glm::vec3(0.0f, 0.0f, 1.0f)), 0.02f);
+		}
+		CHECK((Trail.Points.size() > 5) == (Facing == ETrailFacing::Entity));
+	}
+}
+
+TEST_CASE("The entity of a trail that is left behind goes with the last of it")
+{
+	FScene Scene;
+	FRegistry& Registry = Scene.GetRegistry();
+	const FEntity Rocket = Scene.CreateEntity("Rocket");
+	const FEntity Smoke = Scene.CreateEntity("Smoke");
+	REQUIRE(Scene.SetParent(Smoke, Rocket));
+	Registry.AddComponent<FTrailComponent>(Smoke).bDestroyWhenFinished = true;
+	FParticleUpdateSystem System(Scene);
+	for (int32 Frame = 0; Frame < 10; ++Frame)
+	{
+		Registry.GetComponent<FTransformComponent>(Rocket).Position.x += 0.5f;
+		System.OnUpdate(Scene, 0.02);
+	}
+	REQUIRE(Registry.IsValid(Smoke));
+	CHECK(Registry.GetComponent<FTrailComponent>(Smoke).Points.size() > 5);
+	REQUIRE(Scene.SetParent(Smoke, NullEntity));
+	Scene.DestroyEntity(Rocket);
+	Registry.GetComponent<FTrailComponent>(Smoke).bEmitting = false;
+	System.OnUpdate(Scene, 0.2);
+	CHECK(Registry.IsValid(Smoke));
+	System.OnUpdate(Scene, 0.5);
+	CHECK_FALSE(Registry.IsValid(Smoke));
 }
 
 TEST_CASE("The built-in pictures of particles have no edges")

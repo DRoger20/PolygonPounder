@@ -19,6 +19,8 @@
 class FFakePhysics final : public IPhysicsWorld
 {
 public:
+	void Follow(FScene&) override {}
+
 	bool Raycast(const glm::vec3& Origin,
 				 const glm::vec3& Direction,
 				 float MaxDistance,

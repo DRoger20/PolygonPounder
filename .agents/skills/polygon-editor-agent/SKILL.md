@@ -90,7 +90,11 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   and gravity as their `Acceleration`. An explosion plays once: `"Loop": false, "Duration": 0.1, "SpawnRate": 0,
   "BurstCount": 40`, with `"Shape": "Sphere"`, high `Speed` and `Drag`. Ranges are [least, most], particles come out
   along the entity's +Y axis, and there are at most `MaxParticles`, so `SpawnRate` times the lifetime has to be below
-  that. While nothing plays, `Screenshot` shows effects as they are after `ParticleSeconds` (2 by default): take several
+  that. `"Collision": "Bounce"` has particles bounce off colliders and come to rest (`Bounce`, `Friction`), `"End"` ends
+  them there (rain on a roof). `"Mesh": "builtin:Cube"` (or a stone's) makes them debris that is lit and casts shadows;
+  let it shrink away with `"EndScale": 0, "ScaleDelay": 0.9`. `"TrailTime": 0.3` draws a tail behind each. A `Trail`
+  component leaves a ribbon behind its entity: smoke behind a rocket, or with `"Facing": "Entity"` a sword's swing, as
+  wide as `Width` along the entity's Y axis. While nothing plays, `Screenshot` shows effects as they are after `ParticleSeconds` (2 by default): take several
   for an explosion.
 - What the game spawns, such as that explosion (with `"DestroyWhenFinished": true`), a bullet or an enemy, is a prefab:
   build it in the scene, `SavePrefab { "Entity": "Explosion", "Path": "Prefabs/Explosion.prefab.json" }`, and

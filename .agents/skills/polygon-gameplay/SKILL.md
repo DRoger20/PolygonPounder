@@ -72,6 +72,10 @@ public:
   `FindComponentInChildren<FParticleSystemComponent>()->Play()` begins it (anew, with its burst) and `Stop()` lets its
   last particles live on. Everything else can be changed while it plays, such as `SpawnRate` with the speed of a car. C#
   has the same `Play` and `Stop` on `ParticleSystem`.
+- Trails: a Trail component on an entity below a sword (its Y axis along the blade, `Facing` Entity, `Width` its length)
+  or a rocket. Set `bEmitting` (C#: `Emitting`) while the sword swings. Before a teleport call `Clear()`, or set it to
+  false for a frame, or the ribbon goes all the way. A rocket that hits something detaches its trail's entity, sets
+  `bEmitting` to false, and with `DestroyWhenFinished` the entity goes once the ribbon has faded.
 - The world: `GetWorld()->SpawnActor<ABullet>(Location)`, `SpawnPrefab("Prefabs/Enemy.prefab.json", Location)`,
   `FindActor("Player")`, `GetAllActorsOfClass<AEnemy>()`, `LineTraceSingle`, `SphereOverlapActors`,
   `PlaySoundAtLocation(LoadAsset<FSoundAsset>("Sounds/Hit.wav"), Location)` (both take an `ESoundGroup`),

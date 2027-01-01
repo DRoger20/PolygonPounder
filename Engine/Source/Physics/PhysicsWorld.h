@@ -56,6 +56,8 @@ public:
 	 */
 	void Step(FScene& Scene, double DeltaSeconds);
 
+	void Follow(FScene& Scene) override;
+
 	bool Raycast(const glm::vec3& Origin,
 				 const glm::vec3& Direction,
 				 float MaxDistance,

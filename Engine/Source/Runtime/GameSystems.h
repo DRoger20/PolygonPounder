@@ -16,6 +16,7 @@ class FSaveGameStore;
 class FScriptHost;
 class FTypeRegistry;
 class INavigationSystem;
+class IPhysicsWorld;
 
 /** Has a renderer draw as a project's settings say (Project.json's "Rendering"): in its game and in the editor alike.
  */
@@ -26,6 +27,9 @@ void ApplyRenderingSettings(FRenderer& Renderer, const FProjectRendering& Settin
  * none). It uses the computer's processors to make a nav mesh. Null in a build without the navigation module.
  */
 std::unique_ptr<INavigationSystem> MakeNavigationSystem(const FRenderer* Renderer);
+
+/** Makes a physics world for a scene whose meshes Renderer has. Null in a build without the physics module. */
+std::unique_ptr<IPhysicsWorld> MakePhysicsWorld(const FRenderer* Renderer);
 
 /** What a play session runs with. All of it outlives the session. */
 struct FGameSessionDesc

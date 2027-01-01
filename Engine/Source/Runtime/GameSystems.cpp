@@ -84,6 +84,18 @@ std::unique_ptr<INavigationSystem> MakeNavigationSystem(const FRenderer* Rendere
 #endif
 }
 
+std::unique_ptr<IPhysicsWorld> MakePhysicsWorld(const FRenderer* Renderer)
+{
+#if PP_RUNTIME_WITH_PHYSICS
+	FPhysicsWorldDesc Desc;
+	Desc.Meshes = MakeGeometrySource(Renderer);
+	return FPhysicsWorld::Create(Desc);
+#else
+	(void)Renderer;
+	return nullptr;
+#endif
+}
+
 void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionDesc& Desc)
 {
 	IPhysicsWorld* Physics = nullptr;
@@ -155,5 +167,5 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 	{
 		Loop.AddSystem(std::make_unique<FAnimationSystem>(*Desc.Animations));
 	}
-	Loop.AddSystem(std::make_unique<FParticleUpdateSystem>(Scene));
+	Loop.AddSystem(std::make_unique<FParticleUpdateSystem>(Scene, Physics));
 }

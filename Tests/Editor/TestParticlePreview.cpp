@@ -31,7 +31,7 @@ void Preview(FScene& Scene, FEntity Selected, float Seconds)
 {
 	for (float Time = 0.0f; Time < Seconds; Time += 0.25f)
 	{
-		PreviewParticles(Scene, Selected, 0.25f);
+		PreviewParticles(Scene, Selected, 0.25f, nullptr);
 	}
 }
 } // namespace

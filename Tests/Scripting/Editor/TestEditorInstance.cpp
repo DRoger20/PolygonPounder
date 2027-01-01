@@ -109,3 +109,61 @@ TEST_CASE("The editor finds ways through a scene made in it, around what is soli
 	CHECK(Game.Device->GetErrorCount() == 0);
 }
 #endif
+
+#if defined(PP_TEST_WITH_PHYSICS)
+TEST_CASE("The editor shows particles that lie on the edited scene, which stays as it is")
+{
+	FAgentGame Game("ParticleCollisions");
+	std::filesystem::create_directories(Game.Root);
+	std::ofstream(Game.Root / "Project.json")
+		<< R"({ "Format": "PolygonPounderProject", "Version": 1, "StartScene": "Main.scene.json" })";
+	std::ofstream(Game.Root / "Main.scene.json")
+		<< R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [] })";
+	if (!Game.OpenEditor())
+	{
+		return;
+	}
+	const auto AddBox = [&Game](const char* Name, const FJson& Position, FJson Components)
+	{
+		Components.update(FJson{{"Transform", {{"Position", Position}}},
+								{"MeshRenderer", {{"Mesh", "builtin:Cube"}}},
+								// The shape of the mesh, which the editor's renderer has.
+								{"Collider", {{"Shape", "Mesh"}}}});
+		Game.Ok("CreateEntity", FJson{{"Name", Name}, {"Components", Components}});
+	};
+	AddBox("Ground", {0, -0.5, 0}, FJson::object());
+	AddBox("Crate", {0, 0.5, 0}, FJson{{"RigidBody", FJson::object()}});
+	Game.Ok("CreateEntity",
+			FJson{{"Name", "Debris"},
+				  {"Components",
+				   {{"Transform", {{"Position", {0, 3, 0}}}},
+					{"ParticleSystem",
+					 {{"Loop", false},
+					  {"SpawnRate", 0},
+					  {"BurstCount", 5},
+					  {"ShapeRadius", 0},
+					  {"Speed", {0, 0}},
+					  {"Size", {0.2, 0.2}},
+					  {"Lifetime", {60, 60}},
+					  {"Acceleration", {0, -10, 0}},
+					  {"Mesh", "builtin:Cube"},
+					  {"Collision", "Bounce"}}}}}});
+	FEditorSession& Session = Game.Instance->Get().GetSession();
+	const FJson Before = Game.Ok("GetScene");
+	const auto GetHeight = [&]
+	{
+		Game.Ok("Screenshot", FJson{{"Path", "Debris.png"}, {"Width", 64}, {"Height", 64}, {"ParticleSeconds", 6}});
+		const FEntity Debris = Session.GetScene().FindEntityByName("Debris");
+		const FParticleSystemComponent& System =
+			Session.GetScene().GetRegistry().GetComponent<FParticleSystemComponent>(Debris);
+		REQUIRE(System.Particles.size() == 5);
+		return System.Particles[0].Position.y;
+	};
+	CHECK(GetHeight() == doctest::Approx(1.1f).epsilon(0.01));
+	// The crate neither falls nor stays where it was when it is gone.
+	CHECK(Game.Ok("GetScene") == Before);
+	Game.Ok("DestroyEntity", FJson{{"Entity", "Crate"}});
+	CHECK(GetHeight() == doctest::Approx(0.1f).epsilon(0.05));
+	CHECK(Game.Device->GetErrorCount() == 0);
+}
+#endif

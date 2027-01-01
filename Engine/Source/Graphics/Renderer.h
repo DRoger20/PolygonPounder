@@ -13,6 +13,7 @@
 #include <nvrhi/nvrhi.h>
 
 #include <array>
+#include <deque>
 #include <map>
 #include <memory>
 #include <optional>
@@ -105,6 +106,8 @@ struct FRenderStats
 	/** The particles that were drawn, and the systems they are of, each of which takes one call. */
 	uint32 NumParticles = 0;
 	uint32 NumParticleSystems = 0;
+	/** Of the ribbons of particles and FTrailComponents. */
+	uint32 NumTrailPieces = 0;
 };
 
 /** Where a line meets the surface of the scene's meshes. */
@@ -141,8 +144,8 @@ class FWidgetRenderer;
  * Skinned meshes are drawn in the pose of the closest FAnimationPlayerComponent above them, or on their own entity
  * (FMeshSkinner), and as they are in their file without one.
  *
- * The particles of FParticleSystemComponents are drawn among the blended meshes (FParticleRenderer): of both, what is
- * farther away comes first.
+ * The particles of FParticleSystemComponents, and trails, are drawn among the blended meshes (FParticleRenderer): of
+ * both, what is farther away comes first. Particles that are meshes are drawn as all meshes are.
  *
  * Only what is in the image is drawn into it, and only what can cast a shadow into it is drawn for shadows. Copies of a
  * mesh whose materials have the same textures are drawn together, whatever their colours and other values.
@@ -492,6 +495,8 @@ private:
 	std::unordered_map<uint32, nvrhi::GraphicsPipelineHandle> OutlinePipelines;
 	// The meshes of the image that is being drawn, kept for their memory.
 	std::vector<FMeshDraw> Draws;
+	/** Of particles that are meshes: one for each system. Draws point to them. */
+	std::deque<FMeshRendererComponent> ParticleMaterials;
 	std::vector<uint32> DrawOrder;
 	std::vector<FObjectData> Objects;
 	std::vector<uint32> Instances;

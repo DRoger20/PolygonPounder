@@ -782,6 +782,11 @@ struct FPhysicsWorld::FImpl
 	std::unique_ptr<FCharacter> CreateCharacter(const FBodyShape& Shape, const FBodyState& State);
 	bool CreateBody(const FScene& Scene, FEntity Entity, const std::string& Name, const FBodyState& State);
 	void DestroyBody(FEntity Entity);
+	/**
+	 * Makes, changes and destroys bodies and joints so that they match the scene, which is going to move on by
+	 * DeltaSeconds. Returns the characters.
+	 */
+	std::vector<FEntity> SyncBodies(FScene& Scene, float DeltaSeconds);
 	void SyncBody(const FScene& Scene,
 				  FEntity Entity,
 				  const std::string& Name,
@@ -1200,7 +1205,7 @@ void FPhysicsWorld::FImpl::SyncBody(const FScene& Scene,
 				Record.Character->Teleport(Position);
 			}
 		}
-		else if (Body.Type == EBodyType::Kinematic)
+		else if (Body.Type == EBodyType::Kinematic && DeltaSeconds > 0.0f)
 		{
 			Interface.MoveKinematic(Id, ToJolt(Position), ToJolt(Rotation), DeltaSeconds);
 			Record.bKinematicMoving = true;
@@ -1364,21 +1369,10 @@ std::unique_ptr<FPhysicsWorld> FPhysicsWorld::Create(const FPhysicsWorldDesc& De
 	return World;
 }
 
-void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
+std::vector<FEntity> FPhysicsWorld::FImpl::SyncBodies(FScene& Scene, float DeltaSeconds)
 {
-	FImpl& I = *Impl;
-	CollisionEvents.clear();
-	JointBreakEvents.clear();
-	++StepCount;
-	if (DeltaSeconds <= 0.0)
-	{
-		return;
-	}
-	const float Dt = static_cast<float>(DeltaSeconds);
 	FRegistry& Registry = Scene.GetRegistry();
-
-	// ---- Bodies for every entity that has the components ----
-	const std::vector<FBodyEntity> Active = FImpl::FindBodies(Scene);
+	const std::vector<FBodyEntity> Active = FindBodies(Scene);
 	std::vector<FEntity> Characters;
 	{
 		std::unordered_set<FEntity> ActiveSet;
@@ -1391,7 +1385,7 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 			}
 		}
 		std::vector<FEntity> Stale;
-		for (const auto& [Entity, Record] : I.Bodies)
+		for (const auto& [Entity, Record] : Bodies)
 		{
 			if (!ActiveSet.contains(Entity))
 			{
@@ -1400,9 +1394,9 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		}
 		for (const FEntity Entity : Stale)
 		{
-			I.DestroyBody(Entity);
+			DestroyBody(Entity);
 		}
-		std::erase_if(I.Shapeless, [&](const auto& Entry) { return !ActiveSet.contains(Entry.first); });
+		std::erase_if(Shapeless, [&](const auto& Entry) { return !ActiveSet.contains(Entry.first); });
 	}
 
 	uint32 NumCreated = 0;
@@ -1411,13 +1405,13 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		const FEntity Entity = Source.Entity;
 		const FBodyState State = ReadBodyState(Scene, Source);
 		const std::string& Name = Registry.GetComponent<FNameComponent>(Entity).Name;
-		if (const auto Found = I.Bodies.find(Entity); Found != I.Bodies.end())
+		if (const auto Found = Bodies.find(Entity); Found != Bodies.end())
 		{
-			I.SyncBody(Scene, Entity, Name, Found->second, State, Dt);
+			SyncBody(Scene, Entity, Name, Found->second, State, DeltaSeconds);
 			continue;
 		}
-		const auto Failed = I.Shapeless.find(Entity);
-		if (Failed != I.Shapeless.end() && SameShape(Failed->second.Collider, State.Collider) &&
+		const auto Failed = Shapeless.find(Entity);
+		if (Failed != Shapeless.end() && SameShape(Failed->second.Collider, State.Collider) &&
 			SameParts(Failed->second.Parts, State.Parts) && Failed->second.Body.Type == State.Body.Type &&
 			Failed->second.bCharacter == State.bCharacter)
 		{
@@ -1427,9 +1421,9 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		{
 			PP_LOG(Physics, Warning, "'%s' has a Character, so its RigidBody does nothing", Name.c_str());
 		}
-		NumCreated += I.CreateBody(Scene, Entity, Name, State) ? 1u : 0u;
+		NumCreated += CreateBody(Scene, Entity, Name, State) ? 1u : 0u;
 	}
-	I.Listener.Facts.Families.clear();
+	Listener.Facts.Families.clear();
 	for (const FBodyEntity& Source : Active)
 	{
 		if (Source.Leader.IsNull())
@@ -1438,34 +1432,55 @@ void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
 		}
 		for (const FEntity Entity : {Source.Entity, Source.Leader})
 		{
-			if (const auto Found = I.Bodies.find(Entity); Found != I.Bodies.end())
+			if (const auto Found = Bodies.find(Entity); Found != Bodies.end())
 			{
-				I.Listener.Facts.Families[Found->second.Id.GetIndexAndSequenceNumber()] = Source.Leader;
+				Listener.Facts.Families[Found->second.Id.GetIndexAndSequenceNumber()] = Source.Leader;
 			}
 		}
 	}
 	if (NumCreated >= 64)
 	{
 		// A burst of new bodies (a scene load) is worth a better broad phase tree.
-		I.System.OptimizeBroadPhase();
+		System.OptimizeBroadPhase();
 	}
-	for (const JPH::BodyID Id : I.Arrived)
+	for (const JPH::BodyID Id : Arrived)
 	{
-		I.WakeAround(Id);
+		WakeAround(Id);
 	}
-	I.Arrived.clear();
-	I.Joints.Sync(Scene,
-				  [&I, &Scene](FEntity Entity) -> std::optional<FJointBody>
-				  {
-					  const auto Found = I.Bodies.find(Entity);
-					  // What goes along with a body cannot hold anything itself.
-					  if (Found == I.Bodies.end() || GetColliderRole(Scene, Entity) == EColliderRole::Follower)
-					  {
-						  return std::nullopt;
-					  }
-					  const FBodyRecord& Record = Found->second;
-					  return FJointBody{Record.Id, Record.LastPosition, Record.LastRotation, Record.Scale};
-				  });
+	Arrived.clear();
+	Joints.Sync(Scene,
+				[this, &Scene](FEntity Entity) -> std::optional<FJointBody>
+				{
+					const auto Found = Bodies.find(Entity);
+					// What goes along with a body cannot hold anything itself.
+					if (Found == Bodies.end() || GetColliderRole(Scene, Entity) == EColliderRole::Follower)
+					{
+						return std::nullopt;
+					}
+					const FBodyRecord& Record = Found->second;
+					return FJointBody{Record.Id, Record.LastPosition, Record.LastRotation, Record.Scale};
+				});
+	return Characters;
+}
+
+void FPhysicsWorld::Follow(FScene& Scene)
+{
+	Impl->SyncBodies(Scene, 0.0f);
+}
+
+void FPhysicsWorld::Step(FScene& Scene, double DeltaSeconds)
+{
+	FImpl& I = *Impl;
+	CollisionEvents.clear();
+	JointBreakEvents.clear();
+	++StepCount;
+	if (DeltaSeconds <= 0.0)
+	{
+		return;
+	}
+	const float Dt = static_cast<float>(DeltaSeconds);
+	FRegistry& Registry = Scene.GetRegistry();
+	const std::vector<FEntity> Characters = I.SyncBodies(Scene, Dt);
 
 	// ---- Simulate ----
 	const FContactListener::FIsAtRest IsAtRest = [&I](uint32 Body)

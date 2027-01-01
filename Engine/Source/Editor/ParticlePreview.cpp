@@ -2,6 +2,7 @@
 
 #include "Core/Components.h"
 #include "Core/Particles.h"
+#include "Core/Trails.h"
 
 #include <algorithm>
 #include <vector>
@@ -39,7 +40,7 @@ std::vector<FParticleSystemComponent*> FindEffect(FScene& Scene, FEntity Entity)
 }
 } // namespace
 
-void PreviewParticles(FScene& Scene, FEntity Selected, float DeltaSeconds)
+void PreviewParticles(FScene& Scene, FEntity Selected, float DeltaSeconds, const IPhysicsWorld* Physics)
 {
 	const std::vector<FParticleSystemComponent*> Effect = FindEffect(Scene, Selected);
 	const bool bOver = std::all_of(
@@ -57,10 +58,20 @@ void PreviewParticles(FScene& Scene, FEntity Selected, float DeltaSeconds)
 			System->Play();
 		}
 	}
-	UpdateParticles(Scene, DeltaSeconds);
+	UpdateParticles(Scene, DeltaSeconds, Physics);
+	UpdateTrails(Scene, DeltaSeconds);
 	// That is the scene's, and saved with it.
 	for (FParticleSystemComponent* const System : Waiting)
 	{
 		System->bPlaying = false;
 	}
+}
+
+bool HasCollidingParticles(const FScene& Scene)
+{
+	bool bFound = false;
+	Scene.GetRegistry().ForEach<FParticleSystemComponent>(
+		[&bFound](FEntity, const FParticleSystemComponent& System)
+		{ bFound = bFound || (System.Collision != EParticleCollision::None && !System.bLocalSpace); });
+	return bFound;
 }

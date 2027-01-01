@@ -80,6 +80,12 @@ public:
 	virtual ~IPhysicsWorld() = default;
 
 	/**
+	 * Takes the scene's bodies and colliders as they are now, without any time passing: nothing moves, and nothing in
+	 * the scene changes. For queries about a scene that does not play, as in the editor.
+	 */
+	virtual void Follow(FScene& Scene) = 0;
+
+	/**
 	 * Closest hit along a ray, ignoring triggers and, optionally, one entity. Direction need not be normalised. Mesh
 	 * colliders are hit from the front of their triangles only; the other shapes are solid, also for a ray that starts
 	 * inside one. Colliders in none of the Layers (see FColliderComponent::Layers) are passed through.

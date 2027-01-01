@@ -10,6 +10,7 @@
 #include "Core/ProjectIcon.h"
 #include "Core/ProjectScene.h"
 #include "Core/ProjectTemplate.h"
+#include "Core/Trails.h"
 #include "Core/WidgetLayout.h"
 #include "Editor/EditorStyle.h"
 #include "Editor/ParticlePreview.h"
@@ -110,10 +111,11 @@ std::string GiveGameIcon(const std::filesystem::path& ProjectRoot, const std::fi
 } // namespace
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
-	: Device(InDevice), Assets(Desc.ProjectRoot), GameBuild(Desc.GameBuild), Viewport(Desc.TargetFormat),
-	  ContentBrowser(Desc.ProjectRoot), Thumbnails(InDevice, Types, Desc.ProjectRoot, Desc.TargetFormat),
-	  ProjectSettings(Desc.ProjectRoot), ProjectChanged(Desc.ProjectChanged), PlaySystems(Desc.PlaySystems),
-	  PlayStarting(Desc.PlayStarting), PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
+	: Device(InDevice), Assets(Desc.ProjectRoot), MakePreviewPhysics(Desc.PreviewPhysics), GameBuild(Desc.GameBuild),
+	  Viewport(Desc.TargetFormat), ContentBrowser(Desc.ProjectRoot),
+	  Thumbnails(InDevice, Types, Desc.ProjectRoot, Desc.TargetFormat), ProjectSettings(Desc.ProjectRoot),
+	  ProjectChanged(Desc.ProjectChanged), PlaySystems(Desc.PlaySystems), PlayStarting(Desc.PlayStarting),
+	  PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
 {
 }
 
@@ -185,8 +187,28 @@ void FEditor::ShowParticlesAfter(float Seconds)
 	{
 		FScene& Scene = Session->GetScene();
 		ResetParticles(Scene);
-		UpdateParticles(Scene, Seconds);
+		ResetTrails(Scene);
+		UpdateParticles(Scene, Seconds, UpdatePreviewPhysics());
+		UpdateTrails(Scene, Seconds);
 	}
+}
+
+const IPhysicsWorld* FEditor::UpdatePreviewPhysics()
+{
+	if (!HasCollidingParticles(Session->GetScene()))
+	{
+		return nullptr;
+	}
+	if (MakePreviewPhysics)
+	{
+		PreviewPhysics = MakePreviewPhysics(*Renderer);
+		MakePreviewPhysics = nullptr;
+	}
+	if (PreviewPhysics)
+	{
+		PreviewPhysics->Follow(Session->GetScene());
+	}
+	return PreviewPhysics.get();
 }
 
 void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
@@ -273,7 +295,8 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	UpdatePoses();
 	if (!IsPlaying())
 	{
-		PreviewParticles(Session->GetScene(), Session->GetSelection(), static_cast<float>(DeltaSeconds));
+		PreviewParticles(
+			Session->GetScene(), Session->GetSelection(), static_cast<float>(DeltaSeconds), UpdatePreviewPhysics());
 	}
 	Viewport.SetGameHasKeys(WantsGameInput());
 	Viewport.Draw(*Session, *Renderer, Device, &Assets, Navigation.get());
