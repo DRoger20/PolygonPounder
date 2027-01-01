@@ -269,6 +269,10 @@ FJson MakeDocument(const FProject& Project, bool bWithDefaults)
 	{
 		Document["StartScene"] = Project.StartScene;
 	}
+	if (!Project.LoadingScene.empty())
+	{
+		Document["LoadingScene"] = Project.LoadingScene;
+	}
 	if (!Project.GameModule.empty())
 	{
 		Document["GameModule"] = Project.GameModule;
@@ -388,11 +392,11 @@ FProjectLoadResult LoadProject(const FJson& Document)
 				Result.Warnings.push_back("Name must be a string");
 			}
 		}
-		else if (Key == "StartScene")
+		else if (Key == "StartScene" || Key == "LoadingScene")
 		{
-			if (std::optional<std::string> Path = ReadPath(Value, "StartScene", Result.Warnings))
+			if (std::optional<std::string> Path = ReadPath(Value, Key.c_str(), Result.Warnings))
 			{
-				Project.StartScene = std::move(*Path);
+				(Key == "StartScene" ? Project.StartScene : Project.LoadingScene) = std::move(*Path);
 			}
 		}
 		else if (Key == "GameModule")

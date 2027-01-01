@@ -239,6 +239,29 @@ bool UWorld::RestartLevel()
 	return Desc.RestartLevel();
 }
 
+bool UWorld::PreloadLevel(std::string_view Path)
+{
+	if (!Desc.PreloadLevel)
+	{
+		PP_LOG(Gameplay,
+			   Error,
+			   "Cannot read the level '%s' in the background: nothing runs this world to do so",
+			   std::string(Path).c_str());
+		return false;
+	}
+	return Desc.PreloadLevel(Path);
+}
+
+float UWorld::GetPreloadProgress(std::string_view Path) const
+{
+	return Desc.GetPreloadProgress ? Desc.GetPreloadProgress(Path) : 0.0f;
+}
+
+float UWorld::GetLoadingProgress() const
+{
+	return Desc.GetLoadingProgress ? Desc.GetLoadingProgress() : 1.0f;
+}
+
 // ---- Saving ----
 
 bool UWorld::SaveGameToSlot(const USaveGame& SaveGame, std::string_view Slot)

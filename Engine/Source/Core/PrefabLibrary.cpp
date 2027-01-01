@@ -253,6 +253,20 @@ void FPrefabLibrary::Set(std::string_view Reference, FJson Document)
 	}
 }
 
+void FPrefabLibrary::Adopt(FPrefabLibrary&& Other)
+{
+	for (auto& [Reference, Prefab] : Other.Prefabs)
+	{
+		if (!Prefabs.contains(Reference))
+		{
+			// Its baseline has the ids of the other library's assets.
+			Prefabs.emplace(Reference, FPrefab{std::move(Prefab.Document), Prefab.Time, nullptr, nullptr});
+			Unread.erase(Reference);
+		}
+	}
+	Other.Prefabs.clear();
+}
+
 void FPrefabLibrary::ForgetBaselines()
 {
 	for (auto& [Reference, Prefab] : Prefabs)

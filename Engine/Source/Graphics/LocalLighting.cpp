@@ -171,10 +171,14 @@ bool FLocalLighting::EnsureBuffers(bool& bOutNewResources)
 	return bEnsured;
 }
 
-bool FLocalLighting::Prepare(
-	const FScene& Scene, const FCameraView& View, float AspectRatio, uint32 AtlasSize, bool& bOutNewResources)
+bool FLocalLighting::Prepare(const FScene& Scene,
+							 const FCameraView& View,
+							 float AspectRatio,
+							 const FOcclusionBuffer& Occlusion,
+							 uint32 AtlasSize,
+							 bool& bOutNewResources)
 {
-	Lights = GatherLocalLights(Scene, FFrustum(View.GetViewProjectionMatrix(AspectRatio)));
+	Lights = GatherLocalLights(Scene, FFrustum(View.GetViewProjectionMatrix(AspectRatio)), Occlusion);
 	const bool bTooMany = Lights.size() > MaxLights;
 	Lights.resize(std::min<size_t>(Lights.size(), MaxLights));
 	Clusters = MakeLightClusters(View, AspectRatio, Lights);

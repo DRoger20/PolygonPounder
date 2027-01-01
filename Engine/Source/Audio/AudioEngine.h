@@ -8,6 +8,7 @@
 #include <glm/glm.hpp>
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <span>
 #include <string_view>
@@ -68,6 +69,12 @@ public:
 
 	/** Loads a WAV, FLAC, MP3 or Ogg Vorbis file. Returns InvalidSoundId (after logging) on failure. */
 	FSoundId LoadSound(const std::filesystem::path& Path);
+
+	/**
+	 * Does the part of LoadSound's work that takes long, on any thread, and returns what the engine's own thread has to
+	 * call to get the sound's id. Empty (after logging) on failure.
+	 */
+	std::function<FSoundId()> ReadSound(const std::filesystem::path& Path) const;
 
 	/** Loads an encoded audio file held in memory, which it copies. DebugName appears in log messages. */
 	FSoundId LoadSoundFromMemory(std::span<const uint8> EncodedFile, std::string_view DebugName = "memory");

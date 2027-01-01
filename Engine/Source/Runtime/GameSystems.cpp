@@ -2,6 +2,8 @@
 
 #include "Core/Animation.h"
 #include "Core/AudioTypes.h"
+#include "Core/LevelLoader.h"
+#include "Core/LevelStreaming.h"
 #include "Core/NavigationTypes.h"
 #include "Core/Particles.h"
 #include "Core/PhysicsTypes.h"
@@ -98,6 +100,10 @@ std::unique_ptr<IPhysicsWorld> MakePhysicsWorld(const FRenderer* Renderer)
 
 void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionDesc& Desc)
 {
+	if (Desc.Levels != nullptr && Desc.Types != nullptr && Desc.Assets != nullptr)
+	{
+		Loop.AddSystem(std::make_unique<FLevelStreamingSystem>(*Desc.Types, *Desc.Assets, *Desc.Levels));
+	}
 	IPhysicsWorld* Physics = nullptr;
 	IAudioEngine* AudioEngine = nullptr;
 #if PP_RUNTIME_WITH_PHYSICS
@@ -145,7 +151,11 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		GameplayDesc.SaveGames = Desc.SaveGames;
 		GameplayDesc.Loop = &Loop;
 		GameplayDesc.GameInstance = Desc.GameInstance;
-		GameplayDesc.GameMode = Desc.GameMode;
+		GameplayDesc.Levels = Desc.Levels;
+		// A loading scene needs no player.
+		const bool bIsLoadingScene = Desc.Levels != nullptr && !Loop.GetScenePath().empty() &&
+									 Loop.GetScenePath() == Desc.Levels->GetLoadingScene();
+		GameplayDesc.GameMode = bIsLoadingScene ? std::string() : Desc.GameMode;
 		GameplayDesc.PlayerInput = Desc.PlayerInput;
 		Loop.AddSystem(std::make_unique<FGameplaySessionSystem>(*Desc.Gameplay, Scene, GameplayDesc));
 	}
@@ -160,6 +170,7 @@ void AddGameSessionSystems(FScene& Scene, FEngineLoop& Loop, const FGameSessionD
 		ScriptDesc.WidgetInput = WidgetInput;
 		ScriptDesc.SaveGames = Desc.SaveGames;
 		ScriptDesc.Loop = &Loop;
+		ScriptDesc.Levels = Desc.Levels;
 		Loop.AddSystem(std::make_unique<FScriptSessionSystem>(*Desc.Scripts, Scene, ScriptDesc));
 	}
 #endif

@@ -13,12 +13,81 @@ FAssetManager::FAssetManager(std::filesystem::path InProjectRoot)
 void FAssetManager::SetLoader(EAssetType Type, FAssetLoader Loader)
 {
 	GetTable(Type).Loader = std::move(Loader);
+	GetTable(Type).Reader = {};
 }
 
 void FAssetManager::SetPartLoader(EAssetType Type, FAssetPartLoader Loader, FAssetPartLister Lister)
 {
 	GetTable(Type).PartLoader = std::move(Loader);
 	GetTable(Type).PartLister = std::move(Lister);
+	GetTable(Type).PartReader = {};
+}
+
+void FAssetManager::SetReader(EAssetType Type, FAssetReader Reader)
+{
+	SetLoader(Type,
+			  [Reader](const std::filesystem::path& File)
+			  {
+				  const FAssetFinisher Finisher = Reader(File);
+				  return Finisher ? Finisher() : InvalidAssetId;
+			  });
+	GetTable(Type).Reader = std::move(Reader);
+}
+
+void FAssetManager::SetPartReader(EAssetType Type, FAssetPartReader Reader, FAssetPartLister Lister)
+{
+	SetPartLoader(
+		Type,
+		[Reader](const std::filesystem::path& File, std::string_view Part)
+		{
+			const FAssetFinisher Finisher = Reader(File, Part);
+			return Finisher ? Finisher() : InvalidAssetId;
+		},
+		std::move(Lister));
+	GetTable(Type).PartReader = std::move(Reader);
+}
+
+std::pair<std::filesystem::path, std::string_view> FAssetManager::FindFile(const std::string& Normalized) const
+{
+	const std::string_view Reference = Normalized;
+	const size_t PartStart = Reference.find('#');
+	return {ProjectRoot / PathFromUtf8(Reference.substr(0, PartStart)),
+			PartStart != std::string_view::npos ? Reference.substr(PartStart + 1) : std::string_view()};
+}
+
+std::function<FAssetFinisher()> FAssetManager::MakeReadTask(EAssetType Type, std::string_view Reference) const
+{
+	const std::optional<std::string> Normalized = NormalizeReference(Reference);
+	if (!Normalized || Find(Type, Reference) != InvalidAssetId)
+	{
+		return {};
+	}
+	const FTypeTable& Table = GetTable(Type);
+	const auto [File, Part] = FindFile(*Normalized);
+	if (Part.empty())
+	{
+		return Table.Reader ? [Reader = Table.Reader, File = File]() { return Reader(File); }
+							: std::function<FAssetFinisher()>();
+	}
+	return Table.PartReader		   ? [Reader = Table.PartReader, File = File, Part = std::string(Part)]()
+	{ return Reader(File, Part); } : std::function<FAssetFinisher()>();
+}
+
+uint32 FAssetManager::Finish(EAssetType Type, std::string_view Reference, const FAssetFinisher& Finisher)
+{
+	// Somebody may have loaded it meanwhile.
+	if (const uint32 Known = Find(Type, Reference); Known != InvalidAssetId)
+	{
+		return Known;
+	}
+	std::optional<std::string> Normalized = NormalizeReference(Reference);
+	const uint32 Id = Normalized && Finisher ? Finisher() : InvalidAssetId;
+	if (Id != InvalidAssetId)
+	{
+		GetTable(Type).ReferencesById.emplace(Id, *Normalized);
+		GetTable(Type).IdsByReference.emplace(std::move(*Normalized), Id);
+	}
+	return Id;
 }
 
 bool FAssetManager::HasLoader(EAssetType Type) const
@@ -78,10 +147,7 @@ uint32 FAssetManager::Load(EAssetType Type, std::string_view Reference)
 		PP_LOG(Assets, Warning, "%s \"%s\" is not a path inside the project", LexToString(Type), ReferenceText.c_str());
 		return InvalidAssetId;
 	}
-	const size_t PartStart = Normalized->find('#');
-	const std::string_view Path = std::string_view(*Normalized).substr(0, PartStart);
-	const std::string_view Part =
-		PartStart != std::string::npos ? std::string_view(*Normalized).substr(PartStart + 1) : std::string_view();
+	const auto [File, Part] = FindFile(*Normalized);
 	if (Part.empty() ? !Table.Loader : !Table.PartLoader)
 	{
 		PP_LOG(Assets,
@@ -93,7 +159,6 @@ uint32 FAssetManager::Load(EAssetType Type, std::string_view Reference)
 		return InvalidAssetId;
 	}
 
-	const std::filesystem::path File = ProjectRoot / std::filesystem::path(std::u8string(Path.begin(), Path.end()));
 	const uint32 Id = Part.empty() ? Table.Loader(File) : Table.PartLoader(File, Part);
 	if (Id == InvalidAssetId)
 	{

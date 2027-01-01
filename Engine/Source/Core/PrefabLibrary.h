@@ -131,6 +131,12 @@ public:
 	/** Takes a document for a prefab that has just been written to its file. */
 	void Set(std::string_view Reference, FJson Document);
 
+	/**
+	 * Takes the documents that another library of the same project has read, such as on another thread. Those that this
+	 * one has read itself stay.
+	 */
+	void Adopt(FPrefabLibrary&& Other);
+
 private:
 	struct FPrefab
 	{

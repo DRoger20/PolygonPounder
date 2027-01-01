@@ -565,6 +565,65 @@ TEST_CASE("The Details panel offers the game's modes for a scene's World Setting
 	CHECK(GameMode == "None");
 }
 
+TEST_CASE("A scene file is dropped from the Content Browser on the property that names one")
+{
+	const FTypeRegistry Types = MakeTypes();
+	FEditorSession Session(Types);
+	const FEntity Town = Session.CreateEntity("Town");
+	REQUIRE(Session.AddComponent(Town, *Types.FindComponentType("LevelStreaming")));
+	const std::string& Scene = Session.GetScene().GetRegistry().GetComponent<FLevelStreamingComponent>(Town).Scene;
+	Session.Commit();
+	Session.Select(Town);
+
+	FPanelDriver Details;
+	bool bDragging = false;
+	Details.DrawPanel = [&]
+	{
+		DrawDetailsPanel(Session, nullptr);
+		if (bDragging && ImGui::BeginDragDropSource(ImGuiDragDropFlags_SourceExtern))
+		{
+			const std::string Path = "Scenes/Town.scene.json";
+			ImGui::SetDragDropPayload(EditorDragAsset, Path.data(), Path.size());
+			ImGui::EndDragDropSource();
+		}
+	};
+	Details.Frame();
+	Details.Frame();
+	ImGuiID Field = ImGui::FindWindowByName(DetailsPanelName)->ID;
+	for (const char* Name : {"LevelStreaming", "##Properties", "Scene", "##Value"})
+	{
+		Field = ImHashStr(Name, 0, Field);
+	}
+	const ImRect Panel = ImGui::FindWindowByName(DetailsPanelName)->WorkRect;
+	ImVec2 Place(glm::mix(Panel.Min.x, Panel.Max.x, 0.7f), Panel.Min.y);
+	while (Place.y < Panel.Max.y && ImGui::GetCurrentContext()->HoveredId != Field)
+	{
+		Place.y += 4.0f;
+		ImGui::GetIO().AddMousePosEvent(Place.x, Place.y);
+		Details.Frame();
+	}
+	REQUIRE(ImGui::GetCurrentContext()->HoveredId == Field);
+
+	// The button went down elsewhere.
+	ImGui::GetIO().AddMousePosEvent(390.0f, 695.0f);
+	ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, true);
+	Details.Frame();
+	Details.Frame();
+	bDragging = true;
+	ImGui::GetIO().AddMousePosEvent(Place.x, Place.y);
+	Details.Frame();
+	Details.Frame();
+	CHECK(Scene.empty());
+	ImGui::GetIO().AddMouseButtonEvent(ImGuiMouseButton_Left, false);
+	Details.Frame();
+	Details.Frame();
+	CHECK(Scene == "Scenes/Town.scene.json");
+	bDragging = false;
+	Details.Frame();
+	Session.Commit();
+	CHECK(Session.GetUndoDescription() == "Edit LevelStreaming");
+}
+
 TEST_CASE("The log and content panels draw without input changing anything")
 {
 	FEditorLog Log;

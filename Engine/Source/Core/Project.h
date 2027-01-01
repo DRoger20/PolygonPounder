@@ -85,7 +85,7 @@ struct FProjectInput
  * A game project's settings, kept in Project.json at the project's root folder:
  *
  *     { "Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
- *       "StartScene": "Scenes/Main.scene.json",
+ *       "StartScene": "Scenes/Main.scene.json", "LoadingScene": "Scenes/Loading.scene.json",
  *       "GameModule": "Pong",
  *       "GameMode": "PongGameMode", "GameInstance": "PongGameInstance",
  *       "Input": { "Actions": [ { "Name": "Serve", "Key": "Space" } ],
@@ -108,6 +108,12 @@ struct FProject
 	std::string Name;
 	/** The scene a game and the editor open first, or empty for none. */
 	std::string StartScene;
+	/**
+	 * The scene that plays while another one is read that the game opens, also the first one: a picture, and a progress
+	 * bar that shows how much is there (FProgressBarComponent::bShowsLoading). It should need little itself. It has no
+	 * player unless its World Settings name a game mode. Empty for none: the last image stays until the scene is there.
+	 */
+	std::string LoadingScene;
 	/**
 	 * The name of the game's C++ code (FGameModule), or empty without any: the library its CMakeLists.txt builds into
 	 * Binaries (GetGameModulePath). An identifier.

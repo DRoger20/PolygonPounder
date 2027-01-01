@@ -2,6 +2,7 @@
 #extension GL_GOOGLE_include_directive : require
 
 #include "View.glsl"
+#include "Fog.glsl"
 
 layout(set = 0, binding = 17) uniform texture2D EnvironmentTexture;
 layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;
@@ -16,6 +17,14 @@ void main()
 {
 	const vec4 Far = View.InverseViewProjection * vec4(InNDC, 1.0, 1.0);
 	const vec3 Direction = normalize(Far.xyz / Far.w - View.CameraPosition.xyz);
-	const vec2 UV = vec2(atan(Direction.x, -Direction.z) / (2.0 * PI) + 0.5, acos(clamp(Direction.y, -1.0, 1.0)) / PI);
-	OutColor = vec4(textureLod(sampler2D(EnvironmentTexture, EnvironmentSampler), UV, 0.0).rgb * View.EnvironmentParams.x, 1.0);
+	vec3 Color = View.Background.rgb;
+	if (View.EnvironmentParams.w > 0.5)
+	{
+		const vec2 UV =
+			vec2(atan(Direction.x, -Direction.z) / (2.0 * PI) + 0.5, acos(clamp(Direction.y, -1.0, 1.0)) / PI);
+		Color = textureLod(sampler2D(EnvironmentTexture, EnvironmentSampler), UV, 0.0).rgb * View.EnvironmentParams.x;
+	}
+	// The sky is behind all of the fog.
+	const vec4 Fog = GetFogAlong(Direction, 1e6);
+	OutColor = vec4(mix(Color, Fog.rgb, Fog.a), 1.0);
 }

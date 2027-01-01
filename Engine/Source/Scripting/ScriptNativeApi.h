@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 14;
+	static constexpr uint32 CurrentVersion = 15;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -165,6 +165,11 @@ struct FScriptNativeApi
 	int32 (*RestartScene)();
 	/** The path of the scene that plays; empty if it has none. Valid until the next call. */
 	void (*GetScenePath)(const uint8** OutData, int32* OutLength);
+	/** Scene.Preload: begins to read a scene or prefab in the background. Returns 1, or 0 after logging why. */
+	int32 (*PreloadScene)(const uint8* Path, int32 Length);
+	/** Scene.GetPreloadProgress and Scene.LoadingProgress (FLevelLoader), from 0 to 1. */
+	float (*GetPreloadProgress)(const uint8* Path, int32 Length);
+	float (*GetLoadingProgress)();
 
 	/** Writes a saved game's document into a slot (FSaveGameStore::SaveText). Returns 1, or 0 after logging why. */
 	int32 (*SaveGame)(const uint8* Slot, int32 SlotLength, const uint8* Text, int32 TextLength);
@@ -240,7 +245,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 14;
+	static constexpr uint32 CurrentVersion = 15;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;

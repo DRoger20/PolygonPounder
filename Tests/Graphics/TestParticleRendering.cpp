@@ -669,7 +669,7 @@ TEST_CASE("Particles can be meshes, which are lit and cast shadows")
 		System.Particles.push_back(Copy);
 	}
 	Room.Render();
-	CHECK(Fixture.Renderer->GetStats().NumVisibleMeshes == 301);
+	CHECK(Fixture.Renderer->GetStats().NumVisibleMeshes + Fixture.Renderer->GetStats().NumHiddenMeshes == 301);
 	// The depth pass and the colour pass.
 	CHECK(Fixture.Renderer->GetStats().NumDrawCalls == 2);
 	System.Particles.resize(1);

@@ -48,7 +48,8 @@ class FGame
 public:
 	/**
 	 * Loads the project and its start scene and starts the modules. Returns nullptr, after logging why, if Project.json
-	 * cannot be read, names no start scene, the start scene cannot be loaded or the renderer cannot be created. Scene
+	 * cannot be read, names no start scene, the start scene cannot be loaded or the renderer cannot be created. With a
+	 * loading scene, that one plays first, and the game quits if the start scene turns out to be unusable. Scene
 	 * warnings, and C++ code or script assemblies that fail to load are logged, and the game runs without what they
 	 * affect.
 	 */
@@ -61,7 +62,8 @@ public:
 	/**
 	 * Runs one frame: fixed steps of physics and scripts' OnFixedUpdate as time has passed, then the updates. If the
 	 * game asked for another scene in the last one (UWorld::OpenLevel, or Scene.Load in a script), that scene is loaded
-	 * first and takes the place of the one that played, unless it cannot be loaded.
+	 * first and takes the place of the one that played, unless it cannot be loaded. In a project with a loading scene,
+	 * that one plays meanwhile (FLevelLoader).
 	 */
 	void Update(double DeltaSeconds);
 

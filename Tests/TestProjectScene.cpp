@@ -111,7 +111,8 @@ TEST_CASE("A scene of the project loads, with what is wrong with it in the log")
 	FScene Scene;
 	{
 		FScopedLogCapture Log;
-		REQUIRE(LoadProjectScene(Scene, "Scenes/One.scene.json", Project.Types, Project.Assets, "Test"));
+		REQUIRE(
+			LoadProjectScene(Scene, {"Scenes/One.scene.json", std::nullopt}, Project.Types, Project.Assets, "Test"));
 		CHECK(Log.Messages.empty());
 	}
 	CHECK_FALSE(Scene.FindEntityByName("Hero").IsNull());
@@ -122,10 +123,17 @@ TEST_CASE("A scene of the project loads, with what is wrong with it in the log")
 			{ "Id": 0, "Name": "A", "Components": { "Unheard": {} } } ] })";
 	FScopedLogCapture Log;
 	FScene Broken;
-	CHECK_FALSE(LoadProjectScene(Broken, "Scenes/Broken.scene.json", Project.Types, Project.Assets, "Test"));
+	CHECK_FALSE(
+		LoadProjectScene(Broken, {"Scenes/Broken.scene.json", std::nullopt}, Project.Types, Project.Assets, "Test"));
 	CHECK(Log.Count("Cannot load the scene Scenes/Broken.scene.json: ") == 1);
 	FScene Odd;
-	CHECK(LoadProjectScene(Odd, "Scenes/Odd.scene.json", Project.Types, Project.Assets, "Test"));
+	CHECK(LoadProjectScene(Odd, {"Scenes/Odd.scene.json", std::nullopt}, Project.Types, Project.Assets, "Test"));
 	CHECK(Log.Count("Scenes/Odd.scene.json: ") == 1);
 	CHECK(Log.Count("Unheard") == 1);
+
+	// A document that was read before takes the place of the file.
+	FScene Read;
+	FLevelChange Change{"Scenes/Broken.scene.json", LoadJsonFile(Project.Root / "Scenes" / "One.scene.json")};
+	CHECK(LoadProjectScene(Read, Change, Project.Types, Project.Assets, "Test"));
+	CHECK_FALSE(Read.FindEntityByName("Hero").IsNull());
 }

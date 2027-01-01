@@ -16,7 +16,7 @@
 
 namespace
 {
-constexpr std::array<FTextureId, NumEntityIcons> Textures = {11, 12, 13, 14};
+constexpr std::array<FTextureId, NumEntityIcons> Textures = {11, 12, 13, 14, 15, 16};
 
 template <typename LightType>
 FEntity AddLight(FScene& Scene, const glm::vec3& Position)
@@ -107,6 +107,26 @@ TEST_CASE("Each particle system has an icon in its colour, unless it is a light 
 	Icons = GetEntityIcons(Scene, Textures);
 	REQUIRE(Icons.size() == 1);
 	CHECK(Icons[0].TextureId == 11);
+
+	// And so has fog.
+	Registry.AddComponent<FFogComponent>(Fire);
+	Registry.AddComponent<FFogComponent>(Scene.CreateEntity("Fog"));
+	Icons = GetEntityIcons(Scene, Textures);
+	REQUIRE(Icons.size() == 2);
+	CHECK(Icons[0].TextureId == 11);
+	CHECK(Icons[1].TextureId == 15);
+
+	// And a scene that is streamed, which shows how near the camera has to come too.
+	Registry.AddComponent<FLevelStreamingComponent>(Fire).LoadDistance = 30.0f;
+	const FEntity Village = Scene.CreateEntity("Village");
+	Registry.AddComponent<FLevelStreamingComponent>(Village).LoadDistance = 30.0f;
+	Icons = GetEntityIcons(Scene, Textures);
+	REQUIRE(Icons.size() == 3);
+	CHECK(Icons[2].TextureId == 16);
+	CHECK(Icons[2].Entity == Village);
+	CHECK(GetReach(GetEntityShape(Scene, Village), glm::vec3(0.0f)) == doctest::Approx(30.0f));
+	Registry.GetComponent<FLevelStreamingComponent>(Village).LoadDistance = 0.0f;
+	CHECK(GetEntityShape(Scene, Village).empty());
 }
 
 TEST_CASE("A particle system's shape is where its particles come from")

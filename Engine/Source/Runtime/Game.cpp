@@ -4,6 +4,7 @@
 #include "Core/AnimationAssets.h"
 #include "Core/AssetManager.h"
 #include "Core/EngineTypes.h"
+#include "Core/LevelLoader.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
 #include "Core/ProjectScene.h"
@@ -63,6 +64,8 @@ struct FGame::FImpl
 	std::unique_ptr<FAudioEngine> Audio;
 #endif
 	std::unique_ptr<FAssetManager> Assets;
+	/** Before all that its threads read for. */
+	std::unique_ptr<FLevelLoader> Levels;
 	std::optional<FSaveGameStore> SaveGames;
 	// Loaded from where it is: nothing compiles it while the game runs.
 	FGameplayHost Gameplay{false};
@@ -75,19 +78,19 @@ struct FGame::FImpl
 	FEngineLoop Loop;
 	bool bScripting = false;
 
-	/** Reads the scene at a path in the project and begins to play it, in place of the one that plays; false if it
-	 * cannot be read, and then that one plays on. */
-	bool PlayScene(const std::string& Path)
+	/** Loads a scene of the project and begins to play it, in place of the one that plays; false if it cannot be
+	 * loaded, and then that one plays on. */
+	bool PlayScene(const FLevelChange& Change)
 	{
 		FScene Next;
 		Next.GetRegistry().InvalidateHandlesOf(Scene.GetRegistry());
-		if (!LoadProjectScene(Next, Path, Types, *Assets, "Game"))
+		if (!LoadProjectScene(Next, Change, Types, *Assets, "Game"))
 		{
 			return false;
 		}
 		Loop.EndScene();
 		Scene = std::move(Next);
-		Loop.SetScenePath(Path);
+		Loop.SetScenePath(Change.Path);
 		AddGameSessionSystems(Scene, Loop, Session);
 		return true;
 	}
@@ -173,10 +176,12 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 #endif
 	}
 
+	State.Levels = std::make_unique<FLevelLoader>(State.Types, *State.Assets);
 	State.SaveGames.emplace(FindSaveFolder(Desc, State.Project.Name));
 	FGameSessionDesc& Session = State.Session;
 	Session.Types = &State.Types;
 	Session.Assets = State.Assets.get();
+	Session.Levels = State.Levels.get();
 	Session.Renderer = State.Renderer.get();
 	Session.Animations = &State.Animations;
 	Session.Input = Desc.Input;
@@ -187,15 +192,35 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 	Session.GameMode = State.Project.GameMode;
 	Session.PlayerInput = State.Project.Input;
 	Session.Scripts = Scripts;
-	return State.PlayScene(State.Project.StartScene) ? std::move(Game) : nullptr;
+
+	const std::string& StartScene = State.Project.StartScene;
+	if (!State.Project.LoadingScene.empty() && State.Project.LoadingScene != StartScene &&
+		State.PlayScene({State.Project.LoadingScene, std::nullopt}))
+	{
+		State.Levels->SetLoadingScene(State.Project.LoadingScene);
+		// As if it had been asked for by the loading scene.
+		return RequestProjectScene(State.Loop, *State.Assets, StartScene, "Game") ? std::move(Game) : nullptr;
+	}
+	FLevelChange Start{StartScene, std::nullopt};
+	if (State.Levels->Preload(StartScene, "Game"))
+	{
+		State.Levels->Finish(StartScene);
+		Start.Document = State.Levels->TakeDocument(StartScene);
+	}
+	return State.PlayScene(Start) ? std::move(Game) : nullptr;
 }
 
 void FGame::Update(double DeltaSeconds)
 {
 	// Before the frame rather than after it, so that no frame shows a scene in which nothing has begun yet.
-	if (const std::optional<std::string> Path = Impl->Loop.TakeRequestedScene())
+	if (const std::optional<FLevelChange> Change = Impl->Levels->Update(Impl->Loop))
 	{
-		Impl->PlayScene(*Path);
+		const bool bPlays = Impl->PlayScene(*Change);
+		if (!bPlays && Impl->Loop.GetScenePath() == Impl->Levels->GetLoadingScene())
+		{
+			PP_LOG(Game, Error, "There is nothing to play after the loading scene, so the game ends");
+			Impl->Loop.RequestQuit();
+		}
 	}
 	Impl->Loop.Tick(Impl->Scene, DeltaSeconds);
 }

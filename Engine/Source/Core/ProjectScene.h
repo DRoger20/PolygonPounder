@@ -1,6 +1,7 @@
 #pragma once
 
-#include <string>
+#include "Core/LevelLoader.h"
+
 #include <string_view>
 
 class FAssetManager;
@@ -26,8 +27,12 @@ bool RequestProjectScene(FEngineLoop& Loop,
 bool RequestSceneRestart(FEngineLoop& Loop, const char* LogCategory);
 
 /**
- * Reads the scene of the project at Path, as the loop has it, into Scene, which must be empty. Problems are logged
- * under LogCategory (a literal); false if there is no scene to play.
+ * Loads the scene of the project that Change names into Scene, which must be empty: from the document in Change, or
+ * from its file if that has none. Problems are logged under LogCategory (a literal); false if there is no scene to
+ * play.
  */
-bool LoadProjectScene(
-	FScene& Scene, const std::string& Path, const FTypeRegistry& Types, FAssetManager& Assets, const char* LogCategory);
+bool LoadProjectScene(FScene& Scene,
+					  const FLevelChange& Change,
+					  const FTypeRegistry& Types,
+					  FAssetManager& Assets,
+					  const char* LogCategory);

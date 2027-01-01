@@ -99,21 +99,22 @@ std::vector<FLocalLight> GetLocalLights(const FScene& Scene, FEntity Entity)
 	return Lights;
 }
 
-std::vector<FLocalLight> GatherLocalLights(const FScene& Scene, const FFrustum& Frustum)
+std::vector<FLocalLight>
+GatherLocalLights(const FScene& Scene, const FFrustum& Frustum, const FOcclusionBuffer& Occlusion)
 {
 	std::vector<FLocalLight> Lights;
 	const auto AddSeen = [&](FEntity Entity)
 	{
 		const std::vector<FLocalLight> OfEntity = GetLocalLights(Scene, Entity);
-		std::copy_if(OfEntity.begin(),
-					 OfEntity.end(),
-					 std::back_inserter(Lights),
-					 [&Frustum](const FLocalLight& Light)
-					 {
-						 const FBounds Bounds{Light.BoundsCenter - Light.BoundsRadius,
-											  Light.BoundsCenter + Light.BoundsRadius};
-						 return Frustum.Intersects(Bounds, glm::mat4(1.0f));
-					 });
+		std::copy_if(
+			OfEntity.begin(),
+			OfEntity.end(),
+			std::back_inserter(Lights),
+			[&](const FLocalLight& Light)
+			{
+				const FBounds Bounds{Light.BoundsCenter - Light.BoundsRadius, Light.BoundsCenter + Light.BoundsRadius};
+				return Frustum.Intersects(Bounds, glm::mat4(1.0f)) && !Occlusion.IsHidden(Bounds, glm::mat4(1.0f));
+			});
 	};
 	const FRegistry& Registry = Scene.GetRegistry();
 	Registry.ForEach<FPointLightComponent>([&](FEntity Entity, const FPointLightComponent&) { AddSeen(Entity); });

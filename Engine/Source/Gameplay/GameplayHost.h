@@ -11,6 +11,7 @@
 class FAssetManager;
 class FGameModule;
 class FInputState;
+class FLevelLoader;
 class FSaveGameStore;
 class FTypeRegistry;
 class FWidgetInput;
@@ -76,6 +77,8 @@ struct FGameplaySessionDesc
 	 * pause, and the player's controller to capture the mouse. It knows the scene's path too.
 	 */
 	FEngineLoop* Loop = nullptr;
+	/** Reads levels in the background; null for a game that cannot. */
+	FLevelLoader* Levels = nullptr;
 	/** The project's class that lasts from the game's first scene to its last (UGameInstance); empty for a plain one.
 	 */
 	std::string GameInstance;

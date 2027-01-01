@@ -404,6 +404,9 @@ TEST_CASE("The Project Settings window offers the project's scenes and the game'
 	Driver.ActivateInPage({"Maps & Modes", "##Settings", "StartScene", "##Value"});
 	Driver.Choose({"Scenes/Main.scene.json", "Scenes/Main.scene.json"});
 	CHECK(Driver.Folder.ReadProject().StartScene == "Scenes/Main.scene.json");
+	Driver.ActivateInPage({"Maps & Modes", "##Settings", "LoadingScene", "##Value"});
+	Driver.Choose({"Scenes/Main.scene.json", "Scenes/Main.scene.json"});
+	CHECK(Driver.Folder.ReadProject().LoadingScene == "Scenes/Main.scene.json");
 	Driver.ActivateInPage({"Maps & Modes", "##Settings", "GameInstance", "##Value"});
 	Driver.Choose({"GameInstance", "GameInstance"});
 	CHECK(Driver.Folder.ReadProject().GameInstance == "GameInstance");

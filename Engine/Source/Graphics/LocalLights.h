@@ -3,6 +3,7 @@
 #include "Core/Components.h"
 #include "Core/Entity.h"
 #include "Core/Frustum.h"
+#include "Core/OcclusionCulling.h"
 
 #include <glm/glm.hpp>
 
@@ -37,8 +38,12 @@ struct FLocalLight
 /** An entity's point and spot light, if it has them. None that gives no light, or has no usable numbers. */
 std::vector<FLocalLight> GetLocalLights(const FScene& Scene, FEntity Entity);
 
-/** The point and spot lights of a scene that shine on something in a view, without those that give no light. */
-std::vector<FLocalLight> GatherLocalLights(const FScene& Scene, const FFrustum& Frustum);
+/**
+ * The point and spot lights of a scene that shine on something in a view, without those that give no light, and without
+ * those that only shine on what is hidden.
+ */
+std::vector<FLocalLight>
+GatherLocalLights(const FScene& Scene, const FFrustum& Frustum, const FOcclusionBuffer& Occlusion = FOcclusionBuffer());
 
 /**
  * Which lights shine where in an image. The view is cut into clusters: a grid across the image and, for each of its

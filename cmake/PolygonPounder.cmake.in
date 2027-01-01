@@ -25,7 +25,8 @@ target_link_libraries(PolygonPounder::Gameplay INTERFACE
 	"$<TARGET_FILE:PolygonPounderGameplay>"
 	"$<TARGET_FILE:PolygonPounderPlatform>"
 	"$<TARGET_FILE:PolygonPounderCore>"
-	"$<TARGET_FILE:PolygonPounderUfbx>")
+	"$<TARGET_FILE:PolygonPounderUfbx>"
+	"$<TARGET_FILE:meshoptimizer>")
 if (WIN32)
 	target_compile_definitions(PolygonPounder::Gameplay INTERFACE NOMINMAX WIN32_LEAN_AND_MEAN)
 endif()

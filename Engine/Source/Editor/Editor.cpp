@@ -595,6 +595,7 @@ bool FEditor::Play()
 	{
 		PlayStarting();
 	}
+	Levels = std::make_unique<FLevelLoader>(Types, Assets);
 	PlayLoop = std::make_unique<FEngineLoop>(PlayFixedDeltaSeconds);
 	StartPlayScene(GetEditedScenePath());
 	bPaused = false;
@@ -616,6 +617,7 @@ bool FEditor::Stop()
 		return false;
 	}
 	PlayLoop.reset();
+	Levels.reset();
 	Session->EndPlay();
 	bPaused = false;
 	bStepRequested = false;
@@ -678,6 +680,8 @@ bool FEditor::RunPlayFrames(uint32 NumFrames, double DeltaSeconds)
 	}
 	for (uint32 Frame = 0; Frame < NumFrames && PlayLoop != nullptr; ++Frame)
 	{
+		// These frames take no time, so there is none for reading files: what they show must not depend on that.
+		Levels->Finish();
 		TickPlay(DeltaSeconds);
 		GameInput.BeginFrame();
 	}
@@ -705,8 +709,9 @@ void FEditor::StartPlayScene(std::string Path)
 	}
 }
 
-void FEditor::ChangePlayScene(const std::string& Path)
+void FEditor::ChangePlayScene(const FLevelChange& Change)
 {
+	const std::string& Path = Change.Path;
 	if (Path == GetEditedScenePath())
 	{
 		// Not from its file, which lacks what is not saved yet.
@@ -717,7 +722,7 @@ void FEditor::ChangePlayScene(const std::string& Path)
 	{
 		auto Next = std::make_unique<FScene>();
 		Next->GetRegistry().InvalidateHandlesOf(Session->GetScene().GetRegistry());
-		if (!LoadProjectScene(*Next, Path, Types, Assets, "Editor"))
+		if (!LoadProjectScene(*Next, Change, Types, Assets, "Editor"))
 		{
 			return;
 		}
@@ -730,9 +735,9 @@ void FEditor::ChangePlayScene(const std::string& Path)
 
 void FEditor::TickPlay(double DeltaSeconds)
 {
-	if (const std::optional<std::string> Path = PlayLoop->TakeRequestedScene())
+	if (const std::optional<FLevelChange> Change = Levels->Update(*PlayLoop))
 	{
-		ChangePlayScene(*Path);
+		ChangePlayScene(*Change);
 	}
 	PlayLoop->Tick(Session->GetScene(), DeltaSeconds);
 	if (PlayLoop->IsQuitRequested())
@@ -750,6 +755,15 @@ void FEditor::StepFrame()
 bool FEditor::OpenScene(const std::filesystem::path& Path)
 {
 	const std::filesystem::path File = Path.is_absolute() ? Path : Assets.GetProjectRoot() / Path;
+	// All that it needs is read on several threads at once; then opening it finds its assets there.
+	std::error_code FileError;
+	const std::optional<std::string> Reference = Assets.GetPrefabs()->GetReference(File);
+	if (Reference && std::filesystem::is_regular_file(File, FileError))
+	{
+		FLevelLoader Loader(Types, Assets);
+		Loader.Preload(*Reference, "Editor");
+		Loader.Finish();
+	}
 	std::string Error;
 	std::vector<std::string> Warnings;
 	const bool bOpened = Session->OpenScene(File, Error, Warnings);

@@ -215,7 +215,15 @@ TEST_CASE("A game is not exported from a project that is not ready, or into a fo
 	ExpectError(Fixture.Folder / "New", "Scripts/bin/Game.Scripts.dll");
 	Fixture.WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game",
 		"StartScene": "Scenes/Gone.scene.json" })");
-	ExpectError(Fixture.Folder / "New", "Scenes/Gone.scene.json does not exist");
+	ExpectError(Fixture.Folder / "New", "The start scene Scenes/Gone.scene.json does not exist");
+	Fixture.WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game",
+		"StartScene": "Scenes/Main.scene.json", "LoadingScene": "Scenes/Wait.scene.json" })");
+	ExpectError(Fixture.Folder / "New", "The loading scene Scenes/Wait.scene.json does not exist");
+	FExportFixture::Write(Fixture.Project / "Scenes/Wait.scene.json", "{}");
+	Fixture.WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game",
+		"StartScene": "Scenes/Main.scene.json", "LoadingScene": "Scenes/Wait.scene.json",
+		"ExportIgnore": ["Wait.*"] })");
+	ExpectError(Fixture.Folder / "New", "leaves out the loading scene Scenes/Wait.scene.json");
 	Fixture.WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Game" })");
 	ExpectError(Fixture.Folder / "New", "no start scene");
 	Fixture.WriteProject(R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "my game",

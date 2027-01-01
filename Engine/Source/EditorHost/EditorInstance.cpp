@@ -160,6 +160,7 @@ void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 	FGameSessionDesc Desc;
 	Desc.Types = &Editor->GetTypes();
 	Desc.Assets = &Editor->GetAssets();
+	Desc.Levels = Editor->GetLevelLoader();
 	Desc.Renderer = &Editor->GetRenderer();
 	Desc.Animations = &Editor->GetAnimations();
 	Desc.Input = &Editor->GetGameInput();
@@ -169,6 +170,7 @@ void FEditorInstance::FImpl::AddPlaySystems(FScene& Scene, FEngineLoop& Loop)
 	// Read at each start, so that changes to the settings count without starting the editor again.
 	const FProject Project = LoadProjectSettings(ProjectRoot);
 	ApplyRenderingSettings(Editor->GetRenderer(), Project.Rendering);
+	Desc.Levels->SetLoadingScene(Project.LoadingScene);
 	Desc.GameInstance = Project.GameInstance;
 	Desc.GameMode = Project.GameMode;
 	Desc.PlayerInput = Project.Input;

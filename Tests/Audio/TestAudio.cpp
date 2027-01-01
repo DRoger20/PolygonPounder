@@ -10,7 +10,9 @@
 #include <cmath>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace
@@ -870,10 +872,24 @@ TEST_CASE("Audio assets load sound files through the asset manager once each")
 	CHECK(Engine->GetNumSounds() == 1);
 	CHECK(Assets.GetAssetPath(EAssetType::Sound, Sound) == "Audio/Sine440Mono.ogg");
 
+	// Another thread can do the slow part while this one plays.
+	const std::function<FAssetFinisher()> Read = Assets.MakeReadTask(EAssetType::Sound, "Audio/Sine440Stereo.flac");
+	REQUIRE(Read);
+	FAssetFinisher Finish;
+	std::thread Reader([&]() { Finish = Read(); });
+	std::vector<float> Frames(512 * 2);
+	Engine->RenderFrames(Frames);
+	Reader.join();
+	REQUIRE(Finish);
+	CHECK(Engine->GetNumSounds() == 1);
+	const FSoundId Second = Assets.Finish(EAssetType::Sound, "Audio/Sine440Stereo.flac", Finish);
+	CHECK(Engine->GetNumSounds() == 2);
+	CHECK(Engine->GetSoundDuration(Second) == doctest::Approx(Engine->GetSoundDuration(Sound)).epsilon(0.05));
+
 	FLog::SetSink([](ELogVerbosity, const char*, const std::string&) {});
 	CHECK(Assets.Load(EAssetType::Sound, "Audio/Missing.ogg") == InvalidSoundId);
 	FLog::SetSink(nullptr);
-	CHECK(Engine->GetNumSounds() == 1);
+	CHECK(Engine->GetNumSounds() == 2);
 }
 
 TEST_CASE("The audio engine works through the interface other modules use")

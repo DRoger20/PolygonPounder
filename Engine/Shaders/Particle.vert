@@ -5,6 +5,7 @@
 #include "Sampling.glsl"
 #include "View.glsl"
 #include "ParticleLight.glsl"
+#include "Fog.glsl"
 
 // One instance per particle, drawn as a quad.
 layout(location = 0) in vec4 InPlace;   // xyz: its middle in the world, w: how large it is across, in metres
@@ -23,6 +24,7 @@ layout(push_constant) uniform FParticles
 layout(location = 0) out vec2 OutUV;
 layout(location = 1) out vec4 OutColor;
 layout(location = 2) flat out float OutRadius;
+layout(location = 3) out vec4 OutFog; // see GetFog
 
 void main()
 {
@@ -50,6 +52,7 @@ void main()
 	}
 	const vec3 Position = InPlace.xyz + Offset;
 	gl_Position = View.ViewProjection * vec4(Position, 1.0);
+	OutFog = GetFog(Position);
 	OutUV = mix(InUV.xy, InUV.zw, vec2(Corner.x, 1.0 - Corner.y));
 	OutRadius = max(Radius, 1e-5);
 

@@ -20,6 +20,7 @@ layout(set = 0, binding = 17) uniform texture2D EnvironmentTexture;
 layout(set = 0, binding = 33) uniform sampler EnvironmentSampler;
 #include "ShadowMap.glsl"
 #include "LocalLights.glsl"
+#include "Fog.glsl"
 // Ambient occlusion slot 3 -> binding 19 (visibility, 1 = open), read with the nearest sampler above.
 layout(set = 0, binding = 19) uniform texture2D OcclusionTexture;
 
@@ -348,7 +349,9 @@ void main()
 	}
 	const vec3 Emitted = Objects[InObject].Emissive * texture(sampler2D(EmissiveTexture, MaterialSampler), InUV).rgb;
 	// The image has no room for more than this, and what is infinitely bright would be black in the end.
-	const vec3 Color = min(Ambient + Direct + Emitted, vec3(65000.0));
+	const vec3 Lit = min(Ambient + Direct + Emitted, vec3(65000.0));
+	const vec4 Fog = GetFog(InWorldPosition);
+	const vec3 Color = mix(Lit, Fog.rgb, Fog.a);
 	OutColor = vec4(Color, bBlended ? clamp(Albedo.a, 0.0, 1.0) : 1.0);
 	gl_SampleMask[0] = bBlended ? 0xFF : GetCoverage(Albedo.a, Objects[InObject].AlphaCutoff);
 }

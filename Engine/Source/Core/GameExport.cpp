@@ -494,15 +494,23 @@ FGameExportResult ExportGame(const FGameExportDesc& Desc)
 		Result.Error = "Project.json names no start scene (\"StartScene\"), so the game would show nothing";
 		return Result;
 	}
-	if (!IsFile(Root / PathFromUtf8(Project.StartScene)))
+	for (const auto& [Name, Scene] :
+		 {std::pair("start scene ", &Project.StartScene), std::pair("loading scene ", &Project.LoadingScene)})
 	{
-		Result.Error = "The start scene " + Project.StartScene + " does not exist";
-		return Result;
-	}
-	if (IsIgnoredByExport(Project.StartScene, Project.ExportIgnore))
-	{
-		Result.Error = "Project.json's ExportIgnore leaves out the start scene " + Project.StartScene;
-		return Result;
+		if (Scene->empty())
+		{
+			continue;
+		}
+		if (!IsFile(Root / PathFromUtf8(*Scene)))
+		{
+			Result.Error = std::string("The ") + Name + *Scene + " does not exist";
+			return Result;
+		}
+		if (IsIgnoredByExport(*Scene, Project.ExportIgnore))
+		{
+			Result.Error = std::string("Project.json's ExportIgnore leaves out the ") + Name + *Scene;
+			return Result;
+		}
 	}
 	std::string Missing;
 	for (const std::string& Assembly : Project.ScriptAssemblies)

@@ -58,6 +58,9 @@ public:
 
 	bool IsBufferDeviceAddressEnabled() const { return bBufferDeviceAddressEnabled; }
 
+	/** How many samples a texture filter may take along a slanted surface; 1 if it cannot. */
+	float GetMaxAnisotropy() const { return MaxAnisotropy; }
+
 	/** Number of validation errors reported since creation. Tests assert this stays zero. */
 	uint32 GetValidationErrorCount() const { return ValidationErrorCount.load(); }
 
@@ -88,6 +91,7 @@ private:
 	bool bValidationEnabled = false;
 	bool bPortabilityEnumeration = false;
 	bool bBufferDeviceAddressEnabled = false;
+	float MaxAnisotropy = 1.0f;
 	std::atomic<uint32> ValidationErrorCount{0};
 	std::vector<const char*> InstanceExtensions;
 	std::vector<const char*> DeviceExtensions;

@@ -589,6 +589,22 @@ bool EditGameMode(IEditorScripting* Gameplay, std::string& GameMode)
 	return bChanged;
 }
 
+/** The path of a scene file, which is typed or dropped from the Content Browser. */
+bool EditSceneFile(std::string& Path)
+{
+	bool bChanged = InputString("##Value", Path, ImGuiInputTextFlags_None, "A scene file");
+	if (ImGui::BeginDragDropTarget())
+	{
+		if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
+		{
+			Path = ReadAssetPayload(*Payload);
+			bChanged = true;
+		}
+		ImGui::EndDragDropTarget();
+	}
+	return bChanged;
+}
+
 /**
  * An asset reference: its path, which can be typed (Enter loads it) or dropped from the content browser, and cleared
  * from its menu. For a part of a file, such as one of a model's animations, the others can be chosen. Without an asset
@@ -867,6 +883,10 @@ bool EditProperty(const FEditorSession& Session,
 			if (Property.HasFlag(EPropertyFlags::GameMode))
 			{
 				return EditGameMode(Gameplay, Property.GetRef<std::string>(Component));
+			}
+			if (Property.HasFlag(EPropertyFlags::SceneFile))
+			{
+				return EditSceneFile(Property.GetRef<std::string>(Component));
 			}
 			return InputString("##Value", Property.GetRef<std::string>(Component));
 		case EPropertyType::Enum:

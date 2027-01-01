@@ -2,6 +2,7 @@
 
 #include "Core/Components.h"
 #include "Core/EngineTypes.h"
+#include "Core/LevelLoader.h"
 #include "Core/Log.h"
 #include "Core/ProjectTemplate.h"
 #include "Core/SaveGameStore.h"
@@ -371,6 +372,8 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	FEngineLoop Loop;
 	Loop.SetScenePath("Scenes/Coverage.scene.json");
 	Host->SetLoop(&Loop);
+	FLevelLoader Levels(Types, Assets);
+	Host->SetLevels(&Levels);
 	const FSaveFolder Saves;
 	Host->SetSaveGames(&Saves.Store);
 
@@ -403,6 +406,9 @@ TEST_CASE_FIXTURE(FScriptFixture, "The whole scripting API works from C#")
 	CHECK_FALSE(Loop.IsPaused());
 	CHECK(Loop.WantsMouseCapture());
 	CHECK(Loop.TakeRequestedScene() == std::optional<std::string>("Prefabs/Crate.prefab.json"));
+	Levels.Finish();
+	CHECK(Levels.IsPreloaded("Prefabs/Crate.prefab.json"));
+	Host->SetLevels(nullptr);
 	Host->SetLoop(nullptr);
 	Host->SetSaveGames(nullptr);
 #if defined(PP_TEST_WITH_PHYSICS)
@@ -421,7 +427,7 @@ TEST_CASE_FIXTURE(FScriptFixture,
 				  "Scenes and saved games need something that has them, and scripts hear when it is missing")
 {
 	AddScripted("Runner", "TestScripts.LevelRunner");
-	for (const EKey Key : {EKey::N, EKey::R, EKey::S, EKey::L})
+	for (const EKey Key : {EKey::N, EKey::R, EKey::S, EKey::L, EKey::P})
 	{
 		Input.SetKey(Key, true);
 	}
@@ -429,6 +435,8 @@ TEST_CASE_FIXTURE(FScriptFixture,
 	CHECK(CountLog(ELogVerbosity::Log, " starts as level 1, kept entity gone") == 1);
 	CHECK(CountLog(ELogVerbosity::Warning, "Scene.Load was called, but nothing runs this session") == 1);
 	CHECK(CountLog(ELogVerbosity::Log, "Next: False") == 1);
+	CHECK(CountLog(ELogVerbosity::Warning, "Scene.Preload was called, but nothing runs this session") == 1);
+	CHECK(CountLog(ELogVerbosity::Log, "Preload: False, 0, 1") == 1);
 	CHECK(CountLog(ELogVerbosity::Warning, "Scene.Restart was called, but nothing runs this session") == 1);
 	CHECK(CountLog(ELogVerbosity::Error, "SaveGame.Save was called, but this session has no place") == 1);
 	CHECK(CountLog(ELogVerbosity::Log, "Nothing saved") == 1);

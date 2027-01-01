@@ -2,6 +2,8 @@
 
 #include "Core/Components.h"
 #include "Core/Json.h"
+#include "Core/LevelLoader.h"
+#include "Core/LevelStreaming.h"
 #include "Core/Project.h"
 #include "Core/WidgetLayout.h"
 #include "Editor/Editor.h"
@@ -2010,6 +2012,64 @@ TEST_CASE("A game that opens another scene plays on in it, and Stop brings the e
 	// Only a new game is one for the scripts, not every scene.
 	CHECK(Scripting.NumPlayStarts == 1);
 	Editor.SetScripting(nullptr);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A game that plays in the editor has its loading scene, and shows what it streams")
+{
+	FEditorFixture Fixture;
+	FEngineLoop* PlayLoop = nullptr;
+	std::vector<std::string> Started;
+	Fixture.PlaySystems = [&](FScene&, FEngineLoop& Loop)
+	{
+		PlayLoop = &Loop;
+		Started.push_back(Loop.GetScenePath());
+		FLevelLoader* const Levels = Fixture.Editor->GetLevelLoader();
+		REQUIRE(Levels != nullptr);
+		Levels->SetLoadingScene("Scenes/Loading.scene.json");
+		Loop.AddSystem(
+			std::make_unique<FLevelStreamingSystem>(Fixture.Editor->GetTypes(), Fixture.Editor->GetAssets(), *Levels));
+	};
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	FEditor& Editor = *Fixture.Editor;
+	std::filesystem::create_directories(Fixture.Project / "Scenes");
+	std::ofstream(Fixture.Project / "Scenes" / "Loading.scene.json")
+		<< R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [ { "Name": "Please wait" } ] })";
+	std::ofstream(Fixture.Project / "Scenes" / "Boss.scene.json")
+		<< R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [ { "Name": "Boss",
+			"Components": { "MeshRenderer": { "Mesh": "builtin:Cube" } } } ] })";
+	std::ofstream(Fixture.Project / "Scenes" / "Two.scene.json")
+		<< R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [ { "Name": "Arena",
+			"Components": { "LevelStreaming": { "Scene": "Scenes/Boss.scene.json", "ShouldBeLoaded": true } } } ] })";
+	REQUIRE(Editor.OpenScene("Level.scene.json"));
+	CHECK(Editor.GetLevelLoader() == nullptr);
+	REQUIRE(Editor.Play());
+	PlayLoop->RequestScene("Scenes/Two.scene.json");
+	// Real frames go on while the scene is read.
+	for (int32 Frame = 0; Frame < 2000 && Editor.GetPlayScenePath() != "Scenes/Two.scene.json"; ++Frame)
+	{
+		Fixture.Frames(1);
+	}
+	REQUIRE(Editor.GetPlayScenePath() == "Scenes/Two.scene.json");
+	CHECK_FALSE(Fixture.Find("Boss").IsNull());
+	REQUIRE(Editor.Stop());
+	CHECK(Editor.GetLevelLoader() == nullptr);
+
+	// An agent's frames wait for it instead, so the same number of them always shows the same.
+	REQUIRE(Editor.Play());
+	Started.clear();
+	PlayLoop->RequestScene("Scenes/Two.scene.json");
+	CHECK(Editor.RunPlayFrames(3, FEditor::PlayFixedDeltaSeconds));
+	CHECK(Editor.GetPlayScenePath() == "Scenes/Two.scene.json");
+	CHECK(Started.back() == "Scenes/Two.scene.json");
+	CHECK_FALSE(Fixture.Find("Boss").IsNull());
+	// What the game streamed in is not the scene's.
+	REQUIRE(Editor.Stop());
+	CHECK(Fixture.Find("Boss").IsNull());
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

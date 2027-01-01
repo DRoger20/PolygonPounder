@@ -16,6 +16,7 @@
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdlib>
 #include <filesystem>
@@ -25,6 +26,7 @@
 #include <optional>
 #include <string>
 #include <system_error>
+#include <thread>
 #include <vector>
 
 // Games as exported games run them: FGame in this process, and the Player executable as a child process.
@@ -418,6 +420,133 @@ TEST_CASE("A game goes from scene to scene, keeps what its scripts share, and sa
 	CHECK(Run(*Game, Capture, EKey::L) ==
 		  FLines{"One.json starts as level 1, kept entity gone", "Saved: 2 in Two.json"});
 	CHECK(Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A game shows its loading scene while it reads the next one, and streams the pieces of a large one")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	std::filesystem::copy_file(PP_TEST_SCRIPTS_ASSEMBLY, Project.Root / "Game.dll");
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "World.json", "LoadingScene": "Loading.json", "ScriptAssemblies": ["Game.dll"] })");
+	Project.Write("Loading.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Name": "Bar", "Components": { "Widget": {}, "Image": {}, "ProgressBar": { "ShowsLoading": true },
+			"Script": { "Scripts": [ { "Class": "TestScripts.LoadingScreen" } ] } } } ] })");
+	// The images take a while to read.
+	std::string Walls;
+	for (int32 Index = 0; Index < 4; ++Index)
+	{
+		const std::string File = "Wall" + std::to_string(Index) + ".png";
+		FImageData Image;
+		Image.Width = 1024;
+		Image.Height = 1024;
+		Image.Pixels.assign(static_cast<size_t>(Image.Width) * Image.Height * 4, static_cast<uint8>(60 * Index));
+		REQUIRE(SavePng((Project.Root / File).string(), Image));
+		Walls += R"({ "Name": "Wall", "Components": { "MeshRenderer": { "Mesh": "builtin:Cube", "Texture": ")" + File +
+				 R"(" } } }, )";
+	}
+	Project.Write("World.json",
+				  R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [ )" + Walls +
+					  R"({ "Name": "Eye", "Components": { "Camera": {},
+							"Script": { "Scripts": [ { "Class": "TestScripts.LevelRunner" } ] } } },
+						{ "Name": "Near", "Components": { "LevelStreaming": { "Scene": "House.json", "LoadDistance": 20 } } },
+						{ "Name": "Far", "Transform": { "Position": [500, 0, 0] },
+							"Components": { "LevelStreaming": { "Scene": "House.json", "LoadDistance": 20 } } } ] })");
+	Project.Write("House.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Name": "House", "Components": { "MeshRenderer": { "Mesh": "builtin:Cube", "Texture": "Wall0.png" },
+			"Script": { "Scripts": [ { "Class": "TestScripts.LevelRunner" } ] } } } ] })");
+	Project.Write("Broken.json", "{ nonsense");
+
+	FInputState Input;
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;
+	Desc.Input = &Input;
+	Desc.SaveFolder = Project.Root / "Saves";
+	FScopedLogCapture Capture(ELogVerbosity::Log);
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	CHECK(Game->GetScenePath() == "Loading.json");
+	int32 NumLoadingFrames = 0;
+	const auto Start = std::chrono::steady_clock::now();
+	while (Game->GetScenePath() == "Loading.json" &&
+		   std::chrono::steady_clock::now() - Start < std::chrono::seconds(60))
+	{
+		FScene& Scene = Game->GetScene();
+		const float Percent =
+			Scene.GetRegistry().GetComponent<FProgressBarComponent>(Scene.FindEntityByName("Bar")).Percent;
+		Game->Update(FrameSeconds);
+		CHECK(Percent >= 0.0f);
+		CHECK(Percent <= 1.0f);
+		++NumLoadingFrames;
+	}
+	REQUIRE(Game->GetScenePath() == "World.json");
+	CHECK(NumLoadingFrames > 1);
+	CHECK(Capture.Count("Loading") >= 1);
+	CHECK(Capture.Count("Loaded: True") == 1);
+
+	// The house that is near comes while the game plays, and its script with it; the other one does not.
+	const auto CountHouses = [&Game]()
+	{
+		int32 Count = 0;
+		Game->GetScene().GetRegistry().ForEach<FNameComponent>([&Count](FEntity, const FNameComponent& Name)
+															   { Count += Name.Name == "House" ? 1 : 0; });
+		return Count;
+	};
+	for (int32 Frame = 0; Frame < 2000 && CountHouses() == 0; ++Frame)
+	{
+		Game->Update(FrameSeconds);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	Game->Update(FrameSeconds);
+	CHECK(CountHouses() == 1);
+	CHECK(Capture.Count("World.json starts as level") == 2);
+
+	// A broken scene is never shown a loading scene for, or the game goes on from that one.
+	Input.BeginFrame();
+	Input.SetKey(EKey::B, true);
+	Game->Update(FrameSeconds);
+	Input.SetKey(EKey::B, false);
+	for (int32 Frame = 0; Frame < 2000 && Capture.Count("Cannot load the scene Broken.json: ") == 0; ++Frame)
+	{
+		Input.BeginFrame();
+		Game->Update(FrameSeconds);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(Capture.Count("Cannot load the scene Broken.json: ") == 1);
+	CHECK(Game->GetScenePath() == "World.json");
+	CHECK_FALSE(Game->IsQuitRequested());
+	CHECK(Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A game with a loading scene ends when its start scene cannot be played")
+{
+	REQUIRE_TEST_DEVICE(Device);
+	FTempProject Project;
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "Broken.json", "LoadingScene": "Loading.json" })");
+	Project.Write("Loading.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [] })");
+	Project.Write("Broken.json", "{ nonsense");
+	FGameDesc Desc;
+	Desc.ProjectRoot = Project.Root;
+	Desc.SaveFolder = Project.Root / "Saves";
+	FScopedLogCapture Capture;
+	const std::unique_ptr<FGame> Game = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Game != nullptr, Capture.GetErrors());
+	for (int32 Frame = 0; Frame < 2000 && !Game->IsQuitRequested(); ++Frame)
+	{
+		Game->Update(FrameSeconds);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+	CHECK(Game->IsQuitRequested());
+	CHECK(Capture.Count("There is nothing to play after the loading scene, so the game ends") == 1);
+
+	// A loading scene that is broken itself is done without.
+	Project.Write("Project.json", R"({ "Format": "PolygonPounderProject", "Version": 1,
+		"StartScene": "Loading.json", "LoadingScene": "Broken.json" })");
+	const std::unique_ptr<FGame> Plain = FGame::Create(*Device, Desc);
+	REQUIRE_MESSAGE(Plain != nullptr, Capture.GetErrors());
+	CHECK(Plain->GetScenePath() == "Loading.json");
 }
 
 #if PP_TEST_WITH_PHYSICS

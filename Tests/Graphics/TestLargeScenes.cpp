@@ -1,9 +1,12 @@
 #include "RenderFixture.h"
 
+#include "Core/MeshSimplifier.h"
+
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 
 #include <cmath>
+#include <random>
 #include <vector>
 
 // What makes scenes with many meshes over large distances fast and good to look at: leaving out what is not in the
@@ -436,5 +439,202 @@ TEST_CASE("Each shadow map draws only what casts shadows into it, and small scen
 	REQUIRE(Fixture.RenderAndRead());
 	CHECK(Fixture.Renderer->GetStats().NumShadowCascades == 0);
 	CHECK(Fixture.Renderer->GetStats().NumDrawCalls == 0);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Meshes far away are drawn with fewer triangles, in all passes the same ones")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.Renderer->SetOcclusionCulling(false);
+	FMeshData Ball = FMeshPrimitives::CreateSphere(1.0f, 96, 48);
+	AddSimplerLevels(Ball);
+	REQUIRE(Ball.Levels.size() >= 3);
+	const FMeshId BallMesh = Fixture.Renderer->CreateMesh(Ball);
+	REQUIRE(BallMesh != InvalidMeshId);
+	// What physics makes colliders from is the mesh itself.
+	CHECK(Fixture.Renderer->GetMeshGeometry(BallMesh)->Indices.size() == Ball.Indices.size());
+
+	Fixture.AddCamera(glm::vec3(0.0f));
+	Fixture.AddLight();
+	const FEntity Entity = Fixture.AddBox(glm::vec3(0.0f, 0.0f, -2.5f), glm::vec3(1.0f), glm::vec4(1.0f));
+	GetMeshRenderer(Fixture, Entity).MeshId = BallMesh;
+	FTransformComponent& Place = Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Entity);
+
+	// Shadow map, pre-pass and colour.
+	const auto GetTrianglesPerPass = [&Fixture]
+	{
+		REQUIRE(Fixture.RenderAndRead());
+		const FRenderStats& Stats = Fixture.Renderer->GetStats();
+		REQUIRE(Stats.NumDrawCalls == 3);
+		CHECK(Stats.NumTriangles % 3 == 0);
+		return Stats.NumTriangles / 3;
+	};
+	const uint64 Near = GetTrianglesPerPass();
+	const int32 NearColor = Fixture.At(32, 32).R;
+	Place.Position.z = -7.0f;
+	const uint64 Farther = GetTrianglesPerPass();
+	Place.Position.z = -100.0f;
+	const uint64 Far = GetTrianglesPerPass();
+	CHECK(Near <= Ball.GetNumTriangles());
+	CHECK(Farther < Near);
+	CHECK(Far < Farther);
+	CHECK(Far == Ball.Levels.back().Indices.size() / 3);
+	// As large as it is there, it looks as it did.
+	Place.Scale = glm::vec3(100.0f / 2.5f);
+	CHECK(GetTrianglesPerPass() == Near);
+	CHECK(PixelNear(Fixture.At(32, 32), NearColor, NearColor, NearColor));
+	// The camera in the ball.
+	Place.Position.z = 0.0f;
+	REQUIRE(Fixture.RenderAndRead());
+
+	// Copies with different levels are different calls, those with the same one are one.
+	Place = FTransformComponent{};
+	Place.Position = glm::vec3(-1.0f, 0.0f, -4.0f);
+	for (uint32 Index = 0; Index < 5; ++Index)
+	{
+		const FEntity Copy =
+			Fixture.AddBox(glm::vec3(static_cast<float>(Index), 2.0f, -60.0f), glm::vec3(1.0f), glm::vec4(1.0f));
+		GetMeshRenderer(Fixture, Copy).MeshId = BallMesh;
+	}
+	SetOcclusionEnabled(Fixture, false);
+	Fixture.Renderer->SetShadowMapSize(0);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.Renderer->GetStats().NumDrawCalls == 2);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A mesh is drawn up to its largest distance")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.Renderer->SetAmbientColor(glm::vec3(1.0f));
+	Fixture.AddCamera(glm::vec3(0.0f));
+	const FEntity Entity = Fixture.AddBox(glm::vec3(0.0f, 0.0f, -10.0f), glm::vec3(2.0f), glm::vec4(1.0f));
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 255, 255, 255));
+	GetMeshRenderer(Fixture, Entity).MaxDrawDistance = 9.0f;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), 255, 255, 255));
+	GetMeshRenderer(Fixture, Entity).MaxDrawDistance = 8.0f;
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(PixelNear(Fixture.At(32, 32), ClearR, ClearG, ClearB));
+	CHECK(Fixture.Renderer->GetStats().NumMeshes == 0);
+
+	// What is not drawn is not clicked either.
+	FRenderView View;
+	CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, glm::uvec2(Size), glm::vec2(32.0f)).IsNull());
+	GetMeshRenderer(Fixture, Entity).MaxDrawDistance = 0.0f;
+	CHECK(Fixture.Renderer->Pick(Fixture.Scene, View, glm::uvec2(Size), glm::vec2(32.0f)) == Entity);
+}
+
+TEST_CASE("What is behind a wall is not drawn, and the image is the same")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f, 0.0f, 0.0f));
+	Fixture.AddLight();
+	// A wall over the left half of the image, and rows of boxes behind it and beside it.
+	Fixture.AddBox(glm::vec3(-10.0f, 0.0f, -10.0f), glm::vec3(20.0f, 20.0f, 0.5f), glm::vec4(0.2f, 0.4f, 0.8f, 1.0f));
+	std::vector<FEntity> Boxes;
+	for (int32 X = -4; X <= 4; ++X)
+	{
+		for (int32 Y = -4; Y <= 4; ++Y)
+		{
+			Boxes.push_back(
+				Fixture.AddBox(glm::vec3(static_cast<float>(X) * 2.0f, static_cast<float>(Y) * 2.0f, -20.0f),
+							   glm::vec3(1.0f),
+							   glm::vec4(1.0f, 0.5f, 0.2f, 1.0f)));
+		}
+	}
+	// Two lamps with shadows: one behind the wall, and one that shines on what can be seen.
+	for (const float X : {-8.0f, 6.0f})
+	{
+		const FEntity Lamp = Fixture.Scene.CreateEntity("Lamp");
+		FPointLightComponent& Light = Fixture.Scene.GetRegistry().AddComponent<FPointLightComponent>(Lamp);
+		Light.AttenuationRadius = 5.0f;
+		Light.bCastShadows = true;
+		Light.Intensity = 3.0f;
+		Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Lamp).Position = glm::vec3(X, 1.0f, -18.0f);
+	}
+
+	Fixture.Renderer->SetOcclusionCulling(false);
+	REQUIRE(Fixture.RenderAndRead());
+	const std::vector<uint8> Before = Fixture.Pixels;
+	const FRenderStats All = Fixture.Renderer->GetStats();
+	CHECK(All.NumHiddenMeshes == 0);
+	CHECK(All.NumLocalLights == 2);
+	Fixture.Renderer->SetOcclusionCulling(true);
+	REQUIRE(Fixture.RenderAndRead());
+	CHECK(Fixture.Pixels == Before);
+	const FRenderStats Seen = Fixture.Renderer->GetStats();
+	// Four columns of nine, and a part of the one in the middle can be seen.
+	CHECK(Seen.NumHiddenMeshes == 36);
+	CHECK(Seen.NumVisibleMeshes == All.NumVisibleMeshes - 36);
+	CHECK(Seen.NumLocalLights == 1);
+	CHECK(Seen.NumLightShadowFaces < All.NumLightShadowFaces);
+	CHECK(Seen.NumTriangles < All.NumTriangles);
+
+	// A wall with holes, or that one can see through, hides nothing.
+	FMeshRendererComponent& Wall =
+		Fixture.Scene.GetRegistry().GetComponent<FMeshRendererComponent>(Fixture.Scene.FindEntityByName("Box"));
+	for (const EAlphaMode Mode : {EAlphaMode::Cutout, EAlphaMode::Blend})
+	{
+		Wall.AlphaMode = Mode;
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(Fixture.Renderer->GetStats().NumHiddenMeshes == 0);
+	}
+	Wall.AlphaMode = EAlphaMode::Opaque;
+
+	// The outline of something hidden shows through what is in front of it, as it did.
+	FRenderView View;
+	View.Outlined = {Boxes[4]};
+	REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &View));
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+	CHECK(Fixture.Renderer->GetStats().NumHiddenMeshes == 36);
+	const std::vector<uint8> Outlined = Fixture.Pixels;
+	CHECK(Outlined != Before);
+	Fixture.Renderer->SetOcclusionCulling(false);
+	REQUIRE(Fixture.Renderer->Render(Fixture.Scene, Fixture.Target, &View));
+	REQUIRE(Fixture.Device->ReadbackTexture(Fixture.Target, Fixture.Pixels));
+	CHECK(Outlined == Fixture.Pixels);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Leaving out what is hidden changes no pixel, whatever is in the way")
+{
+	REQUIRE_RENDER_FIXTURE(Fixture);
+	Fixture.AddCamera(glm::vec3(0.0f));
+	Fixture.AddLight();
+	std::mt19937 Random(3);
+	const auto Number = [&Random](float From, float To)
+	{ return From + (To - From) * static_cast<float>(Random() % 10000u) / 9999.0f; };
+	std::vector<FEntity> Boxes;
+	for (uint32 Index = 0; Index < 200; ++Index)
+	{
+		// A few large ones among many small ones.
+		const float Largest = Index < 20 ? 6.0f : 1.0f;
+		Boxes.push_back(Fixture.AddBox(glm::vec3(0.0f),
+									   glm::vec3(Number(0.2f, Largest), Number(0.2f, Largest), Number(0.2f, Largest)),
+									   glm::vec4(Number(0.2f, 1.0f), Number(0.2f, 1.0f), Number(0.2f, 1.0f), 1.0f)));
+	}
+	// The samples that say what is hidden are those of the image then. With more of them, one could see something
+	// through a gap that is narrower than a pixel.
+	Fixture.Renderer->SetAntiAliasing(1);
+	uint32 NumHidden = 0;
+	for (uint32 Round = 0; Round < 8; ++Round)
+	{
+		for (const FEntity Box : Boxes)
+		{
+			FTransformComponent& Place = Fixture.Scene.GetRegistry().GetComponent<FTransformComponent>(Box);
+			Place.Position = glm::vec3(Number(-10.0f, 10.0f), Number(-10.0f, 10.0f), Number(-25.0f, -4.0f));
+			Place.Rotation = Turn(Number(0.0f, 360.0f), glm::vec3(Number(0.1f, 1.0f), Number(-1.0f, 1.0f), 0.3f));
+		}
+		Fixture.Renderer->SetOcclusionCulling(false);
+		REQUIRE(Fixture.RenderAndRead());
+		const std::vector<uint8> Before = Fixture.Pixels;
+		Fixture.Renderer->SetOcclusionCulling(true);
+		REQUIRE(Fixture.RenderAndRead());
+		CHECK(Fixture.Pixels == Before);
+		NumHidden += Fixture.Renderer->GetStats().NumHiddenMeshes;
+	}
+	CHECK(NumHidden > 100);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }

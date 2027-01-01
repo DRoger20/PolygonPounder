@@ -67,6 +67,32 @@ float GetParticlesDistance(const glm::vec2& Point)
 					 GetCircleDistance(Point, glm::vec2(0.65f, 0.25f), 0.15f)});
 }
 
+float GetFogDistance(const glm::vec2& Point)
+{
+	// A cloud over two banks of fog.
+	float Distance = std::min({GetCircleDistance(Point, glm::vec2(0.36f, 0.4f), 0.14f),
+							   GetCircleDistance(Point, glm::vec2(0.55f, 0.31f), 0.19f),
+							   GetCircleDistance(Point, glm::vec2(0.72f, 0.42f), 0.12f)});
+	Distance = std::min(Distance, GetStrokeDistance(Point, glm::vec2(0.34f, 0.48f), glm::vec2(0.74f, 0.48f), 0.12f));
+	Distance = std::min(Distance, GetStrokeDistance(Point, glm::vec2(0.2f, 0.68f), glm::vec2(0.72f, 0.68f), 0.07f));
+	return std::min(Distance, GetStrokeDistance(Point, glm::vec2(0.32f, 0.83f), glm::vec2(0.84f, 0.83f), 0.07f));
+}
+
+float GetStreamedLevelDistance(const glm::vec2& Point)
+{
+	// A world in four pieces, one of which is not there.
+	const auto GetTileDistance = [&Point](const glm::vec2& Center)
+	{
+		const glm::vec2 Beside = glm::abs(Point - Center) - glm::vec2(0.15f);
+		return std::max(Beside.x, Beside.y);
+	};
+	const float Missing = std::abs(GetTileDistance(glm::vec2(0.69f, 0.31f)) + 0.025f) - 0.025f;
+	return std::min({GetTileDistance(glm::vec2(0.31f, 0.31f)),
+					 GetTileDistance(glm::vec2(0.31f, 0.69f)),
+					 GetTileDistance(glm::vec2(0.69f, 0.69f)),
+					 Missing});
+}
+
 /** As bright as can be, half way to white, so that dim and dark blue ones have visible icons too. */
 glm::vec4 GetIconColor(const glm::vec3& Light)
 {
@@ -282,6 +308,10 @@ FImageData MakeEntityIcon(EEntityIcon Icon)
 				return GetSunDistance(Point);
 			case EEntityIcon::ParticleSystem:
 				return GetParticlesDistance(Point);
+			case EEntityIcon::Fog:
+				return GetFogDistance(Point);
+			case EEntityIcon::LevelStreaming:
+				return GetStreamedLevelDistance(Point);
 		}
 		return 1.0f;
 	};
@@ -342,6 +372,27 @@ std::vector<FViewIcon> GetEntityIcons(const FScene& Scene, const std::array<FTex
 				AddIcon(Entity, glm::vec3(System.StartColor), EEntityIcon::ParticleSystem);
 			}
 		});
+	const auto HasIcon = [&Icons](FEntity Entity)
+	{
+		return std::any_of(
+			Icons.begin(), Icons.end(), [Entity](const FViewIcon& Icon) { return Icon.Entity == Entity; });
+	};
+	Registry.ForEach<FFogComponent>(
+		[&](FEntity Entity, const FFogComponent& Fog)
+		{
+			if (!HasIcon(Entity))
+			{
+				AddIcon(Entity, Fog.Color, EEntityIcon::Fog);
+			}
+		});
+	Registry.ForEach<FLevelStreamingComponent>(
+		[&](FEntity Entity, const FLevelStreamingComponent&)
+		{
+			if (!HasIcon(Entity))
+			{
+				AddIcon(Entity, glm::vec3(1.0f), EEntityIcon::LevelStreaming);
+			}
+		});
 	return Icons;
 }
 
@@ -394,6 +445,16 @@ std::vector<FWorldLine> GetEntityShape(const FScene& Scene, FEntity Entity)
 	if (const auto* const NavMesh = Scene.GetRegistry().FindComponent<FNavMeshBoundsComponent>(Entity))
 	{
 		AddBox(NavMesh->Size, Scene.GetWorldMatrix(Entity), false, Lines);
+	}
+	const auto* const Streaming = Scene.GetRegistry().FindComponent<FLevelStreamingComponent>(Entity);
+	if (Streaming != nullptr && Streaming->LoadDistance > 0.0f)
+	{
+		// The same whichever way the entity is turned or scaled.
+		const glm::mat3 Axes(Streaming->LoadDistance);
+		for (int32 Axis = 0; Axis < 3; ++Axis)
+		{
+			AddCircle(glm::vec3(Scene.GetWorldMatrix(Entity)[3]), Axes[Axis], Axes[(Axis + 1) % 3], Axis != 2, Lines);
+		}
 	}
 	return Lines;
 }

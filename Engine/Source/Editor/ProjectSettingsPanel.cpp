@@ -397,6 +397,12 @@ void FProjectSettingsPanel::DrawMapsAndModes(const FClassRegistry& Classes, FPro
 	BeginPropertyRow("Start Scene", "What the game opens first, and the editor too");
 	EditFile(Project.StartScene, "None", {".scene.json"});
 	ImGui::PopID();
+	ImGui::PushID("LoadingScene");
+	BeginPropertyRow("Loading Scene",
+					 "What plays while another scene is read that the game opens: a picture with a ProgressBar that "
+					 "has ShowsLoading, for example. Without one, the last image stays meanwhile");
+	EditFile(Project.LoadingScene, "None", {".scene.json"});
+	ImGui::PopID();
 	ImGui::PushID("GameMode");
 	BeginPropertyRow("Game Mode",
 					 "The rules of the game: gives the player a controller and a pawn when a scene starts. A scene can "

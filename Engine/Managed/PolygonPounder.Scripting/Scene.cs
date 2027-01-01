@@ -40,6 +40,40 @@ public static class Scene
 		}
 	}
 
+	/// <summary>
+	/// Begins to read a scene or prefab of the project, with its meshes, textures and sounds, while this scene plays on:
+	/// <see cref="Load"/>, <see cref="Instantiate"/> and LevelStreaming components then find them there. Returns false,
+	/// after the engine logs why, if there is no such file.
+	/// </summary>
+	public static unsafe bool Preload(string path)
+	{
+		ArgumentNullException.ThrowIfNull(path);
+		byte[] bytes = Utf8.Encode(path);
+		fixed (byte* data = bytes)
+		{
+			return Native.Api.PreloadScene(data, bytes.Length) == 1;
+		}
+	}
+
+	/// <summary>
+	/// How much of a scene that <see cref="Preload"/> was called for is there, from 0 to 1, and 0 for others.
+	/// </summary>
+	public static unsafe float GetPreloadProgress(string path)
+	{
+		ArgumentNullException.ThrowIfNull(path);
+		byte[] bytes = Utf8.Encode(path);
+		fixed (byte* data = bytes)
+		{
+			return Native.Api.GetPreloadProgress(data, bytes.Length);
+		}
+	}
+
+	/// <summary>
+	/// For the scripts of a loading scene (Project.json's LoadingScene): how much is there of the scene that the game is
+	/// opening, from 0 to 1. A ProgressBar with ShowsLoading shows it without a script.
+	/// </summary>
+	public static unsafe float LoadingProgress => Native.Api.GetLoadingProgress();
+
 	/// <summary>Creates a root entity with a default transform.</summary>
 	public static unsafe Entity CreateEntity(string name = "Entity")
 	{

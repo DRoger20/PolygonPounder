@@ -84,7 +84,14 @@ FetchContent_Declare(ufbx
 	GIT_SHALLOW TRUE
 	SOURCE_SUBDIR DoNotAddSubdirectory
 	SYSTEM)
-FetchContent_MakeAvailable(glm glfw stb nlohmann_json ufbx)
+# meshoptimizer: simpler versions of meshes for the distance (Core/MeshSimplifier.cpp).
+FetchContent_Declare(meshoptimizer
+	GIT_REPOSITORY https://github.com/zeux/meshoptimizer.git
+	GIT_TAG v1.3
+	GIT_SHALLOW TRUE
+	SYSTEM)
+set(MESHOPT_INSTALL OFF CACHE BOOL "" FORCE)
+FetchContent_MakeAvailable(glm glfw stb nlohmann_json ufbx meshoptimizer)
 
 # NVRHI publishes no release tags, so it is pinned to an exact commit. Its Vulkan-Headers dependency is fetched
 # by NVRHI itself at the tag it was tested with.

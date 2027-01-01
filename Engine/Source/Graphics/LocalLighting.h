@@ -31,11 +31,15 @@ public:
 
 	/**
 	 * Finds the lights of an image and room for them and their shadows, in an atlas of AtlasSize x AtlasSize pixels (a
-	 * power of two, or 0 for no shadows). False (after logging) if there is no memory for them. Sets bOutNewResources
-	 * if binding sets with what AddToSet gives have to be made again.
+	 * power of two, or 0 for no shadows). Occlusion is of the same view. False (after logging) if there is no memory
+	 * for them. Sets bOutNewResources if binding sets with what AddToSet gives have to be made again.
 	 */
-	bool
-	Prepare(const FScene& Scene, const FCameraView& View, float AspectRatio, uint32 AtlasSize, bool& bOutNewResources);
+	bool Prepare(const FScene& Scene,
+				 const FCameraView& View,
+				 float AspectRatio,
+				 const FOcclusionBuffer& Occlusion,
+				 uint32 AtlasSize,
+				 bool& bOutNewResources);
 
 	/** Finds what to draw into the images of the shadows (FShadowFace::Casters). */
 	void FindCasters(std::span<const FShadowMesh> Meshes) { FindShadowCasters(Lights, Meshes, Shadows); }

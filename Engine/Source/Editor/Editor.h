@@ -3,6 +3,7 @@
 #include "Core/Animation.h"
 #include "Core/AssetManager.h"
 #include "Core/GameExport.h"
+#include "Core/LevelLoader.h"
 #include "Core/NavigationTypes.h"
 #include "Core/PhysicsTypes.h"
 #include "Core/Reflection.h"
@@ -342,6 +343,8 @@ public:
 	const IPhysicsWorld* UpdatePreviewPhysics();
 	FRenderDevice& GetDevice() { return Device; }
 	FAssetManager& GetAssets() { return Assets; }
+	/** What reads scenes in the background for the game that plays; null while none does. */
+	FLevelLoader* GetLevelLoader() { return Levels.get(); }
 	const FTypeRegistry& GetTypes() const { return Types; }
 	FViewportPanel& GetViewport() { return Viewport; }
 	FContentBrowser& GetContentBrowser() { return ContentBrowser; }
@@ -384,7 +387,7 @@ private:
 	/** Adds the play systems for the session's scene, which the game knows by Path. */
 	void StartPlayScene(std::string Path);
 	/** Plays on in the scene at a path inside the project; if it cannot be loaded, the one that plays stays. */
-	void ChangePlayScene(const std::string& Path);
+	void ChangePlayScene(const FLevelChange& Change);
 	/** The edited scene as a path inside the project, or empty if it has no file there. */
 	std::string GetEditedScenePath() const;
 	bool HasCode() const { return Gameplay.HasModule() || Scripting != nullptr; }
@@ -446,6 +449,8 @@ private:
 	std::function<void(const FProject&)> ProjectChanged;
 	FPlaySystemsFactory PlaySystems;
 	std::function<void()> PlayStarting;
+	/** While playing. */
+	std::unique_ptr<FLevelLoader> Levels;
 	/** The play systems, while playing. Declared after the session so it goes first. */
 	std::unique_ptr<FEngineLoop> PlayLoop;
 	bool bPaused = false;

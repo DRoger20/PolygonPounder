@@ -66,6 +66,10 @@ struct FWorldDesc
 	/** What OpenLevel and RestartLevel do; false, after logging why, if they cannot. Optional, both or neither. */
 	std::function<bool(std::string_view Path)> OpenLevel;
 	std::function<bool()> RestartLevel;
+	/** What PreloadLevel, GetPreloadProgress and GetLoadingProgress do. Optional, all or none. */
+	std::function<bool(std::string_view Path)> PreloadLevel;
+	std::function<float(std::string_view Path)> GetPreloadProgress;
+	std::function<float()> GetLoadingProgress;
 	/** Whether the world ends for another level's to begin, rather than with the game. Optional. */
 	std::function<bool()> IsChangingLevel;
 	/** What SetGamePaused does, and whether the game is paused now. Optional, both or neither. */
@@ -212,6 +216,18 @@ public:
 	bool OpenLevel(std::string_view Path);
 	/** Plays this level from its start, as after the player lost. */
 	bool RestartLevel();
+
+	/**
+	 * Begins to read a level or a prefab of the project, with its meshes, textures and sounds, while this one plays on.
+	 * OpenLevel, SpawnPrefab and LevelStreaming components then find them there. False, after logging why, if there is
+	 * no such file.
+	 */
+	bool PreloadLevel(std::string_view Path);
+	/** How much of a level that PreloadLevel was called for is there, from 0 to 1, and 0 for others. */
+	float GetPreloadProgress(std::string_view Path) const;
+	/** For the code of a loading scene: how much is there of the level that the game is opening, from 0 to 1. */
+	float GetLoadingProgress() const;
+
 	/** The level that plays, as OpenLevel takes it, or empty for a scene that was never saved. */
 	const FString& GetCurrentLevelPath() const { return Desc.LevelPath; }
 

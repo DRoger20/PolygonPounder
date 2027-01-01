@@ -359,7 +359,7 @@ private:
 	std::optional<uint64> NavMeshBuild;
 	/** By EEntityIcon; made in the first frame. */
 	std::array<FTextureId, NumEntityIcons> IconTextures{
-		InvalidTextureId, InvalidTextureId, InvalidTextureId, InvalidTextureId};
+		InvalidTextureId, InvalidTextureId, InvalidTextureId, InvalidTextureId, InvalidTextureId, InvalidTextureId};
 	bool bFocused = false;
 	bool bFocusRequested = false;
 	bool bGameHasKeys = false;

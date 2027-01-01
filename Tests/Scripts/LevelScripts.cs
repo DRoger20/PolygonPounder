@@ -27,6 +27,10 @@ public sealed class LevelRunner : Script
 		{
 			Log.Info($"Next: {Scene.Load("Two.json")}");
 		}
+		if (Input.WasKeyPressed(Key.P))
+		{
+			Log.Info($"Preload: {Scene.Preload("Two.json")}, {Scene.GetPreloadProgress("Two.json")}, {Scene.LoadingProgress}");
+		}
 		if (Input.WasKeyPressed(Key.B))
 		{
 			Scene.Load("Broken.json");
@@ -51,6 +55,23 @@ public sealed class LevelRunner : Script
 	}
 
 	protected override void OnDestroy() => Log.Info($"{Scene.Path} ends, too late to load: {Scene.Load("Two.json")}");
+}
+
+/// <summary>What is in a loading scene: it says how far the next one is, whenever that changes.</summary>
+public sealed class LoadingScreen : Script
+{
+	private float _last = -1.0f;
+
+	protected override void OnUpdate(float deltaTime)
+	{
+		if (Scene.LoadingProgress != _last)
+		{
+			_last = Scene.LoadingProgress;
+			Log.Info("Loading");
+		}
+	}
+
+	protected override void OnDestroy() => Log.Info($"Loaded: {_last is > 0.0f and < 1.0f}");
 }
 
 /// <summary>What a game may save: something of every type that can be.</summary>

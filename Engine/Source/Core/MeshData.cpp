@@ -80,7 +80,14 @@ std::optional<FMeshRayHit> RaycastMesh(const FMeshGeometry& Geometry,
 
 bool FMeshData::IsValid() const
 {
-	if (Vertices.empty() || Indices.empty() || Indices.size() % 3 != 0)
+	const auto AreTriangles = [this](const std::vector<uint32>& Corners)
+	{
+		return !Corners.empty() && Corners.size() % 3 == 0 &&
+			   std::all_of(Corners.begin(), Corners.end(), [this](uint32 Index) { return Index < Vertices.size(); });
+	};
+	if (Vertices.empty() || !AreTriangles(Indices) ||
+		!std::all_of(
+			Levels.begin(), Levels.end(), [&](const FMeshLevel& Level) { return AreTriangles(Level.Indices); }))
 	{
 		return false;
 	}
@@ -96,7 +103,7 @@ bool FMeshData::IsValid() const
 	{
 		return false;
 	}
-	return std::all_of(Indices.begin(), Indices.end(), [this](uint32 Index) { return Index < Vertices.size(); });
+	return true;
 }
 
 FBounds FMeshData::ComputeBounds() const
@@ -136,6 +143,9 @@ void FMeshData::ComputeTangents()
 	{
 		return;
 	}
+
+	// They know nothing of the vertices that are added here.
+	Levels.clear();
 
 	// Each vertex sums the tangents of its corners on each side: right handed (index 0) and mirrored (index 1).
 	struct FSums

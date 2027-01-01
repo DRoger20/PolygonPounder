@@ -2,6 +2,7 @@
 
 #include "Core/AssetManager.h"
 #include "Core/Components.h"
+#include "Core/LevelLoader.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
 #include "Core/ProjectScene.h"
@@ -116,6 +117,14 @@ FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& In
 			{ return RequestProjectScene(*Loop, *Assets, Path, "Gameplay"); };
 			WorldDesc.RestartLevel = [Loop = Desc.Loop]() { return RequestSceneRestart(*Loop, "Gameplay"); };
 		}
+	}
+	if (Desc.Levels != nullptr)
+	{
+		WorldDesc.PreloadLevel = [Levels = Desc.Levels](std::string_view Path)
+		{ return Levels->Preload(Path, "Gameplay"); };
+		WorldDesc.GetPreloadProgress = [Levels = Desc.Levels](std::string_view Path)
+		{ return Levels->GetProgress(Path); };
+		WorldDesc.GetLoadingProgress = [Levels = Desc.Levels]() { return Levels->GetOpeningProgress(); };
 	}
 	World = std::make_unique<UWorld>(Scene, std::move(WorldDesc));
 	Host.World = World.get();

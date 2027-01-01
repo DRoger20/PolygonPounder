@@ -17,6 +17,7 @@
 #include <vector>
 
 class FInputState;
+class FLevelLoader;
 class FSaveGameStore;
 class FWidgetInput;
 
@@ -149,6 +150,12 @@ public:
 	 */
 	void SetLoop(FEngineLoop* Loop);
 
+	/**
+	 * What reads scenes in the background for Scene.Preload and Scene.LoadingProgress. With none (the default), nothing
+	 * is read and a warning says so. Must outlive the host, or be taken away again.
+	 */
+	void SetLevels(FLevelLoader* Levels);
+
 	/** Script instances currently alive, as counted by the managed side. */
 	uint32 GetNumScripts() const;
 
@@ -217,6 +224,8 @@ struct FScriptSessionDesc
 	const FSaveGameStore* SaveGames = nullptr;
 	/** The loop the session runs in (FScriptHost::SetLoop). */
 	FEngineLoop* Loop = nullptr;
+	/** Reads scenes in the background (FScriptHost::SetLevels). */
+	FLevelLoader* Levels = nullptr;
 };
 
 /**

@@ -70,6 +70,26 @@ TEST_CASE("Gameplay code opens levels and starts them anew through whoever runs 
 	CHECK_FALSE(Fixture.World->IsChangingLevel());
 }
 
+TEST_CASE("Gameplay code has levels read before it opens them, and a loading scene asks how far that is")
+{
+	FLevelFixture Fixture;
+	std::vector<std::string> Preloaded;
+	Fixture.Desc.PreloadLevel = [&Preloaded](std::string_view Path)
+	{
+		Preloaded.emplace_back(Path);
+		return true;
+	};
+	Fixture.Desc.GetPreloadProgress = [&Preloaded](std::string_view Path)
+	{ return std::find(Preloaded.begin(), Preloaded.end(), Path) != Preloaded.end() ? 0.5f : 0.0f; };
+	Fixture.Desc.GetLoadingProgress = []() { return 0.25f; };
+	Fixture.Start();
+	CHECK(Fixture.World->GetPreloadProgress("Scenes/Two.scene.json") == 0.0f);
+	CHECK(Fixture.World->PreloadLevel("Scenes/Two.scene.json"));
+	CHECK(Fixture.World->GetPreloadProgress("Scenes/Two.scene.json") == 0.5f);
+	CHECK(Fixture.World->GetLoadingProgress() == 0.25f);
+	CHECK(Fixture.Opened.empty());
+}
+
 TEST_CASE("A world that nothing runs says that it cannot change its level")
 {
 	FWorldFixture Fixture;
@@ -79,6 +99,10 @@ TEST_CASE("A world that nothing runs says that it cannot change its level")
 	CHECK(Log.Count("Cannot open the level 'Scenes/Two.scene.json': nothing runs this world to change it") == 1);
 	CHECK_FALSE(Fixture.World->RestartLevel());
 	CHECK(Log.Count("Cannot start the level anew: nothing runs this world") == 1);
+	CHECK_FALSE(Fixture.World->PreloadLevel("Scenes/Two.scene.json"));
+	CHECK(Log.Count("Cannot read the level 'Scenes/Two.scene.json' in the background") == 1);
+	CHECK(Fixture.World->GetPreloadProgress("Scenes/Two.scene.json") == 0.0f);
+	CHECK(Fixture.World->GetLoadingProgress() == 1.0f);
 	CHECK(Fixture.World->GetCurrentLevelPath().empty());
 	CHECK(Fixture.World->GetGameInstance() == nullptr);
 }

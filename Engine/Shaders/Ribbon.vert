@@ -5,6 +5,7 @@
 #include "View.glsl"
 #include "Sampling.glsl"
 #include "ParticleLight.glsl"
+#include "Fog.glsl"
 
 // One instance per piece of a ribbon between two of its points, drawn as a quad. Pieces that follow on each other have
 // the same corners where they meet.
@@ -28,6 +29,7 @@ layout(push_constant) uniform FParticles
 layout(location = 0) out vec2 OutUV;
 layout(location = 1) out vec4 OutColor;
 layout(location = 2) flat out float OutRadius;
+layout(location = 3) out vec4 OutFog; // see GetFog
 
 void main()
 {
@@ -46,6 +48,7 @@ void main()
 	}
 	const vec3 Position = Place.xyz + Side * ((Corner.x - 0.5) * Place.w);
 	gl_Position = View.ViewProjection * vec4(Position, 1.0);
+	OutFog = GetFog(Position);
 	OutUV = vec2(Corner.x, Particles.Soft != 0 ? 0.5 : Across.w);
 	OutRadius = max(0.25 * (InPlace0.w + InPlace1.w), 1e-5);
 

@@ -16,6 +16,7 @@ layout(push_constant) uniform FParticles
 layout(location = 0) in vec2 InUV;
 layout(location = 1) in vec4 InColor;
 layout(location = 2) flat in float InRadius;
+layout(location = 3) in vec4 InFog;
 // Times what is behind it is 1 - alpha: 0 adds to all of that.
 layout(location = 0) out vec4 OutColor;
 
@@ -43,7 +44,10 @@ void main()
 		discard;
 	}
 	const float Alpha = clamp(Color.a, 0.0, 1.0) * Way / float(bitCount(Mask));
+	// The fog in front of them has a colour where they hide the fog behind them. Those that add light hide nothing.
+	const bool bAdditive = Particles.Up.w > 0.5;
+	const vec3 Seen = mix(Color.rgb, bAdditive ? vec3(0.0) : InFog.rgb, InFog.a);
 	// The image has no room for more than this.
-	OutColor = vec4(clamp(Color.rgb * Alpha, 0.0, 65000.0), Particles.Up.w > 0.5 ? 0.0 : Alpha);
+	OutColor = vec4(clamp(Seen * Alpha, 0.0, 65000.0), bAdditive ? 0.0 : Alpha);
 	gl_SampleMask[0] = Mask;
 }

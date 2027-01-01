@@ -32,12 +32,14 @@ TEST_CASE("A project file names the start scene, the C++ module and the script a
 {
 	const FProjectLoadResult Result = LoadProject(Parse(R"({
 		"Format": "PolygonPounderProject", "Version": 1, "Name": "Pong",
-		"StartScene": "Scenes/Main.scene.json", "GameModule": "Pong_2", "ScriptProject": "Scripts\\Pong.Scripts.csproj",
+		"StartScene": "Scenes/Main.scene.json", "LoadingScene": ".\\Scenes/Wait.scene.json",
+		"GameModule": "Pong_2", "ScriptProject": "Scripts\\Pong.Scripts.csproj",
 		"ScriptAssemblies": ["Scripts/bin/Pong.Scripts.dll", "./Plugins\\Extra.dll"] })"));
 	REQUIRE(Result.bSuccess);
 	CHECK(Result.Warnings.empty());
 	CHECK(Result.Project.Name == "Pong");
 	CHECK(Result.Project.StartScene == "Scenes/Main.scene.json");
+	CHECK(Result.Project.LoadingScene == "Scenes/Wait.scene.json");
 	CHECK(Result.Project.GameModule == "Pong_2");
 	CHECK(Result.Project.ScriptProject == "Scripts/Pong.Scripts.csproj");
 	// Paths are stored normalised.
@@ -72,15 +74,16 @@ TEST_CASE("Wrong project settings are skipped with a warning that names them")
 {
 	const FProjectLoadResult Result = LoadProject(Parse(R"({
 		"Format": "PolygonPounderProject", "Version": 1, "Name": 5,
-		"StartScene": "../Outside.scene.json",
+		"StartScene": "../Outside.scene.json", "LoadingScene": 3,
 		"ScriptAssemblies": ["Good.dll", 3, "C:/Absolute.dll", "/root/Absolute.dll"],
 		"Colour": "Blue" })"));
 	REQUIRE(Result.bSuccess);
 	CHECK(Result.Project.Name.empty());
 	CHECK(Result.Project.StartScene.empty());
 	CHECK(Result.Project.ScriptAssemblies == std::vector<std::string>{"Good.dll"});
-	CHECK(Result.Warnings.size() == 6);
+	CHECK(Result.Warnings.size() == 7);
 	CHECK(HasWarningContaining(Result, "Name must be a string"));
+	CHECK(HasWarningContaining(Result, "LoadingScene must be a path string"));
 	CHECK(HasWarningContaining(Result, "StartScene '../Outside.scene.json' is not a path inside the project"));
 	CHECK(HasWarningContaining(Result, "ScriptAssemblies[1] must be a path string"));
 	CHECK(HasWarningContaining(Result, "ScriptAssemblies[2] 'C:/Absolute.dll'"));
@@ -321,6 +324,8 @@ TEST_CASE("Projects save and load back, and project files are read from disk")
 	Project.Name = "Saved";
 	Project.StartScene = "Main.scene.json";
 	CHECK_FALSE(SaveProject(Project).contains("GameModule"));
+	CHECK_FALSE(SaveProject(Project).contains("LoadingScene"));
+	Project.LoadingScene = "Wait.scene.json";
 	Project.GameModule = "Saved";
 	Project.ScriptProject = "Scripts/Game.csproj";
 	Project.ScriptAssemblies = {"A.dll", "Sub/B.dll"};

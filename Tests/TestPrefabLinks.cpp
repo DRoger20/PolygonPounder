@@ -138,6 +138,28 @@ FJson MakeInstance(int32 Id, const char* Prefab)
 }
 } // namespace
 
+TEST_CASE_FIXTURE(FPrefabFixture,
+				  "Prefabs that another library has read are this one's too, but for those it has itself")
+{
+	WriteGoblin();
+	Write("Rat.json", {{{"Id", 0}, {"Name", "Rat"}}});
+	FPrefabLibrary& Prefabs = *Assets.GetPrefabs();
+	std::string Error;
+	REQUIRE(Prefabs.FindDocument("Prefabs/Rat.json", Error) != nullptr);
+	FAssetManager OtherAssets(Root);
+	FPrefabLibrary& Other = *OtherAssets.GetPrefabs();
+	REQUIRE(Other.FindDocument("Prefabs/Goblin.json", Error) != nullptr);
+	Write("Rat.json", {{{"Id", 0}, {"Name", "Large Rat"}}});
+	REQUIRE(Other.FindDocument("Prefabs/Rat.json", Error) != nullptr);
+	// Without its file it can only be the one that was read.
+	std::filesystem::remove(Root / "Prefabs/Goblin.json");
+	Prefabs.Adopt(std::move(Other));
+	const FJson* const Goblin = Prefabs.FindDocument("Prefabs/Goblin.json", Error);
+	REQUIRE(Goblin != nullptr);
+	CHECK((*Goblin)["Entities"][0]["Name"] == "Goblin");
+	CHECK((*Prefabs.FindDocument("Prefabs/Rat.json", Error))["Entities"][0]["Name"] == "Rat");
+}
+
 TEST_CASE_FIXTURE(FPrefabFixture, "An instance of a prefab is its entities, and is saved as what it changes")
 {
 	WriteGoblin();

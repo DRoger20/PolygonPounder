@@ -18,7 +18,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), instances that are linked to their prefab (`FPrefabLibrary`, `FPrefabLinksComponent`; see Scenes and prefabs), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems and trails (`UpdateParticles`, `UpdateTrails`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), instances that are linked to their prefab (`FPrefabLibrary`, `FPrefabLinksComponent`; see Scenes and prefabs), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems and trails (`UpdateParticles`, `UpdateTrails`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), reading scenes in the background and streaming them (`FLevelLoader`, `FLevelStreamingSystem`, `TFileCache`; see Changing scenes and saving), simpler versions of meshes (`AddSimplerLevels`), what is hidden behind something else (`FOcclusionBuffer`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`), putting an icon into an executable (`SetExecutableIcon`), the Vulkan driver a program brings along (`UseOwnVulkanDriver`) |
 | `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles and trails (`FParticleRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
@@ -163,6 +163,19 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
   instance (`InObject`), so that meshes that differ only in those are still copies. Blended ones keep their order. Bounds
   decide what is left out: a mesh drawn outside its bounds vanishes at the edges of the image. `GetStats` counts meshes,
   calls and triangles, which is how tests see what was left out or drawn together (`Tests/Graphics/TestLargeScenes.cpp`).
+- Simpler meshes: a loaded model has several levels, each with about half the triangles of the one before (`FMeshData::Levels`, made by
+  `AddSimplerLevels` with meshoptimizer), which are more indices into the same vertices. `GatherDraws` takes the
+  simplest one whose error is smaller than a pixel would show, so a mesh's size in the image decides, not its distance.
+  All passes of a view draw the same one, or the pre-pass and the colour pass would not agree. Whoever changes a
+  mesh's vertices clears its levels (`ComputeTangents` does).
+- What is hidden behind something else is not drawn (`FRenderer::SetOcclusionCulling`, on by default): `GatherDraws`
+  draws the largest solid meshes into an `FOcclusionBuffer` on the CPU, a coarse picture of distances, and asks it for the
+  bounds of the others, of lights, particles and trails. It costs no frame of delay as asking the GPU would. What is
+  hidden still casts shadows. Nothing that shows may be called hidden: `TestOcclusionCulling.cpp`, and the comparison of
+  pictures with and without it in `TestLargeScenes.cpp`, which whoever changes it keeps exact.
+- Fog (`FFogComponent`, `Fog.glsl`): every shader that gives a surface its final colour calls `GetFog` last, blended
+  surfaces, particles and ribbons too; additive ones fade instead of taking its colour. The sky has it at an endless
+  distance. It is not in reflections or in the environment's light.
 - Shaders share code through includes in `Engine/Shaders` (`View.glsl`, `Object.glsl`, `Alpha.glsl` and so on), listed under
   `INCLUDES` of `PP_CompileShaders` so that a change compiles every shader again.
 - Quads are two triangles (`GetQuadCorner` in `Quad.glsl`), never a strip: Metal cannot turn off primitive restart, so
@@ -287,7 +300,7 @@ leak only shows on Linux CI: give a new program the defaults before its tests re
 
 Fetched with CMake `FetchContent`, pinned to exact tags. Current: glm 1.0.1, GLFW 3.4, doctest 2.4.11, nlohmann/json 3.12.0, NVRHI (pinned to commit `bf0bbd9`, no release tags exist; it fetches
 Vulkan-Headers 1.4.352 itself), Jolt Physics 5.3.0 (physics only, behind `PP_WITH_PHYSICS`), miniaudio 0.11.26 (audio only, behind `PP_WITH_AUDIO`),
-Recast Navigation v1.6.0 (Recast and Detour only, behind `PP_WITH_NAVIGATION`),
+Recast Navigation v1.6.0 (Recast and Detour only, behind `PP_WITH_NAVIGATION`), meshoptimizer v1.3 (`Core/MeshSimplifier.cpp` only),
 Dear ImGui v1.93.1-docking (UI and editor only, behind `PP_WITH_EDITOR`), ImGuizmo (editor only, pinned to commit
 `5b473bc`; no recent release tags exist), nativefiledialog-extended v1.4.1 (editor only; xdg-desktop-portal on Linux,
 with X11 parent windows).
@@ -360,6 +373,20 @@ is not where it was. Libraries of the editor, the tests and the build are not in
 
 ## Changing scenes and saving
 
+- Scenes are read in the background by `FLevelLoader` (`Core/LevelLoader.h`), which whoever drives the loop owns
+  (`FGame`, `FEditor`), longer than a session. Loading an asset has two halves: a reader, which any thread may call, gives
+  a finisher, which the main thread calls (`FAssetManager::SetReader`, `SetPartReader`). Write loaders in that way, and
+  keep what a file has for its next part in a `TFileCache`; a loader in one piece (`SetLoader`) still works, and holds up
+  the frame it is called in. What a scene needs is found by loading it into a scratch scene, so a new kind of reference
+  needs no code here. The finishers run a few milliseconds per frame, more while the loading scene plays.
+- A loading scene (`Project.json`'s `LoadingScene`) is a scene like any other, but for the game mode, which it has only
+  if its World Settings name one. `FLevelLoader::Update(Loop)` decides what plays next in place of
+  `TakeRequestedScene`. Agents' frames (`FEditor::RunPlayFrames`) take no time, so they wait for all that is being read
+  (`Finish`), or the same commands would show something else each time.
+- Streamed scenes (`FLevelStreamingComponent`, `FLevelStreamingSystem`) are loaded below the entity that names them, at
+  the start of a frame, one at most per frame. A prefab can be streamed too. They go 1.2 times as far away as they come.
+  Everything that follows the scene (physics, navigation, actors, scripts) sees plain entities come and go. Assets stay
+  loaded for good.
 - The scene changes between two frames, never within one. Game code asks for it (`RequestProjectScene`,
   `RequestSceneRestart`, which check what can be checked at once), the loop remembers it (`FEngineLoop::RequestScene`),
   and whoever drives the loop takes the request before the next `Tick` (`TakeRequestedScene`): `FGame::Update` and
@@ -377,7 +404,8 @@ is not where it was. Libraries of the editor, the tests and the build are not in
   `Saved` folder in the editor, which exports and the template's .gitignore leave out. Tests always give a folder of
   their own (`FGameDesc::SaveFolder`). Both languages write the same format, C++ with values as scene files have them
   (`SaveValue`, `LoadValue`); what a file has that does not fit a member any more is skipped with a warning.
-- Tests: `TestProjectScene.cpp`, `TestSaveGameStore.cpp`, `TestUserFolders.cpp`, `Gameplay/TestLevels.cpp`,
+- Tests: `TestLevelLoader.cpp` (a gate holds up the files, so that a test decides what is there when),
+  `TestProjectScene.cpp`, `TestSaveGameStore.cpp`, `TestUserFolders.cpp`, `Gameplay/TestLevels.cpp`,
   `Gameplay/TestSaveGame.cpp`, and whole games in `Scripting/Runtime/TestGame.cpp` (C#) and `TestCppGame.cpp` (C++).
 
 ## Animation
@@ -948,9 +976,11 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - The nav mesh in the viewport: P and the Nav Mesh button show it, as in Unreal, and so does selecting an entity with a
   NavMeshBounds. The editor has a navigation system of its own (`FEditorDesc::Navigation`, `GetNavigation`), which follows
   the scene while it is shown or asked (`UpdateNow`); a game that plays has another one.
+- A `String` property with `EPropertyFlags::SceneFile` takes a scene or prefab file dropped from the Content Browser.
 - Lights in the viewport (`Editor/EntityVisuals.h`): each has an icon in its colour, which a click selects, and the selected
   one shows what it reaches: circles around a point light, a spot light's two cones, an arrow the way the sun shines.
-  Particle systems have icons too, and the selected one shows the shape its particles come from. Not through the scene's
+  Particle systems, fog and streamed scenes have icons too; a selected particle system shows the shape its particles
+  come from, and a streamed scene how near the camera has to come. Not through the scene's
   own camera, which shows what the game does.
 - Particle systems play while the scene is edited (`Editor/ParticlePreview.h`), which leaves no trace in the document.
   The effect that the selection belongs to plays also when it waits for the game, and again when it is over. No time
@@ -976,7 +1006,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   (`FEditor::WantsMouseCapture`, which the app passes to `FWindow::SetCursorCaptured`, and ImGui ignores the mouse):
   while playing unpaused, through the scene camera, with the game asking for it. Shift+F1, pausing and the window
   losing focus free it, and a click in the viewport gives it back.
-- Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene, the game's C++ module and its
+- Projects: `Project.json` at the project root (`Core/Project.h`) names the start scene, the loading scene, the game's C++ module and its
   script assemblies, as project relative paths, and how the game's window opens (`Window`: Title, Width, Height, Fullscreen,
   Resizable; `FProjectWindow`, which the editor ignores), the game's picture (`Icon`, by default the project's `Icon.png`)
   and what exports leave out (`ExportIgnore`); it loads forgivingly, like scene files. Fullscreen covers the

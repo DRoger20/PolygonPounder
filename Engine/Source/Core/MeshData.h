@@ -54,11 +54,24 @@ struct FSkinBone
 	glm::mat4 MeshToBone{1.0f};
 };
 
+/** A simpler version of a mesh, for when it is far away: other triangles between some of its vertices. */
+struct FMeshLevel
+{
+	std::vector<uint32> Indices;
+	/**
+	 * How far it is from the mesh itself, in the mesh's space: seen from where that is less than a pixel, it is as
+	 * good.
+	 */
+	float Error = 0.0f;
+};
+
 /** CPU side triangle mesh. Counter-clockwise triangles face outward. */
 struct FMeshData
 {
 	std::vector<FVertex> Vertices;
 	std::vector<uint32> Indices;
+	/** Simpler and simpler versions (AddSimplerLevels), or none. */
+	std::vector<FMeshLevel> Levels;
 	/**
 	 * For a mesh that bends with the bones of a skeleton, the bones each vertex follows, one entry per vertex. Empty
 	 * for any other mesh.
@@ -71,8 +84,8 @@ struct FMeshData
 	uint32 GetNumTriangles() const { return static_cast<uint32>(Indices.size() / 3); }
 
 	/**
-	 * True when there is geometry, the index count is a multiple of three, and every index is in range, those of a
-	 * skinned mesh's bones too.
+	 * True when there is geometry, the index count is a multiple of three, and every index is in range, those of the
+	 * levels and of a skinned mesh's bones too.
 	 */
 	bool IsValid() const;
 
@@ -82,8 +95,8 @@ struct FMeshData
 	/**
 	 * Fills every vertex's Tangent from the texture coordinates of the triangles around it, weighted by their angle
 	 * at the vertex. Where triangles with mirrored texture coordinates share a vertex, the vertex is split, one copy
-	 * for each side, so the mesh can gain vertices. Vertices whose triangles have no usable texture coordinates get
-	 * some tangent perpendicular to their normal. Does nothing unless the mesh IsValid.
+	 * for each side, so the mesh can gain vertices, and loses its Levels. Vertices whose triangles have no usable
+	 * texture coordinates get some tangent perpendicular to their normal. Does nothing unless the mesh IsValid.
 	 */
 	void ComputeTangents();
 };

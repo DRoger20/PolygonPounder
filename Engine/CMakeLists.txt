@@ -14,7 +14,7 @@ target_include_directories(PolygonPounderUfbx SYSTEM PUBLIC ${ufbx_SOURCE_DIR})
 if (UNIX)
 	target_link_libraries(PolygonPounderUfbx PRIVATE m)
 endif()
-target_link_libraries(PolygonPounderCore PRIVATE PolygonPounderUfbx)
+target_link_libraries(PolygonPounderCore PRIVATE PolygonPounderUfbx meshoptimizer)
 target_compile_definitions(PolygonPounderCore PUBLIC GLM_FORCE_DEPTH_ZERO_TO_ONE GLM_FORCE_RADIANS)
 PP_ApplyCompileOptions(PolygonPounderCore)
 # The engine's font (GetDefaultFontData), Roboto Medium (Apache License 2.0, Content/Fonts/LICENSE.txt): text needs no
@@ -113,7 +113,7 @@ if (PP_WITH_GRAPHICS)
 	PP_CompileShaders(PolygonPounderGraphics
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
 		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/TonemapResolve.frag Shaders/DepthResolve.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Overlay.vert Shaders/Overlay.frag Shaders/Particle.vert Shaders/Particle.frag Shaders/ParticleMultisampled.frag Shaders/Ribbon.vert Shaders/Skinning.comp Shaders/Widget.vert Shaders/Widget.frag
-		INCLUDES Shaders/Alpha.glsl Shaders/Coverage.glsl Shaders/LocalLights.glsl Shaders/Object.glsl Shaders/Particle.glsl Shaders/ParticleLight.glsl Shaders/Quad.glsl Shaders/Sampling.glsl Shaders/ShadowMap.glsl Shaders/Tonemap.glsl Shaders/View.glsl)
+		INCLUDES Shaders/Alpha.glsl Shaders/Coverage.glsl Shaders/Fog.glsl Shaders/LocalLights.glsl Shaders/Object.glsl Shaders/Particle.glsl Shaders/ParticleLight.glsl Shaders/Quad.glsl Shaders/Sampling.glsl Shaders/ShadowMap.glsl Shaders/Tonemap.glsl Shaders/View.glsl)
 endif()
 
 if (PP_WITH_GRAPHICS)

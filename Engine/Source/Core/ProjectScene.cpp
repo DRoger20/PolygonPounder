@@ -55,11 +55,17 @@ bool RequestSceneRestart(FEngineLoop& Loop, const char* LogCategory)
 	return true;
 }
 
-bool LoadProjectScene(
-	FScene& Scene, const std::string& Path, const FTypeRegistry& Types, FAssetManager& Assets, const char* LogCategory)
+bool LoadProjectScene(FScene& Scene,
+					  const FLevelChange& Change,
+					  const FTypeRegistry& Types,
+					  FAssetManager& Assets,
+					  const char* LogCategory)
 {
-	const FSceneLoadResult Result =
-		FSceneSerializer(Types, &Assets).LoadFromFile(Scene, Assets.GetProjectRoot() / PathFromUtf8(Path));
+	const std::string& Path = Change.Path;
+	const FSceneSerializer Serializer(Types, &Assets);
+	const FSceneLoadResult Result = Change.Document
+										? Serializer.Load(Scene, *Change.Document)
+										: Serializer.LoadFromFile(Scene, Assets.GetProjectRoot() / PathFromUtf8(Path));
 	for (const std::string& Warning : Result.Warnings)
 	{
 		FLog::Logf(ELogVerbosity::Warning, LogCategory, "%s: %s", Path.c_str(), Warning.c_str());

@@ -50,6 +50,9 @@ public:
 	 */
 	uint32 GetSupportedSampleCount(uint32 MaxSamples) const;
 
+	/** The largest anisotropy a texture filter can have: 1 if the device can do none. */
+	float GetMaxAnisotropy() const { return Context->GetMaxAnisotropy(); }
+
 	/** Errors reported by NVRHI itself or by Vulkan validation since creation. */
 	uint32 GetErrorCount() const;
 

@@ -151,6 +151,30 @@ struct FEnvironmentComponent
 	bool bDrawBackground = true;
 };
 
+/**
+ * Fog over the whole scene, also over the sky behind it. It is as dense as Density at the height of its entity, and
+ * thinner above and denser below that. What is farther away has more of the fog's colour, until there is nothing else.
+ * The first one in the scene is used, and only the height of its entity matters.
+ */
+struct FFogComponent
+{
+	/** Linear, as bright as it is where there is nothing but fog: no light shines on it. */
+	glm::vec3 Color{0.5f, 0.6f, 0.75f};
+	/**
+	 * How much of what is behind it a metre of fog hides: at 0.01, what is 100 m away has two thirds of the fog's
+	 * colour.
+	 */
+	float Density = 0.005f;
+	/** How fast it gets thinner upwards: by two thirds in 1 / HeightFalloff metres. 0 for the same at all heights. */
+	float HeightFalloff = 0.05f;
+	/** What is nearer to the camera than this has none, in metres. */
+	float StartDistance = 0.0f;
+	/** From 0 to 1: less than 1 keeps the sky and far mountains visible. */
+	float MaxOpacity = 1.0f;
+	/** How much of the directional light's colour the fog has where one looks towards that light. */
+	float SunGlow = 0.3f;
+};
+
 /** Identifies a texture registered with the renderer. */
 using FTextureId = uint32;
 inline constexpr FTextureId InvalidTextureId = 0xFFFFFFFFu;
@@ -218,6 +242,11 @@ struct FMeshRendererComponent
 	float AlphaCutoff = 0.5f;
 	/** Draws the back of the surface too, lit as a surface facing the other way. For leaves, cloth and paper. */
 	bool bDoubleSided = false;
+	/**
+	 * How many metres away the mesh is still drawn, its shadow too. 0: at any distance. For small things that there are
+	 * many of.
+	 */
+	float MaxDrawDistance = 0.0f;
 };
 
 /** How the physics engine treats a body. */
@@ -1073,6 +1102,8 @@ struct FProgressBarComponent
 	glm::vec4 FillColor{0.0f, 0.5f, 1.0f, 1.0f};
 	/** Space between the widget's sides and the bar, in widget units: what shows of the Image around a full bar. */
 	glm::vec2 BorderPadding{0.0f};
+	/** For loading scenes: Percent is how much is there of the scene that the game is opening, while it plays. */
+	bool bShowsLoading = false;
 };
 
 /** What the player does to a button. */
@@ -1183,6 +1214,24 @@ struct FWorldSettingsComponent
 	 * (Project.json's GameMode); empty for the project's.
 	 */
 	std::string GameMode;
+};
+
+/**
+ * Another scene of the project that is part of this one while it is near, after Unreal's level streaming: a world that
+ * is too large to be there as a whole is made of several. While the game plays, the scene's entities come below this
+ * one once the camera is nearer than LoadDistance, without the game waiting for its files, and go when it is a fifth
+ * farther away. They come as they are in the file each time; what the game has moved out of there stays.
+ */
+struct FLevelStreamingComponent
+{
+	/** Its path in the project, such as "Scenes/Village.scene.json". */
+	std::string Scene;
+	/** From the camera to this entity, in metres. 0 for a scene that only bShouldBeLoaded loads. */
+	float LoadDistance = 100.0f;
+	/** It is there at any distance. Set in the editor, it is there from the start; the game's code can set it too. */
+	bool bShouldBeLoaded = false;
+	/** Its entities are there; the engine's to write. */
+	bool bLoaded = false;
 };
 
 /** Parent/child links. Managed exclusively through FScene to keep both directions consistent. */

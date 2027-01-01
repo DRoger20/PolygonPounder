@@ -158,6 +158,14 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FEnvironmentComponent::Intensity>("Intensity")
 		.Property<&FEnvironmentComponent::bDrawBackground>("DrawBackground");
 
+	Types.RegisterComponent<FFogComponent>("Fog", "Fog over the whole scene, densest at the entity's height and below")
+		.Property<&FFogComponent::Color>("Color", "Its colour, as bright as it is", EPropertyFlags::Color)
+		.Property<&FFogComponent::Density>("Density", "How much a metre hides, at the entity's height: 0.01 is thick")
+		.Property<&FFogComponent::HeightFalloff>("HeightFalloff", "How fast it gets thinner upwards, 0 not at all")
+		.Property<&FFogComponent::StartDistance>("StartDistance", "Metres from the camera to where it begins")
+		.Property<&FFogComponent::MaxOpacity>("MaxOpacity", "From 0 to 1; less than 1 keeps the sky visible")
+		.Property<&FFogComponent::SunGlow>("SunGlow", "How much of the directional light it shows around that light");
+
 	Types.RegisterComponent<FMeshRendererComponent>("MeshRenderer", "Draws a mesh at the entity's transform")
 		.AssetProperty<&FMeshRendererComponent::MeshId>("Mesh", EAssetType::Mesh)
 		.Property<&FMeshRendererComponent::BaseColor>("BaseColor", "Multiplies the texture", EPropertyFlags::Color)
@@ -187,6 +195,8 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FMeshRendererComponent::AlphaMode>(
 			"AlphaMode", "Opaque, Cutout (holes where alpha is below AlphaCutoff) or Blend (see-through)")
 		.Property<&FMeshRendererComponent::AlphaCutoff>("AlphaCutoff", "The alpha a Cutout surface starts at")
+		.Property<&FMeshRendererComponent::MaxDrawDistance>(
+			"MaxDrawDistance", "Metres from which on the mesh is not drawn any more, 0 for any distance")
 		.Property<&FMeshRendererComponent::bDoubleSided>("DoubleSided", "Draws the back of the surface too");
 
 	Types
@@ -494,7 +504,9 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FProgressBarComponent::FillColor>(
 			"FillColor", "Multiplies the texture; authored for display", EPropertyFlags::Color)
 		.Property<&FProgressBarComponent::BorderPadding>("BorderPadding",
-														 "Between the widget's sides and the bar, in widget units");
+														 "Between the widget's sides and the bar, in widget units")
+		.Property<&FProgressBarComponent::bShowsLoading>(
+			"ShowsLoading", "For loading scenes: Percent follows the scene that the game is opening");
 
 	Types
 		.RegisterComponent<FButtonComponent>("Button",
@@ -534,4 +546,15 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 			"Project.json's GameMode; None for a scene without a player, such "
 			"as a menu",
 			EPropertyFlags::GameMode);
+
+	Types
+		.RegisterComponent<FLevelStreamingComponent>(
+			"LevelStreaming", "Another scene that is below this entity while the camera is near it")
+		.Property<&FLevelStreamingComponent::Scene>(
+			"Scene", "A scene file of the project, read while the game plays on", EPropertyFlags::SceneFile)
+		.Property<&FLevelStreamingComponent::LoadDistance>(
+			"LoadDistance", "How near the camera has to come, in metres; 0 for ShouldBeLoaded only")
+		.Property<&FLevelStreamingComponent::bShouldBeLoaded>("ShouldBeLoaded",
+															  "It is there at any distance, and from the start")
+		.Property<&FLevelStreamingComponent::bLoaded>("Loaded", "It is there now", EPropertyFlags::Transient);
 }

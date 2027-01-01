@@ -70,8 +70,16 @@ struct FMeshDraw
 	/** Times the material's base colour. */
 	glm::vec4 Tint{1.0f};
 	bool bMirrored = false;
-	/** At least a part of it is in the image. */
+	/** At least a part of it is in the image, and not hidden. */
 	bool bVisible = false;
+	/** It would be in the image if nothing were in front of it. */
+	bool bHidden = false;
+	/** Which of the mesh's levels is drawn: 0 is the mesh itself. */
+	uint32 Level = 0;
+	/** From the camera to the sphere around it, 0 in there, in metres. */
+	float Distance = 0.0f;
+	/** The radius of that sphere. */
+	float Radius = 0.0f;
 	/** Binding set 1 of every pass that reads the material. */
 	nvrhi::IBindingSet* MaterialSet = nullptr;
 	/** Its index in FRenderer::Objects, once a pass draws it. */
@@ -91,6 +99,7 @@ struct FMeshBatch
 	/** Null if the pass does not read the material. */
 	nvrhi::IBindingSet* MaterialSet = nullptr;
 	FMeshId MeshId = InvalidMeshId;
+	uint32 Level = 0;
 	const FPosedMesh* Posed = nullptr;
 	/** Which of FRenderer::Instances are its copies. */
 	uint32 FirstInstance = 0;
@@ -118,6 +127,22 @@ struct FBlendedRun
 /** 256 MB. */
 constexpr uint32 MaxLightShadowAtlasSize = 8192;
 
+/** Textures stay sharp along surfaces seen from the side, such as the ground. */
+constexpr float MaxAnisotropy = 8.0f;
+
+/** How many pixels a simpler version of a mesh may be off where it is drawn. */
+constexpr float MaxLevelError = 1.0f;
+
+// Finding what is hidden takes time too, so only few triangles are drawn for that, of the meshes that hide the most.
+/** Meshes with more triangles than this are left out. */
+constexpr uint32 MaxTrianglesOfOccluder = 1024;
+constexpr uint32 MaxTrianglesOfOccluders = 8192;
+/** How large a mesh has to be to hide something that matters: its radius in parts of its distance. */
+constexpr float MinSizeOfOccluder = 0.05f;
+/** What is in the image has to have as many meshes, or as many triangles, for it to be worthwhile. */
+constexpr uint32 MinMeshesToFindHidden = 32;
+constexpr uint64 MinTrianglesToFindHidden = 50000;
+
 // Must match the FView uniform block in View.glsl (std140).
 struct FViewConstants
 {
@@ -127,7 +152,7 @@ struct FViewConstants
 	glm::vec4 AmbientColor;
 	glm::vec4 CameraPosition;
 	glm::mat4 InverseViewProjection;
-	glm::vec4 EnvironmentParams; // x: intensity, y: highest mip, z: 1 when an environment is bound
+	glm::vec4 EnvironmentParams; // x: intensity, y: highest mip, z: 1 when one is bound, w: 1 when it is the background
 	glm::vec4 SH[9];
 	glm::mat4 WorldToLight;
 	glm::vec4 ShadowCascades[MaxShadowCascades]; // xy: middle, z: 1 / width, w: near depth
@@ -136,12 +161,16 @@ struct FViewConstants
 	glm::vec4 ShadowParams2; // x: 1 / map size, y: where shadows fade out, z: 1 / over how many metres
 	glm::vec4 ScreenParams;	 // x: 1 / width, y: 1 / height, z: 1 when ambient occlusion is bound
 	glm::vec4 LocalLightParams; // FLocalLighting::GetViewParams
+	glm::vec4 Background;		// rgb: the camera's clear colour
+	glm::vec4 FogColor;			// a: the most there is of it, 0 without fog
+	glm::vec4 FogParams;		// x: density at the camera's height, y: falloff with the height, z: where it begins
+	glm::vec4 FogGlow;			// rgb: added to its colour towards the directional light
 };
 
 /** FObjectData::Flags: the surface is blended. The bits below are the map channels (see PackMapChannels). */
 constexpr uint32 BlendedFlag = 1u << 6;
 
-static_assert(sizeof(FViewConstants) == 560, "FViewConstants must match the std140 layout in the shaders");
+static_assert(sizeof(FViewConstants) == 624, "FViewConstants must match the std140 layout in the shaders");
 static_assert(sizeof(FObjectData) == 128, "FObjectData must match the std430 layout in the shaders");
 
 /** Every Vulkan device can read a buffer of 128 MB. */
@@ -356,7 +385,7 @@ bool FRenderer::Initialize()
 	Sampler = NvDevice->createSampler(nvrhi::SamplerDesc()
 										  .setAllFilters(true)
 										  .setAllAddressModes(nvrhi::SamplerAddressMode::Wrap)
-										  .setMaxAnisotropy(1.0f));
+										  .setMaxAnisotropy(std::min(Device.GetMaxAnisotropy(), MaxAnisotropy)));
 
 	ClampSampler = NvDevice->createSampler(
 		nvrhi::SamplerDesc().setAllFilters(false).setAllAddressModes(nvrhi::SamplerAddressMode::Clamp));
@@ -426,9 +455,10 @@ bool FRenderer::Initialize()
 	// With no environment, shaders still need something bound at the environment slot.
 	DummyEnvironment = UploadEnvironmentTexture({FHdrImage::CreateSolid(1, 1, glm::vec3(0.0f))}, "Dummy Environment");
 	BoundEnvironment = DummyEnvironment;
-	WhiteTexture = UploadTexture(FImageData::CreateSolid(1, 1, FColor8{255, 255, 255, 255}), false, false, "White");
-	FlatNormalTexture =
-		UploadTexture(FImageData::CreateSolid(1, 1, FColor8{128, 128, 255, 255}), false, false, "Flat Normal");
+	const auto MakeSolid = [this](const FColor8& Color, const char* DebugName)
+	{ return UploadTexture(PrepareTexture(FImageData::CreateSolid(1, 1, Color), false), DebugName); };
+	WhiteTexture = MakeSolid(FColor8{255, 255, 255, 255}, "White");
+	FlatNormalTexture = MakeSolid(FColor8{128, 128, 255, 255}, "Flat Normal");
 	RebuildBindingSets(BoundEnvironment);
 	if (!DummyEnvironment || !WhiteTexture || !FlatNormalTexture || !ViewBindingSet)
 	{
@@ -439,22 +469,27 @@ bool FRenderer::Initialize()
 	return Skinner != nullptr && WidgetRenderer != nullptr;
 }
 
-nvrhi::TextureHandle
-FRenderer::UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName)
+FPreparedTexture FRenderer::PrepareTexture(FImageData Image, bool bGenerateMips, bool bSRGB)
+{
+	FPreparedTexture Prepared;
+	Prepared.bSRGB = bSRGB;
+	if (Image.IsValid())
+	{
+		Prepared.Levels = bGenerateMips ? GenerateMipChain(Image) : std::vector<FImageData>();
+		Prepared.Levels.insert(Prepared.Levels.begin(), std::move(Image));
+	}
+	return Prepared;
+}
+
+nvrhi::TextureHandle FRenderer::UploadTexture(const FPreparedTexture& Prepared, const char* DebugName)
 {
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
 
-	std::vector<FImageData> Mips;
-	if (bGenerateMips)
-	{
-		Mips = GenerateMipChain(Image);
-	}
-
 	nvrhi::TextureDesc Desc;
-	Desc.width = Image.Width;
-	Desc.height = Image.Height;
-	Desc.mipLevels = static_cast<uint32>(Mips.size()) + 1;
-	Desc.format = bSRGB ? nvrhi::Format::SRGBA8_UNORM : nvrhi::Format::RGBA8_UNORM;
+	Desc.width = Prepared.Levels[0].Width;
+	Desc.height = Prepared.Levels[0].Height;
+	Desc.mipLevels = static_cast<uint32>(Prepared.Levels.size());
+	Desc.format = Prepared.bSRGB ? nvrhi::Format::SRGBA8_UNORM : nvrhi::Format::RGBA8_UNORM;
 	Desc.isTypeless = true;
 	Desc.debugName = DebugName;
 	Desc.initialState = nvrhi::ResourceStates::ShaderResource;
@@ -466,11 +501,10 @@ FRenderer::UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB
 	}
 
 	CommandList->open();
-	CommandList->writeTexture(Texture, 0, 0, Image.Pixels.data(), static_cast<size_t>(Image.Width) * 4);
-	for (uint32 Level = 0; Level < Mips.size(); ++Level)
+	for (uint32 Level = 0; Level < Desc.mipLevels; ++Level)
 	{
-		CommandList->writeTexture(
-			Texture, 0, Level + 1, Mips[Level].Pixels.data(), static_cast<size_t>(Mips[Level].Width) * 4);
+		const FImageData& Image = Prepared.Levels[Level];
+		CommandList->writeTexture(Texture, 0, Level, Image.Pixels.data(), static_cast<size_t>(Image.Width) * 4);
 	}
 	CommandList->close();
 	NvDevice->executeCommandList(CommandList);
@@ -731,12 +765,16 @@ nvrhi::TextureHandle FRenderer::UploadEnvironmentTexture(const std::vector<FHdrI
 
 FEnvironmentId FRenderer::CreateEnvironment(const FHdrImage& Image, uint32 MaxWidth)
 {
+	return CreateEnvironment(PrepareEnvironment(Image, MaxWidth));
+}
+
+FPreparedEnvironment FRenderer::PrepareEnvironment(const FHdrImage& Image, uint32 MaxWidth)
+{
+	FPreparedEnvironment Prepared;
 	if (!Image.IsValid())
 	{
-		PP_LOG(Renderer, Error, "CreateEnvironment called with an invalid image");
-		return InvalidEnvironmentId;
+		return Prepared;
 	}
-
 	FHdrImage Reduced = Image;
 	while (Reduced.Width > std::max(MaxWidth, 2u) && Reduced.Width > 1)
 	{
@@ -749,15 +787,26 @@ FEnvironmentId FRenderer::CreateEnvironment(const FHdrImage& Image, uint32 MaxWi
 	}
 
 	constexpr uint32 MaxLevels = 8;
-	const std::vector<FHdrImage> Chain = BuildPrefilteredEnvironmentChain(Reduced, MaxLevels);
+	Prepared.Levels = BuildPrefilteredEnvironmentChain(Reduced, MaxLevels);
+	Prepared.Irradiance = PackSH9ForShader(ProjectToSH9(ForSH));
+	return Prepared;
+}
+
+FEnvironmentId FRenderer::CreateEnvironment(const FPreparedEnvironment& Prepared)
+{
+	if (Prepared.Levels.empty())
+	{
+		PP_LOG(Renderer, Error, "CreateEnvironment called with an invalid image");
+		return InvalidEnvironmentId;
+	}
 	FGpuEnvironment Environment;
-	Environment.Texture = UploadEnvironmentTexture(Chain, "Environment");
+	Environment.Texture = UploadEnvironmentTexture(Prepared.Levels, "Environment");
 	if (!Environment.Texture)
 	{
 		return InvalidEnvironmentId;
 	}
-	Environment.SH = PackSH9ForShader(ProjectToSH9(ForSH));
-	Environment.HighestMip = static_cast<float>(Chain.size() - 1);
+	Environment.SH = Prepared.Irradiance;
+	Environment.HighestMip = static_cast<float>(Prepared.Levels.size() - 1);
 	Environments.push_back(std::move(Environment));
 	return static_cast<FEnvironmentId>(Environments.size() - 1);
 }
@@ -779,12 +828,17 @@ bool FRenderer::IsValidFont(FFontId Id) const
 
 FTextureId FRenderer::CreateTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB)
 {
-	if (!Image.IsValid())
+	return CreateTexture(PrepareTexture(Image, bGenerateMips, bSRGB));
+}
+
+FTextureId FRenderer::CreateTexture(const FPreparedTexture& Prepared)
+{
+	if (Prepared.Levels.empty())
 	{
 		PP_LOG(Renderer, Error, "CreateTexture called with an invalid image");
 		return InvalidTextureId;
 	}
-	nvrhi::TextureHandle Texture = UploadTexture(Image, bGenerateMips, bSRGB, "Texture");
+	nvrhi::TextureHandle Texture = UploadTexture(Prepared, "Texture");
 	if (!Texture)
 	{
 		return InvalidTextureId;
@@ -808,8 +862,19 @@ FMeshId FRenderer::CreateMesh(const FMeshData& Data)
 	nvrhi::IDevice* NvDevice = Device.GetDevice();
 
 	FGpuMesh Mesh;
-	Mesh.IndexCount = static_cast<uint32>(Data.Indices.size());
 	Mesh.Bounds = Data.ComputeBounds();
+	std::vector<uint32> Indices = Data.Indices;
+	Mesh.Levels.push_back({0, static_cast<uint32>(Data.Indices.size()), 0.0f, {}});
+	for (const FMeshLevel& Level : Data.Levels)
+	{
+		const uint32 NumIndices = static_cast<uint32>(Level.Indices.size());
+		const bool bCanHide = NumIndices / 3 <= MaxTrianglesOfOccluder;
+		Mesh.Levels.push_back({static_cast<uint32>(Indices.size()),
+							   NumIndices,
+							   Level.Error,
+							   bCanHide ? Level.Indices : std::vector<uint32>()});
+		Indices.insert(Indices.end(), Level.Indices.begin(), Level.Indices.end());
+	}
 
 	nvrhi::BufferDesc VertexDesc;
 	VertexDesc.byteSize = Data.Vertices.size() * sizeof(FVertex);
@@ -822,7 +887,7 @@ FMeshId FRenderer::CreateMesh(const FMeshData& Data)
 	Mesh.VertexBuffer = NvDevice->createBuffer(VertexDesc);
 
 	nvrhi::BufferDesc IndexDesc;
-	IndexDesc.byteSize = Data.Indices.size() * sizeof(uint32);
+	IndexDesc.byteSize = Indices.size() * sizeof(uint32);
 	IndexDesc.isIndexBuffer = true;
 	IndexDesc.debugName = "Mesh Indices";
 	IndexDesc.initialState = nvrhi::ResourceStates::IndexBuffer;
@@ -836,7 +901,7 @@ FMeshId FRenderer::CreateMesh(const FMeshData& Data)
 
 	CommandList->open();
 	CommandList->writeBuffer(Mesh.VertexBuffer, Data.Vertices.data(), VertexDesc.byteSize);
-	CommandList->writeBuffer(Mesh.IndexBuffer, Data.Indices.data(), IndexDesc.byteSize);
+	CommandList->writeBuffer(Mesh.IndexBuffer, Indices.data(), IndexDesc.byteSize);
 	const bool bSkinReady =
 		!Data.IsSkinned() ||
 		Skinner->AddMesh(*CommandList, static_cast<FMeshId>(Meshes.size()), Data, Mesh.VertexBuffer);
@@ -931,14 +996,14 @@ bool FRenderer::PrepareParticles(const FScene& Scene, const FFrustum& Frustum, c
 			return true;
 		}
 		ParticleRenderer = FParticleRenderer::Create(
-			Device, ViewBindingLayout, UploadTexture(MakeParticleDot(), true, false, "Particle Dot"));
+			Device, ViewBindingLayout, UploadTexture(PrepareTexture(MakeParticleDot()), "Particle Dot"));
 		if (ParticleRenderer == nullptr)
 		{
 			return false;
 		}
 	}
 	return ParticleRenderer->Prepare(
-		Scene, Frustum, CameraToWorld, FParticleTarget{*HdrTexture, *DepthTexture}, Textures);
+		Scene, Frustum, Occlusion, CameraToWorld, FParticleTarget{*HdrTexture, *DepthTexture}, Textures);
 }
 
 void FRenderer::ResolveDepth()
@@ -1141,7 +1206,7 @@ bool FRenderer::ReadsMaterial(uint32 PipelineKey)
 	return (Pass != EMeshPass::Prepass && Pass != EMeshPass::Shadow) || (PipelineKey & AlphaTestKey) != 0;
 }
 
-bool FRenderer::GatherDraws(const FScene& Scene)
+bool FRenderer::GatherDraws(const FScene& Scene, const FCameraView& View, uint32 ImageHeight)
 {
 	Draws.clear();
 	DrawOrder.clear();
@@ -1158,6 +1223,7 @@ bool FRenderer::GatherDraws(const FScene& Scene)
 	{
 		uint32 Kind;
 		FMeshId MeshId;
+		uint32 Level;
 		uint32 Pose;
 		uint32 Material;
 		uint32 Index;
@@ -1165,6 +1231,10 @@ bool FRenderer::GatherDraws(const FScene& Scene)
 		std::strong_ordering operator<=>(const FSortKey&) const = default;
 	};
 	std::vector<FSortKey> Keys;
+	const glm::vec3 Eye(View.CameraToWorld[3]);
+	// How many pixels something is high for each metre that it is high and metre that it is away.
+	const float PixelsAtOneMetre =
+		0.5f * static_cast<float>(ImageHeight) * std::abs(View.Camera.GetProjectionMatrix(1.0f)[1][1]);
 	bool bComplete = true;
 	const auto AddDraw = [&](FEntity Entity,
 							 const FMeshRendererComponent& Material,
@@ -1173,12 +1243,33 @@ bool FRenderer::GatherDraws(const FScene& Scene)
 							 const glm::mat4& World,
 							 const glm::vec4& Tint)
 	{
+		const FGpuMesh& Mesh = Meshes[Material.MeshId];
+		const FBounds& Bounds = Posed != nullptr ? Posed->Bounds : Mesh.Bounds;
+		const float Scale = std::sqrt(
+			std::max({glm::dot(World[0], World[0]), glm::dot(World[1], World[1]), glm::dot(World[2], World[2])}));
+		const float Radius = 0.5f * glm::length(Bounds.GetExtent()) * Scale;
+		const float ToMiddle = glm::distance(Eye, glm::vec3(World * glm::vec4(Bounds.GetCenter(), 1.0f)));
+		const float Distance = std::max(ToMiddle - Radius, 0.0f);
+		if (Material.MaxDrawDistance > 0.0f && Distance > Material.MaxDrawDistance)
+		{
+			return;
+		}
+		// All passes draw the same level: another one's shadow would lie on a surface here and there.
+		uint32 Level = static_cast<uint32>(Mesh.Levels.size()) - 1;
+		while (Level > 0 && !(Mesh.Levels[Level].Error * Scale * PixelsAtOneMetre <= MaxLevelError * Distance))
+		{
+			--Level;
+		}
+
 		const uint32 Index = static_cast<uint32>(Draws.size());
 		FMeshDraw& Draw = Draws.emplace_back();
 		Draw.Entity = Entity;
 		Draw.Material = &Material;
 		Draw.Posed = Posed;
-		Draw.Bounds = Posed != nullptr ? Posed->Bounds : Meshes[Material.MeshId].Bounds;
+		Draw.Bounds = Bounds;
+		Draw.Level = Level;
+		Draw.Distance = Distance;
+		Draw.Radius = Radius;
 		Draw.World = World;
 		Draw.Tint = Tint;
 		Draw.bMirrored = IsMirrored(World);
@@ -1186,7 +1277,7 @@ bool FRenderer::GatherDraws(const FScene& Scene)
 		const uint32 Kind = static_cast<uint32>(Material.AlphaMode) << 2 | (Material.bDoubleSided ? 2u : 0u) |
 							(Draw.bMirrored ? 1u : 0u);
 		const uint32 Pose = Posed != nullptr ? Posed->FirstVertex + 1 : 0u;
-		Keys.push_back({Kind, Material.MeshId, Pose, MaterialSet.Index, Index});
+		Keys.push_back({Kind, Material.MeshId, Level, Pose, MaterialSet.Index, Index});
 	};
 	Scene.GetRegistry().ForEach<FMeshRendererComponent>(
 		[&](FEntity Entity, const FMeshRendererComponent& Material)
@@ -1244,6 +1335,77 @@ bool FRenderer::GatherDraws(const FScene& Scene)
 	return bComplete;
 }
 
+void FRenderer::FindHiddenDraws(const FCameraView& View, const glm::mat4& ViewProjection, uint32 Width, uint32 Height)
+{
+	Occlusion.Clear();
+	uint32 NumVisible = 0;
+	uint64 NumVisibleTriangles = 0;
+	std::vector<uint32> Occluders;
+	for (uint32 Index = 0; Index < Draws.size(); ++Index)
+	{
+		const FMeshDraw& Draw = Draws[Index];
+		if (!Draw.bVisible)
+		{
+			continue;
+		}
+		const uint32 NumTriangles = Meshes[Draw.Material->MeshId].Levels[Draw.Level].NumIndices / 3;
+		++NumVisible;
+		NumVisibleTriangles += NumTriangles;
+		if (Draw.Material->AlphaMode == EAlphaMode::Opaque && Draw.Posed == nullptr &&
+			NumTriangles <= MaxTrianglesOfOccluder && Draw.Radius > MinSizeOfOccluder * (Draw.Distance + Draw.Radius))
+		{
+			Occluders.push_back(Index);
+		}
+	}
+	if (!bOcclusionCulling || Occluders.empty() || NumVisible < 2 ||
+		(NumVisible < MinMeshesToFindHidden && NumVisibleTriangles < MinTrianglesToFindHidden))
+	{
+		return;
+	}
+
+	// The largest in the image, and of those the nearest first.
+	const auto GetSize = [this](uint32 Index)
+	{ return Draws[Index].Radius / (Draws[Index].Distance + Draws[Index].Radius); };
+	std::stable_sort(Occluders.begin(), Occluders.end(), [&](uint32 A, uint32 B) { return GetSize(A) > GetSize(B); });
+	uint32 NumTriangles = 0;
+	const auto FirstLeftOut = std::find_if(Occluders.begin(),
+										   Occluders.end(),
+										   [&](uint32 Index)
+										   {
+											   const FMeshDraw& Draw = Draws[Index];
+											   NumTriangles +=
+												   Meshes[Draw.Material->MeshId].Levels[Draw.Level].NumIndices / 3;
+											   return NumTriangles > MaxTrianglesOfOccluders;
+										   });
+	Occluders.erase(FirstLeftOut, Occluders.end());
+	const glm::vec3 Eye(View.CameraToWorld[3]);
+	const auto GetMiddleDistance = [&](uint32 Index)
+	{
+		const FMeshDraw& Draw = Draws[Index];
+		return glm::distance(Eye, glm::vec3(Draw.World * glm::vec4(Draw.Bounds.GetCenter(), 1.0f)));
+	};
+	std::vector<std::pair<float, uint32>> ByDistance;
+	std::transform(Occluders.begin(),
+				   Occluders.end(),
+				   std::back_inserter(ByDistance),
+				   [&](uint32 Index) { return std::pair(GetMiddleDistance(Index), Index); });
+	std::sort(ByDistance.begin(), ByDistance.end());
+
+	Occlusion.Begin(ViewProjection, Width, Height);
+	for (const auto& [Distance, Index] : ByDistance)
+	{
+		const FMeshDraw& Draw = Draws[Index];
+		const FGpuMesh& Mesh = Meshes[Draw.Material->MeshId];
+		const std::vector<uint32>& Indices = Draw.Level == 0 ? Mesh.Geometry.Indices : Mesh.Levels[Draw.Level].Indices;
+		Occlusion.AddOccluder(Mesh.Geometry.Positions, Indices, Draw.World, Draw.Material->bDoubleSided);
+	}
+	for (FMeshDraw& Draw : Draws)
+	{
+		Draw.bHidden = Draw.bVisible && Occlusion.IsHidden(Draw.Bounds, Draw.World);
+		Draw.bVisible = Draw.bVisible && !Draw.bHidden;
+	}
+}
+
 bool FRenderer::AddBatches(EMeshPass Pass,
 						   std::span<const uint32> DrawIndices,
 						   nvrhi::IFramebuffer* Framebuffer,
@@ -1272,13 +1434,14 @@ bool FRenderer::AddBatches(EMeshPass Pass,
 		const FMeshId MeshId = Draw.Material->MeshId;
 		const FMeshBatch* const Last = OutBatches.empty() ? nullptr : &OutBatches.back();
 		if (Last == nullptr || Last->PipelineKey != PipelineKey || Last->MaterialSet != MaterialSet ||
-			Last->MeshId != MeshId || Last->Posed != Draw.Posed)
+			Last->MeshId != MeshId || Last->Level != Draw.Level || Last->Posed != Draw.Posed)
 		{
 			FMeshBatch Batch;
 			Batch.PipelineKey = PipelineKey;
 			Batch.Pipeline = GetMeshPipeline(PipelineKey, Framebuffer);
 			Batch.MaterialSet = MaterialSet;
 			Batch.MeshId = MeshId;
+			Batch.Level = Draw.Level;
 			Batch.Posed = Draw.Posed;
 			Batch.FirstInstance = static_cast<uint32>(Instances.size());
 			if (Batch.Pipeline == nullptr)
@@ -1363,8 +1526,10 @@ void FRenderer::DrawBatches(nvrhi::GraphicsState& State,
 		{
 			CommandList->setPushConstants(ViewProjection, SilhouetteConstantsSize);
 		}
+		const FGpuMeshLevel& Level = Mesh.Levels[Batch.Level];
 		nvrhi::DrawArguments Args;
-		Args.vertexCount = Mesh.IndexCount;
+		Args.vertexCount = Level.NumIndices;
+		Args.startIndexLocation = Level.FirstIndex;
 		Args.instanceCount = Batch.NumInstances;
 		Args.startVertexLocation = Batch.Posed != nullptr ? Batch.Posed->FirstVertex : 0;
 		Args.startInstanceLocation = Batch.FirstInstance;
@@ -1483,8 +1648,26 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	{
 		RebuildBindingSets(DesiredEnvironment);
 	}
+	const bool bEnvironmentIsBackground = ActiveEnvironment != nullptr && ActiveEnvironmentSettings.bDrawBackground;
+	ViewData.EnvironmentParams.w = bEnvironmentIsBackground ? 1.0f : 0.0f;
+	ViewData.Background = Camera.ClearColor;
+	bool bFoundFog = false;
+	FFogComponent Fog;
+	float FogHeight = 0.0f;
+	Registry.ForEach<FFogComponent>(
+		[&](FEntity Entity, const FFogComponent& Component)
+		{
+			if (!bFoundFog)
+			{
+				bFoundFog = true;
+				Fog = Component;
+				FogHeight = Scene.GetWorldMatrix(Entity)[3].y;
+			}
+		});
+	// Written so that what is no number is no fog either.
+	bFoundFog = bFoundFog && Fog.Density > 0.0f && Fog.MaxOpacity > 0.0f;
 	nvrhi::IGraphicsPipeline* SkyPipeline = nullptr;
-	if (ActiveEnvironment != nullptr && ActiveEnvironmentSettings.bDrawBackground)
+	if (bEnvironmentIsBackground || bFoundFog)
 	{
 		SkyPipeline = GetSkyPipeline(Framebuffer);
 		if (SkyPipeline == nullptr)
@@ -1512,10 +1695,33 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 			}
 		});
 
+	if (bFoundFog)
+	{
+		const float Falloff = std::max(Fog.HeightFalloff, 0.0f);
+		// However far down the camera is, this has to be a number.
+		const float Exponent = std::clamp(Falloff * (FogHeight - ViewData.CameraPosition.y), -60.0f, 60.0f);
+		ViewData.FogColor = glm::vec4(glm::max(Fog.Color, glm::vec3(0.0f)), std::min(Fog.MaxOpacity, 1.0f));
+		ViewData.FogParams =
+			glm::vec4(Fog.Density * std::exp(Exponent), Falloff, std::max(Fog.StartDistance, 0.0f), 0.0f);
+		ViewData.FogGlow = ViewData.LightColor * std::max(Fog.SunGlow, 0.0f);
+	}
+
+	// ---- What there is to draw ----
+	if (!GatherDraws(Scene, *CameraView, TargetDesc.height))
+	{
+		return false;
+	}
+	const FFrustum Frustum(ViewData.ViewProjection);
+	for (FMeshDraw& Draw : Draws)
+	{
+		Draw.bVisible = Frustum.Intersects(Draw.Bounds, Draw.World);
+	}
+	FindHiddenDraws(*CameraView, ViewData.ViewProjection, TargetDesc.width, TargetDesc.height);
+
 	// The atlas for the shadows of the other lights has a size that can be halved again and again.
 	const uint32 LightShadowAtlasSize = std::bit_floor(std::min(2 * ShadowMapSize, MaxLightShadowAtlasSize));
 	bool bNewLightResources = false;
-	if (!LocalLighting->Prepare(Scene, *CameraView, Aspect, LightShadowAtlasSize, bNewLightResources))
+	if (!LocalLighting->Prepare(Scene, *CameraView, Aspect, Occlusion, LightShadowAtlasSize, bNewLightResources))
 	{
 		return false;
 	}
@@ -1524,8 +1730,11 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		RebuildBindingSets(BoundEnvironment);
 	}
 	ViewData.LocalLightParams = LocalLighting->GetViewParams();
+	bool bHasLocalLight = false;
+	Registry.ForEach<FPointLightComponent>([&](FEntity, const FPointLightComponent&) { bHasLocalLight = true; });
+	Registry.ForEach<FSpotLightComponent>([&](FEntity, const FSpotLightComponent&) { bHasLocalLight = true; });
 	if (ViewOverride != nullptr && ViewOverride->bWorkLight && !bFoundLight && ActiveEnvironment == nullptr &&
-		LocalLighting->GetNumLights() == 0)
+		!bHasLocalLight)
 	{
 		constexpr glm::vec3 WorkLightTravel(0.4f, -0.5f, -1.0f);
 		constexpr float WorkLightIntensity = 2.0f;
@@ -1533,18 +1742,11 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		ViewData.LightColor = glm::vec4(glm::vec3(WorkLightIntensity), 1.0f);
 	}
 
-	// ---- What there is to draw ----
-	if (!GatherDraws(Scene))
-	{
-		return false;
-	}
 	std::vector<uint32> Solid;
 	std::vector<std::pair<float, uint32>> BlendedByDepth;
-	const FFrustum Frustum(ViewData.ViewProjection);
 	for (const uint32 Index : DrawOrder)
 	{
-		FMeshDraw& Draw = Draws[Index];
-		Draw.bVisible = Frustum.Intersects(Draw.Bounds, Draw.World);
+		const FMeshDraw& Draw = Draws[Index];
 		if (!Draw.bVisible)
 		{
 			continue;
@@ -1719,13 +1921,15 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	{
 		const std::unordered_set<FEntity> Outlined(ViewOverride->Outlined.begin(), ViewOverride->Outlined.end());
 		std::vector<uint32> OutlinedDraws;
-		for (const std::vector<uint32>* const Visible : {&Solid, &Blended})
-		{
-			std::copy_if(Visible->begin(),
-						 Visible->end(),
-						 std::back_inserter(OutlinedDraws),
-						 [&](uint32 Index) { return Outlined.contains(Draws[Index].Entity); });
-		}
+		// Also where others hide them.
+		std::copy_if(DrawOrder.begin(),
+					 DrawOrder.end(),
+					 std::back_inserter(OutlinedDraws),
+					 [&](uint32 Index)
+					 {
+						 const FMeshDraw& Draw = Draws[Index];
+						 return (Draw.bVisible || Draw.bHidden) && Outlined.contains(Draw.Entity);
+					 });
 		if (!AddBatches(EMeshPass::OutlineMask, OutlinedDraws, OutlineMaskFramebuffer, OutlineBatches))
 		{
 			return false;
@@ -1739,6 +1943,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 	Stats = FRenderStats{};
 	Stats.NumMeshes = static_cast<uint32>(Draws.size());
 	Stats.NumVisibleMeshes = static_cast<uint32>(Solid.size() + Blended.size());
+	Stats.NumHiddenMeshes = static_cast<uint32>(
+		std::count_if(Draws.begin(), Draws.end(), [](const FMeshDraw& Draw) { return Draw.bHidden; }));
 	Stats.NumShadowCascades = static_cast<uint32>(Shadows.Cascades.size());
 	Stats.NumLocalLights = LocalLighting->GetNumLights();
 	Stats.NumLightShadowFaces = static_cast<uint32>(LightShadowBatches.size());
@@ -1753,7 +1959,8 @@ bool FRenderer::Render(const FScene& Scene, nvrhi::ITexture* ColorTarget, const 
 		Stats.NumDrawCalls += static_cast<uint32>(Batches.size());
 		for (const FMeshBatch& Batch : Batches)
 		{
-			Stats.NumTriangles += static_cast<uint64>(Meshes[Batch.MeshId].IndexCount / 3) * Batch.NumInstances;
+			const uint32 NumIndices = Meshes[Batch.MeshId].Levels[Batch.Level].NumIndices;
+			Stats.NumTriangles += static_cast<uint64>(NumIndices / 3) * Batch.NumInstances;
 		}
 	};
 	std::for_each(ShadowBatches.begin(), ShadowBatches.end(), CountBatches);
@@ -2053,7 +2260,7 @@ FRenderer::Pick(const FScene& Scene, const FRenderView& View, const glm::uvec2& 
 	const glm::mat4 ViewProjection = MakePickMatrix(ViewSize, glm::uvec2(Pixel)) * View.GetViewProjectionMatrix(Aspect);
 
 	// The same culling and depth test as the colour pass: only what is visible can be picked.
-	bool bComplete = GatherDraws(Scene);
+	bool bComplete = GatherDraws(Scene, View, ViewSize.y);
 	const FFrustum Frustum(ViewProjection);
 	std::vector<uint32> Solid;
 	std::vector<uint32> Visible;

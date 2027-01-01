@@ -663,6 +663,13 @@ public sealed class ApiCoverage : Script
 		Check(Scene.Path == "Scenes/Coverage.scene.json", "Scene.Path");
 		Check(!Scene.Load("Scenes/Missing.scene.json"), "Scene.Load of a missing scene");
 		Check(!Scene.Load("../Scene.json"), "Scene.Load outside the project");
+		Check(!Scene.Preload("Scenes/Missing.scene.json"), "Scene.Preload of a missing scene");
+		Check(Scene.GetPreloadProgress("Prefabs/Crate.prefab.json") == 0.0f, "nothing is preloaded at first");
+		Check(Scene.LoadingProgress == 1.0f, "no scene is being opened");
+		Check(Scene.Preload("Prefabs/Crate.prefab.json"), "Scene.Preload");
+		Check(Scene.GetPreloadProgress("Prefabs/Crate.prefab.json") is >= 0.0f and <= 1.0f, "Scene.GetPreloadProgress");
+		Throws<ArgumentNullException>(() => Scene.Preload(null!), "Scene.Preload needs a path");
+		Throws<ArgumentNullException>(() => Scene.GetPreloadProgress(null!), "Scene.GetPreloadProgress needs a path");
 		Check(Scene.Restart(), "Scene.Restart");
 		Check(Scene.Load("Prefabs\\Crate.prefab.json"), "Scene.Load");
 		Check(Entity.IsValid, "the scene plays on for the rest of the frame");

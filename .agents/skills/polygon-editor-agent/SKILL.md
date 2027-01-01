@@ -99,6 +99,10 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
 - What the game spawns, such as that explosion (with `"DestroyWhenFinished": true`), a bullet or an enemy, is a prefab:
   build it in the scene, `SavePrefab { "Entity": "Explosion", "Path": "Prefabs/Explosion.prefab.json" }`, and
   `DestroyEntity` what the scene does not need.
+- A large world is several scenes: one with an entity for each piece (`"LevelStreaming": { "Scene":
+  "Scenes/Village.scene.json", "LoadDistance": 150 }`), which is there while the camera is near. The pieces are not shown
+  while the scene is edited; `Play` and `Step` show them. `Project.json`'s `LoadingScene` plays while the game opens
+  another scene; `Step` waits for what is read, so it is not seen there.
 - What a scene has several of, such as enemies, lamps or trees, is a prefab with an instance each
   (`InstantiatePrefab`), so that it can be changed in one place later. Edit an instance as any entity: the scene saves
   what it changes only, and `GetEntity` lists that under `Prefab.Changes`. To change all of them, change one and

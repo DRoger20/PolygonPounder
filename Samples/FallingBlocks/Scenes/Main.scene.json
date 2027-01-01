@@ -154,6 +154,7 @@
 					"EmissiveTexture": null,
 					"AlphaMode": "Opaque",
 					"AlphaCutoff": 0.5,
+					"MaxDrawDistance": 0.0,
 					"DoubleSided": false
 				}
 			}
@@ -215,6 +216,7 @@
 					"EmissiveTexture": null,
 					"AlphaMode": "Opaque",
 					"AlphaCutoff": 0.5,
+					"MaxDrawDistance": 0.0,
 					"DoubleSided": false
 				}
 			}
@@ -276,6 +278,7 @@
 					"EmissiveTexture": null,
 					"AlphaMode": "Opaque",
 					"AlphaCutoff": 0.5,
+					"MaxDrawDistance": 0.0,
 					"DoubleSided": false
 				}
 			}
@@ -337,6 +340,7 @@
 					"EmissiveTexture": null,
 					"AlphaMode": "Opaque",
 					"AlphaCutoff": 0.5,
+					"MaxDrawDistance": 0.0,
 					"DoubleSided": false
 				}
 			}

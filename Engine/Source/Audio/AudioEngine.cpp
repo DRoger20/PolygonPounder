@@ -216,6 +216,48 @@ std::optional<FSoundData> MakeStreamedSound(std::span<const uint8> EncodedFile, 
 	return Data;
 }
 
+/** A sound from a file's bytes, decoded unless it lasts longer than StreamSeconds; nothing, after logging why. */
+std::optional<FSoundData> DecodeSound(std::span<const uint8> EncodedFile, const std::string& Name, double StreamSeconds)
+{
+	if (EncodedFile.empty())
+	{
+		PP_LOG(Audio, Error, "Sound '%s' is empty", Name.c_str());
+		return std::nullopt;
+	}
+	if (std::optional<FSoundData> Streamed = MakeStreamedSound(EncodedFile, StreamSeconds))
+	{
+		Streamed->Name = Name;
+		return Streamed;
+	}
+
+	// Decode to float at the file's own channel count and rate; voices resample to the mixing rate as they play.
+	ma_decoder_config Config = ma_decoder_config_init(ma_format_f32, 0, 0);
+	ma_uint64 NumFrames = 0;
+	void* Frames = nullptr;
+	const ma_result Result = ma_decode_memory(EncodedFile.data(), EncodedFile.size(), &Config, &NumFrames, &Frames);
+	if (Result != MA_SUCCESS)
+	{
+		PP_LOG(Audio, Error, "Cannot decode sound '%s': %s", Name.c_str(), ma_result_description(Result));
+		return std::nullopt;
+	}
+	if (NumFrames == 0 || Config.channels == 0 || Config.sampleRate == 0)
+	{
+		ma_free(Frames, nullptr);
+		PP_LOG(Audio, Error, "Sound '%s' contains no audio", Name.c_str());
+		return std::nullopt;
+	}
+
+	FSoundData Data;
+	Data.NumChannels = Config.channels;
+	Data.SampleRate = Config.sampleRate;
+	Data.NumFrames = NumFrames;
+	Data.Name = Name;
+	const float* Samples = static_cast<const float*>(Frames);
+	Data.Samples.assign(Samples, Samples + NumFrames * Config.channels);
+	ma_free(Frames, nullptr);
+	return Data;
+}
+
 /** What the room around a place is like: its zones one over the other, the largest first. */
 FReverbSettings GetReverbAt(const FScene& Scene, const glm::vec3& Position)
 {
@@ -625,63 +667,38 @@ std::unique_ptr<FAudioEngine> FAudioEngine::Create(const FAudioEngineDesc& Desc)
 
 FSoundId FAudioEngine::LoadSound(const std::filesystem::path& Path)
 {
+	const std::function<FSoundId()> Finish = ReadSound(Path);
+	return Finish ? Finish() : InvalidSoundId;
+}
+
+std::function<FSoundId()> FAudioEngine::ReadSound(const std::filesystem::path& Path) const
+{
 	const std::string Name = PathToUtf8(Path);
 	std::ifstream File(Path, std::ios::binary);
 	if (!File)
 	{
 		PP_LOG(Audio, Error, "Cannot open sound file '%s'", Name.c_str());
-		return InvalidSoundId;
+		return {};
 	}
 	const std::vector<uint8> Bytes{std::istreambuf_iterator<char>(File), std::istreambuf_iterator<char>()};
 	if (File.bad())
 	{
 		PP_LOG(Audio, Error, "Cannot read sound file '%s'", Name.c_str());
-		return InvalidSoundId;
+		return {};
 	}
-	return LoadSoundFromMemory(Bytes, Name);
+	std::optional<FSoundData> Sound = DecodeSound(Bytes, Name, Impl->StreamSeconds);
+	if (!Sound)
+	{
+		return {};
+	}
+	return [this, Shared = std::make_shared<FSoundData>(std::move(*Sound))]()
+	{ return Impl->AddSound(std::move(*Shared)); };
 }
 
 FSoundId FAudioEngine::LoadSoundFromMemory(std::span<const uint8> EncodedFile, std::string_view DebugName)
 {
-	const std::string Name(DebugName);
-	if (EncodedFile.empty())
-	{
-		PP_LOG(Audio, Error, "Sound '%s' is empty", Name.c_str());
-		return InvalidSoundId;
-	}
-
-	if (std::optional<FSoundData> Streamed = MakeStreamedSound(EncodedFile, Impl->StreamSeconds))
-	{
-		Streamed->Name = Name;
-		return Impl->AddSound(std::move(*Streamed));
-	}
-
-	// Decode to float at the file's own channel count and rate; voices resample to the mixing rate as they play.
-	ma_decoder_config Config = ma_decoder_config_init(ma_format_f32, 0, 0);
-	ma_uint64 NumFrames = 0;
-	void* Frames = nullptr;
-	const ma_result Result = ma_decode_memory(EncodedFile.data(), EncodedFile.size(), &Config, &NumFrames, &Frames);
-	if (Result != MA_SUCCESS)
-	{
-		PP_LOG(Audio, Error, "Cannot decode sound '%s': %s", Name.c_str(), ma_result_description(Result));
-		return InvalidSoundId;
-	}
-	if (NumFrames == 0 || Config.channels == 0 || Config.sampleRate == 0)
-	{
-		ma_free(Frames, nullptr);
-		PP_LOG(Audio, Error, "Sound '%s' contains no audio", Name.c_str());
-		return InvalidSoundId;
-	}
-
-	FSoundData Data;
-	Data.NumChannels = Config.channels;
-	Data.SampleRate = Config.sampleRate;
-	Data.NumFrames = NumFrames;
-	Data.Name = Name;
-	const float* Samples = static_cast<const float*>(Frames);
-	Data.Samples.assign(Samples, Samples + NumFrames * Config.channels);
-	ma_free(Frames, nullptr);
-	return Impl->AddSound(std::move(Data));
+	std::optional<FSoundData> Sound = DecodeSound(EncodedFile, std::string(DebugName), Impl->StreamSeconds);
+	return Sound ? Impl->AddSound(std::move(*Sound)) : InvalidSoundId;
 }
 
 FSoundId FAudioEngine::CreateSound(std::span<const float> InterleavedSamples, uint32 NumChannels, uint32 SampleRate)

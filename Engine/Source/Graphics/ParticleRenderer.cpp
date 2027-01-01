@@ -300,6 +300,7 @@ bool FParticleRenderer::EnsureBuffer(nvrhi::BufferHandle& Buffer, size_t Num, si
 
 bool FParticleRenderer::Prepare(const FScene& Scene,
 								const FFrustum& Frustum,
+								const FOcclusionBuffer& Occlusion,
 								const glm::mat4& InCameraToWorld,
 								const FParticleTarget& Target,
 								std::span<const nvrhi::TextureHandle> Textures)
@@ -313,6 +314,8 @@ bool FParticleRenderer::Prepare(const FScene& Scene,
 		return false;
 	}
 	const glm::mat4 View = glm::inverse(CameraToWorld);
+	const auto IsSeen = [&](const FBounds& Bounds)
+	{ return Frustum.Intersects(Bounds, glm::mat4(1.0f)) && !Occlusion.IsHidden(Bounds, glm::mat4(1.0f)); };
 	bool bComplete = true;
 	Scene.GetRegistry().ForEach<FParticleSystemComponent>(
 		[&](FEntity Entity, const FParticleSystemComponent& System)
@@ -323,7 +326,7 @@ bool FParticleRenderer::Prepare(const FScene& Scene,
 			}
 			const glm::mat4 World = Scene.GetWorldMatrix(Entity);
 			const FBounds Bounds = GetParticleBounds(System, World);
-			if (!Frustum.Intersects(Bounds, glm::mat4(1.0f)))
+			if (!IsSeen(Bounds))
 			{
 				return;
 			}
@@ -378,7 +381,7 @@ bool FParticleRenderer::Prepare(const FScene& Scene,
 		{
 			RibbonPoints.clear();
 			AddTrailRibbon(Trail, RibbonPoints);
-			if (RibbonPoints.empty() || !Frustum.Intersects(GetRibbonBounds(RibbonPoints), glm::mat4(1.0f)))
+			if (RibbonPoints.empty() || !IsSeen(GetRibbonBounds(RibbonPoints)))
 			{
 				return;
 			}

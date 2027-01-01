@@ -354,6 +354,11 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 		 "Light and a sky from an HDR panorama, which it needs: set its Map",
 		 FJson{{"Environment", FJson::object()}},
 		 3.0f},
+		{"Fog",
+		 "Lights",
+		 "Fog over the whole scene and the sky behind it, denser below its own height and thinner above",
+		 FJson{{"Fog", FJson::object()}},
+		 1.0f},
 		MakeShape("Cube", "builtin:Cube", FJson::object(), 0.5f),
 		MakeShape("Sphere", "builtin:Sphere", FJson{{"Shape", "Sphere"}}, 0.5f),
 		MakeShape("Plane", "builtin:Plane", FJson{{"Shape", "Mesh"}}, 0.0f),
@@ -411,17 +416,21 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 		 0.5f},
 		{"Nav Mesh Bounds Volume",
 		 "Volumes",
-		 "The box in which AI controllers find ways for their characters: put it around the ground they walk on, and "
-		 "set "
-		 "its Size. P shows where they can go",
+		 "The box in which AI controllers find ways for their characters: put it around the ground they walk on, "
+		 "and set its Size. P shows where they can go",
 		 FJson{{"NavMeshBounds", FJson::object()}},
 		 0.0f},
 		{"Reverb Volume",
 		 "Volumes",
-		 "A box in which sounds echo while the listener is in it, such as a cave or a hall: put it around the room, "
-		 "and "
-		 "set its DecayTime",
+		 "A box in which sounds echo while the listener is in it, such as a cave or a hall: put it around the "
+		 "room, and set its DecayTime",
 		 FJson{{"ReverbZone", FJson::object()}},
+		 0.0f},
+		{"Streamed Level",
+		 "Volumes",
+		 "Another scene that is here while the camera is near, for worlds that are too large to be there as a whole: "
+		 "set its Scene and LoadDistance. It comes when the game plays",
+		 FJson{{"LevelStreaming", FJson::object()}},
 		 0.0f},
 		{"Music",
 		 "Audio",

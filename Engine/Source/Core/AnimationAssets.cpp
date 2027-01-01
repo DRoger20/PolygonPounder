@@ -2,6 +2,7 @@
 
 #include "Core/AnimationEvents.h"
 #include "Core/AnimationImport.h"
+#include "Core/FileCache.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
 
@@ -10,55 +11,37 @@
 #include <memory>
 #include <optional>
 #include <string>
-#include <system_error>
 #include <utility>
 #include <vector>
 
 namespace
 {
-/** The file read last, kept for the next skeleton or animation from it: a model's prefab asks for both. */
-struct FLastFile
-{
-	std::filesystem::path File;
-	std::filesystem::file_time_type Time;
-	std::optional<FAnimationData> Data;
-};
+/** The files that skeletons and animations come from: a model's prefab asks for both. */
+using FAnimationFileCache = TFileCache<FAnimationData>;
 
-/** The bones and animations in a file, read unless it is the last one and has not changed; nullptr, with the reason
- * logged, if it cannot be read. */
-const FAnimationData* LoadData(FLastFile& Last, const std::filesystem::path& File)
+/** The bones and animations in a file, or nothing, with the reason logged. */
+std::optional<FAnimationData> ReadData(const std::filesystem::path& File)
 {
-	std::error_code Error;
-	const std::filesystem::file_time_type Time = std::filesystem::last_write_time(File, Error);
-	if (!Last.Data || Last.File != File || Last.Time != Time)
+	std::ifstream Stream(File, std::ios::binary);
+	if (!Stream)
 	{
-		Last.Data.reset();
-		std::ifstream Stream(File, std::ios::binary);
-		if (!Stream)
-		{
-			return nullptr;
-		}
-		const std::vector<uint8> Bytes{std::istreambuf_iterator<char>(Stream), std::istreambuf_iterator<char>()};
-		if (Stream.bad())
-		{
-			return nullptr;
-		}
-		FAnimationImportResult Import =
-			ImportAnimationsFromMemory(Bytes.data(), Bytes.size(), PathToUtf8(File.filename()));
-		for (const std::string& Warning : Import.Warnings)
-		{
-			PP_LOG(Assets, Warning, "%s", Warning.c_str());
-		}
-		if (!Import.Data)
-		{
-			PP_LOG(Assets, Warning, "%s", Import.Error.c_str());
-			return nullptr;
-		}
-		Last.File = File;
-		Last.Time = Time;
-		Last.Data = std::move(Import.Data);
+		return std::nullopt;
 	}
-	return &*Last.Data;
+	const std::vector<uint8> Bytes{std::istreambuf_iterator<char>(Stream), std::istreambuf_iterator<char>()};
+	if (Stream.bad())
+	{
+		return std::nullopt;
+	}
+	FAnimationImportResult Import = ImportAnimationsFromMemory(Bytes.data(), Bytes.size(), PathToUtf8(File.filename()));
+	for (const std::string& Warning : Import.Warnings)
+	{
+		PP_LOG(Assets, Warning, "%s", Warning.c_str());
+	}
+	if (!Import.Data)
+	{
+		PP_LOG(Assets, Warning, "%s", Import.Error.c_str());
+	}
+	return std::move(Import.Data);
 }
 
 /** The names of a file's animations, for messages: "'Idle', 'Walk'". */
@@ -72,41 +55,42 @@ std::string ListNames(const FAnimationData& Data)
 	return Names;
 }
 
-uint32 LoadSkeleton(FAnimationLibrary& Library, FLastFile& Last, const std::filesystem::path& File)
+FAssetFinisher ReadSkeleton(FAnimationLibrary& Library, FAnimationFileCache& Files, const std::filesystem::path& File)
 {
-	const FAnimationData* Data = LoadData(Last, File);
-	if (Data == nullptr)
-	{
-		return InvalidAssetId;
-	}
-	return Library.AddSkeleton(Data->Skeleton);
+	std::shared_ptr<const FAnimationData> Data = Files.Find(File);
+	return Data ? [&Library, Data]() { return Library.AddSkeleton(Data->Skeleton); } : FAssetFinisher();
 }
 
-/** Adds an animation of a file with the events that it has. */
-uint32 AddWithEvents(FAnimationLibrary& Library, const std::filesystem::path& File, FAnimationClip Clip)
+/** An animation of a file with the events that it has. Keeps what else is in the file while the animation waits. */
+FAssetFinisher ReadWithEvents(FAnimationLibrary& Library,
+							  const std::filesystem::path& File,
+							  FAnimationClip Clip,
+							  std::shared_ptr<const FAnimationData> Data)
 {
 	FAnimationEvents Events = LoadAnimationEvents(File).value_or(FAnimationEvents());
 	if (const auto Found = Events.find(Clip.Name); Found != Events.end())
 	{
 		Clip.Events = std::move(Found->second);
 	}
-	return Library.AddAnimation(std::move(Clip));
+	return [&Library, Clip = std::move(Clip), Data = std::move(Data)]() { return Library.AddAnimation(Clip); };
 }
 
-/** Loads the animation with a name, or the first one when Name is empty. */
-uint32
-LoadAnimation(FAnimationLibrary& Library, FLastFile& Last, const std::filesystem::path& File, std::string_view Name)
+/** Reads the animation with a name, or the first one when Name is empty. */
+FAssetFinisher ReadAnimation(FAnimationLibrary& Library,
+							 FAnimationFileCache& Files,
+							 const std::filesystem::path& File,
+							 std::string_view Name)
 {
-	const FAnimationData* Data = LoadData(Last, File);
+	std::shared_ptr<const FAnimationData> Data = Files.Find(File);
 	if (Data == nullptr)
 	{
-		return InvalidAssetId;
+		return {};
 	}
 	const std::string FileName = PathToUtf8(File.filename());
 	if (Data->Animations.empty())
 	{
 		PP_LOG(Assets, Warning, "'%s' has no animations", FileName.c_str());
-		return InvalidAssetId;
+		return {};
 	}
 	if (!Name.empty())
 	{
@@ -119,9 +103,9 @@ LoadAnimation(FAnimationLibrary& Library, FLastFile& Last, const std::filesystem
 				   FileName.c_str(),
 				   std::string(Name).c_str(),
 				   ListNames(*Data).c_str());
-			return InvalidAssetId;
+			return {};
 		}
-		return AddWithEvents(Library, File, *Found);
+		return ReadWithEvents(Library, File, *Found, std::move(Data));
 	}
 	if (Data->Animations.size() > 1)
 	{
@@ -132,28 +116,29 @@ LoadAnimation(FAnimationLibrary& Library, FLastFile& Last, const std::filesystem
 			   ListNames(*Data).c_str(),
 			   FileName.c_str());
 	}
-	return AddWithEvents(Library, File, Data->Animations.front());
+	const FAnimationClip& First = Data->Animations.front();
+	return ReadWithEvents(Library, File, First, std::move(Data));
 }
 } // namespace
 
 void RegisterAnimationAssets(FAssetManager& Assets, FAnimationLibrary& Library)
 {
-	// One last file for both, so instantiating a model reads its bones and animations once.
-	const auto Last = std::make_shared<FLastFile>();
-	Assets.SetLoader(EAssetType::Skeleton,
-					 [&Library, Last](const std::filesystem::path& File)
-					 { return LoadSkeleton(Library, *Last, File); });
-	Assets.SetLoader(EAssetType::Animation,
-					 [&Library, Last](const std::filesystem::path& File)
-					 { return LoadAnimation(Library, *Last, File, std::string_view()); });
-	Assets.SetPartLoader(
+	// One for both, so instantiating a model reads its bones and animations once.
+	const auto Files = std::make_shared<FAnimationFileCache>(&ReadData);
+	Assets.SetReader(EAssetType::Skeleton,
+					 [&Library, Files](const std::filesystem::path& File)
+					 { return ReadSkeleton(Library, *Files, File); });
+	Assets.SetReader(EAssetType::Animation,
+					 [&Library, Files](const std::filesystem::path& File)
+					 { return ReadAnimation(Library, *Files, File, std::string_view()); });
+	Assets.SetPartReader(
 		EAssetType::Animation,
-		[&Library, Last](const std::filesystem::path& File, std::string_view Part)
-		{ return LoadAnimation(Library, *Last, File, Part); },
-		[Last](const std::filesystem::path& File)
+		[&Library, Files](const std::filesystem::path& File, std::string_view Part)
+		{ return ReadAnimation(Library, *Files, File, Part); },
+		[Files](const std::filesystem::path& File)
 		{
 			std::vector<std::string> Names;
-			if (const FAnimationData* Data = LoadData(*Last, File))
+			if (const std::shared_ptr<const FAnimationData> Data = Files->Find(File))
 			{
 				for (const FAnimationClip& Clip : Data->Animations)
 				{

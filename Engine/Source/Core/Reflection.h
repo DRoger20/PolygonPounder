@@ -114,6 +114,8 @@ enum class EPropertyFlags : uint8
 	Bone = 1 << 5,
 	/** A String that names a C++ game mode, or None (editors offer the ones the game has). */
 	GameMode = 1 << 6,
+	/** A String that is the path of a scene file in the project (editors take one from the Content Browser). */
+	SceneFile = 1 << 7,
 };
 
 constexpr EPropertyFlags operator|(EPropertyFlags A, EPropertyFlags B)
@@ -429,6 +431,8 @@ TComponentTypeBuilder<TComponent>::Property(std::string Name, std::string Descri
 			  "Only String properties can name a bone");
 	PP_CHECKF(!Property.HasFlag(EPropertyFlags::GameMode) || Property.Type == EPropertyType::String,
 			  "Only String properties can name a game mode");
+	PP_CHECKF(!Property.HasFlag(EPropertyFlags::SceneFile) || Property.Type == EPropertyType::String,
+			  "Only String properties can name a scene file");
 	return *this;
 }
 

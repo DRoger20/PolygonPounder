@@ -327,15 +327,21 @@ FThumbnails::Read(const FTypeRegistry& Types, const std::filesystem::path& Proje
 	if (Content->Document)
 	{
 		RegisterMeshAndTextureAssets(Content->Assets,
-									 {[&Meshes = Content->Meshes](const FMeshData& Mesh)
+									 {[&Meshes = Content->Meshes](FMeshData Mesh) -> FAssetFinisher
 									  {
-										  Meshes.push_back(Mesh);
-										  return static_cast<uint32>(Meshes.size() - 1);
+										  return [&Meshes, Mesh = std::move(Mesh)]()
+										  {
+											  Meshes.push_back(Mesh);
+											  return static_cast<uint32>(Meshes.size() - 1);
+										  };
 									  },
-									  [&Textures = Content->Textures](const FImageData& Image)
+									  [&Textures = Content->Textures](FImageData Image) -> FAssetFinisher
 									  {
-										  Textures.push_back(ShrinkTexture(Image));
-										  return static_cast<uint32>(Textures.size() - 1);
+										  return [&Textures, Small = ShrinkTexture(Image)]()
+										  {
+											  Textures.push_back(Small);
+											  return static_cast<uint32>(Textures.size() - 1);
+										  };
 									  }});
 		RegisterAnimationAssets(Content->Assets, Content->Animations);
 		// Reads all that the document names.

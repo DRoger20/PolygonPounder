@@ -117,6 +117,14 @@ public:
   "MyGameInstance"` in `Project.json` (people choose it in Edit > Project Settings...), and
   `GetGameInstance<UMyGameInstance>()` from any actor or component. Its `Init` runs when the game starts and
   `Shutdown` when it ends.
+- Large levels: `"LoadingScene": "Scenes/Loading.scene.json"` in `Project.json` names what plays while the game opens
+  another level, such as a picture and a progress bar with `"ShowsLoading": true`; it needs no code, and
+  `GetWorld()->GetLoadingProgress()` is there for those that want some. `GetWorld()->PreloadLevel("Scenes/Level2.scene.json")`
+  reads a level while this one plays, for instance at the door to it, and then `OpenLevel` has nothing to wait for
+  (`GetPreloadProgress`); it works for prefabs that are spawned later too. Cut a world that is too large to be there as a
+  whole into scenes, and put an entity with a LevelStreaming component at the place of each: it is there while the camera
+  is within `LoadDistance`, or while the game sets `bShouldBeLoaded`. What is in it is relative to that entity.
+- Fog (Place Actors > Lights > Fog) hides where the world ends, and MeshRenderers of small things take a `MaxDrawDistance`.
 - Saving: derive a class from `USaveGame` (`CreateClass` with the parent `SaveGame`) with a `UPROPERTY()` for
   everything to save, lists too (`TArray<FString>`), then `TUniquePtr<UProgress> Progress =
   CreateSaveGameObject<UProgress>();`, fill it in, and `GetWorld()->SaveGameToSlot(*Progress, "Slot 1")`.

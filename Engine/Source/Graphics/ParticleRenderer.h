@@ -2,6 +2,7 @@
 
 #include "Core/Components.h"
 #include "Core/Frustum.h"
+#include "Core/OcclusionCulling.h"
 #include "Core/Scene.h"
 #include "Core/Trails.h"
 #include "Graphics/RenderDevice.h"
@@ -63,11 +64,12 @@ public:
 	Create(FRenderDevice& Device, nvrhi::BindingLayoutHandle ViewLayout, nvrhi::TextureHandle Dot);
 
 	/**
-	 * Finds the particles that are in an image: GetDraws has them afterwards. Textures are the renderer's, by
-	 * FTextureId. False (after logging) if they cannot be drawn.
+	 * Finds the particles that are in an image and not hidden: GetDraws has them afterwards. Textures are the
+	 * renderer's, by FTextureId. False (after logging) if they cannot be drawn.
 	 */
 	bool Prepare(const FScene& Scene,
 				 const FFrustum& Frustum,
+				 const FOcclusionBuffer& Occlusion,
 				 const glm::mat4& CameraToWorld,
 				 const FParticleTarget& Target,
 				 std::span<const nvrhi::TextureHandle> Textures);

@@ -2,6 +2,7 @@
 
 #include "Core/Assert.h"
 #include "Core/Components.h"
+#include "Core/LevelLoader.h"
 #include "Core/Log.h"
 #include "Core/PrefabSpawner.h"
 #include "Core/ProjectScene.h"
@@ -219,6 +220,7 @@ struct FScriptContext
 	IAudioEngine* Audio = nullptr;
 	/** The loop of the session, which Application ends and pauses; null when nothing would. */
 	FEngineLoop* Loop = nullptr;
+	FLevelLoader* Levels = nullptr;
 	/** Whether scripts want the mouse, once one has said so in this session. */
 	std::optional<bool> MouseCaptured;
 	/** Null when there is nowhere to save a game. */
@@ -1278,6 +1280,27 @@ int32 NativeRestartScene()
 	return RequestSceneRestart(*GContext->Loop, "Script") ? 1 : 0;
 }
 
+int32 NativePreloadScene(const uint8* Path, int32 Length)
+{
+	if (GContext == nullptr || GContext->Levels == nullptr)
+	{
+		PP_LOG(Script, Warning, "Scene.Preload was called, but nothing runs this session to read a scene meanwhile");
+		return 0;
+	}
+	return GContext->Levels->Preload(ToView(Path, Length), "Script") ? 1 : 0;
+}
+
+float NativeGetPreloadProgress(const uint8* Path, int32 Length)
+{
+	return GContext != nullptr && GContext->Levels != nullptr ? GContext->Levels->GetProgress(ToView(Path, Length))
+															  : 0.0f;
+}
+
+float NativeGetLoadingProgress()
+{
+	return GContext != nullptr && GContext->Levels != nullptr ? GContext->Levels->GetOpeningProgress() : 1.0f;
+}
+
 /** Hands a text to C# that stays valid until the next call that returns one. */
 void ReturnText(std::string Text, const uint8** OutData, int32* OutLength)
 {
@@ -1409,6 +1432,9 @@ FScriptNativeApi MakeNativeApi()
 	Api.LoadScene = &NativeLoadScene;
 	Api.RestartScene = &NativeRestartScene;
 	Api.GetScenePath = &NativeGetScenePath;
+	Api.PreloadScene = &NativePreloadScene;
+	Api.GetPreloadProgress = &NativeGetPreloadProgress;
+	Api.GetLoadingProgress = &NativeGetLoadingProgress;
 	Api.SaveGame = &NativeSaveGame;
 	Api.LoadGame = &NativeLoadGame;
 	Api.HasSavedGame = &NativeHasSavedGame;
@@ -2329,6 +2355,11 @@ void FScriptHost::SetLoop(FEngineLoop* Loop)
 	Impl->Context.MouseCaptured.reset();
 }
 
+void FScriptHost::SetLevels(FLevelLoader* Levels)
+{
+	Impl->Context.Levels = Levels;
+}
+
 uint32 FScriptHost::GetNumScripts() const
 {
 	return static_cast<uint32>(Impl->ManagedApi.GetLiveScriptCount());
@@ -2416,6 +2447,7 @@ FScriptSessionSystem::FScriptSessionSystem(FScriptHost& InHost, FScene& InScene,
 	SessionHost.SetWidgetInput(Desc.WidgetInput);
 	SessionHost.SetSaveGames(Desc.SaveGames);
 	SessionHost.SetLoop(Desc.Loop);
+	SessionHost.SetLevels(Desc.Levels);
 }
 
 FScriptSessionSystem::~FScriptSessionSystem()
@@ -2429,4 +2461,5 @@ FScriptSessionSystem::~FScriptSessionSystem()
 	SessionHost.SetWidgetInput(nullptr);
 	SessionHost.SetSaveGames(nullptr);
 	SessionHost.SetLoop(nullptr);
+	SessionHost.SetLevels(nullptr);
 }

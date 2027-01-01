@@ -24,6 +24,21 @@ using FAssetLoader = std::function<uint32(const std::filesystem::path& File)>;
  */
 using FAssetPartLoader = std::function<uint32(const std::filesystem::path& File, std::string_view Part)>;
 
+/**
+ * Gives what was read from a file to the system that owns it, on the thread that the asset manager is used on, and
+ * returns its id, or InvalidAssetId on failure (after logging why).
+ */
+using FAssetFinisher = std::function<uint32()>;
+
+/**
+ * Reads a file for one asset type and does all the work that needs no other system, such as decoding it. Called from
+ * any thread, several at once. Empty on failure (after logging why).
+ */
+using FAssetReader = std::function<FAssetFinisher(const std::filesystem::path& File)>;
+
+/** The same for one part of a file (FAssetPartLoader). */
+using FAssetPartReader = std::function<FAssetFinisher(const std::filesystem::path& File, std::string_view Part)>;
+
 /** The names of all the parts a file has for an FAssetPartLoader; none if it is no such file. */
 using FAssetPartLister = std::function<std::vector<std::string>(const std::filesystem::path& File)>;
 
@@ -57,7 +72,28 @@ public:
 	 */
 	void SetPartLoader(EAssetType Type, FAssetPartLoader Loader, FAssetPartLister Lister = {});
 
+	/**
+	 * Installs (or replaces) the loader for one asset type's files as the two halves of its work, so that files can be
+	 * read on other threads (FLevelLoader). Load does one after the other.
+	 */
+	void SetReader(EAssetType Type, FAssetReader Reader);
+	/** The same for parts of files; see SetPartLoader. */
+	void SetPartReader(EAssetType Type, FAssetPartReader Reader, FAssetPartLister Lister = {});
+
 	bool HasLoader(EAssetType Type) const;
+
+	/**
+	 * What reads the file of a reference, for any thread to call, and then returns what Finish takes. Empty if there
+	 * is nothing to read: the asset is there, the reference is not allowed, or its type has no reader. It can outlive
+	 * the asset manager, but not the systems that the readers belong to.
+	 */
+	std::function<FAssetFinisher()> MakeReadTask(EAssetType Type, std::string_view Reference) const;
+
+	/**
+	 * Takes an asset that was read and returns its id, as Load does. InvalidAssetId, without a word, if Finisher is
+	 * empty: whoever needs the asset finds out with Load.
+	 */
+	uint32 Finish(EAssetType Type, std::string_view Reference, const FAssetFinisher& Finisher);
 
 	/** True if files can have parts that are assets of this type, and ListParts knows them. */
 	bool CanListParts(EAssetType Type) const { return static_cast<bool>(GetTable(Type).PartLister); }
@@ -106,12 +142,18 @@ private:
 		FAssetLoader Loader;
 		FAssetPartLoader PartLoader;
 		FAssetPartLister PartLister;
+		/** Empty for loaders that come in one piece. */
+		FAssetReader Reader;
+		FAssetPartReader PartReader;
 		std::map<std::string, uint32, std::less<>> IdsByReference;
 		std::unordered_map<uint32, std::string> ReferencesById;
 	};
 
 	FTypeTable& GetTable(EAssetType Type) { return Tables[static_cast<size_t>(Type)]; }
 	const FTypeTable& GetTable(EAssetType Type) const { return Tables[static_cast<size_t>(Type)]; }
+
+	/** The file and the part, or an empty one, that a normalised reference is about. */
+	std::pair<std::filesystem::path, std::string_view> FindFile(const std::string& Normalized) const;
 
 	std::filesystem::path ProjectRoot;
 	FTypeTable Tables[NumAssetTypes];

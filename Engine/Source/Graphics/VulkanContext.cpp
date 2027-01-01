@@ -429,6 +429,12 @@ bool FVulkanContext::CreateLogicalDevice()
 	VkPhysicalDeviceFeatures2 EnabledFeatures =
 		MakeVulkanStruct<VkPhysicalDeviceFeatures2>(VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2);
 	EnabledFeatures.features.samplerAnisotropy = Base.samplerAnisotropy;
+	if (Base.samplerAnisotropy == VK_TRUE)
+	{
+		VkPhysicalDeviceProperties Properties;
+		vkGetPhysicalDeviceProperties(PhysicalDevice, &Properties);
+		MaxAnisotropy = Properties.limits.maxSamplerAnisotropy;
+	}
 	EnabledFeatures.features.fillModeNonSolid = Base.fillModeNonSolid;
 	EnabledFeatures.features.depthClamp = Base.depthClamp;
 	EnabledFeatures.features.independentBlend = Base.independentBlend;

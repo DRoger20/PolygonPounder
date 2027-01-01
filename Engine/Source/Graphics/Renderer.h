@@ -5,6 +5,7 @@
 #include "Core/HdrImage.h"
 #include "Core/ImageData.h"
 #include "Core/MeshData.h"
+#include "Core/OcclusionCulling.h"
 #include "Core/Scene.h"
 #include "Core/WidgetLayout.h"
 #include "Graphics/RenderDevice.h"
@@ -94,10 +95,12 @@ struct FTonemapSettings
 /** What the last image took to draw: how much of the scene is in it, and how much work that was. */
 struct FRenderStats
 {
-	/** The scene's meshes. */
+	/** The scene's meshes, without those farther away than their MaxDrawDistance. */
 	uint32 NumMeshes = 0;
-	/** Those that can be seen; the others are outside the image. They may still cast shadows into it. */
+	/** Those that can be seen; the others are outside the image or hidden. They may still cast shadows into it. */
 	uint32 NumVisibleMeshes = 0;
+	/** Those that would be in the image if others were not in front of them (FOcclusionBuffer). */
+	uint32 NumHiddenMeshes = 0;
 	/** Calls that draw meshes, in all passes together. One draws all copies of a mesh that have the same textures. */
 	uint32 NumDrawCalls = 0;
 	/** The triangles of the meshes those calls draw. */
@@ -137,6 +140,22 @@ class FOverlayRenderer;
 class FParticleRenderer;
 class FWidgetRenderer;
 
+/** An image and its mip maps, as the GPU takes them (FRenderer::PrepareTexture). */
+struct FPreparedTexture
+{
+	/** The image itself first; none if that was invalid. */
+	std::vector<FImageData> Levels;
+	bool bSRGB = false;
+};
+
+/** What a panorama gives off, as shaders read it (FRenderer::PrepareEnvironment). */
+struct FPreparedEnvironment
+{
+	/** From sharp to blurred, as rougher surfaces reflect it; none if the panorama was invalid. */
+	std::vector<FHdrImage> Levels;
+	FSphericalHarmonics9 Irradiance;
+};
+
 /**
  * Forward renderer: draws every FMeshRendererComponent as seen by the first FCameraComponent, with depth testing,
  * one directional light with PCSS soft shadows in cascades, any number of point and spot lights with such shadows
@@ -152,8 +171,10 @@ class FWidgetRenderer;
  * The particles of FParticleSystemComponents, and trails, are drawn among the blended meshes (FParticleRenderer): of
  * both, what is farther away comes first. Particles that are meshes are drawn as all meshes are.
  *
- * Only what is in the image is drawn into it, and only what can cast a shadow into it is drawn for shadows. Copies of a
- * mesh whose materials have the same textures are drawn together, whatever their colours and other values.
+ * Only what is in the image is drawn into it, and only what can cast a shadow into it is drawn for shadows. What is
+ * behind something large is left out too (FOcclusionBuffer), and meshes in the distance are drawn with fewer triangles
+ * (FMeshData::Levels), as far as nobody can see that. Copies of a mesh whose materials have the same textures are drawn
+ * together, whatever their colours and other values.
  */
 class FRenderer
 {
@@ -186,6 +207,10 @@ public:
 	 */
 	FTextureId CreateTexture(const FImageData& Image, bool bGenerateMips = true, bool bSRGB = false);
 
+	/** Does the part of CreateTexture's work that needs no renderer: any thread can call it. */
+	static FPreparedTexture PrepareTexture(FImageData Image, bool bGenerateMips = true, bool bSRGB = false);
+	FTextureId CreateTexture(const FPreparedTexture& Texture);
+
 	bool IsValidTexture(FTextureId Id) const;
 	uint32 GetNumTextures() const { return static_cast<uint32>(Textures.size()); }
 
@@ -196,6 +221,10 @@ public:
 	 * Use it by adding an FEnvironmentComponent to an entity.
 	 */
 	FEnvironmentId CreateEnvironment(const FHdrImage& Image, uint32 MaxWidth = 512);
+
+	/** Does the part of CreateEnvironment's work that needs no renderer, nearly all of it: any thread can call it. */
+	static FPreparedEnvironment PrepareEnvironment(const FHdrImage& Image, uint32 MaxWidth = 512);
+	FEnvironmentId CreateEnvironment(const FPreparedEnvironment& Environment);
 
 	bool IsValidEnvironment(FEnvironmentId Id) const;
 	uint32 GetNumEnvironments() const { return static_cast<uint32>(Environments.size()); }
@@ -272,17 +301,35 @@ public:
 	void SetAmbientOcclusionSettings(const FAmbientOcclusionSettings& NewSettings) { AmbientOcclusion = NewSettings; }
 	const FAmbientOcclusionSettings& GetAmbientOcclusionSettings() const { return AmbientOcclusion; }
 
+	/**
+	 * Whether meshes, lights and particles that are behind something large are left out, which costs a little time and
+	 * changes nothing in the image. On by default; views of few meshes do without.
+	 */
+	void SetOcclusionCulling(bool bEnabled) { bOcclusionCulling = bEnabled; }
+
 	/** Of the last call of Render that had a camera. */
 	const FRenderStats& GetStats() const { return Stats; }
 
 private:
 	explicit FRenderer(FRenderDevice& InDevice);
 
+	/** A mesh itself, or a simpler version of it (FMeshLevel). */
+	struct FGpuMeshLevel
+	{
+		/** Its part of the index buffer. */
+		uint32 FirstIndex = 0;
+		uint32 NumIndices = 0;
+		float Error = 0.0f;
+		/** The same indices, for finding what it hides; none for the mesh itself, and if it has too many for that. */
+		std::vector<uint32> Indices;
+	};
+
 	struct FGpuMesh
 	{
 		nvrhi::BufferHandle VertexBuffer;
 		nvrhi::BufferHandle IndexBuffer;
-		uint32 IndexCount = 0;
+		/** The mesh itself first, then simpler and simpler ones. */
+		std::vector<FGpuMeshLevel> Levels;
 		FBounds Bounds;
 		FMeshGeometry Geometry;
 	};
@@ -338,7 +385,7 @@ private:
 	const FMaterialSet* GetMaterialSet(const FMeshRendererComponent& Material);
 	nvrhi::IGraphicsPipeline* GetSkyPipeline(nvrhi::IFramebuffer* Framebuffer);
 	/** Textures are typeless, so that a material can view an sRGB texture as linear data. */
-	nvrhi::TextureHandle UploadTexture(const FImageData& Image, bool bGenerateMips, bool bSRGB, const char* DebugName);
+	nvrhi::TextureHandle UploadTexture(const FPreparedTexture& Prepared, const char* DebugName);
 	// The bits of a mesh pipeline's key: the lowest are the pass (EMeshPass).
 	static constexpr uint32 PassKeyMask = 0xFFu;
 	static constexpr uint32 ClockwiseKey = 1u << 8;
@@ -358,10 +405,13 @@ private:
 	/** Makes the pipeline on first use. Framebuffer is the pass's; each pass always has the same formats. */
 	nvrhi::IGraphicsPipeline* GetMeshPipeline(uint32 Key, nvrhi::IFramebuffer* Framebuffer);
 	/**
-	 * Finds the scene's meshes for the passes of one image: fills Draws, and DrawOrder with them sorted so that those
-	 * that can be drawn together are next to each other. False if a material's binding set cannot be made.
+	 * Finds the scene's meshes for the passes of one image of ImageHeight pixels: fills Draws, and DrawOrder with them
+	 * sorted so that those that can be drawn together are next to each other. Each gets the simplest of its levels that
+	 * looks the same from View. False if a material's binding set cannot be made.
 	 */
-	bool GatherDraws(const FScene& Scene);
+	bool GatherDraws(const FScene& Scene, const FCameraView& View, uint32 ImageHeight);
+	/** Finds which of the visible Draws are behind others: fills Occlusion, and marks them. */
+	void FindHiddenDraws(const FCameraView& View, const glm::mat4& ViewProjection, uint32 Width, uint32 Height);
 	/**
 	 * Puts what a pass draws, as indices in Draws, into batches in that order, and adds what the shaders read of it to
 	 * Objects and Instances. False if a pipeline cannot be made.
@@ -506,6 +556,8 @@ private:
 	std::vector<FObjectData> Objects;
 	std::vector<uint32> Instances;
 	bool bLoggedTooManyObjects = false;
+	bool bOcclusionCulling = true;
+	FOcclusionBuffer Occlusion;
 	FRenderStats Stats;
 	std::unique_ptr<FLocalLighting> LocalLighting;
 	std::unique_ptr<FMeshSkinner> Skinner;
