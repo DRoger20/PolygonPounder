@@ -26,7 +26,8 @@ bool SameTuning(const FJointComponent& A, const FJointComponent& B)
 {
 	return A.bLimits == B.bLimits && A.LimitMin == B.LimitMin && A.LimitMax == B.LimitMax && A.bMotor == B.bMotor &&
 		   A.MotorSpeed == B.MotorSpeed && A.MotorForce == B.MotorForce && A.SpringFrequency == B.SpringFrequency &&
-		   A.SpringDamping == B.SpringDamping && A.bCollideConnected == B.bCollideConnected;
+		   A.SpringDamping == B.SpringDamping && A.bCollideConnected == B.bCollideConnected &&
+		   A.BreakForce == B.BreakForce && A.BreakTorque == B.BreakTorque;
 }
 
 /** Some vector of length one that is perpendicular to another of length one. */
@@ -101,6 +102,14 @@ void FJointSet::SyncJoint(const FScene& Scene,
 {
 	const FRegistry& Registry = Scene.GetRegistry();
 	FJoint& Joint = Joints[Entity];
+	if (Component.bBroken)
+	{
+		Release(Joint);
+		// Mended, it holds the bodies as they are then.
+		Joint.Placement.reset();
+		Joint.Problem.clear();
+		return;
+	}
 
 	std::string Problem;
 	const std::optional<FAttachment> Owner = FindAttachment(Scene, Entity, FindBody);
@@ -379,6 +388,70 @@ void FJointSet::UpdateIgnoredPairs()
 bool FJointSet::ShouldIgnoreContacts(JPH::BodyID A, JPH::BodyID B) const
 {
 	return std::binary_search(IgnoredPairs.begin(), IgnoredPairs.end(), MakePair(A, B));
+}
+
+std::pair<float, float> FJointSet::GetImpulses(const FJoint& Joint)
+{
+	// Motors are not counted: what they drive gives way.
+	switch (Joint.Settings.Type)
+	{
+		case EJointType::Fixed:
+		{
+			const JPH::FixedConstraint& Fixed = static_cast<const JPH::FixedConstraint&>(*Joint.Constraint);
+			return {Fixed.GetTotalLambdaPosition().Length(), Fixed.GetTotalLambdaRotation().Length()};
+		}
+		case EJointType::Ball:
+			return {static_cast<const JPH::PointConstraint&>(*Joint.Constraint).GetTotalLambdaPosition().Length(),
+					0.0f};
+		case EJointType::Hinge:
+		{
+			const JPH::HingeConstraint& Hinge = static_cast<const JPH::HingeConstraint&>(*Joint.Constraint);
+			const JPH::Vector<2> Twist = Hinge.GetTotalLambdaRotation();
+			return {Hinge.GetTotalLambdaPosition().Length(),
+					glm::length(glm::vec3(Twist[0], Twist[1], Hinge.GetTotalLambdaRotationLimits()))};
+		}
+		case EJointType::Slider:
+		{
+			const JPH::SliderConstraint& Slider = static_cast<const JPH::SliderConstraint&>(*Joint.Constraint);
+			const JPH::Vector<2> Pull = Slider.GetTotalLambdaPosition();
+			return {glm::length(glm::vec3(Pull[0], Pull[1], Slider.GetTotalLambdaPositionLimits())),
+					Slider.GetTotalLambdaRotation().Length()};
+		}
+		case EJointType::Distance:
+			return {std::abs(static_cast<const JPH::DistanceConstraint&>(*Joint.Constraint).GetTotalLambdaPosition()),
+					0.0f};
+	}
+	return {0.0f, 0.0f};
+}
+
+std::vector<FJointBreakEvent> FJointSet::BreakOverloaded(FScene& Scene, float DeltaSeconds)
+{
+	std::vector<FJointBreakEvent> Events;
+	for (auto& [Entity, Joint] : Joints)
+	{
+		const float BreakForce = Joint.Settings.BreakForce;
+		const float BreakTorque = Joint.Settings.BreakTorque;
+		if (Joint.Constraint == nullptr || (BreakForce <= 0.0f && BreakTorque <= 0.0f))
+		{
+			continue;
+		}
+		const auto [Impulse, AngularImpulse] = GetImpulses(Joint);
+		const float Force = Impulse / DeltaSeconds;
+		const float Torque = AngularImpulse / DeltaSeconds;
+		const bool bTornOff = BreakForce > 0.0f && Force > BreakForce;
+		if (!bTornOff && !(BreakTorque > 0.0f && Torque > BreakTorque))
+		{
+			continue;
+		}
+		Scene.GetRegistry().GetComponent<FJointComponent>(Entity).bBroken = true;
+		Events.push_back({Entity, Joint.Placement->Owner, Joint.Placement->Connected, bTornOff ? Force : Torque});
+		Release(Joint);
+	}
+	// The same ones in the same order in each run.
+	std::sort(Events.begin(),
+			  Events.end(),
+			  [](const FJointBreakEvent& A, const FJointBreakEvent& B) { return A.Joint.Index < B.Joint.Index; });
+	return Events;
 }
 
 void FJointSet::WriteBack(FScene& Scene) const

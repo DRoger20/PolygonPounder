@@ -16,9 +16,26 @@
 
 #include <functional>
 
-/** Hears that a character started or stopped touching a part of a body; the body may be gone when it stops. */
-using FCharacterTouch =
-	std::function<void(JPH::BodyID Character, JPH::BodyID Other, JPH::SubShapeID Part, bool bTouches)>;
+/** A character started or stopped touching a part of a body. The body may be gone when it stops. */
+struct FCharacterTouch
+{
+	JPH::BodyID Character;
+	JPH::BodyID Other;
+	JPH::SubShapeID Part;
+	bool bTouches = false;
+
+	// How they met, when they start to touch.
+
+	glm::vec3 Position{0.0f};
+	/** Towards the character. */
+	glm::vec3 Normal{0.0f};
+	/** How fast they come together along the normal. */
+	float Speed = 0.0f;
+	/** The change of momentum that stops that. */
+	float Impulse = 0.0f;
+};
+
+using FCharacterTouched = std::function<void(const FCharacterTouch& Touch)>;
 
 /**
  * Moves one character through the physics world as its FCharacterComponent asks. Jolt's virtual character finds the way
@@ -30,13 +47,17 @@ using FCharacterTouch =
 class FCharacter final : private JPH::CharacterContactListener
 {
 public:
-	/** Check GetBody afterwards. InOnTouch is called during Move and Settle only. */
+	/**
+	 * It walks with Shape, a single one, and has BodyShape to the rest of the world. Check GetBody afterwards.
+	 * InOnTouch is called during Move and Settle only.
+	 */
 	FCharacter(JPH::PhysicsSystem& InSystem,
 			   const JPH::Shape& Shape,
+			   const JPH::Shape& BodyShape,
 			   const glm::vec3& Position,
 			   const glm::quat& Rotation,
 			   JPH::ObjectLayer Layer,
-			   FCharacterTouch InOnTouch);
+			   FCharacterTouched InOnTouch);
 	~FCharacter() override;
 
 	FCharacter(const FCharacter&) = delete;
@@ -46,9 +67,12 @@ public:
 	JPH::BodyID GetBody() const { return Character->GetInnerBodyID(); }
 
 	glm::vec3 GetPosition() const;
+	/** The one it was left with by the last Move. */
+	const glm::vec3& GetVelocity() const { return LastVelocity; }
 
 	/** Keeps the velocity and where the character is, even if the new shape does not fit there. */
 	void SetShape(const JPH::Shape& Shape, JPH::TempAllocator& Allocator);
+	void SetBodyShape(const JPH::Shape& BodyShape) { Character->SetInnerBodyShape(&BodyShape); }
 	/** Puts it somewhere else. What it stood on stays behind. */
 	void Teleport(const glm::vec3& Position);
 	void SetRotation(const glm::quat& Rotation);
@@ -103,7 +127,7 @@ private:
 	bool HasGroundBelow(float Depth, const JPH::BodyFilter& Filter) const;
 
 	JPH::PhysicsSystem& System;
-	FCharacterTouch OnTouch;
+	FCharacterTouched OnTouch;
 	JPH::Ref<JPH::CharacterVirtual> Character;
 
 	/** Its horizontal velocity relative to the ground, as if the ground were level. Only means something on it. */

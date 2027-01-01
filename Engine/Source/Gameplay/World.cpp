@@ -399,7 +399,7 @@ bool UWorld::LineTraceSingle(
 	{
 		return false;
 	}
-	OutHit = {GetActor(Hit.Entity), Hit.Position, Hit.Normal, Hit.Distance};
+	OutHit = {GetActor(Hit.Entity), Hit.Position, Hit.Normal, Hit.Distance, GetActor(Hit.Collider)};
 	return true;
 }
 
@@ -504,7 +504,7 @@ std::vector<FScriptEntry> UWorld::GetLiveClasses(FEntity Entity) const
 void UWorld::FixedUpdate(double FixedDeltaSeconds)
 {
 	FollowScene();
-	DeliverContacts();
+	DeliverPhysicsEvents();
 	const size_t NumActors = Actors.size();
 	for (size_t Index = 0; Index < NumActors; ++Index)
 	{
@@ -920,7 +920,9 @@ void UWorld::EndActor(AActor& Actor, EEndPlayReason Reason)
 			const auto Other = ActorsByEntity.find(Contact.A == Actor.Entity ? Contact.B : Contact.A);
 			if (Other != ActorsByEntity.end())
 			{
-				NotifyContact(*Other->second, Actor, Contact.bTrigger, false);
+				FImpact Impact;
+				Impact.Other = &Actor;
+				NotifyContact(*Other->second, Contact.bTrigger, false, Impact);
 			}
 		}
 		if (const APawn* Pawn = Cast<APawn>(&Actor); Pawn != nullptr && Pawn->GetController() != nullptr)
@@ -989,7 +991,7 @@ void UWorld::FreeEndedObjects()
 
 // ---- Contacts ----
 
-void UWorld::DeliverContacts()
+void UWorld::DeliverPhysicsEvents()
 {
 	if (Desc.Physics == nullptr || Desc.Physics->GetStepCount() == DeliveredStep)
 	{
@@ -1015,11 +1017,57 @@ void UWorld::DeliverContacts()
 			continue;
 		}
 		Contacts.push_back({Event.EntityA, Event.EntityB, Event.bTrigger});
-		NotifyContact(*ActorA, *ActorB, Event.bTrigger, true);
+		FImpact Impact;
+		Impact.Other = ActorB;
+		Impact.Location = Event.Position;
+		Impact.Normal = Event.Normal;
+		Impact.Speed = Event.Speed;
+		Impact.Impulse = Event.Impulse;
+		Impact.Collider = Event.ColliderA.IsNull() ? ActorA : GetActor(Event.ColliderA);
+		Impact.OtherCollider = Event.ColliderB.IsNull() ? ActorB : GetActor(Event.ColliderB);
+		NotifyContact(*ActorA, Event.bTrigger, true, Impact);
 		// The first may have destroyed either.
 		if (!ActorA->bPendingKill)
 		{
-			NotifyContact(*ActorB, *ActorA, Event.bTrigger, true);
+			Impact.Other = ActorA;
+			Impact.Normal = -Impact.Normal;
+			std::swap(Impact.Collider, Impact.OtherCollider);
+			NotifyContact(*ActorB, Event.bTrigger, true, Impact);
+		}
+	}
+	DeliverJointBreaks();
+}
+
+void UWorld::DeliverJointBreaks()
+{
+	for (const FJointBreakEvent& Event : Desc.Physics->GetJointBreakEvents())
+	{
+		// Each hears of it once, whichever of them has the joint.
+		std::vector<FEntity> Entities;
+		for (const FEntity Entity : {Event.Joint, Event.EntityA, Event.EntityB})
+		{
+			if (ActorsByEntity.contains(Entity) &&
+				std::find(Entities.begin(), Entities.end(), Entity) == Entities.end())
+			{
+				Entities.push_back(Entity);
+			}
+		}
+		for (const FEntity Entity : Entities)
+		{
+			AActor* const Joint = GetActor(Event.Joint);
+			AActor* const Actor = GetActor(Entity);
+			if (Joint == nullptr || Actor == nullptr)
+			{
+				continue;
+			}
+			Actor->NotifyJointBroken(Joint);
+			for (size_t Index = 0; Index < Actor->Components.size() && !Actor->bPendingKill; ++Index)
+			{
+				if (!Actor->Components[Index]->bPendingKill)
+				{
+					Actor->Components[Index]->NotifyJointBroken(Joint);
+				}
+			}
 		}
 	}
 }
@@ -1045,13 +1093,16 @@ void UWorld::EndContact(FEntity A, FEntity B)
 	}
 	AActor& First = *ActorA->second;
 	AActor& Second = *ActorB->second;
-	NotifyContact(First, Second, bTrigger, false);
-	NotifyContact(Second, First, bTrigger, false);
+	FImpact Impact;
+	Impact.Other = &Second;
+	NotifyContact(First, bTrigger, false, Impact);
+	Impact.Other = &First;
+	NotifyContact(Second, bTrigger, false, Impact);
 }
 
-void UWorld::NotifyContact(AActor& Actor, AActor& Other, bool bTrigger, bool bBegin)
+void UWorld::NotifyContact(AActor& Actor, bool bTrigger, bool bBegin, const FImpact& Impact)
 {
-	const auto Notify = [&Other, bTrigger, bBegin](auto& Receiver)
+	const auto Notify = [&Impact, bTrigger, bBegin](auto& Receiver)
 	{
 		if (Receiver.IsPendingKill())
 		{
@@ -1059,11 +1110,11 @@ void UWorld::NotifyContact(AActor& Actor, AActor& Other, bool bTrigger, bool bBe
 		}
 		if (bTrigger)
 		{
-			bBegin ? Receiver.NotifyActorBeginOverlap(&Other) : Receiver.NotifyActorEndOverlap(&Other);
+			bBegin ? Receiver.NotifyActorBeginOverlap(Impact.Other) : Receiver.NotifyActorEndOverlap(Impact.Other);
 		}
 		else
 		{
-			bBegin ? Receiver.NotifyHit(&Other) : Receiver.NotifyEndHit(&Other);
+			bBegin ? Receiver.NotifyImpact(Impact) : Receiver.NotifyEndHit(Impact.Other);
 		}
 	};
 	Notify(Actor);

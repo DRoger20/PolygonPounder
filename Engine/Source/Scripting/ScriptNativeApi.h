@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 12;
+	static constexpr uint32 CurrentVersion = 13;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -85,15 +85,15 @@ struct FScriptNativeApi
 
 	/**
 	 * Closest non-trigger hit along a ray from Origin in Direction (any length but zero) within MaxDistance, ignoring
-	 * IgnoreEntity (0 for none) and colliders in none of the Layers. Returns 1 and writes the entity and seven floats
-	 * (position, normal, distance) for a hit, 0 for none.
+	 * IgnoreEntity (0 for none) and colliders in none of the Layers. Returns 1 and writes two entities (the body's and
+	 * the collider's) and seven floats (position, normal, distance) for a hit, 0 for none.
 	 */
 	int32 (*Raycast)(const float* Origin,
 					 const float* Direction,
 					 float MaxDistance,
 					 uint64 IgnoreEntity,
 					 uint32 Layers,
-					 uint64* OutEntity,
+					 uint64* OutEntities,
 					 float* OutHit);
 	/**
 	 * Number of entities whose colliders overlap the sphere and are in one of the Layers; *OutEntities stays valid
@@ -204,7 +204,10 @@ enum class EScriptEvent : int32
 	FixedUpdate = 2,
 	/** Calls OnDestroy and frees the instance. */
 	Destroy = 3,
-	/** The collision events, passed to FScriptManagedApi::CallScriptWithEntity with the other entity. */
+	/**
+	 * The collision events, passed to FScriptManagedApi::CallScriptWithEntity with the other entity, but for
+	 * CollisionEnter, which has CallScriptWithCollision.
+	 */
 	CollisionEnter = 4,
 	CollisionExit = 5,
 	TriggerEnter = 6,
@@ -219,6 +222,8 @@ enum class EScriptEvent : int32
 	ButtonClicked = 13,
 	/** In place of Update while the game is paused. */
 	PausedUpdate = 14,
+	/** A joint broke, passed to CallScriptWithEntity with the joint's entity. */
+	JointBroken = 15,
 };
 
 /**
@@ -233,7 +238,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 12;
+	static constexpr uint32 CurrentVersion = 13;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;
@@ -278,6 +283,12 @@ struct FScriptManagedApi
 	 * handle. Returns as CallScript does.
 	 */
 	int32 (*CallScriptWithEntity)(intptr_t Script, int32 Event, uint64 Other) = nullptr;
+	/**
+	 * Runs CollisionEnter. Entities are the other one, the one with the script's collider and the one with the other
+	 * collider; Hit is the position, the normal towards the script's entity, the speed and the impulse. Returns as
+	 * CallScript does.
+	 */
+	int32 (*CallScriptWithCollision)(intptr_t Script, const uint64* Entities, const float* Hit) = nullptr;
 	/**
 	 * Calls AddField for every script field of a live instance with its current value, as DescribeScript does for a
 	 * class. Returns 0 on success, negative for an unknown script or a getter that threw (logged).

@@ -45,9 +45,11 @@ Legend: [x] done, [~] in progress, [ ] not started. Update this file with every 
 - [x] Physics: convex hull and triangle mesh colliders from any mesh asset or the mesh the entity draws, scaled and mirrored with it, one contact event per pair of entities, and fast bodies swept so they do not pass through thin surfaces
 - [x] Physics: collision layers, 32 per collider as bit masks (`Layers`, `CollidesWith`) that can change while bodies live, for collisions, triggers, raycasts and overlaps, in the inspector and from C#; bodies at rest wake when what holds them changes, and still touch while they sleep
 - [x] Physics: joints between bodies or to the world (`Joint`: fixed, ball, hinge, slider, distance) with limits, springs and motors, several per body through child entities, with the joint's angle or position readable by scripts
-- [ ] Physics: joints that break, motors that go to a position, joints and colliders drawn in the editor's viewport
+- [x] Physics: joints that break (`BreakForce`, `BreakTorque`, `Broken`), of which both bodies' actors and scripts hear
+- [ ] Physics: motors that go to a position, joints drawn in the editor's viewport
 - [x] Physics: character controller (`Character`, in place of a `RigidBody`): walks on slopes and steps up to limits, slides along walls, jumps and falls, rides moving and turning platforms, pushes bodies with limited force, flies without gravity, crouches by changing its collider; with collision events, triggers, layers, joints, forces and impulses like other bodies, driven from C#
-- [ ] Physics: compound colliders (several shapes on one body)
+- [x] Physics: bodies of several colliders: those of entities below a body are its parts, each with its own friction and bounce; triggers and what hangs on bones go along with it instead; the selected body's colliders are drawn in the editor's viewport
+- [x] Physics: hits say where, how fast and how hard, and with which collider (`AActor::NotifyImpact`, C# `OnCollisionEnter(Collision)`), and so do rays
 - [ ] Names for collision layers in `Project.json`, shown by the inspector and usable in scene files and scripts
 - [x] Audio: miniaudio 0.11.26 behind `FAudioEngine`; WAV/FLAC/MP3/Ogg decoding, PCM sounds, audio source + listener components, 3D panning and distance attenuation (none/inverse/linear/exponential), volume, pitch, looping, play/stop/pause, one-shots, voice limit, master volume, device/manual/silent output modes, `FAudioSystem`
 - [x] Audio: volume groups, streaming of long files and reverb (see Sound for whole games in Phase 8; the Doppler effect and filters are under Sound, later)

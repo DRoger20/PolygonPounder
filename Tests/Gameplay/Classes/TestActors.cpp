@@ -76,6 +76,11 @@ void URecorderComponent::NotifyActorBeginOverlap(AActor* Other)
 	Record(*GetOwner(), GetName() + ".BeginOverlap " + Other->GetName());
 }
 
+void URecorderComponent::NotifyJointBroken(AActor* Joint)
+{
+	Record(*GetOwner(), GetName() + ".JointBroken " + Joint->GetName());
+}
+
 std::function<void(ATestActor&)> ATestActor::OnBeginPlay;
 
 ATestActor::ATestActor()
@@ -124,6 +129,12 @@ void ATestActor::EndPlay(EEndPlayReason Reason)
 	Super::EndPlay(Reason);
 }
 
+void ATestActor::NotifyImpact(const FImpact& Impact)
+{
+	LastImpact = Impact;
+	Super::NotifyImpact(Impact);
+}
+
 void ATestActor::NotifyHit(AActor* Other)
 {
 	Record(*this, "Hit " + Other->GetName());
@@ -137,6 +148,15 @@ void ATestActor::NotifyEndHit(AActor* Other)
 void ATestActor::NotifyActorBeginOverlap(AActor* Other)
 {
 	Record(*this, "BeginOverlap " + Other->GetName());
+}
+
+void ATestActor::NotifyJointBroken(AActor* Joint)
+{
+	Record(*this, "JointBroken " + Joint->GetName());
+	if (OnJointBroken)
+	{
+		OnJointBroken(*this);
+	}
 }
 
 void ATestActor::NotifyActorEndOverlap(AActor* Other)

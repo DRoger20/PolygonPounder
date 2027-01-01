@@ -18,8 +18,10 @@
 #include <glm/gtc/type_ptr.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstring>
+#include <functional>
 #include <iterator>
 #include <optional>
 #include <string>
@@ -904,7 +906,7 @@ int32 NativeRaycast(const float* Origin,
 					float MaxDistance,
 					uint64 IgnoreHandle,
 					uint32 Layers,
-					uint64* OutEntity,
+					uint64* OutEntities,
 					float* OutHit)
 {
 	IPhysicsWorld* Physics = GetPhysics();
@@ -920,7 +922,8 @@ int32 NativeRaycast(const float* Origin,
 	{
 		return 0;
 	}
-	*OutEntity = FScriptHost::ToHandle(Hit.Entity);
+	OutEntities[0] = FScriptHost::ToHandle(Hit.Entity);
+	OutEntities[1] = FScriptHost::ToHandle(Hit.Collider);
 	const float Values[7] = {
 		Hit.Position.x, Hit.Position.y, Hit.Position.z, Hit.Normal.x, Hit.Normal.y, Hit.Normal.z, Hit.Distance};
 	std::copy(std::begin(Values), std::end(Values), OutHit);
@@ -1817,7 +1820,7 @@ struct FScriptHost::FImpl
 	}
 
 	/** Passes the collision events of a physics step not delivered yet to the scripts of the entities involved. */
-	void DeliverCollisions(FScene& Scene)
+	void DeliverPhysicsEvents(FScene& Scene)
 	{
 		IPhysicsWorld* Physics = Context.Physics;
 		if (Physics == nullptr || Physics->GetStepCount() == DeliveredStep)
@@ -1827,14 +1830,35 @@ struct FScriptHost::FImpl
 		DeliveredStep = Physics->GetStepCount();
 		// A copy, so nothing a script does while handling one event can change the list being walked.
 		const std::vector<FCollisionEvent> Events = Physics->GetCollisionEvents();
+		const std::vector<FJointBreakEvent> JointBreaks = Physics->GetJointBreakEvents();
 		for (const FCollisionEvent& Event : Events)
 		{
 			const bool bBegin = Event.Type == ECollisionEventType::Begin;
-			const EScriptEvent ScriptEvent =
-				Event.bTrigger ? (bBegin ? EScriptEvent::TriggerEnter : EScriptEvent::TriggerExit)
-							   : (bBegin ? EScriptEvent::CollisionEnter : EScriptEvent::CollisionExit);
+			if (bBegin && !Event.bTrigger)
+			{
+				const FEntity ColliderA = Event.ColliderA.IsNull() ? Event.EntityA : Event.ColliderA;
+				const FEntity ColliderB = Event.ColliderB.IsNull() ? Event.EntityB : Event.ColliderB;
+				CallWithCollision(Scene, Event.EntityA, {Event.EntityB, ColliderA, ColliderB}, Event, Event.Normal);
+				CallWithCollision(Scene, Event.EntityB, {Event.EntityA, ColliderB, ColliderA}, Event, -Event.Normal);
+				continue;
+			}
+			const EScriptEvent ScriptEvent = !Event.bTrigger ? EScriptEvent::CollisionExit
+											 : bBegin		 ? EScriptEvent::TriggerEnter
+															 : EScriptEvent::TriggerExit;
 			CallWithEntity(Scene, Event.EntityA, ScriptEvent, Event.EntityB);
 			CallWithEntity(Scene, Event.EntityB, ScriptEvent, Event.EntityA);
+		}
+		for (const FJointBreakEvent& Break : JointBreaks)
+		{
+			CallWithEntity(Scene, Break.Joint, EScriptEvent::JointBroken, Break.Joint);
+			if (Break.EntityA != Break.Joint)
+			{
+				CallWithEntity(Scene, Break.EntityA, EScriptEvent::JointBroken, Break.Joint);
+			}
+			if (Break.EntityB != Break.Joint)
+			{
+				CallWithEntity(Scene, Break.EntityB, EScriptEvent::JointBroken, Break.Joint);
+			}
 		}
 	}
 
@@ -1864,8 +1888,42 @@ struct FScriptHost::FImpl
 		}
 	}
 
+	/**
+	 * Tells an entity's started scripts that it touches another one. Entities are as in
+	 * FScriptManagedApi::CallScriptWithCollision.
+	 */
+	void CallWithCollision(FScene& Scene,
+						   FEntity Entity,
+						   const std::array<FEntity, 3>& Entities,
+						   const FCollisionEvent& Event,
+						   const glm::vec3& Normal)
+	{
+		const std::array<uint64, 3> Handles = {ToHandle(Entities[0]), ToHandle(Entities[1]), ToHandle(Entities[2])};
+		const std::array<float, 8> Hit = {Event.Position.x,
+										  Event.Position.y,
+										  Event.Position.z,
+										  Normal.x,
+										  Normal.y,
+										  Normal.z,
+										  Event.Speed,
+										  Event.Impulse};
+		ForEachStarted(Scene,
+					   Entity,
+					   [&](intptr_t Handle)
+					   { ManagedApi.CallScriptWithCollision(Handle, Handles.data(), Hit.data()); });
+	}
+
 	/** Runs an event about another entity on an entity's started scripts. */
 	void CallWithEntity(FScene& Scene, FEntity Entity, EScriptEvent Event, FEntity Other)
+	{
+		ForEachStarted(Scene,
+					   Entity,
+					   [&](intptr_t Handle)
+					   { ManagedApi.CallScriptWithEntity(Handle, static_cast<int32>(Event), ToHandle(Other)); });
+	}
+
+	/** Calls a function with the handle of each of an entity's started scripts. */
+	void ForEachStarted(FScene& Scene, FEntity Entity, const std::function<void(intptr_t Handle)>& Function)
 	{
 		const FRegistry& Registry = Scene.GetRegistry();
 		for (intptr_t Handle : GetStartedHandles(Entity))
@@ -1873,7 +1931,7 @@ struct FScriptHost::FImpl
 			// An earlier handler may have destroyed the entity or removed its scripts; they are cleaned up next Sync.
 			if (Registry.IsValid(Entity) && Registry.HasComponent<FScriptComponent>(Entity))
 			{
-				ManagedApi.CallScriptWithEntity(Handle, static_cast<int32>(Event), ToHandle(Other));
+				Function(Handle);
 			}
 		}
 	}
@@ -2166,7 +2224,7 @@ void FScriptHost::FixedUpdate(FScene& Scene, double FixedDeltaSeconds)
 	Impl->FixedDeltaSeconds = static_cast<float>(FixedDeltaSeconds);
 	Impl->PublishTime(static_cast<float>(FixedDeltaSeconds));
 	Impl->Sync(Scene);
-	Impl->DeliverCollisions(Scene);
+	Impl->DeliverPhysicsEvents(Scene);
 	Impl->Broadcast(Scene, EScriptEvent::FixedUpdate, static_cast<float>(FixedDeltaSeconds));
 }
 

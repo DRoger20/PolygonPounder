@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Gameplay/GameTypes.h"
 #include "Gameplay/Object.h"
 
 #include "Gameplay/ActorComponent.generated.h"
@@ -17,6 +18,25 @@ enum class EEndPlayReason : uint8
 	LevelTransition,
 	/** The game ends, or the editor stops playing. */
 	Quit,
+};
+
+/** How an actor met another one, with colliders that are solid for each other. */
+struct FImpact
+{
+	/** The other actor, never null. */
+	AActor* Other = nullptr;
+	/** Where they met. */
+	FVector Location{0.0f};
+	/** Points from the other's surface to this actor. */
+	FVector Normal{0.0f, 1.0f, 0.0f};
+	/** How fast they came together there, in metres per second along Normal. */
+	float Speed = 0.0f;
+	/** How hard that was, in newton seconds: the change of momentum that stopped them. */
+	float Impulse = 0.0f;
+	/** The actor whose collider was touched: this one, or one below it whose collider is a part of its body. */
+	AActor* Collider = nullptr;
+	/** The same of the other one. */
+	AActor* OtherCollider = nullptr;
 };
 
 /** When an actor or component ticks. Set it in the constructor. */
@@ -57,10 +77,14 @@ public:
 	virtual void EndPlay(EEndPlayReason Reason) { (void)Reason; }
 
 	/** The actor started to touch another, or stopped: see AActor. Other is never null. */
+	virtual void NotifyImpact(const FImpact& Impact) { NotifyHit(Impact.Other); }
 	virtual void NotifyHit(AActor* Other) { (void)Other; }
 	virtual void NotifyEndHit(AActor* Other) { (void)Other; }
 	virtual void NotifyActorBeginOverlap(AActor* Other) { (void)Other; }
 	virtual void NotifyActorEndOverlap(AActor* Other) { (void)Other; }
+
+	/** A joint that held the actor broke: see AActor. */
+	virtual void NotifyJointBroken(AActor* Joint) { (void)Joint; }
 
 	/** The actor it is part of. Null in its constructor. */
 	AActor* GetOwner() const { return Owner; }

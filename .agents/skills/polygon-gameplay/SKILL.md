@@ -54,8 +54,9 @@ public:
 - Constructors only set members and make components: there is no entity, world or position yet. Do the rest in
   `BeginPlay`, when every object of the scene exists and has its saved values.
 - Override `Tick` (every frame; `PrimaryActorTick` can slow it down or turn it off), `FixedTick` (with physics, for
-  forces), `EndPlay`, `NotifyHit`/`NotifyEndHit` (colliders that touch) and `NotifyActorBeginOverlap`/`EndOverlap`
-  (triggers). Components have `TickComponent` and the same events through their owner.
+  forces), `EndPlay`, `NotifyHit`/`NotifyEndHit` (colliders that touch), `NotifyActorBeginOverlap`/`EndOverlap`
+  (triggers) and `NotifyJointBroken`. `NotifyImpact(const FImpact&)` in place of `NotifyHit` says where, how fast and how
+  hard, and with which collider: for sounds, sparks and damage from a fall. Components have `TickComponent` and the same events through their owner.
 - Move and look with `GetActorLocation`, `SetActorLocation`, `AddActorWorldRotation(FRotator(Pitch, Yaw, Roll))`,
   `GetActorForwardVector` (-Z) and the like; units are metres, +Y is up. The scene's data components (Transform,
   MeshRenderer, RigidBody, Character, AudioSource...) are reached with `FindComponent<FRigidBodyComponent>()`, which

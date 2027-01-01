@@ -3,6 +3,7 @@
 // Private to the physics module, because it includes Jolt.
 
 #include "Core/Components.h"
+#include "Core/PhysicsTypes.h"
 #include "Core/Scene.h"
 
 #include <Jolt/Jolt.h>
@@ -48,6 +49,12 @@ public:
 
 	/** Lets go of a body that is about to be destroyed. Its joints come back as they were if it is made again. */
 	void ReleaseBody(JPH::BodyID Body);
+
+	/**
+	 * Breaks the joints that were pulled harder than they bear in the step that ended, whose last part took
+	 * DeltaSeconds: they let go, and their components are bBroken.
+	 */
+	std::vector<FJointBreakEvent> BreakOverloaded(FScene& Scene, float DeltaSeconds);
 
 	/** Writes FJointComponent::Position. To be called after each step. */
 	void WriteBack(FScene& Scene) const;
@@ -113,6 +120,8 @@ private:
 	/** Works out the joint's frames from where the bodies are now. */
 	static void Place(FJoint& Joint, const FPlacement& Placement, const FJointBody& Owner, const FJointBody& Connected);
 	void CreateConstraint(FJoint& Joint);
+	/** What the joint did in the last step to hold the bodies: newton seconds, and newton metre seconds. */
+	static std::pair<float, float> GetImpulses(const FJoint& Joint);
 	/** Gives the constraint the limits, spring and motor of the joint's settings. */
 	static void Tune(FJoint& Joint);
 	void Release(FJoint& Joint);

@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Numerics;
 using System.Reflection;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
@@ -13,7 +14,7 @@ namespace PolygonPounder.Internal;
 [StructLayout(LayoutKind.Sequential)]
 internal unsafe struct ManagedApi
 {
-	public const uint CurrentVersion = 12;
+	public const uint CurrentVersion = 13;
 
 	public uint StructSize;
 	public uint Version;
@@ -27,6 +28,7 @@ internal unsafe struct ManagedApi
 	public delegate* unmanaged[Cdecl]<byte*, int, void*, delegate* unmanaged[Cdecl]<void*, byte*, int, int, int, void*, int, void>, int>
 		DescribeScript;
 	public delegate* unmanaged[Cdecl]<nint, int, ulong, int> CallScriptWithEntity;
+	public delegate* unmanaged[Cdecl]<nint, ulong*, float*, int> CallScriptWithCollision;
 	public delegate* unmanaged[Cdecl]<nint, void*, delegate* unmanaged[Cdecl]<void*, byte*, int, int, int, void*, int, void>, int>
 		CaptureScriptFields;
 	public delegate* unmanaged[Cdecl]<void> UnloadScripts;
@@ -55,6 +57,7 @@ internal static unsafe class Bridge
 	private const int EventButtonReleased = 12;
 	private const int EventButtonClicked = 13;
 	private const int EventPausedUpdate = 14;
+	private const int EventJointBroken = 15;
 
 	private const int StatusOk = 0;
 	private const int StatusScriptThrew = 1;
@@ -91,6 +94,7 @@ internal static unsafe class Bridge
 			managed->SetScriptField = &SetScriptField;
 			managed->DescribeScript = &DescribeScript;
 			managed->CallScriptWithEntity = &CallScriptWithEntity;
+			managed->CallScriptWithCollision = &CallScriptWithCollision;
 			managed->CaptureScriptFields = &CaptureScriptFields;
 			managed->UnloadScripts = &UnloadScripts;
 			managed->GetUnloadingContextCount = &GetUnloadingContextCount;
@@ -309,6 +313,29 @@ internal static unsafe class Bridge
 	}
 
 	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
+	private static int CallScriptWithCollision(nint handle, ulong* entities, float* hit)
+	{
+		if (!s_LiveScripts.Contains(handle))
+		{
+			return StatusFailed;
+		}
+		var script = (Script)GCHandle.FromIntPtr(handle).Target!;
+		try
+		{
+			script.OnCollisionEnter(new Collision(new Entity(entities[0]), new Entity(entities[1]),
+				new Entity(entities[2]), new Vector3(hit[0], hit[1], hit[2]), new Vector3(hit[3], hit[4], hit[5]),
+				hit[6], hit[7]));
+			return StatusOk;
+		}
+		catch (Exception exception)
+		{
+			ReportFailure($"Script '{script.GetType().FullName}' on {SafeDescribe(script.Entity.Handle)} threw in " +
+						  EventName(EventCollisionEnter), exception);
+			return StatusScriptThrew;
+		}
+	}
+
+	[UnmanagedCallersOnly(CallConvs = new[] { typeof(CallConvCdecl) })]
 	private static int CallScriptWithEntity(nint handle, int scriptEvent, ulong other)
 	{
 		if (!s_LiveScripts.Contains(handle))
@@ -321,9 +348,6 @@ internal static unsafe class Bridge
 		{
 			switch (scriptEvent)
 			{
-				case EventCollisionEnter:
-					script.OnCollisionEnter(otherEntity);
-					break;
 				case EventCollisionExit:
 					script.OnCollisionExit(otherEntity);
 					break;
@@ -332,6 +356,9 @@ internal static unsafe class Bridge
 					break;
 				case EventTriggerExit:
 					script.OnTriggerExit(otherEntity);
+					break;
+				case EventJointBroken:
+					script.OnJointBroken(otherEntity);
 					break;
 				case EventButtonHovered:
 					script.OnButtonHovered(otherEntity);
@@ -508,6 +535,7 @@ internal static unsafe class Bridge
 		EventCollisionExit => "OnCollisionExit",
 		EventTriggerEnter => "OnTriggerEnter",
 		EventTriggerExit => "OnTriggerExit",
+		EventJointBroken => "OnJointBroken",
 		EventReloaded => "OnReloaded",
 		EventButtonHovered => "OnButtonHovered",
 		EventButtonUnhovered => "OnButtonUnhovered",

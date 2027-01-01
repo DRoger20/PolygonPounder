@@ -408,6 +408,126 @@ TEST_CASE("Anchors are in the space of the entity, whatever its scale, rotation 
 	CHECK_FALSE(IsNear(Fixture.Transform(Box).Position, Start, 0.2f));
 }
 
+TEST_CASE("A joint breaks when more pulls at it than it bears")
+{
+	FJointFixture Fixture;
+	const FEntity Lamp = Fixture.MakeBox(glm::vec3(0.0f, 5.0f, 0.0f), "Lamp");
+	Fixture.Body(Lamp).Mass = 2.0f;
+	FJointComponent& Hook = Fixture.AddJoint(Lamp, EJointType::Ball);
+	Hook.Anchor = glm::vec3(0.0f, 0.5f, 0.0f);
+	// It weighs 19.6 N.
+	Hook.BreakForce = 25.0f;
+	Fixture.StepSeconds(1.0);
+	CHECK(Fixture.Transform(Lamp).Position.y == doctest::Approx(5.0f).epsilon(0.01));
+	CHECK_FALSE(Fixture.Joint(Lamp).bBroken);
+	CHECK(Fixture.World->GetJointBreakEvents().empty());
+
+	// Ten newtons more are too much.
+	Fixture.World->AddForce(Lamp, glm::vec3(0.0f, -10.0f, 0.0f));
+	Fixture.Step();
+	REQUIRE(Fixture.World->GetJointBreakEvents().size() == 1);
+	const FJointBreakEvent Event = Fixture.World->GetJointBreakEvents()[0];
+	CHECK(Event.Joint == Lamp);
+	CHECK(Event.EntityA == Lamp);
+	CHECK(Event.EntityB.IsNull());
+	CHECK(Event.Load == doctest::Approx(29.6f).epsilon(0.05));
+	CHECK(Fixture.Joint(Lamp).bBroken);
+	Fixture.StepSeconds(0.5);
+	CHECK(Fixture.World->GetJointBreakEvents().empty());
+	const float Height = Fixture.Transform(Lamp).Position.y;
+	CHECK(Height < 4.0f);
+
+	// Mended, it holds the lamp where that is now.
+	Fixture.Joint(Lamp).bBroken = false;
+	Fixture.Joint(Lamp).BreakForce = 0.0f;
+	Fixture.Body(Lamp).LinearVelocity = glm::vec3(0.0f);
+	Fixture.StepSeconds(1.0);
+	CHECK(Fixture.Transform(Lamp).Position.y == doctest::Approx(Height).epsilon(0.02));
+	Fixture.World->AddForce(Lamp, glm::vec3(0.0f, -10000.0f, 0.0f));
+	Fixture.Step();
+	CHECK_FALSE(Fixture.Joint(Lamp).bBroken);
+}
+
+TEST_CASE("Joints break when they are twisted, each kind at what it holds")
+{
+	for (const EJointType Type : {EJointType::Fixed, EJointType::Hinge, EJointType::Slider})
+	{
+		CAPTURE(static_cast<int32>(Type));
+		FJointFixture Fixture;
+		const FEntity Sign = Fixture.MakeBox(glm::vec3(0.0f, 5.0f, 0.0f), "Sign");
+		Fixture.Body(Sign).GravityScale = 0.0f;
+		// What turns around X is not what a hinge around Z lets go round.
+		FJointComponent& Joint = Fixture.AddJoint(Sign, Type);
+		Joint.Axis = glm::vec3(0.0f, 0.0f, 1.0f);
+		Joint.BreakTorque = 10.0f;
+		Joint.BreakForce = 1000.0f;
+		for (int32 Step = 0; Step < 10; ++Step)
+		{
+			Fixture.World->AddTorque(Sign, glm::vec3(8.0f, 0.0f, 0.0f));
+			Fixture.Step();
+		}
+		CHECK_FALSE(Fixture.Joint(Sign).bBroken);
+		Fixture.World->AddTorque(Sign, glm::vec3(12.0f, 0.0f, 0.0f));
+		Fixture.Step();
+		CHECK(Fixture.Joint(Sign).bBroken);
+		REQUIRE(Fixture.World->GetJointBreakEvents().size() == 1);
+		CHECK(Fixture.World->GetJointBreakEvents()[0].Load == doctest::Approx(12.0f).epsilon(0.05));
+	}
+}
+
+TEST_CASE("A door torn past its stop breaks its hinge, and its motor does not")
+{
+	FJointFixture Fixture;
+	const FEntity Arm = Fixture.MakeArm();
+	Fixture.Body(Arm).GravityScale = 0.0f;
+	FJointComponent& Hinge = Fixture.Joint(Arm);
+	Hinge.BreakTorque = 20.0f;
+	Hinge.bMotor = true;
+	Hinge.MotorSpeed = 90.0f;
+	Hinge.MotorForce = 1000.0f;
+	Fixture.StepSeconds(0.5);
+	CHECK_FALSE(Fixture.Joint(Arm).bBroken);
+	Fixture.Joint(Arm).bMotor = false;
+	Fixture.Joint(Arm).bLimits = true;
+	Fixture.Joint(Arm).LimitMin = -180.0f;
+	Fixture.Joint(Arm).LimitMax = 90.0f;
+	Fixture.Body(Arm).AngularVelocity = glm::vec3(0.0f, 0.0f, 20.0f);
+	Fixture.StepSeconds(0.5);
+	CHECK(Fixture.Joint(Arm).bBroken);
+}
+
+TEST_CASE("Ropes snap, and joints on entities below the body say whose they were")
+{
+	FJointFixture Fixture;
+	const FEntity Beam = Fixture.MakeStaticBox("Beam", glm::vec3(0.0f, 10.0f, 0.0f), glm::vec3(1.0f, 0.1f, 1.0f));
+	const FEntity Crate = Fixture.MakeBox(glm::vec3(0.0f, 8.0f, 0.0f), "Crate");
+	const FEntity Rope = Fixture.Scene.CreateEntity("Rope");
+	REQUIRE(Fixture.Scene.SetParent(Rope, Crate));
+	FJointComponent& Joint = Fixture.AddJoint(Rope, EJointType::Distance, Beam);
+	Joint.bLimits = true;
+	Joint.LimitMax = 3.0f;
+	Joint.BreakForce = 100.0f;
+	// It falls a metre before the rope is tight, and then there is a jerk.
+	Fixture.StepSeconds(0.3);
+	CHECK_FALSE(Fixture.Joint(Rope).bBroken);
+	bool bHeard = false;
+	for (int32 Step = 0; Step < 60; ++Step)
+	{
+		Fixture.Step();
+		for (const FJointBreakEvent& Event : Fixture.World->GetJointBreakEvents())
+		{
+			CHECK_FALSE(bHeard);
+			bHeard = true;
+			CHECK(Event.Joint == Rope);
+			CHECK(Event.EntityA == Crate);
+			CHECK(Event.EntityB == Beam);
+			CHECK(Event.Load > 100.0f);
+		}
+	}
+	CHECK(bHeard);
+	CHECK(Fixture.Transform(Crate).Position.y < 6.0f);
+}
+
 TEST_CASE("Chains of joints hold together and follow a kinematic body")
 {
 	FJointFixture Fixture;

@@ -219,6 +219,64 @@ TEST_CASE("A point light's shape is as large as it reaches, whatever the entity'
 	CHECK(Near(High, Position + 4.0f));
 }
 
+TEST_CASE("A body is shown with all its colliders, as large as physics makes them")
+{
+	FScene Scene;
+	FRegistry& Registry = Scene.GetRegistry();
+	const auto AddCollider = [&](const char* Name, FEntity Parent, const glm::vec3& Position, EColliderShape Shape)
+	{
+		const FEntity Entity = Scene.CreateEntity(Name);
+		if (!Parent.IsNull())
+		{
+			REQUIRE(Scene.SetParent(Entity, Parent));
+		}
+		Registry.GetComponent<FTransformComponent>(Entity).Position = Position;
+		Registry.AddComponent<FColliderComponent>(Entity).Shape = Shape;
+		return Entity;
+	};
+	const auto GetBox = [&Scene](FEntity Entity)
+	{
+		FBounds Box{glm::vec3(1000.0f), glm::vec3(-1000.0f)};
+		for (const FWorldLine& Line : GetEntityShape(Scene, Entity))
+		{
+			CHECK(Line.bFaint);
+			Box.Min = glm::min(Box.Min, glm::min(Line.From, Line.To));
+			Box.Max = glm::max(Box.Max, glm::max(Line.From, Line.To));
+		}
+		return Box;
+	};
+	const FEntity Body = AddCollider("Body", NullEntity, glm::vec3(1.0f, 2.0f, 3.0f), EColliderShape::Box);
+	Registry.GetComponent<FTransformComponent>(Body).Scale = glm::vec3(2.0f);
+	Registry.GetComponent<FColliderComponent>(Body).Offset = glm::vec3(0.0f, 0.5f, 0.0f);
+	FBounds Box = GetBox(Body);
+	CHECK(Near(Box.Min, glm::vec3(0.0f, 2.0f, 2.0f)));
+	CHECK(Near(Box.Max, glm::vec3(2.0f, 4.0f, 4.0f)));
+
+	// Without a RigidBody the other one is a body of its own, and with one it is a part of this.
+	const FEntity Ball = AddCollider("Ball", Body, glm::vec3(5.0f, 0.0f, 0.0f), EColliderShape::Sphere);
+	CHECK(GetBox(Body).Max.x == doctest::Approx(2.0f));
+	Registry.AddComponent<FRigidBodyComponent>(Body);
+	Box = GetBox(Body);
+	CHECK(Near(Box.Max, glm::vec3(12.0f, 4.0f, 4.0f)));
+	CHECK(GetBox(Ball).Min.x == doctest::Approx(10.0f));
+	Registry.AddComponent<FRigidBodyComponent>(Ball);
+	CHECK(GetBox(Body).Max.x == doctest::Approx(2.0f));
+
+	const FEntity Pill = AddCollider("Pill", NullEntity, glm::vec3(0.0f), EColliderShape::Capsule);
+	Registry.GetComponent<FColliderComponent>(Pill).HalfExtents = glm::vec3(0.3f, 0.6f, 0.3f);
+	Registry.GetComponent<FTransformComponent>(Pill).Scale = glm::vec3(1.0f, 2.0f, 1.0f);
+	Box = GetBox(Pill);
+	CHECK(Near(Box.Min, glm::vec3(-0.3f, -1.5f, -0.3f)));
+	CHECK(Near(Box.Max, glm::vec3(0.3f, 1.5f, 0.3f)));
+
+	// Those made from a mesh are seen anyway, and what has no size has no lines.
+	Registry.GetComponent<FColliderComponent>(Pill).Shape = EColliderShape::Mesh;
+	CHECK(GetEntityShape(Scene, Pill).empty());
+	Registry.GetComponent<FColliderComponent>(Pill).Shape = EColliderShape::Sphere;
+	Registry.GetComponent<FTransformComponent>(Pill).Scale = glm::vec3(0.0f);
+	CHECK(GetEntityShape(Scene, Pill).empty());
+}
+
 TEST_CASE("A spot light's shape is its cones, the inner one faint, and a directional light's an arrow")
 {
 	FScene Scene;

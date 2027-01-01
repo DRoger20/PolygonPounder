@@ -500,7 +500,7 @@ TEST_CASE("A collider without a RigidBody is solid and stays where it is")
 	const FEntity Trigger = MakeCollider("Trigger", glm::vec3(0.0f, 2.0f, 0.0f), glm::vec3(1.0f));
 	Fixture.Collider(Trigger).bIsTrigger = true;
 	const FEntity Box = Fixture.MakeBox(glm::vec3(0.0f, 4.0f, 0.0f));
-	// A collider on a part of the box is no body of its own, which would be in the box's way.
+	// A collider on a part of the box is a part of its body, and not one of its own, which would be in the box's way.
 	const FEntity Part = MakeCollider("Part", glm::vec3(0.0f, -0.2f, 0.0f), glm::vec3(1.0f));
 	const FEntity Holder = Fixture.Scene.CreateEntity("Holder");
 	REQUIRE(Fixture.Scene.SetParent(Holder, Box));
@@ -514,14 +514,14 @@ TEST_CASE("A collider without a RigidBody is solid and stays where it is")
 	CHECK(bEntered);
 	CHECK(Fixture.World->GetNumBodies() == 3);
 	CHECK_FALSE(Fixture.World->HasBody(Part));
-	CHECK(Fixture.Transform(Box).Position.y == doctest::Approx(0.5f).epsilon(0.02));
+	CHECK(Fixture.Transform(Box).Position.y == doctest::Approx(0.7f).epsilon(0.02));
 	CHECK(Fixture.Transform(Ground).Position.y == -0.5f);
 	CHECK_FALSE(Fixture.World->AddImpulse(Ground, glm::vec3(0.0f, 10.0f, 0.0f)));
 
 	// Moved, it takes its place there, and what it held up falls.
 	Fixture.Transform(Ground).Position.y = -2.5f;
 	Fixture.StepSeconds(2.0);
-	CHECK(Fixture.Transform(Box).Position.y == doctest::Approx(-1.5f).epsilon(0.02));
+	CHECK(Fixture.Transform(Box).Position.y == doctest::Approx(-1.3f).epsilon(0.02));
 	// On its own again, the part is solid.
 	REQUIRE(Fixture.Scene.SetParent(Part, NullEntity));
 	Fixture.Step();

@@ -1245,6 +1245,35 @@ TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Collision and trigger callbacks reach 
 	CHECK(CountErrors() == 0);
 }
 
+TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Scripts read how hard bodies met, and hear of joints that break")
+{
+	FRegistry& Registry = Scene.GetRegistry();
+	const FEntity Ground = AddGround();
+	const FEntity Top = Scene.CreateEntity("Plate");
+	Registry.AddComponent<FColliderComponent>(Top);
+	Registry.GetComponent<FTransformComponent>(Top).Position = glm::vec3(0.0f, 1.0f, 0.0f);
+	REQUIRE(Scene.SetParent(Top, Ground));
+	const FEntity Ball =
+		AddBody("Ball", "TestScripts.ImpactReader", EBodyType::Dynamic, glm::vec3(0.0f, 1.6f, 0.0f), glm::vec3(0.5f));
+	Registry.GetComponent<FRigidBodyComponent>(Ball).Mass = 2.0f;
+	Registry.GetComponent<FRigidBodyComponent>(Ball).LinearVelocity = glm::vec3(0.0f, -5.0f, 0.0f);
+	FixedStep(5);
+	CHECK(NameOf(Scene, Ball) == "Ball hit Ground's Plate at 1.0, 1 with 5 and 11");
+
+	const FEntity Lamp =
+		AddBody("Lamp", "TestScripts.ImpactReader", EBodyType::Dynamic, glm::vec3(5.0f, 5.0f, 0.0f), glm::vec3(0.5f));
+	FJointComponent& Joint = Registry.AddComponent<FJointComponent>(Lamp);
+	Joint.Type = EJointType::Ball;
+	Joint.BreakForce = 5.0f;
+	FixedStep(5);
+	CHECK(NameOf(Scene, Lamp) == "Lamp, broken True");
+	// The script mended it, for good.
+	const float Height = Registry.GetComponent<FTransformComponent>(Lamp).Position.y;
+	FixedStep(60);
+	CHECK(Registry.GetComponent<FTransformComponent>(Lamp).Position.y == doctest::Approx(Height).epsilon(0.01));
+	CHECK(CountErrors() == 0);
+}
+
 TEST_CASE_FIXTURE(FPhysicsScriptFixture, "Handlers may destroy entities or throw without stopping other callbacks")
 {
 	AddGround();

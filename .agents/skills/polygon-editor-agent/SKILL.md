@@ -59,12 +59,16 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   If an entity falls through or does not move, `GetLog` says why it has no physics body.
 - Ground, walls and trigger volumes need only a Collider: by itself it is solid and stays where it is. Add a `RigidBody`
   to what falls (the default `Type`, `Dynamic`) and to what your code moves (`Kinematic`).
+- A body of several shapes, such as a table, is a `RigidBody` with a Collider on each entity below it that is solid (the
+  plate, the legs); its own entity needs none. A trigger below a body or a `Character` goes along with it, for what it
+  sees or reaches.
 - Things that hang, swing or slide have a `Joint` next to their `RigidBody` and `Collider`: `"Type"` is `Fixed`, `Ball`,
   `Hinge`, `Slider` or `Distance`, `"Connected"` the entity that holds it (leave it out for the world), `"Anchor"` and
   `"Axis"` are in the entity's own space (before its scale). The pose in the scene is the joint's zero, so place things
   where they belong closed and at rest. A door: `"Joint": { "Type": "Hinge", "Anchor": [-0.5, 0, 0], "Limits": true,
   "LimitMax": 90 }`. Put further joints of a body on child entities. `GetEntity` shows a joint's `Position` while
-  playing, and `GetLog` why one holds nothing.
+  playing, and `GetLog` why one holds nothing. `"BreakForce"` (newtons; a hanging kilogram pulls with 10) and
+  `"BreakTorque"` make it break when it has to hold more; 0 never does.
 - Lamps, torches and headlights: `"PointLight": { "Color": [1, 0.75, 0.45], "Intensity": 8, "AttenuationRadius": 9 }`
   shines all around, `"SpotLight": { "Intensity": 40, "AttenuationRadius": 14, "InnerConeAngle": 15, "OuterConeAngle":
   25 }` along the entity's -Z axis (angles from the middle of the cone). `Intensity` is the brightness at 1 m, compared

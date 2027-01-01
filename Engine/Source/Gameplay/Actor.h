@@ -59,13 +59,23 @@ public:
 	/**
 	 * The actor started to touch another, or stopped, with colliders that are solid for each other. Other is never
 	 * null; when it was destroyed while it touched, it is told here one last time.
+	 *
+	 * NotifyImpact says where they met and how hard as well, for damage, sounds and sparks. Override it or NotifyHit,
+	 * which it calls.
 	 */
+	virtual void NotifyImpact(const FImpact& Impact) { NotifyHit(Impact.Other); }
 	virtual void NotifyHit(AActor* Other) { (void)Other; }
 	virtual void NotifyEndHit(AActor* Other) { (void)Other; }
 
 	/** The same when one of them is a trigger: Other came into this actor's collider, or left it. */
 	virtual void NotifyActorBeginOverlap(AActor* Other) { (void)Other; }
 	virtual void NotifyActorEndOverlap(AActor* Other) { (void)Other; }
+
+	/**
+	 * A joint broke (FJointComponent::BreakForce) that this actor has, or that held it. Joint is the actor of the
+	 * entity with the Joint component.
+	 */
+	virtual void NotifyJointBroken(AActor* Joint) { (void)Joint; }
 
 	// ---- The player on its button, after Unreal's UButton ----
 

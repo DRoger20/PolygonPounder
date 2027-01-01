@@ -28,6 +28,7 @@ public:
 	void EndPlay(EEndPlayReason Reason) override;
 	void NotifyHit(AActor* Other) override;
 	void NotifyActorBeginOverlap(AActor* Other) override;
+	void NotifyJointBroken(AActor* Joint) override;
 
 	UPROPERTY(EditAnywhere)
 	int32 Amount = 5;
@@ -49,10 +50,12 @@ public:
 	void Tick(float DeltaSeconds) override;
 	void FixedTick(float FixedDeltaSeconds) override;
 	void EndPlay(EEndPlayReason Reason) override;
+	void NotifyImpact(const FImpact& Impact) override;
 	void NotifyHit(AActor* Other) override;
 	void NotifyEndHit(AActor* Other) override;
 	void NotifyActorBeginOverlap(AActor* Other) override;
 	void NotifyActorEndOverlap(AActor* Other) override;
+	void NotifyJointBroken(AActor* Joint) override;
 
 	/** Whether it is open. */
 	UPROPERTY(EditAnywhere, Category = "Test")
@@ -111,10 +114,12 @@ public:
 
 	float LastTick = 0.0f;
 	int32 NumFixedTicks = 0;
+	FImpact LastImpact;
 
 	/** What it does besides, for single tests. */
 	std::function<void(ATestActor&)> OnTick;
 	std::function<void(ATestActor&)> OnEndPlay;
+	std::function<void(ATestActor&)> OnJointBroken;
 	static std::function<void(ATestActor&)> OnBeginPlay;
 
 private:

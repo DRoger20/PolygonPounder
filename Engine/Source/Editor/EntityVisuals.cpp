@@ -1,8 +1,10 @@
 #include "Editor/EntityVisuals.h"
 
+#include "Core/PhysicsTypes.h"
 #include "Graphics/LocalLights.h"
 
 #include <glm/gtc/constants.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -74,22 +76,42 @@ glm::vec4 GetIconColor(const glm::vec3& Light)
 	return glm::vec4(glm::pow(glm::mix(Color, glm::vec3(1.0f), 0.25f), glm::vec3(1.0f / 2.2f)), 1.0f);
 }
 
-void AddCircle(const glm::vec3& Center,
-			   const glm::vec3& AxisX,
-			   const glm::vec3& AxisY,
-			   bool bFaint,
-			   std::vector<FWorldLine>& OutLines)
+/** The part of a circle that begins at AxisX and comes by AxisY: NumParts of 96 lines. */
+void AddCircleParts(const glm::vec3& Center,
+					const glm::vec3& AxisX,
+					const glm::vec3& AxisY,
+					int32 NumParts,
+					bool bFaint,
+					std::vector<FWorldLine>& OutLines)
 {
-	constexpr int32 NumParts = 96;
 	const auto GetPoint = [&](int32 Index)
 	{
-		const float Angle = glm::two_pi<float>() * static_cast<float>(Index) / static_cast<float>(NumParts);
+		const float Angle = glm::two_pi<float>() * static_cast<float>(Index) / 96.0f;
 		return Center + AxisX * std::cos(Angle) + AxisY * std::sin(Angle);
 	};
 	for (int32 Index = 0; Index < NumParts; ++Index)
 	{
 		OutLines.push_back({GetPoint(Index), GetPoint(Index + 1), bFaint});
 	}
+}
+
+void AddCircle(const glm::vec3& Center,
+			   const glm::vec3& AxisX,
+			   const glm::vec3& AxisY,
+			   bool bFaint,
+			   std::vector<FWorldLine>& OutLines)
+{
+	AddCircleParts(Center, AxisX, AxisY, 96, bFaint, OutLines);
+}
+
+/** The half of a circle from AxisX by AxisY to the other side. */
+void AddArc(const glm::vec3& Center,
+			const glm::vec3& AxisX,
+			const glm::vec3& AxisY,
+			bool bFaint,
+			std::vector<FWorldLine>& OutLines)
+{
+	AddCircleParts(Center, AxisX, AxisY, 48, bFaint, OutLines);
 }
 
 void AddCone(const FLocalLight& Light, float Angle, bool bFaint, std::vector<FWorldLine>& OutLines)
@@ -136,6 +158,56 @@ void AddBox(const glm::vec3& Size, const glm::mat4& World, bool bFaint, std::vec
 				OutLines.push_back({GetCorner(From), GetCorner(From | Axis), bFaint});
 			}
 		}
+	}
+}
+
+/** The shape of a collider, as physics makes it. Those made from a mesh are where the mesh is, which is seen. */
+void AddColliderShape(const FColliderComponent& Collider, const glm::mat4& World, std::vector<FWorldLine>& OutLines)
+{
+	const glm::mat4 Middle = glm::translate(World, Collider.Offset);
+	const glm::vec3 Center(Middle[3]);
+	const glm::vec3 Scale(
+		glm::length(glm::vec3(World[0])), glm::length(glm::vec3(World[1])), glm::length(glm::vec3(World[2])));
+	if (Scale.x <= 0.0f || Scale.y <= 0.0f || Scale.z <= 0.0f)
+	{
+		return;
+	}
+	const std::array<glm::vec3, 3> Axes = {
+		glm::vec3(World[0]) / Scale.x, glm::vec3(World[1]) / Scale.y, glm::vec3(World[2]) / Scale.z};
+	switch (Collider.Shape)
+	{
+		case EColliderShape::Box:
+			AddBox(Collider.HalfExtents * 2.0f, Middle, true, OutLines);
+			break;
+		case EColliderShape::Sphere:
+		{
+			const float Radius = std::abs(Collider.HalfExtents.x) * std::max({Scale.x, Scale.y, Scale.z});
+			for (size_t Axis = 0; Axis < 3; ++Axis)
+			{
+				AddCircle(Center, Axes[Axis] * Radius, Axes[(Axis + 1) % 3] * Radius, true, OutLines);
+			}
+			break;
+		}
+		case EColliderShape::Capsule:
+		{
+			const float Radius = std::abs(Collider.HalfExtents.x) * std::max(Scale.x, Scale.z);
+			const glm::vec3 Up = Axes[1] * std::abs(Collider.HalfExtents.y) * Scale.y;
+			for (const float End : {1.0f, -1.0f})
+			{
+				const glm::vec3 Round = Axes[1] * Radius * End;
+				AddCircle(Center + Up * End, Axes[0] * Radius, Axes[2] * Radius, true, OutLines);
+				AddArc(Center + Up * End, Axes[0] * Radius, Round, true, OutLines);
+				AddArc(Center + Up * End, Axes[2] * Radius, Round, true, OutLines);
+			}
+			for (const glm::vec3& Side : {Axes[0] * Radius, Axes[2] * Radius, -Axes[0] * Radius, -Axes[2] * Radius})
+			{
+				OutLines.push_back({Center - Up + Side, Center + Up + Side, true});
+			}
+			break;
+		}
+		case EColliderShape::ConvexHull:
+		case EColliderShape::Mesh:
+			break;
 	}
 }
 
@@ -305,6 +377,16 @@ std::vector<FWorldLine> GetEntityShape(const FScene& Scene, FEntity Entity)
 	{
 		AddParticleShape(*System, Scene.GetWorldMatrix(Entity), Lines);
 	}
+	// A body of several colliders is shown as a whole.
+	Scene.GetRegistry().ForEach<FColliderComponent>(
+		[&](FEntity Each, const FColliderComponent& Collider)
+		{
+			if (Each == Entity ||
+				(GetColliderRole(Scene, Each) != EColliderRole::OwnBody && FindBodyAbove(Scene, Each) == Entity))
+			{
+				AddColliderShape(Collider, Scene.GetWorldMatrix(Each), Lines);
+			}
+		});
 	if (const auto* const Zone = Scene.GetRegistry().FindComponent<FReverbZoneComponent>(Entity))
 	{
 		AddBox(Zone->Size, Scene.GetWorldMatrix(Entity), false, Lines);

@@ -244,6 +244,7 @@ public sealed class ApiCoverage : Script
 		}
 
 		Check(Physics.Raycast(new Vector3(3, 10, 3), -Vector3.UnitY, 100, out RaycastHit hit), "Raycast hits");
+		Check(hit.ColliderEntity == ground, "the ground has one collider, its own");
 		Check(hit.Entity == ground && Near(hit.Distance, 10) && Near(hit.Position.Y, 0) && hit.Position.X == 3 &&
 			Near(hit.Normal.Y, 1), "RaycastHit holds the entity, distance, position and normal");
 		Check(Physics.Raycast(new Vector3(3, 10, 3), new Vector3(0, -7, 0), 100, out _), "directions need no length");

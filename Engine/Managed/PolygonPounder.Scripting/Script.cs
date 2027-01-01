@@ -81,6 +81,12 @@ public abstract class Script
 	/// Called when this entity's physics body starts touching another solid body. Collision callbacks run in the
 	/// fixed update after the physics step that detected them, before <see cref="OnFixedUpdate"/>.
 	/// </summary>
+	/// <remarks>Says where and how hard, for damage, sounds and sparks. Override this or the one with the entity only,
+	/// which this one calls.</remarks>
+	/// <param name="collision">The entity touched, and how they met.</param>
+	protected internal virtual void OnCollisionEnter(Collision collision) => OnCollisionEnter(collision.Other);
+
+	/// <summary>Called when this entity's physics body starts touching another solid body.</summary>
 	/// <param name="other">The entity touched.</param>
 	protected internal virtual void OnCollisionEnter(Entity other)
 	{
@@ -106,6 +112,15 @@ public abstract class Script
 	/// </summary>
 	/// <param name="other">The other entity; it may have been destroyed.</param>
 	protected internal virtual void OnTriggerExit(Entity other)
+	{
+	}
+
+	/// <summary>
+	/// Called when a joint broke that this entity has, or that held it (<see cref="Joint.BreakForce"/>). Setting its
+	/// <see cref="Joint.Broken"/> back to false mends it.
+	/// </summary>
+	/// <param name="joint">The entity with the Joint component.</param>
+	protected internal virtual void OnJointBroken(Entity joint)
 	{
 	}
 

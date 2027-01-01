@@ -454,6 +454,70 @@ TEST_CASE("Actors and their components hear whom they touch")
 	CHECK(TakeGameplayEvents().empty());
 }
 
+TEST_CASE("Actors hear where they were hit and how hard, each from its own side")
+{
+	FWorldFixture Fixture;
+	const FEntity Ball = Fixture.AddEntity("Ball", {{"TestActor", {}}});
+	const FEntity Table = Fixture.AddEntity("Table", {{"TestActor", {}}});
+	const FEntity Leg = Fixture.Scene.CreateEntity("Leg");
+	Fixture.Start();
+	FCollisionEvent Event{ECollisionEventType::Begin, Table, Ball, false};
+	Event.ColliderA = Leg;
+	Event.ColliderB = Ball;
+	Event.Position = glm::vec3(1.0f, 2.0f, 3.0f);
+	Event.Normal = glm::vec3(1.0f, 0.0f, 0.0f);
+	Event.Speed = 5.0f;
+	Event.Impulse = 10.0f;
+	Fixture.Physics.Step({Event});
+	Fixture.World->FixedUpdate(1.0 / 60.0);
+
+	AActor* const BallActor = Fixture.World->GetActor(Ball);
+	AActor* const TableActor = Fixture.World->GetActor(Table);
+	AActor* const LegActor = Fixture.World->GetActor(Leg);
+	const FImpact OnTable = static_cast<ATestActor*>(TableActor)->LastImpact;
+	CHECK(OnTable.Other == BallActor);
+	CHECK(OnTable.Location == FVector(1.0f, 2.0f, 3.0f));
+	CHECK(OnTable.Normal == FVector(1.0f, 0.0f, 0.0f));
+	CHECK(OnTable.Speed == 5.0f);
+	CHECK(OnTable.Impulse == 10.0f);
+	CHECK(OnTable.Collider == LegActor);
+	CHECK(OnTable.OtherCollider == BallActor);
+	const FImpact OnBall = static_cast<ATestActor*>(BallActor)->LastImpact;
+	CHECK(OnBall.Other == TableActor);
+	CHECK(OnBall.Location == FVector(1.0f, 2.0f, 3.0f));
+	CHECK(OnBall.Normal == FVector(-1.0f, 0.0f, 0.0f));
+	CHECK(OnBall.Impulse == 10.0f);
+	CHECK(OnBall.Collider == BallActor);
+	CHECK(OnBall.OtherCollider == LegActor);
+}
+
+TEST_CASE("Actors hear once that a joint of theirs broke, and may end at it")
+{
+	FWorldFixture Fixture;
+	const FEntity Lamp = Fixture.AddEntity("Lamp", {{"TestActor", {}}});
+	const FEntity Ceiling = Fixture.AddEntity("Ceiling", {{"RecorderComponent", {}}});
+	const FEntity Hook = Fixture.Scene.CreateEntity("Hook");
+	const FEntity Rope = Fixture.AddEntity("Rope", {{"TestActor", {}}});
+	Fixture.Start();
+	Fixture.World->FixedUpdate(1.0 / 60.0);
+	TakeGameplayEvents();
+	Fixture.Physics.Step({}, {{Lamp, Lamp, Ceiling, 100.0f}, {Hook, Hook, NullEntity, 1.0f}});
+	Fixture.World->FixedUpdate(1.0 / 60.0);
+	CHECK(TakeGameplayEvents() == FEvents{"Lamp JointBroken Lamp",
+										  "Lamp Recorder.JointBroken Lamp",
+										  "Ceiling RecorderComponent.JointBroken Lamp"});
+	Fixture.World->FixedUpdate(1.0 / 60.0);
+	CHECK(TakeGameplayEvents().empty());
+
+	// A joint on an entity below the body, which is told too. Nobody is told of a joint that is gone.
+	ATestActor* const RopeActor = static_cast<ATestActor*>(Fixture.World->GetActor(Rope));
+	RopeActor->OnJointBroken = [](ATestActor& Actor) { Actor.Destroy(); };
+	Fixture.Physics.Step({}, {{Rope, Lamp, Ceiling, 100.0f}});
+	Fixture.World->FixedUpdate(1.0 / 60.0);
+	CHECK(TakeGameplayEvents() ==
+		  FEvents{"Rope JointBroken Rope", "Rope EndPlay Destroyed", "Rope Recorder.EndPlay Destroyed"});
+}
+
 TEST_CASE("Traces, overlaps and pushes go to the physics world")
 {
 	FWorldFixture Fixture;
@@ -464,9 +528,11 @@ TEST_CASE("Traces, overlaps and pushes go to the physics world")
 	CHECK_FALSE(Fixture.World->LineTraceSingle(Hit, FVector(0.0f), FVector(0.0f, 0.0f, -10.0f)));
 	CHECK(Hit.GetActor() == nullptr);
 
-	Fixture.Physics.Hit = {Wall, FVector(0.0f, 0.0f, -4.0f), FVector(0.0f, 0.0f, 1.0f), 4.0f};
+	const FEntity Door = Fixture.Scene.CreateEntity("Door");
+	Fixture.Physics.Hit = {Wall, FVector(0.0f, 0.0f, -4.0f), FVector(0.0f, 0.0f, 1.0f), 4.0f, Door};
 	CHECK(Fixture.World->LineTraceSingle(Hit, FVector(0.0f), FVector(0.0f, 0.0f, -10.0f), Actor, 2));
 	CHECK(Hit.GetActor() == Actor);
+	CHECK(Hit.Collider == Fixture.World->GetActor(Door));
 	CHECK(Hit.Location == FVector(0.0f, 0.0f, -4.0f));
 	CHECK(Hit.Normal == FVector(0.0f, 0.0f, 1.0f));
 	CHECK(Hit.Distance == 4.0f);

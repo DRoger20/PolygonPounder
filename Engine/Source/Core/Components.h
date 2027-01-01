@@ -252,9 +252,16 @@ inline constexpr uint32 AllCollisionLayers = 0xFFFFFFFFu;
 
 /**
  * Collision shape. By itself it is solid and stays where it is, as ground and walls do; with an FRigidBodyComponent
- * or an FCharacterComponent it moves. Below an entity with one of those it needs an FRigidBodyComponent of its own to
- * have a physics body. The entity's world scale at creation time is applied to the dimensions (changing the scale later
- * rebuilds the body).
+ * or an FCharacterComponent it moves. The entity's world scale at creation time is applied to the dimensions (changing
+ * the scale later rebuilds the body).
+ *
+ * Below an entity with one of those, without an FRigidBodyComponent of its own, it is a part of that entity's body: a
+ * table is a body whose top and legs are colliders on entities below it. Each part has its own friction and
+ * restitution, but they have the layers of the body's entity's collider (of the first part, if that has none), and are
+ * triggers if that is one. A character walks with its own collider only, and the others are there for what is thrown
+ * at it. Two kinds have a body of their own instead, which goes along and does not touch the one
+ * above: triggers, such as how far a guard sees, and what hangs on a bone (FBoneAttachmentComponent), such as the head
+ * of a character that can be hit.
  */
 struct FColliderComponent
 {
@@ -364,6 +371,15 @@ struct FJointComponent
 	float SpringDamping = 0.5f;
 	/** Whether the two bodies collide with each other. */
 	bool bCollideConnected = false;
+	/** The joint breaks when more than so many newtons pull at it; 0 never does. */
+	float BreakForce = 0.0f;
+	/** The same for what twists it, in newton metres. Ball and Distance joints turn freely, and are never twisted. */
+	float BreakTorque = 0.0f;
+	/**
+	 * It broke, and holds nothing. The simulation writes it; setting it back to false joins the bodies again, as they
+	 * are then.
+	 */
+	bool bBroken = false;
 	/** Where the joint is now: degrees (Hinge) or metres (Slider, Distance). The simulation writes it. */
 	float Position = 0.0f;
 };

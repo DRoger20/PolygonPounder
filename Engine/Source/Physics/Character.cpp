@@ -140,15 +140,16 @@ glm::vec3 FollowGround(const glm::vec3& Walk, const std::vector<FObstacle>& Obst
 
 FCharacter::FCharacter(JPH::PhysicsSystem& InSystem,
 					   const JPH::Shape& Shape,
+					   const JPH::Shape& BodyShape,
 					   const glm::vec3& Position,
 					   const glm::quat& Rotation,
 					   JPH::ObjectLayer Layer,
-					   FCharacterTouch InOnTouch)
+					   FCharacterTouched InOnTouch)
 	: System(InSystem), OnTouch(std::move(InOnTouch))
 {
 	JPH::CharacterVirtualSettings Settings;
 	Settings.mShape = &Shape;
-	Settings.mInnerBodyShape = &Shape;
+	Settings.mInnerBodyShape = &BodyShape;
 	Settings.mInnerBodyLayer = Layer;
 	Settings.mBackFaceMode = JPH::EBackFaceMode::IgnoreBackFaces;
 	// The user data tells the bodies of characters from the others.
@@ -167,7 +168,6 @@ glm::vec3 FCharacter::GetPosition() const
 void FCharacter::SetShape(const JPH::Shape& Shape, JPH::TempAllocator& Allocator)
 {
 	Character->SetShape(&Shape, FLT_MAX, {}, {}, {}, {}, Allocator);
-	Character->SetInnerBodyShape(&Shape);
 	bArrived = true;
 }
 
@@ -368,7 +368,23 @@ void FCharacter::OnContactAdded(const JPH::CharacterVirtual* Self,
 								JPH::Vec3Arg Normal,
 								JPH::CharacterContactSettings& Settings)
 {
-	OnTouch(GetBody(), Other, Part, true);
+	FCharacterTouch Touch{GetBody(), Other, Part, true};
+	Touch.Position = ToGlm(JPH::Vec3(Position));
+	Touch.Normal = -ToGlm(Normal);
+	{
+		const JPH::BodyLockRead Lock(System.GetBodyLockInterface(), Other);
+		if (Lock.Succeeded())
+		{
+			const JPH::Body& Body = Lock.GetBody();
+			const glm::vec3 Velocity = Body.GetUserData() != 0
+										   ? reinterpret_cast<const FCharacter*>(Body.GetUserData())->GetVelocity()
+										   : ToGlm(Body.GetPointVelocity(Position));
+			Touch.Speed = std::max(glm::dot(Velocity - ToGlm(Self->GetLinearVelocity()), Touch.Normal), 0.0f);
+			const float InverseMass = Body.IsDynamic() ? Body.GetMotionProperties()->GetInverseMass() : 0.0f;
+			Touch.Impulse = Touch.Speed / (1.0f / Self->GetMass() + InverseMass);
+		}
+	}
+	OnTouch(Touch);
 	OnContactPersisted(Self, Other, Part, Position, Normal, Settings);
 }
 
@@ -387,5 +403,5 @@ void FCharacter::OnContactPersisted(const JPH::CharacterVirtual*,
 
 void FCharacter::OnContactRemoved(const JPH::CharacterVirtual*, const JPH::BodyID& Other, const JPH::SubShapeID& Part)
 {
-	OnTouch(GetBody(), Other, Part, false);
+	OnTouch(FCharacterTouch{GetBody(), Other, Part, false});
 }

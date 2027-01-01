@@ -7,16 +7,22 @@ namespace PolygonPounder;
 /// <summary>Where a ray hit a physics body.</summary>
 public readonly struct RaycastHit
 {
-	internal RaycastHit(Entity entity, Vector3 position, Vector3 normal, float distance)
+	internal RaycastHit(Entity entity, Entity colliderEntity, Vector3 position, Vector3 normal, float distance)
 	{
 		Entity = entity;
+		ColliderEntity = colliderEntity;
 		Position = position;
 		Normal = normal;
 		Distance = distance;
 	}
 
-	/// <summary>The entity whose collider was hit.</summary>
+	/// <summary>The entity whose body was hit.</summary>
 	public Entity Entity { get; }
+
+	/// <summary>
+	/// The entity whose collider it is: <see cref="Entity"/>, or one below it whose collider is a part of its body.
+	/// </summary>
+	public Entity ColliderEntity { get; }
 
 	/// <summary>The hit point in world space.</summary>
 	public Vector3 Position { get; }
@@ -26,6 +32,46 @@ public readonly struct RaycastHit
 
 	/// <summary>Distance in metres from the ray's origin to the hit point.</summary>
 	public float Distance { get; }
+}
+
+/// <summary>How two solid bodies met: see <see cref="Script.OnCollisionEnter(Collision)"/>.</summary>
+public readonly struct Collision
+{
+	internal Collision(Entity other, Entity colliderEntity, Entity otherColliderEntity, Vector3 position,
+		Vector3 normal, float speed, float impulse)
+	{
+		Other = other;
+		ColliderEntity = colliderEntity;
+		OtherColliderEntity = otherColliderEntity;
+		Position = position;
+		Normal = normal;
+		Speed = speed;
+		Impulse = impulse;
+	}
+
+	/// <summary>The entity touched.</summary>
+	public Entity Other { get; }
+
+	/// <summary>
+	/// The entity with the collider of this body that was touched: the script's own, or one below it whose collider is
+	/// a part of its body.
+	/// </summary>
+	public Entity ColliderEntity { get; }
+
+	/// <summary>The same of the other body: <see cref="Other"/>, or an entity below it.</summary>
+	public Entity OtherColliderEntity { get; }
+
+	/// <summary>Where they met, in world space.</summary>
+	public Vector3 Position { get; }
+
+	/// <summary>Points from the other entity's surface to this one.</summary>
+	public Vector3 Normal { get; }
+
+	/// <summary>How fast they came together there, in metres per second along <see cref="Normal"/>.</summary>
+	public float Speed { get; }
+
+	/// <summary>How hard that was, in newton seconds: the change of momentum that stopped them.</summary>
+	public float Impulse { get; }
 }
 
 /// <summary>
@@ -74,14 +120,14 @@ public static unsafe class Physics
 		{
 			throw new ArgumentException("A ray needs a direction", nameof(direction));
 		}
-		ulong entity = 0;
+		ulong* entities = stackalloc ulong[2];
 		float* values = stackalloc float[7];
 		int result = Native.Api.Raycast((float*)&origin, (float*)&direction, maxDistance, ignore.Handle, layers,
-			&entity, values);
+			entities, values);
 		ThrowIfFailed(result, $"cast a ray from {origin} along {direction} up to {maxDistance} m");
 		hit = result == 1
-			? new RaycastHit(new Entity(entity), new Vector3(values[0], values[1], values[2]),
-				new Vector3(values[3], values[4], values[5]), values[6])
+			? new RaycastHit(new Entity(entities[0]), new Entity(entities[1]),
+				new Vector3(values[0], values[1], values[2]), new Vector3(values[3], values[4], values[5]), values[6])
 			: default;
 		return result == 1;
 	}

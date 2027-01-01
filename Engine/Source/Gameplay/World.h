@@ -96,6 +96,8 @@ struct FHitResult
 	FVector Normal{0.0f, 1.0f, 0.0f};
 	/** Metres from the trace's start. */
 	float Distance = 0.0f;
+	/** The actor whose collider it is: Actor, or one below it whose collider is a part of its body. */
+	AActor* Collider = nullptr;
 
 	AActor* GetActor() const { return Actor; }
 };
@@ -387,11 +389,12 @@ private:
 	/** Frees what was ended, after clearing the properties that point to it. */
 	void FreeEndedObjects();
 
-	/** Passes on what the latest physics step said of who touches whom. */
-	void DeliverContacts();
+	/** Passes on what the latest physics step said of who touches whom, and of joints that broke. */
+	void DeliverPhysicsEvents();
+	void DeliverJointBreaks();
 	void EndContact(FEntity A, FEntity B);
 	/** Tells an actor and its components that it started or stopped to touch another. */
-	void NotifyContact(AActor& Actor, AActor& Other, bool bTrigger, bool bBegin);
+	void NotifyContact(AActor& Actor, bool bTrigger, bool bBegin, const FImpact& Impact);
 
 	/** Calls the events of the actors whose buttons the mouse used in this frame. */
 	void DeliverButtonEvents();

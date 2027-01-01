@@ -48,15 +48,18 @@ public:
 	void SetGravity(const glm::vec3&) override {}
 	glm::vec3 GetGravity() const override { return glm::vec3(0.0f); }
 	const std::vector<FCollisionEvent>& GetCollisionEvents() const override { return Events; }
+	const std::vector<FJointBreakEvent>& GetJointBreakEvents() const override { return JointBreaks; }
 	uint64 GetStepCount() const override { return NumSteps; }
 
-	void Step(std::vector<FCollisionEvent> NewEvents)
+	void Step(std::vector<FCollisionEvent> NewEvents, std::vector<FJointBreakEvent> NewJointBreaks = {})
 	{
 		Events = std::move(NewEvents);
+		JointBreaks = std::move(NewJointBreaks);
 		++NumSteps;
 	}
 
 	std::vector<FCollisionEvent> Events;
+	std::vector<FJointBreakEvent> JointBreaks;
 	uint64 NumSteps = 0;
 	FRaycastHit Hit;
 	std::vector<FEntity> Overlapping;

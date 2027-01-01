@@ -31,6 +31,8 @@ struct FPhysicsWorldDesc
  * the parent's space for child entities); moving an entity's transform yourself teleports its body, or drives it
  * as a moving platform if the body is kinematic.
  *
+ * Colliders on entities below such a one are parts of its body, or go along with it (FColliderComponent).
+ *
  * An FCharacterComponent in place of the rigid body makes the entity a character, which finds its way through the
  * scene as the component describes. Forces and impulses move characters too, torques do not turn them.
  *
@@ -75,6 +77,7 @@ public:
 	uint32 GetNumBodies() const;
 
 	const std::vector<FCollisionEvent>& GetCollisionEvents() const override { return CollisionEvents; }
+	const std::vector<FJointBreakEvent>& GetJointBreakEvents() const override { return JointBreakEvents; }
 	uint64 GetStepCount() const override { return StepCount; }
 
 private:
@@ -83,6 +86,7 @@ private:
 	struct FImpl;
 	std::unique_ptr<FImpl> Impl;
 	std::vector<FCollisionEvent> CollisionEvents;
+	std::vector<FJointBreakEvent> JointBreakEvents;
 	uint64 StepCount = 0;
 };
 

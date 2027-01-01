@@ -40,6 +40,26 @@ public sealed class CollisionLogger : Script
 	}
 }
 
+/// <summary>Names its entity after how it was hit, and after a joint that broke.</summary>
+public sealed class ImpactReader : Script
+{
+	protected override void OnCollisionEnter(Collision collision)
+	{
+		Entity.Name = FormattableString.Invariant(
+			$"{collision.ColliderEntity.Name} hit {collision.Other.Name}'s {collision.OtherColliderEntity.Name} at ") +
+			FormattableString.Invariant(
+				$"{collision.Position.Y:F1}, {collision.Normal.Y:F0} with {collision.Speed:F0} and {collision.Impulse:F0}");
+	}
+
+	protected override void OnJointBroken(Entity joint)
+	{
+		var broken = joint.GetComponent<Joint>()!;
+		Entity.Name = $"{Entity.Name}, broken {broken.Broken}";
+		broken.BreakForce = 0;
+		broken.Broken = false;
+	}
+}
+
 /// <summary>Destroys every entity that touches it.</summary>
 public sealed class Destroyer : Script
 {

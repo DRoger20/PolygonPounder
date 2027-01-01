@@ -184,7 +184,9 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FMeshRendererComponent::AlphaCutoff>("AlphaCutoff", "The alpha a Cutout surface starts at")
 		.Property<&FMeshRendererComponent::bDoubleSided>("DoubleSided", "Draws the back of the surface too");
 
-	Types.RegisterComponent<FColliderComponent>("Collider", "Collision shape: solid; a RigidBody makes it move")
+	Types
+		.RegisterComponent<FColliderComponent>("Collider",
+											   "Collision shape: solid; a RigidBody, here or above, makes it move")
 		.Property<&FColliderComponent::Shape>(
 			"Shape", "ConvexHull wraps a mesh; Mesh uses its triangles, for static and kinematic bodies")
 		.Property<&FColliderComponent::HalfExtents>(
@@ -266,6 +268,11 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 			"SpringFrequency", "Makes limits or the distance springs that swing so often a second; 0 is hard")
 		.Property<&FJointComponent::SpringDamping>("SpringDamping", "0 swings for long, 1 not at all")
 		.Property<&FJointComponent::bCollideConnected>("CollideConnected", "Whether the two bodies collide")
+		.Property<&FJointComponent::BreakForce>("BreakForce", "Breaks when pulled harder, in newtons; 0 never does")
+		.Property<&FJointComponent::BreakTorque>("BreakTorque",
+												 "Breaks when twisted harder, in newton metres; 0 never does")
+		.Property<&FJointComponent::bBroken>(
+			"Broken", "It broke and holds nothing; set it back to mend it", EPropertyFlags::Transient)
 		.Property<&FJointComponent::Position>("Position",
 											  "Where the joint is now: degrees (Hinge) or metres (Slider, Distance)",
 											  EPropertyFlags::Transient);

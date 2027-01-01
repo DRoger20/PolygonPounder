@@ -389,7 +389,7 @@ is not where it was. Libraries of the editor, the tests and the build are not in
   but must agree about its nodes, so both use `Core/ModelScene.h`, the only header that shows ufbx. Animations that
   hold every node still are left out of models without bones: exporters write them for anything.
 - Physics knows no skins: a collider made from a skinned mesh has the shape in its file. Characters collide as a capsule,
-  and what has to be hit on a limb gets colliders with kinematic bodies on its bones.
+  and what has to be hit on a limb gets colliders on its bones (see Physics), without bodies.
 - `UCharacterAnimationComponent` shows how a character moves with `Idle`, `Walk`, `Run`, `Jump` and `Fall`, as a
   simple animation blueprint would, and `PlayAnimation` puts an attack over that.
 - Tests: `Tests/AnimatedFbx.h` writes FBX files with bones, skins and animations (`MakePoleFbx`); `TestAnimation.cpp`,
@@ -626,7 +626,8 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - Physics from scripts: the C# `Physics` class (Raycast and OverlapSphere, both with a layer mask, AddForce/AddImpulse/
   AddTorque/AddAngularImpulse, Gravity) works through the host's `IPhysicsWorld` (`FScriptHostDesc::Physics`, `SetPhysics`).
   `FScriptHost::FixedUpdate` delivers each new physics step's collision events once, after starting new scripts and
-  before OnFixedUpdate: OnCollisionEnter/Exit, or OnTriggerEnter/Exit when either entity is a trigger, on the scripts of
+  before OnFixedUpdate: OnCollisionEnter/Exit (with a `Collision` that says where and how hard, or only the other
+  entity), or OnTriggerEnter/Exit when either entity is a trigger, and OnJointBroken, on the scripts of
   both entities. Add the script system after the physics system so events arrive in the same fixed update.
 - Buttons: `FScriptHost::Update` passes the events of `SetWidgetInput`'s buttons, after starting new scripts and before
   OnUpdate, to the scripts of the button's entity and then of every entity above it (OnButtonClicked, OnButtonPressed,
@@ -666,8 +667,15 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 
 - Jolt is hidden behind the `FPhysicsWorld` pimpl in `Engine/Source/Physics`; no Jolt header may appear in a public
   header or outside that directory. Jolt is built with RTTI and exceptions enabled to match the engine.
-- A collider by itself is a static body, as in Unreal; a RigidBody or a Character makes it move. Only below an entity
-  with one of those it has no body unless it has a RigidBody of its own: it would be in the way of the one above.
+- A collider by itself is a static body, as in Unreal; a RigidBody or a Character makes it move. Below an entity with one
+  of those it is a part of that body (`GetColliderRole`, `FindBodyAbove` in `Core/PhysicsTypes.h`), unless it has a
+  RigidBody of its own: a body of several shapes is several entities, and needs no collider on its own entity. Triggers
+  below a body, and colliders on a bone (BoneAttachment), follow it instead: they have a kinematic body of their own
+  that never meets the body above, nor each other (`FBodyFacts::AreFamily`).
+- A body with parts is a Jolt compound whose sub shapes' user data is the part (`FBodyFacts::FindPart`), for friction and
+  restitution (`CombineMaterials`), rays (`FRaycastHit::Collider`) and events. A part without a shape is left out, with a
+  warning. A character walks with its own collider only (Jolt's sweep knows no compounds); its parts are in the body
+  that stands for it in the rest of the world.
 - Gameplay only edits `FRigidBodyComponent` / `FCharacterComponent` / `FColliderComponent`. `FPhysicsWorld::Step`
   creates, rebuilds and destroys bodies to match the scene, so never talk to Jolt directly.
 - Dynamic bodies write their world pose back to the transform (in the parent's space for children) and their velocities
@@ -692,7 +700,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - Layers: `FColliderComponent::Layers` (default layer 0) and `CollidesWith` (default all) are bit masks, and two bodies
   meet, triggers included, when each is in a layer the other collides with. They are a body's Jolt collision group
   (`FLayerFilter`), so changing them keeps the body. `Raycast` and `OverlapSphere` take a mask that is tested against
-  `Layers` only. Properties that are such sets have `EPropertyFlags::Bits`, which the inspector shows as a list to tick.
+  `Layers` only. A body has one set of them, its first collider's. Properties that are such sets have `EPropertyFlags::Bits`, which the inspector shows as a list to tick.
 - Joints: `FJointComponent` holds the body of its entity, or of the closest parent with one (so child entities give a
   body several joints), to another entity's body or the world. `FJointSet` (`Physics/Joints.h`, private to the module
   like `JoltConversions.h`) keeps a Jolt constraint per joint. The bodies' pose when a joint is first simulated is its
@@ -700,6 +708,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   is made again. Limits, springs and motors change in place. Jolt's first body is the connected one. A joint without a
   body to hold says why once (`Problem`). Joined bodies do not collide unless `bCollideConnected`
   (`FContactListener::OnContactValidate`).
+- Joints break after a step in which they had to hold more than `BreakForce` (newtons) or `BreakTorque` (newton metres),
+  from the impulses Jolt needed for them, motors not counted (`FJointSet::BreakOverloaded`). `bBroken` says so, and
+  setting it to false joins the bodies as they are then. Both bodies' actors and scripts hear of it once.
 - Characters: `FCharacterComponent` takes the place of a rigid body. `FCharacter` (`Physics/Character.h`, private to
   the module) wraps a Jolt `CharacterVirtual`, which finds the way around obstacles, and decides the velocity itself:
   Jolt does not report what collisions leave of it. On the ground that is the ground's velocity plus `Walk`, a
@@ -717,7 +728,9 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - `DecomposeMatrix` takes the signs of a mirrored entity's scale from its own transform, so that body rotations are the
   ones in the scene.
 - Collision events (`GetCollisionEvents`) are valid until the next `Step`; `GetStepCount` tells consumers whether they
-  are new.
+  are new. A Begin says where the bodies met, the normal from B to A, how fast they came together there, and the impulse,
+  which is an estimate of what the solver will need (`MeasureImpact`): the listener is called before it has solved
+  anything. Triggers have no impulse.
 - Other modules use physics only through `IPhysicsWorld` (`Core/PhysicsTypes.h`, with `FRaycastHit` and
   `FCollisionEvent`), which `FPhysicsWorld` implements, so nothing but the game depends on the optional physics module.
 - Tests in `Tests/Physics` (`PhysicsFixture.h`; `TestMeshColliders.cpp` for shapes made from meshes) run on the calling
