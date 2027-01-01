@@ -117,6 +117,28 @@ void AddArrow(const glm::mat4& World, std::vector<FWorldLine>& OutLines)
 		OutLines.push_back({Tip, Tip - Way * 0.35f + Side});
 	}
 }
+
+/** The edges of a box of Size around the middle of World. */
+void AddBox(const glm::vec3& Size, const glm::mat4& World, bool bFaint, std::vector<FWorldLine>& OutLines)
+{
+	const auto GetCorner = [&Size, &World](uint32 Index)
+	{
+		const glm::vec3 Side(
+			(Index & 1u) != 0 ? 0.5f : -0.5f, (Index & 2u) != 0 ? 0.5f : -0.5f, (Index & 4u) != 0 ? 0.5f : -0.5f);
+		return glm::vec3(World * glm::vec4(Side * Size, 1.0f));
+	};
+	for (uint32 From = 0; From < 8; ++From)
+	{
+		for (const uint32 Axis : {1u, 2u, 4u})
+		{
+			if ((From & Axis) == 0)
+			{
+				OutLines.push_back({GetCorner(From), GetCorner(From | Axis), bFaint});
+			}
+		}
+	}
+}
+
 /** Lines between points in the space of World. */
 void AddParticleShape(const FParticleSystemComponent& System, const glm::mat4& World, std::vector<FWorldLine>& OutLines)
 {
@@ -282,6 +304,14 @@ std::vector<FWorldLine> GetEntityShape(const FScene& Scene, FEntity Entity)
 	if (const auto* const System = Scene.GetRegistry().FindComponent<FParticleSystemComponent>(Entity))
 	{
 		AddParticleShape(*System, Scene.GetWorldMatrix(Entity), Lines);
+	}
+	if (const auto* const Zone = Scene.GetRegistry().FindComponent<FReverbZoneComponent>(Entity))
+	{
+		AddBox(Zone->Size, Scene.GetWorldMatrix(Entity), false, Lines);
+	}
+	if (const auto* const NavMesh = Scene.GetRegistry().FindComponent<FNavMeshBoundsComponent>(Entity))
+	{
+		AddBox(NavMesh->Size, Scene.GetWorldMatrix(Entity), false, Lines);
 	}
 	return Lines;
 }

@@ -259,6 +259,33 @@ TEST_CASE("A spot light's shape is its cones, the inner one faint, and a directi
 	CHECK(Near(glm::normalize(Arrow[0].To - Arrow[0].From), glm::vec3(0.0f, 0.0f, -1.0f)));
 }
 
+TEST_CASE("Reverb zones and nav mesh bounds show their box")
+{
+	FScene Scene;
+	FRegistry& Registry = Scene.GetRegistry();
+	const FEntity Cave = Scene.CreateEntity("Cave");
+	Registry.GetComponent<FTransformComponent>(Cave).Position = glm::vec3(5.0f, 1.0f, 0.0f);
+	Registry.AddComponent<FReverbZoneComponent>(Cave).Size = glm::vec3(2.0f, 4.0f, 6.0f);
+	const FEntity Ground = Scene.CreateEntity("Ground");
+	Registry.AddComponent<FNavMeshBoundsComponent>(Ground).Size = glm::vec3(8.0f);
+	CHECK(GetEntityShape(Scene, Ground).size() == 12);
+
+	const std::vector<FWorldLine> Lines = GetEntityShape(Scene, Cave);
+	REQUIRE(Lines.size() == 12);
+	float Length = 0.0f;
+	for (const FWorldLine& Line : Lines)
+	{
+		Length += glm::distance(Line.From, Line.To);
+		for (const glm::vec3& Corner : {Line.From, Line.To})
+		{
+			const glm::vec3 Offset = glm::abs(Corner - glm::vec3(5.0f, 1.0f, 0.0f));
+			CHECK(glm::distance(Offset, glm::vec3(1.0f, 2.0f, 3.0f)) < 1e-5f);
+		}
+	}
+	// Four edges along each axis.
+	CHECK(Length == doctest::Approx(4.0f * (2.0f + 4.0f + 6.0f)));
+}
+
 TEST_CASE("There is no shape for what shines on nothing")
 {
 	FScene Scene;

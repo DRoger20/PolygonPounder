@@ -113,7 +113,7 @@ FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
 	: Device(InDevice), Assets(Desc.ProjectRoot), GameBuild(Desc.GameBuild), Viewport(Desc.TargetFormat),
 	  ContentBrowser(Desc.ProjectRoot), Thumbnails(InDevice, Types, Desc.ProjectRoot, Desc.TargetFormat),
 	  ProjectSettings(Desc.ProjectRoot), ProjectChanged(Desc.ProjectChanged), PlaySystems(Desc.PlaySystems),
-	  PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
+	  PlayStarting(Desc.PlayStarting), PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
 {
 }
 
@@ -540,6 +540,10 @@ bool FEditor::Play()
 	if (Scripting != nullptr)
 	{
 		Scripting->OnPlayStarting();
+	}
+	if (PlayStarting)
+	{
+		PlayStarting();
 	}
 	PlayLoop = std::make_unique<FEngineLoop>(PlayFixedDeltaSeconds);
 	StartPlayScene(GetEditedScenePath());

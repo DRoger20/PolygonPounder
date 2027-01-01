@@ -34,6 +34,14 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 											  {"Exponential", EAudioAttenuation::Exponential},
 										  });
 
+	Types.RegisterEnum<ESoundGroup>("SoundGroup",
+									{
+										{"Effects", ESoundGroup::Effects},
+										{"Music", ESoundGroup::Music},
+										{"Voice", ESoundGroup::Voice},
+										{"Interface", ESoundGroup::Interface},
+									});
+
 	Types.RegisterEnum<ETextureChannel>("TextureChannel",
 										{
 											{"Red", ETextureChannel::Red},
@@ -337,6 +345,7 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 
 	Types.RegisterComponent<FAudioSourceComponent>("AudioSource", "Plays a sound from the entity")
 		.AssetProperty<&FAudioSourceComponent::SoundId>("Sound", EAssetType::Sound)
+		.Property<&FAudioSourceComponent::Group>("Group", "Whose volume it has besides its own")
 		.Property<&FAudioSourceComponent::Volume>("Volume", "Linear gain")
 		.Property<&FAudioSourceComponent::Pitch>("Pitch", "Playback rate multiplier")
 		.Property<&FAudioSourceComponent::bLoop>("Loop")
@@ -347,7 +356,20 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FAudioSourceComponent::Attenuation>("Attenuation")
 		.Property<&FAudioSourceComponent::MinDistance>("MinDistance", "Metres of full volume")
 		.Property<&FAudioSourceComponent::MaxDistance>("MaxDistance", "Metres beyond which it gets no quieter")
-		.Property<&FAudioSourceComponent::Rolloff>("Rolloff", "Strength of the distance falloff");
+		.Property<&FAudioSourceComponent::Rolloff>("Rolloff", "Strength of the distance falloff")
+		.Property<&FAudioSourceComponent::bReverb>("Reverb", "Echoes in reverb zones, if it is spatial");
+
+	Types
+		.RegisterComponent<FReverbZoneComponent>("ReverbZone",
+												 "A box in which spatial sounds echo while the listener is in it")
+		.Property<&FReverbZoneComponent::Size>("Size", "Metres along each axis, around the entity")
+		.Property<&FReverbZoneComponent::Volume>("Volume", "How loud echoes are; 1 is about as loud as the sounds")
+		.Property<&FReverbZoneComponent::DecayTime>(
+			"DecayTime", "Seconds until an echo is gone: 0.5 for a room, 2 for a hall, 6 for a cathedral")
+		.Property<&FReverbZoneComponent::Damping>(
+			"Damping", "How much faster high tones fade, from 0 (bare stone) to 1 (curtains)")
+		.Property<&FReverbZoneComponent::BlendDistance>("BlendDistance",
+														"Metres outside the box over which it fades away");
 
 	Types.RegisterComponent<FAudioListenerComponent>("AudioListener", "The ears that hear spatial sounds");
 

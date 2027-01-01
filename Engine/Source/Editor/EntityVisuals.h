@@ -42,7 +42,8 @@ struct FWorldLine
 /**
  * What an entity's light shines on: a ball around a point light, a spot light's outer and (faint) inner cone, and an
  * arrow the way a directional light shines. For a particle system, the shape that particles come from, with a cone as
- * long as they go in a second at most. Nothing for other entities, or for a light that gives none.
+ * long as they go in a second at most. The boxes of reverb zones and nav mesh bounds. Nothing for other entities, or
+ * for a light that gives none.
  */
 std::vector<FWorldLine> GetEntityShape(const FScene& Scene, FEntity Entity);
 

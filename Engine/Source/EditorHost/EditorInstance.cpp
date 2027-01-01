@@ -197,6 +197,15 @@ bool FEditorInstance::Create(FRenderDevice& Device, FEditorInstanceDesc Desc)
 	FImpl& State = *Impl;
 	FEditorDesc& EditorDesc = Desc.Editor;
 	EditorDesc.PlaySystems = [&State](FScene& Scene, FEngineLoop& Loop) { State.AddPlaySystems(Scene, Loop); };
+#if PP_EDITOR_WITH_AUDIO
+	EditorDesc.PlayStarting = [&State]
+	{
+		if (State.Audio)
+		{
+			State.Audio->ResetVolumes();
+		}
+	};
+#endif
 	EditorDesc.Navigation = [](const FRenderer& Renderer) { return MakeNavigationSystem(&Renderer); };
 	EditorDesc.GameBuild.bKeepBuildServers = Desc.bKeepBuildServers;
 	EditorDesc.ProjectChanged = [&State](const FProject& Project)

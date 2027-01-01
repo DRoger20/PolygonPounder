@@ -695,6 +695,20 @@ enum class EAudioAttenuation : uint8
 	Exponential,
 };
 
+/** What a sound is for, so that players can make each kind louder or quieter (IAudioEngine::SetGroupVolume). */
+enum class ESoundGroup : uint8
+{
+	/** What happens in the world. */
+	Effects,
+	Music,
+	/** What characters say. */
+	Voice,
+	/** Buttons and messages. */
+	Interface,
+};
+
+inline constexpr size_t NumSoundGroups = 4;
+
 /**
  * Plays a sound from the entity. Spatial sounds are panned and attenuated by the entity's world position relative
  * to the listener; non-spatial sounds (music, UI) play exactly as authored. Start, stop and pause playback through
@@ -703,6 +717,8 @@ enum class EAudioAttenuation : uint8
 struct FAudioSourceComponent
 {
 	FSoundId SoundId = InvalidSoundId;
+	/** Whose volume it has besides its own. */
+	ESoundGroup Group = ESoundGroup::Effects;
 	/** Linear gain, 1 = as authored. */
 	float Volume = 1.0f;
 	/** Playback rate multiplier: 2 plays an octave higher and twice as fast. Must be greater than zero. */
@@ -720,6 +736,26 @@ struct FAudioSourceComponent
 	float MaxDistance = 100.0f;
 	/** Strength of the distance falloff; 1 is physically based for Inverse. */
 	float Rolloff = 1.0f;
+	/** The room around the listener (FReverbZoneComponent) answers it, if it is spatial. */
+	bool bReverb = true;
+};
+
+/**
+ * A box in which spatial sounds echo, after the reverb of Unreal's Audio Volume: a cave, a hall, a bathroom. What
+ * counts is where the listener is. Where boxes overlap, the smaller one is heard, as a room inside a cave.
+ */
+struct FReverbZoneComponent
+{
+	/** The box's size along each axis, around the entity's origin and turned with it. */
+	glm::vec3 Size{10.0f, 5.0f, 10.0f};
+	/** How loud the echoes are next to the sounds themselves; 1 is about as loud. */
+	float Volume = 0.5f;
+	/** Seconds until an echo is gone (60 dB quieter): 0.5 for a room, 2 for a hall, 6 for a cathedral. */
+	float DecayTime = 1.5f;
+	/** How much faster high tones fade, from 0 (tiles, bare stone) to 1 (curtains, snow). */
+	float Damping = 0.5f;
+	/** Metres outside the box over which it fades away. */
+	float BlendDistance = 2.0f;
 };
 
 /**

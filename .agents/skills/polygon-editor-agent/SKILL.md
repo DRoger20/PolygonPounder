@@ -73,6 +73,9 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   cost. A mesh around the light, such as a bulb, shadows it unless its MeshRenderer has `"CastShadows": false`; give it
   an `EmissiveColor` so that it glows. A larger `SourceRadius` makes softer shadows. Indoors, a DirectionalLight only
   comes in where walls and roof let it. Metals need an Environment to reflect, or they are nearly black.
+- Music: `"AudioSource": { "Sound": "Music/Theme.ogg", "Group": "Music", "Spatial": false, "Loop": true, "PlayOnStart": true }`.
+  Options menus set a volume per `Group` (Effects, Music, Voice, Interface). A cave or a hall echoes with a
+  `"ReverbZone": { "Size": [20, 8, 20], "Volume": 0.5, "DecayTime": 3 }` around it.
 - Effects are `ParticleSystem` components, several on entities below each other for one effect. Smoke:
   `"ParticleSystem": { "Texture": "builtin:Smoke", "ImageColumns": 2, "ImageRows": 2, "Lit": true, "SpawnRate": 10,
   "Lifetime": [3, 5], "Speed": [0.6, 1], "Size": [0.5, 0.8], "EndScale": 3.5, "StartColor": [0.35, 0.35, 0.35, 0.5],

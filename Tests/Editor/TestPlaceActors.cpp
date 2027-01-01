@@ -210,6 +210,10 @@ TEST_CASE(
 	CHECK(Registry.GetComponent<FNavMeshBoundsComponent>(NavMeshBounds).Size.y > 2.0f);
 	const FEntity Sound = Scene.FindEntityByName("Ambient Sound");
 	CHECK(Registry.GetComponent<FAudioSourceComponent>(Sound).bLoop);
+	const FAudioSourceComponent& Music = Registry.GetComponent<FAudioSourceComponent>(Scene.FindEntityByName("Music"));
+	CHECK(Music.Group == ESoundGroup::Music);
+	CHECK_FALSE(Music.bSpatial);
+	CHECK(Registry.HasComponent<FReverbZoneComponent>(Scene.FindEntityByName("Reverb Volume")));
 
 	const FEntity Fire = Scene.FindEntityByName("Fire");
 	REQUIRE(Registry.HasComponent<FParticleSystemComponent>(Fire));

@@ -371,6 +371,18 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 		 "its Size. P shows where they can go",
 		 FJson{{"NavMeshBounds", FJson::object()}},
 		 0.0f},
+		{"Reverb Volume",
+		 "Volumes",
+		 "A box in which sounds echo while the listener is in it, such as a cave or a hall: put it around the room, "
+		 "and "
+		 "set its DecayTime",
+		 FJson{{"ReverbZone", FJson::object()}},
+		 0.0f},
+		{"Music",
+		 "Audio",
+		 "A sound that is heard the same everywhere, over and over, in the volume of the Music group: set its Sound",
+		 FJson{{"AudioSource", FJson{{"Group", "Music"}, {"Loop", true}, {"PlayOnStart", true}, {"Spatial", false}}}},
+		 0.0f},
 		{"Ambient Sound",
 		 "Audio",
 		 "A sound that plays where it stands, from the start and over and over: set its Sound",

@@ -73,7 +73,8 @@ public:
   has the same `Play` and `Stop` on `ParticleSystem`.
 - The world: `GetWorld()->SpawnActor<ABullet>(Location)`, `SpawnPrefab("Prefabs/Enemy.prefab.json", Location)`,
   `FindActor("Player")`, `GetAllActorsOfClass<AEnemy>()`, `LineTraceSingle`, `SphereOverlapActors`,
-  `PlaySoundAtLocation(LoadAsset<FSoundAsset>("Sounds/Hit.wav"), Location)`, `GetInput()` (keys as C#'s `Key` names in
+  `PlaySoundAtLocation(LoadAsset<FSoundAsset>("Sounds/Hit.wav"), Location)` (both take an `ESoundGroup`),
+  `SetSoundGroupVolume(ESoundGroup::Music, 0.5f)` for an options menu, `GetInput()` (keys as C#'s `Key` names in
   `Platform/Input.h`), `GetTimeSeconds()`, `QuitGame()`. `Destroy()` ends an actor and its children; `Cast<T>` and
   `IsValid` work as in Unreal.
 - The user interface (score, menus) is entities too: a Widget component for the place on the screen with a TextBlock or an

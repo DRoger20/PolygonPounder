@@ -1154,16 +1154,23 @@ bool IsVolume(float Volume)
 	return std::isfinite(Volume) && Volume >= 0.0f;
 }
 
-int32 NativePlayOneShot(uint32 Sound, float Volume, const float* Position)
+bool IsSoundGroup(int32 Group)
+{
+	return Group >= 0 && Group < static_cast<int32>(NumSoundGroups);
+}
+
+int32 NativePlayOneShot(uint32 Sound, float Volume, int32 Group, const float* Position)
 {
 	IAudioEngine* Audio = GetAudio();
 	glm::vec3 At(0.0f);
-	if (Audio == nullptr || !IsVolume(Volume) || (Position != nullptr && !ReadVector(Position, At)))
+	if (Audio == nullptr || !IsVolume(Volume) || !IsSoundGroup(Group) ||
+		(Position != nullptr && !ReadVector(Position, At)))
 	{
 		return ToStatus(EScriptStatus::InvalidArgument);
 	}
-	const bool bPlaying =
-		Position != nullptr ? Audio->PlayOneShotAt(Sound, At, Volume) : Audio->PlayOneShot(Sound, Volume);
+	const ESoundGroup SoundGroup = static_cast<ESoundGroup>(Group);
+	const bool bPlaying = Position != nullptr ? Audio->PlayOneShotAt(Sound, At, Volume, SoundGroup)
+											  : Audio->PlayOneShot(Sound, Volume, SoundGroup);
 	return bPlaying ? 1 : 0;
 }
 
@@ -1197,6 +1204,28 @@ int32 NativeSetMasterVolume(float Volume)
 		return ToStatus(EScriptStatus::InvalidArgument);
 	}
 	Audio->SetMasterVolume(Volume);
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeGetGroupVolume(int32 Group, float* OutVolume)
+{
+	IAudioEngine* Audio = GetAudio();
+	if (Audio == nullptr || !IsSoundGroup(Group))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	*OutVolume = Audio->GetGroupVolume(static_cast<ESoundGroup>(Group));
+	return ToStatus(EScriptStatus::Ok);
+}
+
+int32 NativeSetGroupVolume(int32 Group, float Volume)
+{
+	IAudioEngine* Audio = GetAudio();
+	if (Audio == nullptr || !IsSoundGroup(Group) || !IsVolume(Volume))
+	{
+		return ToStatus(EScriptStatus::InvalidArgument);
+	}
+	Audio->SetGroupVolume(static_cast<ESoundGroup>(Group), Volume);
 	return ToStatus(EScriptStatus::Ok);
 }
 
@@ -1365,6 +1394,8 @@ FScriptNativeApi MakeNativeApi()
 	Api.GetSoundDuration = &NativeGetSoundDuration;
 	Api.GetMasterVolume = &NativeGetMasterVolume;
 	Api.SetMasterVolume = &NativeSetMasterVolume;
+	Api.GetGroupVolume = &NativeGetGroupVolume;
+	Api.SetGroupVolume = &NativeSetGroupVolume;
 	Api.AddScript = &NativeAddScript;
 	Api.RemoveScript = &NativeRemoveScript;
 	Api.GetScriptCount = &NativeGetScriptCount;

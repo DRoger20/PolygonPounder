@@ -75,6 +75,8 @@ struct FEditorDesc
 	nvrhi::Format TargetFormat = nvrhi::Format::RGBA8_UNORM;
 	/** The systems play mode runs. Without any, playing only shows the scene as the game starts it. */
 	FPlaySystemsFactory PlaySystems;
+	/** Called when Play starts a game, before its systems are made; not when the game changes the scene. */
+	std::function<void()> PlayStarting;
 	/**
 	 * Makes what finds ways over the scene's nav mesh, with the shapes of the renderer's meshes; it is asked for one
 	 * once. Without it, or if it makes none, the editor shows no nav mesh and finds no paths.
@@ -412,6 +414,7 @@ private:
 	FProjectSettingsPanel ProjectSettings;
 	std::function<void(const FProject&)> ProjectChanged;
 	FPlaySystemsFactory PlaySystems;
+	std::function<void()> PlayStarting;
 	/** The play systems, while playing. Declared after the session so it goes first. */
 	std::unique_ptr<FEngineLoop> PlayLoop;
 	bool bPaused = false;

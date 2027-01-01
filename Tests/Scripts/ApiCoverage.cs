@@ -293,6 +293,8 @@ public sealed class ApiCoverage : Script
 			Throws<InvalidOperationException>(() => _ = Audio.MasterVolume, "MasterVolume without audio");
 			Throws<InvalidOperationException>(() => Audio.Play(Entity), "Play without audio");
 			Throws<InvalidOperationException>(() => Audio.PlayOneShot(default), "PlayOneShot without audio");
+			Throws<InvalidOperationException>(() => Audio.SetGroupVolume(SoundGroup.Music, 1),
+				"SetGroupVolume without audio");
 			Throws<InvalidOperationException>(() => Audio.GetDuration(default), "GetDuration without audio");
 			return;
 		}
@@ -325,6 +327,9 @@ public sealed class ApiCoverage : Script
 
 		Check(Audio.PlayOneShot(sound) && Audio.PlayOneShot(sound, 0.25f), "PlayOneShot");
 		Check(Audio.PlayOneShotAt(sound, new Vector3(1, 2, 3), 0.5f), "PlayOneShotAt");
+		Check(Audio.PlayOneShot(sound, 1, SoundGroup.Interface) &&
+			Audio.PlayOneShotAt(sound, default, 1, SoundGroup.Voice), "one-shots of a group");
+		Throws<ArgumentException>(() => Audio.PlayOneShot(sound, 1, (SoundGroup)9), "a one-shot of no group");
 		Check(!Audio.PlayOneShot(default), "a one-shot of no sound does not play");
 		Throws<ArgumentException>(() => Audio.PlayOneShot(cube), "a one-shot of a mesh");
 		Throws<ArgumentException>(() => Audio.PlayOneShot(sound, -1), "a negative volume");
@@ -337,6 +342,13 @@ public sealed class ApiCoverage : Script
 		Audio.MasterVolume = 1;
 		Throws<ArgumentException>(() => Audio.MasterVolume = -0.5f, "a negative master volume");
 		Throws<ArgumentException>(() => Audio.MasterVolume = float.PositiveInfinity, "an infinite master volume");
+		Audio.SetGroupVolume(SoundGroup.Music, 0.5f);
+		Check(Audio.GetGroupVolume(SoundGroup.Music) == 0.5f && Audio.GetGroupVolume(SoundGroup.Effects) == 1,
+			"SetGroupVolume");
+		Audio.SetGroupVolume(SoundGroup.Music, 1);
+		Throws<ArgumentException>(() => Audio.SetGroupVolume(SoundGroup.Music, float.NaN), "a NaN group volume");
+		Throws<ArgumentException>(() => Audio.SetGroupVolume((SoundGroup)4, 1), "the volume of no group");
+		Throws<ArgumentException>(() => _ = Audio.GetGroupVolume((SoundGroup)(-1)), "reading the volume of no group");
 	}
 
 	private void CheckAnimation()

@@ -45,13 +45,16 @@ public:
 	 * Plays a sound once, unattenuated and unpanned (UI, music stings), also while the game is paused. Returns false if
 	 * it cannot play.
 	 */
-	virtual bool PlayOneShot(FSoundId Sound, float Volume = 1.0f) = 0;
+	virtual bool PlayOneShot(FSoundId Sound, float Volume = 1.0f, ESoundGroup Group = ESoundGroup::Effects) = 0;
 
 	/**
 	 * Plays a sound once at a fixed world position with the default source distance settings. It waits while the game
 	 * is paused.
 	 */
-	virtual bool PlayOneShotAt(FSoundId Sound, const glm::vec3& Position, float Volume = 1.0f) = 0;
+	virtual bool PlayOneShotAt(FSoundId Sound,
+							   const glm::vec3& Position,
+							   float Volume = 1.0f,
+							   ESoundGroup Group = ESoundGroup::Effects) = 0;
 
 	virtual bool IsSoundLoaded(FSoundId Sound) const = 0;
 
@@ -61,4 +64,11 @@ public:
 	/** Linear gain applied to the whole mix; negative values count as 0. */
 	virtual void SetMasterVolume(float Volume) = 0;
 	virtual float GetMasterVolume() const = 0;
+
+	/**
+	 * Linear gain applied to every sound of a group, those that play too: the volumes of an options menu. They last
+	 * from scene to scene; negative values count as 0.
+	 */
+	virtual void SetGroupVolume(ESoundGroup Group, float Volume) = 0;
+	virtual float GetGroupVolume(ESoundGroup Group) const = 0;
 };

@@ -501,6 +501,10 @@ TEST_CASE("A world without physics, sound, assets or input still runs")
 	CHECK_FALSE(Actor->AddImpulse(FVector(1.0f)));
 	CHECK_FALSE(Fixture.World->PlaySound2D(FSoundAsset{1}));
 	CHECK_FALSE(Fixture.World->PlaySoundAtLocation(FSoundAsset{1}, FVector(0.0f)));
+	Fixture.World->SetSoundGroupVolume(ESoundGroup::Music, 0.5f);
+	CHECK(Fixture.World->GetSoundGroupVolume(ESoundGroup::Music) == 1.0f);
+	Fixture.World->SetMasterVolume(0.5f);
+	CHECK(Fixture.World->GetMasterVolume() == 1.0f);
 	CHECK_FALSE(Fixture.World->LoadAsset<FSoundAsset>("Sounds/Jump.wav").IsValid());
 	CHECK_FALSE(Fixture.World->GetInput().IsKeyDown(EKey::Space));
 	Fixture.World->QuitGame();

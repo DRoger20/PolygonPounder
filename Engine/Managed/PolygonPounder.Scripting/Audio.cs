@@ -74,14 +74,30 @@ public static unsafe class Audio
 	/// Plays a sound once at the given volume, neither attenuated nor panned (user interface sounds, music stings),
 	/// also while the game is paused. Returns false if it cannot play: no sound, or every voice is busy.
 	/// </summary>
-	public static bool PlayOneShot(Asset sound, float volume = 1) => PlayOneShot(sound, null, volume);
+	public static bool PlayOneShot(Asset sound, float volume = 1, SoundGroup group = SoundGroup.Effects) =>
+		PlayOneShot(sound, null, volume, group);
 
 	/// <summary>
 	/// Plays a sound once at a fixed world position, attenuated and panned with the default AudioSource distance
 	/// settings. Returns false if it cannot play: no sound, or every voice is busy.
 	/// </summary>
-	public static bool PlayOneShotAt(Asset sound, Vector3 position, float volume = 1) =>
-		PlayOneShot(sound, &position, volume);
+	public static bool PlayOneShotAt(Asset sound, Vector3 position, float volume = 1,
+		SoundGroup group = SoundGroup.Effects) => PlayOneShot(sound, &position, volume, group);
+
+	/// <summary>
+	/// How loud the sounds of a group are, those that play too: the volumes of an options menu. 1 when the game starts;
+	/// they last from scene to scene.
+	/// </summary>
+	public static float GetGroupVolume(SoundGroup group)
+	{
+		float volume = 0;
+		ThrowIfFailed(Native.Api.GetGroupVolume((int)group, &volume), $"read the volume of {group}");
+		return volume;
+	}
+
+	/// <summary>Sets how loud the sounds of a group are; see <see cref="GetGroupVolume"/>.</summary>
+	public static void SetGroupVolume(SoundGroup group, float volume) =>
+		ThrowIfFailed(Native.Api.SetGroupVolume((int)group, volume), $"set the volume of {group} to {volume}");
 
 	/// <summary>The length of a loaded sound in seconds at normal pitch.</summary>
 	public static double GetDuration(Asset sound)
@@ -97,7 +113,7 @@ public static unsafe class Audio
 		return seconds;
 	}
 
-	private static bool PlayOneShot(Asset sound, Vector3* position, float volume)
+	private static bool PlayOneShot(Asset sound, Vector3* position, float volume, SoundGroup group)
 	{
 		ThrowIfNotSound(sound);
 		if (!float.IsFinite(volume) || volume < 0)
@@ -110,7 +126,8 @@ public static unsafe class Audio
 			throw new ArgumentException($"Cannot play {sound} at {*position}: positions must be finite",
 				nameof(position));
 		}
-		int result = Native.Api.PlayOneShot(sound.IsValid ? sound.Id : uint.MaxValue, volume, (float*)position);
+		int result = Native.Api.PlayOneShot(sound.IsValid ? sound.Id : uint.MaxValue, volume, (int)group,
+			(float*)position);
 		ThrowIfFailed(result, "play " + sound);
 		return result == 1;
 	}

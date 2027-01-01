@@ -36,11 +36,18 @@ struct FAudioEngineDesc
 	uint32 NumChannels = 0;
 	/** Most sounds that may play at once (entity sources and one-shots together); further requests fail. */
 	uint32 MaxVoices = 128;
+	/**
+	 * Files that last longer than this many seconds are kept as they are, and decoded while they play: a song would
+	 * take seconds to decode, and ten times its file's size in memory. What plays several times at once is decoded as
+	 * often.
+	 */
+	double StreamSeconds = 10.0;
 };
 
 /**
- * Sound loading, mixing and 3D spatialisation (miniaudio). Sounds are decoded fully into memory when loaded and can
- * be played by any number of voices at once. Entities with an FAudioSourceComponent are played, positioned and
+ * Sound loading, mixing and 3D spatialisation (miniaudio). Short sounds are decoded fully into memory when loaded, long
+ * ones while they play, and each can be played by any number of voices at once. Spatial sounds echo in the reverb zone
+ * that the listener is in (FReverbZoneComponent). Entities with an FAudioSourceComponent are played, positioned and
  * stopped to match the scene by Update; one-shots are fire and forget.
  *
  * All methods must be called from one thread (the game thread). In Device mode the mixing itself runs on
@@ -59,10 +66,10 @@ public:
 
 	// ---- Sounds ----
 
-	/** Decodes a WAV, FLAC, MP3 or Ogg Vorbis file. Returns InvalidSoundId (after logging) on failure. */
+	/** Loads a WAV, FLAC, MP3 or Ogg Vorbis file. Returns InvalidSoundId (after logging) on failure. */
 	FSoundId LoadSound(const std::filesystem::path& Path);
 
-	/** Decodes an encoded audio file held in memory. DebugName appears in log messages. */
+	/** Loads an encoded audio file held in memory, which it copies. DebugName appears in log messages. */
 	FSoundId LoadSoundFromMemory(std::span<const uint8> EncodedFile, std::string_view DebugName = "memory");
 
 	/** Wraps raw 32-bit float PCM (frames of NumChannels interleaved samples). Returns InvalidSoundId if invalid. */
@@ -73,6 +80,9 @@ public:
 
 	bool IsSoundLoaded(FSoundId Sound) const override;
 	double GetSoundDuration(FSoundId Sound) const override;
+
+	/** Whether the sound is decoded while it plays (FAudioEngineDesc::StreamSeconds). */
+	bool IsSoundStreamed(FSoundId Sound) const;
 
 	uint32 GetNumSounds() const;
 
@@ -87,8 +97,11 @@ public:
 
 	// ---- One-shots ----
 
-	bool PlayOneShot(FSoundId Sound, float Volume = 1.0f) override;
-	bool PlayOneShotAt(FSoundId Sound, const glm::vec3& Position, float Volume = 1.0f) override;
+	bool PlayOneShot(FSoundId Sound, float Volume = 1.0f, ESoundGroup Group = ESoundGroup::Effects) override;
+	bool PlayOneShotAt(FSoundId Sound,
+					   const glm::vec3& Position,
+					   float Volume = 1.0f,
+					   ESoundGroup Group = ESoundGroup::Effects) override;
 
 	// ---- Mixing ----
 
@@ -114,12 +127,17 @@ public:
 	/**
 	 * Stops every voice and forgets every source Update has seen, as if the engine had just been created. Call it when
 	 * the scene Update is given changes (loading a level, stopping the editor's play mode): entity handles are reused
-	 * between scenes, so without it the new scene's sources would not play on start.
+	 * between scenes, so without it the new scene's sources would not play on start. Volumes stay.
 	 */
 	void Reset();
 
 	void SetMasterVolume(float Volume) override;
 	float GetMasterVolume() const override;
+	void SetGroupVolume(ESoundGroup Group, float Volume) override;
+	float GetGroupVolume(ESoundGroup Group) const override;
+
+	/** Sets the master volume and those of all groups to 1, as a game that starts finds them. */
+	void ResetVolumes();
 
 	/** Voices currently allocated: playing, paused, or finished but not yet reclaimed by Update. */
 	uint32 GetNumActiveVoices() const;

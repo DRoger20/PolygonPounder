@@ -29,7 +29,7 @@ enum class EScriptStatus : int32
 
 struct FScriptNativeApi
 {
-	static constexpr uint32 CurrentVersion = 11;
+	static constexpr uint32 CurrentVersion = 12;
 
 	uint32 StructSize = sizeof(FScriptNativeApi);
 	uint32 Version = CurrentVersion;
@@ -121,14 +121,17 @@ struct FScriptNativeApi
 	/**
 	 * Plays a sound once, at Position (three floats) or unpanned if Position is null. Returns 1 if it plays and 0 if
 	 * it cannot (unknown sound, every voice busy); InvalidArgument also for a negative or non-finite volume or
-	 * position.
+	 * position. Group is an ESoundGroup.
 	 */
-	int32 (*PlayOneShot)(uint32 Sound, float Volume, const float* Position);
+	int32 (*PlayOneShot)(uint32 Sound, float Volume, int32 Group, const float* Position);
 	/** Seconds at normal pitch; InvalidArgument also for a sound that is not loaded. */
 	int32 (*GetSoundDuration)(uint32 Sound, double* OutSeconds);
 	int32 (*GetMasterVolume)(float* OutVolume);
 	/** InvalidArgument also for a negative or non-finite volume. */
 	int32 (*SetMasterVolume)(float Volume);
+	/** The same for the sounds of an ESoundGroup. */
+	int32 (*GetGroupVolume)(int32 Group, float* OutVolume);
+	int32 (*SetGroupVolume)(int32 Group, float Volume);
 
 	/*
 	 * The entity's script list (FScriptComponent::Scripts). Changes take effect in the next update, which creates or
@@ -230,7 +233,7 @@ using FScriptAddName = void (*)(void* Context, const uint8* Name, int32 NameLeng
 
 struct FScriptManagedApi
 {
-	static constexpr uint32 CurrentVersion = 11;
+	static constexpr uint32 CurrentVersion = 12;
 
 	uint32 StructSize = sizeof(FScriptManagedApi);
 	uint32 Version = CurrentVersion;

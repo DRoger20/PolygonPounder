@@ -279,9 +279,22 @@ public:
 	// ---- Sounds and other assets ----
 
 	/** Plays a sound once, the same wherever the listener is, also while the game is paused; false if it cannot. */
-	bool PlaySound2D(FSoundAsset Sound, float Volume = 1.0f);
+	bool PlaySound2D(FSoundAsset Sound, float Volume = 1.0f, ESoundGroup Group = ESoundGroup::Effects);
 	/** Plays a sound once at a place in the world. */
-	bool PlaySoundAtLocation(FSoundAsset Sound, const FVector& Location, float Volume = 1.0f);
+	bool PlaySoundAtLocation(FSoundAsset Sound,
+							 const FVector& Location,
+							 float Volume = 1.0f,
+							 ESoundGroup Group = ESoundGroup::Effects);
+
+	/**
+	 * The volumes of an options menu, from 0 to 1 or more: that of one kind of sound (FAudioSourceComponent::Group), as
+	 * Unreal's sound classes have, and the master volume of all. They last until the game ends; what the player chose
+	 * is kept in a save game. Without an audio engine they do nothing, and are 1.
+	 */
+	void SetSoundGroupVolume(ESoundGroup Group, float Volume);
+	float GetSoundGroupVolume(ESoundGroup Group) const;
+	void SetMasterVolume(float Volume);
+	float GetMasterVolume() const;
 
 	/** The audio engine, or null without one. */
 	IAudioEngine* GetAudio() const { return Desc.Audio; }

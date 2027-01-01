@@ -779,7 +779,16 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   for Ogg). Its `MA_NO_*` definitions are PUBLIC on `PolygonPounderMiniaudio` because they change struct layouts:
   every translation unit that includes `miniaudio.h` must see the same set.
 - Sounds are decoded fully into memory (`FSoundId`s are never reused). Each voice is an `ma_sound` over an
-  `ma_audio_buffer_ref` into that memory, so any number of voices can share one sound.
+  `ma_audio_buffer_ref` into that memory, so any number of voices can share one sound. Files longer than
+  `FAudioEngineDesc::StreamSeconds` stay encoded, and each of their voices has a decoder that runs on the audio thread:
+  it reads from memory, never from a file.
+- Groups (`ESoundGroup`: effects, music, voice, interface) have a volume each, which is multiplied into their voices'
+  (`UpdateVolume`). Volumes last from scene to scene and survive `Reset`; the editor sets them to 1 when a game starts
+  (`FEditorDesc::PlayStarting`).
+- Reverb: voices that are spatial and have `bReverb` go through one node of the mixer (`FRoom`), which passes them on and
+  adds the echoes of the room that the listener is in (`FReverb`, a feedback delay network, no miniaudio in it;
+  `GetReverbAt` mixes the `FReverbZoneComponent` boxes, the smallest over the others). The node runs on the audio thread
+  and gets its settings through atomics. Without a zone it copies samples exactly, which the tests rely on.
 - Output modes: `Device` (audio thread), `Manual` (`bUseDevice = false`; the caller pulls the mix with `RenderFrames`,
   which is how every audio test works, deterministically), `Silent` (no device could be opened; `Update` consumes the
   mix in real time so sounds still finish). The null backend is compiled out so a missing device is detected.

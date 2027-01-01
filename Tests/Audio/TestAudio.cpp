@@ -901,3 +901,186 @@ TEST_CASE("The audio engine works through the interface other modules use")
 	Audio.SetMasterVolume(0.25f);
 	CHECK(Audio.GetMasterVolume() == doctest::Approx(0.25f));
 }
+TEST_CASE("Each group of sounds has a volume of its own, which those that play follow")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	const FSoundId Sound = MakeConstantSound(*Engine, 0.1f, SampleRate);
+	FScene Scene;
+	const FEntity Music = Scene.CreateEntity("Music");
+	FAudioSourceComponent& Source = Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Music);
+	Source.SoundId = Sound;
+	Source.Group = ESoundGroup::Music;
+	Source.bSpatial = false;
+	Source.Volume = 0.5f;
+	Engine->Update(Scene, 0.0);
+	REQUIRE(Engine->PlayOneShot(Sound));
+	REQUIRE(Engine->PlayOneShot(Sound, 2.0f, ESoundGroup::Interface));
+	Render(*Engine, 512);
+	const auto GetLevel = [&Engine] { return MeasureLevels(Render(*Engine, 512)).Left; };
+	CHECK(GetLevel() == doctest::Approx(0.05f + 0.1f + 0.2f));
+
+	Engine->SetGroupVolume(ESoundGroup::Music, 0.0f);
+	CHECK(GetLevel() == doctest::Approx(0.1f + 0.2f));
+	Engine->SetGroupVolume(ESoundGroup::Interface, 0.5f);
+	CHECK(GetLevel() == doctest::Approx(0.1f + 0.1f));
+	Engine->SetGroupVolume(ESoundGroup::Effects, -3.0f);
+	CHECK(Engine->GetGroupVolume(ESoundGroup::Effects) == 0.0f);
+	CHECK(GetLevel() == doctest::Approx(0.1f));
+
+	// A source that moves to another group has that one's volume, and a new scene changes none.
+	Source.Group = ESoundGroup::Voice;
+	Engine->Update(Scene, 0.0);
+	CHECK(GetLevel() == doctest::Approx(0.05f + 0.1f));
+	Engine->Reset();
+	CHECK(Engine->GetGroupVolume(ESoundGroup::Interface) == 0.5f);
+	Engine->SetMasterVolume(0.25f);
+	Engine->ResetVolumes();
+	CHECK(Engine->GetMasterVolume() == 1.0f);
+	for (const ESoundGroup Group :
+		 {ESoundGroup::Effects, ESoundGroup::Music, ESoundGroup::Voice, ESoundGroup::Interface})
+	{
+		CHECK(Engine->GetGroupVolume(Group) == 1.0f);
+	}
+}
+
+TEST_CASE("Long files are decoded while they play, and sound the same")
+{
+	FAudioEngineDesc Desc;
+	Desc.bUseDevice = false;
+	Desc.SampleRate = SampleRate;
+	Desc.NumChannels = 2;
+	std::unique_ptr<FAudioEngine> Decoding = FAudioEngine::Create(Desc);
+	Desc.StreamSeconds = 0.1;
+	std::unique_ptr<FAudioEngine> Streaming = FAudioEngine::Create(Desc);
+	REQUIRE((Decoding != nullptr && Streaming != nullptr));
+	for (const char* File : {"Sine440Stereo.flac", "Sine440Mono.ogg", "Sine440Mono.mp3"})
+	{
+		CAPTURE(std::string(File));
+		const std::filesystem::path Path = std::filesystem::path(PP_TEST_DATA_DIR) / "Audio" / File;
+		const FSoundId Whole = Decoding->LoadSound(Path);
+		const FSoundId Streamed = Streaming->LoadSound(Path);
+		REQUIRE((Whole != InvalidSoundId && Streamed != InvalidSoundId));
+		CHECK_FALSE(Decoding->IsSoundStreamed(Whole));
+		CHECK(Streaming->IsSoundStreamed(Streamed));
+		CHECK(Streaming->GetSoundDuration(Streamed) == doctest::Approx(Decoding->GetSoundDuration(Whole)));
+
+		// Over and over, twice at a time.
+		FScene Scene;
+		const auto AddSource = [&Scene](float Pitch)
+		{
+			FAudioSourceComponent& Source =
+				Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Scene.CreateEntity("Music"));
+			Source.bSpatial = false;
+			Source.bLoop = true;
+			Source.Pitch = Pitch;
+		};
+		AddSource(1.0f);
+		AddSource(1.5f);
+		const auto Play = [&Scene](FAudioEngine& Engine, FSoundId Sound)
+		{
+			Scene.GetRegistry().ForEach<FAudioSourceComponent>([Sound](FEntity, FAudioSourceComponent& Source)
+															   { Source.SoundId = Sound; });
+			Engine.Reset();
+			Engine.Update(Scene, 0.0);
+			CHECK(Engine.GetNumActiveVoices() == 2);
+			return Render(Engine, SampleRate);
+		};
+		const std::vector<float> Expected = Play(*Decoding, Whole);
+		const std::vector<float> Actual = Play(*Streaming, Streamed);
+		float Difference = 0.0f;
+		for (size_t Index = 0; Index < Expected.size(); ++Index)
+		{
+			Difference = std::max(Difference, std::abs(Expected[Index] - Actual[Index]));
+		}
+		CHECK(Difference < 0.01f);
+		CHECK(MeasureLevels(Actual).Left > 0.1f);
+
+		Streaming->UnloadSound(Streamed);
+		CHECK(Streaming->GetNumActiveVoices() == 0);
+		CHECK_FALSE(Streaming->IsSoundStreamed(Streamed));
+	}
+}
+
+TEST_CASE("Files of more than ten seconds are streamed, and end once")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	constexpr uint32 Rate = 8000;
+	const auto Load = [&Engine](uint32 NumFrames)
+	{ return Engine->LoadSoundFromMemory(EncodeWav16(std::vector<float>(NumFrames, 0.25f), 1, Rate)); };
+	const FSoundId Short = Load(Rate * 10);
+	const FSoundId Long = Load(Rate * 10 + 400);
+	CHECK_FALSE(Engine->IsSoundStreamed(Short));
+	CHECK(Engine->IsSoundStreamed(Long));
+	CHECK(Engine->GetSoundDuration(Long) == doctest::Approx(10.05));
+
+	FScene Scene;
+	const FEntity Song = Scene.CreateEntity("Song");
+	FAudioSourceComponent& Source = Scene.GetRegistry().AddComponent<FAudioSourceComponent>(Song);
+	Source.SoundId = Long;
+	Source.bSpatial = false;
+	Engine->Update(Scene, 0.0);
+	CHECK(MeasureLevels(Render(*Engine, SampleRate * 10)).Left == doctest::Approx(0.25f).epsilon(0.01));
+	CHECK(Engine->IsPlaying(Song));
+	CHECK(Engine->GetPlaybackPosition(Song) == doctest::Approx(10.0).epsilon(0.01));
+	Render(*Engine, SampleRate);
+	Engine->Update(Scene, 0.0);
+	CHECK_FALSE(Engine->IsPlaying(Song));
+	CHECK(Engine->GetNumActiveVoices() == 0);
+}
+
+TEST_CASE("Spatial sounds echo while the listener is in a reverb zone")
+{
+	std::unique_ptr<FAudioEngine> Engine = MakeManualEngine();
+	FScene Scene;
+	FRegistry& Registry = Scene.GetRegistry();
+	const FEntity Ears = Scene.CreateEntity("Ears");
+	Registry.AddComponent<FAudioListenerComponent>(Ears);
+	const FEntity Cave = Scene.CreateEntity("Cave");
+	Registry.GetComponent<FTransformComponent>(Cave).Position = glm::vec3(100.0f, 0.0f, 0.0f);
+	FReverbZoneComponent& Zone = Registry.AddComponent<FReverbZoneComponent>(Cave);
+	Zone.Size = glm::vec3(20.0f);
+	Zone.Volume = 1.0f;
+	Zone.DecayTime = 3.0f;
+	Zone.BlendDistance = 4.0f;
+	const FSoundId Click = MakeConstantSound(*Engine, 0.5f, SampleRate / 10);
+
+	/** How loud it is shortly after a click next to the listener. */
+	const auto GetEcho = [&](const glm::vec3& Listener, bool bSpatial, bool bReverb)
+	{
+		Engine->Reset();
+		Registry.GetComponent<FTransformComponent>(Ears).Position = Listener;
+		const FEntity Speaker = Scene.CreateEntity("Speaker");
+		Scene.SetParent(Speaker, Ears);
+		FAudioSourceComponent& Source = Registry.AddComponent<FAudioSourceComponent>(Speaker);
+		Source.SoundId = Click;
+		Source.bSpatial = bSpatial;
+		Source.bReverb = bReverb;
+		Engine->Update(Scene, 0.0);
+		Render(*Engine, SampleRate / 4);
+		Engine->Update(Scene, 0.0);
+		CHECK(Engine->GetNumActiveVoices() == 0);
+		Scene.DestroyEntity(Speaker);
+		return MeasureLevels(Render(*Engine, SampleRate / 10)).Left;
+	};
+	const float Inside = GetEcho(glm::vec3(100.0f, 0.0f, 0.0f), true, true);
+	CHECK(Inside > 0.005f);
+	CHECK(GetEcho(glm::vec3(0.0f), true, true) == 0.0f);
+	// Music and what says so has none, in the same place.
+	CHECK(GetEcho(glm::vec3(100.0f, 0.0f, 0.0f), false, true) == 0.0f);
+	CHECK(GetEcho(glm::vec3(100.0f, 0.0f, 0.0f), true, false) == 0.0f);
+	// It fades away outside of the box.
+	const float Near = GetEcho(glm::vec3(112.0f, 0.0f, 0.0f), true, true);
+	CHECK(Near > Inside * 0.3f);
+	CHECK(Near < Inside * 0.7f);
+	CHECK(GetEcho(glm::vec3(114.5f, 0.0f, 0.0f), true, true) == 0.0f);
+
+	// A dry room inside the cave is what is heard there.
+	const FEntity Hut = Scene.CreateEntity("Hut");
+	Scene.SetParent(Hut, Cave);
+	FReverbZoneComponent& Small = Registry.AddComponent<FReverbZoneComponent>(Hut);
+	Small.Size = glm::vec3(4.0f);
+	Small.Volume = 0.0f;
+	Small.BlendDistance = 0.0f;
+	CHECK(GetEcho(glm::vec3(101.0f, 0.0f, 0.0f), true, true) == 0.0f);
+	CHECK(GetEcho(glm::vec3(105.0f, 0.0f, 0.0f), true, true) == doctest::Approx(Inside).epsilon(0.1));
+}

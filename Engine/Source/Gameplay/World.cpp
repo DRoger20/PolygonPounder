@@ -421,14 +421,40 @@ std::vector<AActor*> UWorld::SphereOverlapActors(const FVector& Center, float Ra
 
 // ---- Sounds and other assets ----
 
-bool UWorld::PlaySound2D(FSoundAsset Sound, float Volume)
+bool UWorld::PlaySound2D(FSoundAsset Sound, float Volume, ESoundGroup Group)
 {
-	return Desc.Audio != nullptr && Desc.Audio->PlayOneShot(Sound.Id, Volume);
+	return Desc.Audio != nullptr && Desc.Audio->PlayOneShot(Sound.Id, Volume, Group);
 }
 
-bool UWorld::PlaySoundAtLocation(FSoundAsset Sound, const FVector& Location, float Volume)
+bool UWorld::PlaySoundAtLocation(FSoundAsset Sound, const FVector& Location, float Volume, ESoundGroup Group)
 {
-	return Desc.Audio != nullptr && Desc.Audio->PlayOneShotAt(Sound.Id, Location, Volume);
+	return Desc.Audio != nullptr && Desc.Audio->PlayOneShotAt(Sound.Id, Location, Volume, Group);
+}
+
+void UWorld::SetSoundGroupVolume(ESoundGroup Group, float Volume)
+{
+	if (Desc.Audio != nullptr)
+	{
+		Desc.Audio->SetGroupVolume(Group, Volume);
+	}
+}
+
+float UWorld::GetSoundGroupVolume(ESoundGroup Group) const
+{
+	return Desc.Audio != nullptr ? Desc.Audio->GetGroupVolume(Group) : 1.0f;
+}
+
+void UWorld::SetMasterVolume(float Volume)
+{
+	if (Desc.Audio != nullptr)
+	{
+		Desc.Audio->SetMasterVolume(Volume);
+	}
+}
+
+float UWorld::GetMasterVolume() const
+{
+	return Desc.Audio != nullptr ? Desc.Audio->GetMasterVolume() : 1.0f;
 }
 
 uint32 UWorld::LoadAssetId(EAssetType Type, std::string_view Path)
