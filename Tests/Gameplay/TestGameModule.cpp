@@ -209,7 +209,7 @@ TEST_CASE("A game instance that is none is said, and the game plays with a plain
 		REQUIRE(Host.GetWorld()->GetGameInstance() != nullptr);
 		CHECK(Host.GetWorld()->GetGameInstance()->GetClass() == UGameInstance::StaticClass());
 	}
-	CHECK(Log.Count("The game instance Missing is no C++ class of the game: the game plays with a plain one") == 1);
+	CHECK(Log.Count("The game instance Missing is no class of the game: the game plays with a plain one") == 1);
 	CHECK(Log.Count("The game instance Counter is no game instance (UGameInstance)") == 1);
 
 	const std::unique_ptr<FGameplaySessionSystem> Session = Fixture.Play(Host);

@@ -115,9 +115,11 @@ FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
 	  MakePreviewPhysics(Desc.PreviewPhysics), GameBuild(Desc.GameBuild), Viewport(Desc.TargetFormat),
 	  ContentBrowser(Desc.ProjectRoot),
 	  Thumbnails(InDevice, Types, Desc.ProjectRoot, Desc.TargetFormat, Materials.GetSource()),
+	  ProjectSettings(Desc.ProjectRoot),
 	  MaterialEditor(InDevice, Materials, Thumbnails, Desc.ProjectRoot, Desc.TargetFormat),
-	  ProjectSettings(Desc.ProjectRoot), ProjectChanged(Desc.ProjectChanged), PlaySystems(Desc.PlaySystems),
-	  PlayStarting(Desc.PlayStarting), PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
+	  BlueprintEditor(Gameplay, Types, Assets, ProjectSettings.GetSettings()), ProjectChanged(Desc.ProjectChanged),
+	  PlaySystems(Desc.PlaySystems), PlayStarting(Desc.PlayStarting), PlayerExecutable(Desc.PlayerExecutable),
+	  DotNetRoot(Desc.DotNetRoot)
 {
 }
 
@@ -231,6 +233,10 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 		{
 			PP_LOG(Editor, Log, "The C++ code changed on disk: loading it again");
 			Gameplay.ReloadScripts(PlayScene);
+		}
+		if (Gameplay.RefreshBlueprints(IsPlaying(), false) && !IsPlaying())
+		{
+			PP_LOG(Editor, Log, "Blueprints changed on disk: loaded them again");
 		}
 		if (Scripting != nullptr && Scripting->HaveScriptsChanged())
 		{
@@ -373,6 +379,10 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	{
 		Materials.Refresh(Assets, *Renderer, MaterialEditor.GetReference());
 	}
+	if (BlueprintEditor.Draw(DeltaSeconds))
+	{
+		Gameplay.ReloadBlueprints(IsPlaying());
+	}
 
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
 	{
@@ -489,6 +499,8 @@ void FEditor::SetGameModule(const std::string& Name)
 	PP_CHECKF(!IsPlaying(), "The C++ code cannot change while the game plays");
 	GameModuleFile = GetGameModulePath(Name);
 	Gameplay.SetModule(Name.empty() ? std::filesystem::path() : Assets.GetProjectRoot() / GameModuleFile);
+	Gameplay.SetBlueprints(Assets.GetProjectRoot(), Types, Assets);
+	Viewport.SetClasses(&Gameplay.GetClasses());
 }
 
 FClassTemplateResult FEditor::CreateClass(std::string_view Name, std::string_view Parent)
@@ -539,6 +551,7 @@ FClassTemplateResult FEditor::CreateClass(std::string_view Name, std::string_vie
 
 bool FEditor::ReloadCode()
 {
+	Gameplay.RefreshBlueprints(IsPlaying(), true);
 	if (!HasCode())
 	{
 		return false;
@@ -621,6 +634,7 @@ bool FEditor::Play()
 	{
 		return false;
 	}
+	Gameplay.RefreshBlueprints(false, true);
 	if (Scripting != nullptr)
 	{
 		Scripting->OnPlayStarting();
@@ -1229,6 +1243,10 @@ void FEditor::DrawNewClassPopup()
 	{
 		for (const UClass* Class : Gameplay.GetClasses().GetClasses())
 		{
+			if (Class->GetBlueprint() != nullptr)
+			{
+				continue;
+			}
 			if (ImGui::Selectable(Class->GetName().c_str(), Class->GetName() == NewClassParent))
 			{
 				NewClassParent = Class->GetName();
@@ -1298,22 +1316,51 @@ std::vector<std::string> FEditor::GetUnsaved(EPendingAction Action) const
 
 bool FEditor::OpenAsset(const std::string& Path)
 {
-	if (!IsMaterialFileName(Path))
+	if (IsMaterialFileName(Path))
 	{
-		return false;
+		MaterialEditor.Open(Path);
+		return true;
 	}
-	MaterialEditor.Open(Path);
-	return true;
+	if (Path.ends_with(BlueprintFileSuffix))
+	{
+		BlueprintEditor.Open(Path);
+		return true;
+	}
+	return false;
 }
 
 bool FEditor::CreateAsset(const std::string& Path, const std::string& Parent)
 {
-	const FMaterialDocument Document =
-		Parent.empty() ? FMaterialDocument(MakeNewMaterial()) : FMaterialDocument(FMaterialChild{Parent, {}});
-	if (!SaveJsonFile(Assets.GetProjectRoot() / PathFromUtf8(Path), WriteMaterialDocument(Document)))
+	FJson Content;
+	const bool bBlueprint = Path.ends_with(BlueprintFileSuffix);
+	if (bBlueprint)
+	{
+		const std::string ClassName = GetBlueprintClassName(PathFromUtf8(Path));
+		if (Gameplay.GetClasses().Find(ClassName) != nullptr)
+		{
+			PP_LOG(Editor, Error, "Cannot make %s: there is a class called %s", Path.c_str(), ClassName.c_str());
+			return false;
+		}
+		FBlueprint Blueprint = MakeNewBlueprint();
+		if (!Parent.empty())
+		{
+			Blueprint.Parent = GetBlueprintClassName(PathFromUtf8(Parent));
+		}
+		Content = WriteBlueprint(Blueprint);
+	}
+	else
+	{
+		Content = WriteMaterialDocument(Parent.empty() ? FMaterialDocument(MakeNewMaterial())
+													   : FMaterialDocument(FMaterialChild{Parent, {}}));
+	}
+	if (!SaveJsonFile(Assets.GetProjectRoot() / PathFromUtf8(Path), Content))
 	{
 		PP_LOG(Editor, Error, "Cannot write %s", Path.c_str());
 		return false;
+	}
+	if (bBlueprint)
+	{
+		Gameplay.ReloadBlueprints(IsPlaying());
 	}
 	ContentBrowser.Refresh();
 	return OpenAsset(Path);

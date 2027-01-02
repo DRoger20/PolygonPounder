@@ -25,11 +25,11 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Navigation` | Static library `PolygonPounderNavigation` (behind `PP_WITH_NAVIGATION`): nav meshes made from a scene's colliders with Recast, and ways over them with Detour (`FNavigationSystem`; see Navigation) |
 | `Engine/Source/Audio` | Static library `PolygonPounderAudio`: miniaudio sound loading, mixing, 3D spatialisation (`FAudioEngine`, `FAudioSystem`) |
-| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `AAIController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, `UCharacterAnimationComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), what lasts between levels and is saved (`UGameInstance`, `USaveGame`), the class registry, game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
-| `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
+| `Engine/Source/Gameplay` | Static library `PolygonPounderGameplay`: C++ gameplay like Unreal's (see C++ gameplay): `UObject`/`UClass`, `AActor`, `UActorComponent`, `UWorld`, events (`TMulticastDelegate`), the game framework (`AGameModeBase`, `APlayerController`, `AAIController`, `APawn`, `ADefaultPawn`, `ACharacter`, `APlayerStart`, `USpringArmComponent`, `UCharacterAnimationComponent`, input mappings and `UInputComponent`, `FTimerManager`, `FMath`), what lasts between levels and is saved (`UGameInstance`, `USaveGame`), the class registry, classes made of nodes (`FBlueprint`, `FBlueprintClass`, `FBlueprintInstance`; see Blueprints), game modules (`FGameModule`, `PP_IMPLEMENT_GAME_MODULE`), `FGameplayHost` and `FGameplaySessionSystem`, the class template (`CreateGameplayClass`) |
+| `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS, UPROPERTY and UFUNCTION from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Navigation, Application, SaveGame); component classes are generated |
-| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the Content Browser (`FContentBrowser`) with pictures of files (`FThumbnails`), the project's settings and their window (`FProjectSettings`, `FProjectSettingsPanel`), the windows that edit one file of the project each (`FAssetEditor`: the Material Editor, `FMaterialEditor`) with their canvas for graphs (`FNodeGraphCanvas`), material graphs and their compiler (`FMaterialGraph`, `FMaterialCompiler`; see Materials), the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
+| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the Content Browser (`FContentBrowser`) with pictures of files (`FThumbnails`), the project's settings and their window (`FProjectSettings`, `FProjectSettingsPanel`), the windows that edit one file of the project each (`FAssetEditor`: the Material Editor, `FMaterialEditor`, and the Blueprint Editor, `FBlueprintEditor`) with their canvas for graphs (`FNodeGraphCanvas`), material graphs and their compiler (`FMaterialGraph`, `FMaterialCompiler`; see Materials), the game's C++ code and Blueprints as the editor uses them (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
 | `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, navigation, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it, the input (`FGameInputSystem`) among them |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`), and captures the mouse while the game asks for it (`FGame::WantsMouseCapture`, `FWindow::SetCursorCaptured`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules it and its play mode use (physics, navigation, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
@@ -618,6 +618,38 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   `Tests/Scripting/Editor/TestCppGame.cpp`, which compiles a template project with the real compiler, plays it, changes
   it while it plays, and runs the exported game.
 
+## Blueprints
+
+- A class can also be made of nodes, after Unreal's Blueprints: a `.blueprint` file (`Gameplay/Blueprint.h` has the format)
+  that names its parent, other defaults for the parent's properties, variables, and a graph of what happens when. Its
+  class is named after the file, so no two files of a project may share a name, nor a file and a C++ class. It is a
+  `UClass` like any other (`FBlueprintClass`): in the Actor component, as a game mode or pawn, for `SpawnActor` and in the
+  editor nothing needs to know the difference. It derives from an actor, a component, the game instance or another
+  Blueprint (`CanBlueprintsDeriveFrom`); C++ cannot derive from it.
+- Graphs are compiled to indices when they are loaded (`FBlueprintClass::Compile`, `FCompiledNode`) and then interpreted
+  (`FBlueprintInstance`), so a project of Blueprints alone needs no compiler, and its exports carry the files as they are.
+  `UObject` has an `IBlueprintInstance`, and each native event calls it after the C++ of its own. A child's event takes
+  the place of its parent's, whom a Call Parent node asks; variables and what nodes remember are per class (`FLayer`).
+- Nodes are in `BlueprintNodes.cpp`: a new one is one entry with its pins, settings, tooltip and a function. The Blueprint
+  Editor, its menu, the agents' `ListBlueprintNodes` and the compiler have it from there. Pure ones run when their
+  outputs are asked for, once per step; those that take time call `Continue` and are updated each frame.
+- What is wrong with a node, such as a variable that is gone, is no reason not to load: the node and all after it do nothing,
+  and the problem is logged, shown at the node, and a warning to agents. A loop without an end is ended
+  (`MaxSteps`), so that a graph can neither hang nor crash the editor. Keep it that way: graphs are data.
+- C++ gives Blueprints what it marks: `UFUNCTION(BlueprintCallable)` and `BlueprintPure` become nodes,
+  `BlueprintImplementableEvent` ones are written by the header tool and run the Blueprint's event, and
+  `UPROPERTY(BlueprintReadOnly)` or `BlueprintReadWrite` (also `VisibleAnywhere`, `EditAnywhere`) ones are variables.
+  Parameters are those of `ValueType.h` (`FValueType`), which also says what converts to what.
+- Loading: `FGameplayHost::LoadBlueprints` after the game's module, parents before children. The classes go and come again
+  as a whole, so nobody keeps a `UClass` of theirs (`FEditorGameplay::GetClassesVersion` says when), and never while a
+  game plays: what is saved meanwhile is loaded when it stops, as with C++.
+- Saving: Save Variables and Load Variables keep the Blueprint's own variables in a slot (`SaveBlueprintToSlot`).
+- The editor: `Editor/BlueprintDocument.h` is all that is done to a Blueprint, without a window, and `FBlueprintEditor` the
+  window over it. Names are changed in all that uses them (`RenameBlueprintVariable`).
+- Tests: `Gameplay/TestBlueprint.cpp` (files and classes), `TestBlueprintNodes.cpp`, `TestBlueprintEvents.cpp` (with a C++
+  parent, `Classes/TestBlueprints.h`; `BlueprintFixture.h`), `Editor/TestBlueprintDocument.cpp`, `TestBlueprintEditor.cpp`,
+  `TestEditorGameplay.cpp`, `TestAgentApi.cpp`, and a whole game, exported, in `Scripting/Editor/TestEditorInstance.cpp`.
+
 ## User interface
 
 - A game's interface is made of entities, after Unreal's UMG: `FWidgetComponent` (a canvas panel's slot: anchors,
@@ -1163,13 +1195,13 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), save prefabs (`SavePrefab`) and change them through their instances (`ApplyPrefab`, `RevertPrefab`, `BreakPrefabLink`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), make and shape the ground (`CreateLandscape`, `EditLandscape`, `DescribeLandscape`), make materials (`SaveMaterial`, `GetMaterial`, `ListMaterialNodes`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  (`SetInput`), save prefabs (`SavePrefab`) and change them through their instances (`ApplyPrefab`, `RevertPrefab`, `BreakPrefabLink`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), make and shape the ground (`CreateLandscape`, `EditLandscape`, `DescribeLandscape`), make materials (`SaveMaterial`, `GetMaterial`, `ListMaterialNodes`) and Blueprints (`SaveBlueprint`, `GetBlueprint`, `ListBlueprintNodes`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
   `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The
   Editor app serves it with `--mcp`, `--agent` (one request per line on standard input, responses on standard output,
   logs on standard error) or `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`; those about one
-  kind of file are in a file of their own (`AgentMaterialCommands.cpp`), with what reads arguments in `AgentArguments.h`. The end to end
+  kind of file are in a file of their own (`AgentMaterialCommands.cpp`, `AgentBlueprintCommands.cpp`), with what reads arguments in `AgentArguments.h`. The end to end
   test (`Tests/Scripting/Editor/TestFallingBlocks.cpp`) makes the FallingBlocks sample from an empty folder with the
   sample's scripts and agent commands (`Build.json`), requires the saved scene to equal the sample's, and plays it;
   change the sample, its `Build.json` and its scene together. `TestCppGame.cpp` does the same for a C++ game.
@@ -1196,4 +1228,4 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - `polygon-add-component` - adding an ECS component end to end
 - `polygon-scripting` - extending the C# scripting API and writing script tests
 - `polygon-editor-agent` - building and checking scenes through the editor's agent API, and adding commands
-- `polygon-gameplay` - writing a game's C++ classes, and extending the gameplay framework
+- `polygon-gameplay` - writing a game's C++ classes and Blueprints, and extending the gameplay framework

@@ -52,9 +52,11 @@ public:
 	void TickComponent(float DeltaSeconds) override;
 
 	/** Metres from the boom to the camera in the last frame, after collisions shortened it. */
+	UFUNCTION(BlueprintPure)
 	float GetArmLength() const { return ArmLength; }
 
 	/** Where the camera was put in the last frame, in the world. */
+	UFUNCTION(BlueprintPure)
 	FVector GetSocketLocation() const { return SocketLocation; }
 
 	/** The pawn the boom belongs to: its owner's, or the closest one above it. Null if there is none. */

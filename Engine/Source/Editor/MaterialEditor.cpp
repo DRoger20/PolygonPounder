@@ -4,6 +4,7 @@
 #include "Core/PathUtf8.h"
 #include "Editor/EditorMaterials.h"
 #include "Editor/EditorPanels.h"
+#include "Editor/GraphProblems.h"
 #include "Editor/Thumbnails.h"
 
 #include <glm/gtc/type_ptr.hpp>
@@ -19,24 +20,12 @@ namespace
 {
 const ImVec4 ProblemTextColor(1.0f, 0.45f, 0.4f, 1.0f);
 constexpr float SideWidth = 300.0f;
-constexpr int MaxProblemLines = 4;
 
 void WrappedText(const ImVec4& Color, const std::string& Text)
 {
 	ImGui::PushStyleColor(ImGuiCol_Text, Color);
 	ImGui::TextWrapped("%s", Text.c_str());
 	ImGui::PopStyleColor();
-}
-
-bool BeginRows()
-{
-	if (!ImGui::BeginTable("##Rows", 2, ImGuiTableFlags_SizingStretchProp))
-	{
-		return false;
-	}
-	ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, 2.0f);
-	ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 3.0f);
-	return true;
 }
 
 /** Numbers that can be dragged, or the field for a colour. */
@@ -312,9 +301,6 @@ void FMaterialEditor::DrawContent(double DeltaSeconds)
 
 void FMaterialEditor::DrawGraph(FMaterialGraph& Graph)
 {
-	const float LineHeight = ImGui::GetTextLineHeightWithSpacing();
-	const int NumLines = std::min(static_cast<int>(Shown.Problems.size()), MaxProblemLines);
-	const float ProblemHeight = NumLines == 0 ? 0.0f : static_cast<float>(NumLines) * LineHeight + 8.0f;
 	FGraphContent Content = MakeMaterialContent(Graph, Shown.Problems);
 	for (FGraphNode& Node : Content.Nodes)
 	{
@@ -337,7 +323,7 @@ void FMaterialEditor::DrawGraph(FMaterialGraph& Graph)
 		return Reason;
 	};
 	FGraphActions Actions;
-	if (ImGui::BeginChild("##Canvas", ImVec2(0.0f, -ProblemHeight)))
+	if (ImGui::BeginChild("##Canvas", ImVec2(0.0f, -GetGraphProblemsHeight(Shown.Problems.size()))))
 	{
 		Actions = Canvas.Draw("##Nodes", Content, CheckLink);
 		AcceptTexture(Graph);
@@ -353,7 +339,7 @@ void FMaterialEditor::DrawGraph(FMaterialGraph& Graph)
 	}
 	ImGui::EndChild();
 	ApplyActions(Graph, Actions);
-	DrawProblems();
+	DrawGraphProblems(Shown.Problems, Canvas);
 }
 
 void FMaterialEditor::ApplyActions(FMaterialGraph& Graph, const FGraphActions& Actions)
@@ -460,35 +446,6 @@ void FMaterialEditor::AcceptTexture(FMaterialGraph& Graph)
 	ImGui::EndDragDropTarget();
 }
 
-void FMaterialEditor::DrawProblems()
-{
-	if (Shown.Problems.empty() || !ImGui::BeginChild("##Problems"))
-	{
-		if (!Shown.Problems.empty())
-		{
-			ImGui::EndChild();
-		}
-		return;
-	}
-	for (size_t Index = 0; Index < Shown.Problems.size(); ++Index)
-	{
-		const FMaterialProblem& Problem = Shown.Problems[Index];
-		ImGui::PushID(static_cast<int>(Index));
-		ImGui::PushStyleColor(ImGuiCol_Text, ProblemTextColor);
-		// Errors of the shader compiler have several lines.
-		const std::string Line = Problem.Message.substr(0, Problem.Message.find('\n'));
-		if (ImGui::Selectable(Line.c_str()))
-		{
-			Canvas.Select({Problem.Node});
-			Canvas.FrameContent(/*bSelectionOnly*/ true);
-		}
-		ImGui::PopStyleColor();
-		ImGui::SetItemTooltip("%s", Problem.Message.c_str());
-		ImGui::PopID();
-	}
-	ImGui::EndChild();
-}
-
 void FMaterialEditor::DrawGraphDetails(FMaterialGraph& Graph)
 {
 	const std::vector<uint32>& Selected = Canvas.GetSelection();
@@ -502,7 +459,7 @@ void FMaterialEditor::DrawGraphDetails(FMaterialGraph& Graph)
 	ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
 	ImGui::TextWrapped("%s", Node->Type->Tooltip);
 	ImGui::PopStyleColor();
-	if (BeginRows())
+	if (BeginPropertyRows())
 	{
 		DrawNodeDetails(Graph, *Node);
 		ImGui::EndTable();
@@ -671,7 +628,7 @@ void FMaterialEditor::DrawChildDetails(FMaterialChild& Child)
 	{
 		WrappedText(ProblemTextColor, "The parent cannot be used: " + Shown.Error);
 	}
-	if (!BeginRows())
+	if (!BeginPropertyRows())
 	{
 		return;
 	}

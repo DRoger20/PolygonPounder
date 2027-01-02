@@ -458,3 +458,15 @@ TEST_CASE("The Place Actors panel shows a category's actors or what a search fin
 	Click(*Shapes);
 	CHECK(FindActor("Shapes", "Cube").has_value());
 }
+
+TEST_CASE("A class is placed by its name, if it can be")
+{
+	const FClassRegistry Classes;
+	const std::optional<FPlaceableActor> Pawn = FindPlaceableClass(Classes, "Character");
+	REQUIRE(Pawn.has_value());
+	CHECK(Pawn->Name == "Character");
+	CHECK(MakePlaceableDocument(*Pawn)["Entities"][0]["Components"]["Actor"]["Classes"][0]["Class"] == "Character");
+	CHECK_FALSE(FindPlaceableClass(Classes, "GameModeBase").has_value());
+	CHECK_FALSE(FindPlaceableClass(Classes, "ActorComponent").has_value());
+	CHECK_FALSE(FindPlaceableClass(Classes, "Nobody").has_value());
+}

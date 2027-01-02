@@ -32,7 +32,7 @@ const char* GetPageDescription(EProjectSettingsPage Page)
 		case EProjectSettingsPage::Description:
 			return "What the game is called.";
 		case EProjectSettingsPage::MapsAndModes:
-			return "The scene the game starts with, and the C++ classes that run it.";
+			return "The scene the game starts with, and the C++ classes or Blueprints that run it.";
 		case EProjectSettingsPage::Input:
 			return "Which keys do what: the game's code asks for a name, such as Jump, and the keys behind it are set "
 				   "here.";

@@ -1,8 +1,8 @@
 #include "Editor/FileChooser.h"
 
 #include "Core/PathUtf8.h"
+#include "Core/ProjectFiles.h"
 #include "Editor/EditorPanels.h"
-#include "Editor/ProjectSettings.h"
 
 #include <imgui.h>
 #include <imgui_internal.h>
@@ -68,7 +68,8 @@ bool FFileChooser::Edit(const char* Label,
 	}
 	const std::string File = Path.substr(0, Path.find('#'));
 	std::error_code Error;
-	if (!Path.empty() && !std::filesystem::exists(ProjectRoot / PathFromUtf8(File), Error))
+	if (!Path.empty() && !Path.starts_with("builtin:") &&
+		!std::filesystem::exists(ProjectRoot / PathFromUtf8(File), Error))
 	{
 		ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1.0f, 0.75f, 0.3f, 1.0f));
 		ImGui::TextWrapped("There is no such file.");

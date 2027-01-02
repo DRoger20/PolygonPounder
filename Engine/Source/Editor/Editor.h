@@ -18,6 +18,7 @@
 #include "Editor/EditorSession.h"
 #include "Editor/GameBuild.h"
 #include "Editor/LandscapePanel.h"
+#include "Editor/BlueprintEditor.h"
 #include "Editor/MaterialEditor.h"
 #include "Editor/PlaceActors.h"
 #include "Editor/ProjectSettingsPanel.h"
@@ -231,6 +232,11 @@ public:
 
 	/** The game's C++ code and the classes there are. */
 	FEditorGameplay& GetGameplay() { return Gameplay; }
+	/** Whether the project has anything that ReloadCode loads: C++ code, scripts or Blueprints. */
+	bool HasCode() const
+	{
+		return Gameplay.HasModule() || Scripting != nullptr || !Gameplay.GetBlueprints().GetFiles().empty();
+	}
 
 	/**
 	 * Writes a new C++ class into the project's source folder (CreateGameplayClass), after preparing the project for
@@ -250,8 +256,9 @@ public:
 	IEditorScripting* GetScripting() const { return Scripting; }
 
 	/**
-	 * Loads the game's code again: the C++ module and the script assemblies. While playing, running scripts are
-	 * replaced, and C++ code waits until play stops. False if some of it cannot be loaded, or if there is none.
+	 * Loads the game's code again: the C++ module, the Blueprints and the script assemblies. While playing, running
+	 * scripts are replaced, and the others wait until play stops. False if some of it cannot be loaded, or if there is
+	 * none.
 	 */
 	bool ReloadCode();
 
@@ -311,8 +318,8 @@ public:
 	// ---- Files with an editor of their own ----
 
 	/**
-	 * Opens a file of the project, such as a material, in the window that edits files of its kind. False if there is
-	 * none for it (FContentBrowser::HasEditor).
+	 * Opens a file of the project, such as a material or a Blueprint, in the window that edits files of its kind. False
+	 * if there is none for it (FContentBrowser::HasEditor).
 	 */
 	bool OpenAsset(const std::string& Path);
 
@@ -323,6 +330,7 @@ public:
 	bool CreateAsset(const std::string& Path, const std::string& Parent = {});
 
 	FMaterialEditor& GetMaterialEditor() { return MaterialEditor; }
+	FBlueprintEditor& GetBlueprintEditor() { return BlueprintEditor; }
 
 	// ---- Game export ----
 
@@ -415,7 +423,6 @@ private:
 	void ChangePlayScene(const FLevelChange& Change);
 	/** The edited scene as a path inside the project, or empty if it has no file there. */
 	std::string GetEditedScenePath() const;
-	bool HasCode() const { return Gameplay.HasModule() || Scripting != nullptr; }
 	bool CanCompileCpp() const { return Gameplay.HasModule() && GameBuild.CanBuild(); }
 	/** Logs what the running build wrote; loads the code once it has succeeded. */
 	void UpdateCompile();
@@ -473,13 +480,14 @@ private:
 	FAnimationPanel AnimationPanel;
 	FContentBrowser ContentBrowser;
 	FThumbnails Thumbnails;
-	FMaterialEditor MaterialEditor;
-	/** All windows that edit a kind of files. */
-	std::array<FAssetEditor*, 1> AssetEditors{&MaterialEditor};
 	FPlaceActorsPanel PlaceActors;
 	FLandscapePanel LandscapePanel;
 	FLandscapeSculptor LandscapeSculptor;
 	FProjectSettingsPanel ProjectSettings;
+	FMaterialEditor MaterialEditor;
+	FBlueprintEditor BlueprintEditor;
+	/** All windows that edit a kind of files. */
+	std::array<FAssetEditor*, 2> AssetEditors{&MaterialEditor, &BlueprintEditor};
 	std::function<void(const FProject&)> ProjectChanged;
 	FPlaySystemsFactory PlaySystems;
 	std::function<void()> PlayStarting;

@@ -1,6 +1,6 @@
 ---
 name: polygon-gameplay
-description: How to write a game's behaviour as C++ classes in Polygon Pounder (actors and components like Unreal's, UPROPERTYs, compiling and reloading in the editor), and how to extend the gameplay framework in Engine/Source/Gameplay.
+description: How to write a game's behaviour as C++ classes or Blueprints in Polygon Pounder (actors and components like Unreal's, UPROPERTYs, compiling and reloading in the editor, graphs of nodes), and how to extend the gameplay framework in Engine/Source/Gameplay.
 ---
 
 # C++ gameplay
@@ -253,6 +253,39 @@ public:
   a build without navigation. Characters walk around each other. The nav mesh follows doors and walls that code moves;
   a static collider they may walk through or over regardless has `AffectsNavigation` off.
 - `GetWorld()->GetAuthGameMode()`, `GetFirstPlayerController()` and `GetPlayerPawn()` find them from anywhere.
+
+## Blueprints
+
+A class can be a graph of nodes instead: a `.blueprint` file (the Content Browser's menu > New Blueprint, or the agent
+API's `SaveBlueprint`, see `polygon-editor-agent`), which needs no compiling. Its class has the file's name and is used
+like a C++ one: in an entity's Actor component, as `GameMode` or `GameInstance` in Project.json, in `SpawnActor`. Good
+ways to share the work:
+
+- All in Blueprints, for a small game or a first try: `Parent` is `Actor`, `Pawn`, `Character`, `ActorComponent`,
+  `GameModeBase` or the like. Variables with `Editable` are in the Details panel, as `UPROPERTY(EditAnywhere)` ones.
+- What is much work for the computer or hard to draw in C++, and the rest in Blueprints that derive from it. Mark what
+  they may use:
+
+```cpp
+/** Takes health away. The comment is the node's tooltip. */
+UFUNCTION(BlueprintCallable, Category = "Health")
+void Hurt(float Amount = 10.0f);
+
+UFUNCTION(BlueprintPure)
+float GetHealthShare() const;
+
+/** Only declare it: calling it runs the Blueprint's event of that name, if it has one. */
+UFUNCTION(BlueprintImplementableEvent)
+void OnHurt(float Amount, AActor* By);
+
+UPROPERTY(EditAnywhere, BlueprintReadWrite)
+float Health = 100.0f;
+```
+
+  Parameters and results are bool, int32, float, FString, FVector, FVector2D, FRotator, colours, assets, actors and
+  classes; lists only as properties.
+- A Blueprint's event takes the place of its parent Blueprint's (Call Parent runs that one too), but not of a C++ class's:
+  C++ runs first.
 
 ## Compiling and trying it
 

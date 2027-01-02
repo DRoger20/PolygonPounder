@@ -46,6 +46,36 @@ std::string GetGeneratedHeaderName(const std::string& IncludePath)
 	return FileName.substr(0, FileName.find_last_of('.')) + ".generated.h";
 }
 
+/** The parameters of a function as its definition has them: "const FVector& Location, float Scale". */
+std::string JoinParameters(const FParsedFunction& Function)
+{
+	std::string Code;
+	for (const FParsedParameter& Parameter : Function.Parameters)
+	{
+		Code += (Code.empty() ? "" : ", ") + Parameter.Type + " " + Parameter.CppName;
+	}
+	return Code;
+}
+
+void AppendFunction(std::string& Code, const std::string& Cpp, const FParsedFunction& Function)
+{
+	std::string Flags = Function.bCallable ? "EClassFunctionFlags::Callable" : "EClassFunctionFlags::None";
+	Flags += Function.bPure ? " | EClassFunctionFlags::Pure" : "";
+	Flags += Function.bEvent ? " | EClassFunctionFlags::Event" : "";
+	std::string Types;
+	std::string Parameters;
+	for (const FParsedParameter& Parameter : Function.Parameters)
+	{
+		Types += (Types.empty() ? "" : ", ") + Parameter.Type;
+		Parameters += (Parameters.empty() ? "" : ", ") + ("{" + Quote(Parameter.Name)) +
+					  ", PPClassPrivate::MakeParameterDefault<" + Parameter.Type + ">(" + Parameter.Default + ")}";
+	}
+	// With its type, as there can be others of the name.
+	Code += "\t\tFunctions.push_back(MakeClassFunction<static_cast<" + Function.ResultType + " (" + Cpp + "::*)(" +
+			Types + ")" + (Function.bConst ? " const" : "") + ">(&" + Cpp + "::" + Function.Name + ")>(" +
+			Quote(Function.Name) + ", " + Quote(Function.Description) + ", " + Flags + ", {" + Parameters + "}));\n";
+}
+
 void AppendClass(std::string& Code, const FModuleHeader& Header, const FParsedClass& Class)
 {
 	const std::string& Cpp = Class.CppName;
@@ -71,6 +101,14 @@ void AppendClass(std::string& Code, const FModuleHeader& Header, const FParsedCl
 		{
 			Flags += " | EClassPropertyFlags::Transient";
 		}
+		if (Property.bBlueprintRead)
+		{
+			Flags += " | EClassPropertyFlags::BlueprintRead";
+		}
+		if (Property.bBlueprintWrite)
+		{
+			Flags += " | EClassPropertyFlags::BlueprintWrite";
+		}
 		AppendLine(Property.Line);
 		Code += "\t\tPP_CHECK_PROPERTY_TYPE(" + Cpp + ", " + Property.Member + ", " +
 				(Property.bVisible ? "true" : "false") + ");\n";
@@ -78,15 +116,43 @@ void AppendClass(std::string& Code, const FModuleHeader& Header, const FParsedCl
 		Code += "\t\tProperties.push_back(MakeClassProperty<&" + Cpp + "::" + Property.Member + ">(" +
 				Quote(Property.Name) + ", " + Quote(Property.Description) + ", " + Flags + "));\n";
 	}
-	Code += "\t\treturn Properties;\n\t}\n};\n\n";
+	Code += "\t\treturn Properties;\n\t}\n";
+	Code += "\tstatic std::vector<FClassFunction> GetFunctions()\n\t{\n";
+	Code += "\t\tstd::vector<FClassFunction> Functions;\n";
+	for (const FParsedFunction& Function : Class.Functions)
+	{
+		AppendLine(Function.Line);
+		AppendFunction(Code, Cpp, Function);
+	}
+	Code += "\t\treturn Functions;\n\t}\n};\n\n";
+	for (const FParsedFunction& Function : Class.Functions)
+	{
+		if (!Function.bEvent)
+		{
+			continue;
+		}
+		AppendLine(Function.Line);
+		Code += "void " + Cpp + "::" + Function.Name + "(" + JoinParameters(Function) + ")" +
+				(Function.bConst ? " const" : "") + "\n{\n";
+		AppendLine(Function.Line);
+		Code += "\tPPClassPrivate::CallBlueprintEvent(" +
+				(Function.bConst ? "const_cast<" + Cpp + "&>(*this)" : std::string("*this")) + ", " +
+				Quote(Function.Name);
+		for (const FParsedParameter& Parameter : Function.Parameters)
+		{
+			Code += ", " + Parameter.CppName;
+		}
+		Code += ");\n}\n";
+	}
 	AppendLine(Class.Line);
 	Code += "const UClass* " + Cpp + "::StaticClass()\n{\n";
 	AppendLine(Class.Line);
-	Code += "\tstatic const UClass Class(" + Quote(Class.Name) + ", " + Quote(Class.Description) + ", " +
-			Quote(Header.IncludePath) + ", Super::StaticClass(), GetCreateFunction<" + Cpp + ", " +
-			(Class.bAbstract ? "true" : "false") + ">(), EClassPlacement::" +
-			(Class.bPlaceable ? "Placeable" : (Class.bNotPlaceable ? "NotPlaceable" : "Inherit")) +
-			", TGeneratedClass<" + Cpp + ">::GetProperties());\n";
+	Code +=
+		"\tstatic const UClass Class(" + Quote(Class.Name) + ", " + Quote(Class.Description) + ", " +
+		Quote(Header.IncludePath) + ", Super::StaticClass(), GetCreateFunction<" + Cpp + ", " +
+		(Class.bAbstract ? "true" : "false") + ">(), " + (Class.bAbstract ? "true" : "false") +
+		", EClassPlacement::" + (Class.bPlaceable ? "Placeable" : (Class.bNotPlaceable ? "NotPlaceable" : "Inherit")) +
+		", TGeneratedClass<" + Cpp + ">::GetProperties(), TGeneratedClass<" + Cpp + ">::GetFunctions());\n";
 	Code += "\treturn &Class;\n}\n";
 }
 

@@ -23,7 +23,7 @@ std::unique_ptr<UGameInstance> MakeGameInstance(const FClassRegistry& Classes, c
 			   Warning,
 			   "The game instance %s is %s: the game plays with a plain one",
 			   ClassName.c_str(),
-			   Class == nullptr ? "no C++ class of the game"
+			   Class == nullptr ? "no class of the game"
 								: (Class->IsAbstract() ? "an abstract class" : "no game instance (UGameInstance)"));
 		Class = UGameInstance::StaticClass();
 	}
@@ -56,6 +56,7 @@ bool FGameplayHost::LoadModule(const std::filesystem::path& File)
 	}
 	// Left over if a scene ended for another one that never played: it may be the old module's.
 	GameInstance.reset();
+	Blueprints.Unload(Classes);
 	if (Module)
 	{
 		for (const UClass* Class : Module->GetClasses())
@@ -70,7 +71,22 @@ bool FGameplayHost::LoadModule(const std::filesystem::path& File)
 	{
 		Classes.Add(Class);
 	}
+	if (MakeBlueprints)
+	{
+		MakeBlueprints();
+	}
 	return true;
+}
+
+void FGameplayHost::LoadBlueprints(const std::filesystem::path& ProjectRoot,
+								   const FTypeRegistry& Types,
+								   FAssetManager& Assets)
+{
+	PP_CHECKF(World == nullptr, "Cannot replace the game's Blueprints while a world runs them");
+	GameInstance.reset();
+	Blueprints.Unload(Classes);
+	MakeBlueprints = [this, ProjectRoot, &Types, &Assets]() { Blueprints.Load(ProjectRoot, Classes, &Types, &Assets); };
+	MakeBlueprints();
 }
 
 FGameplaySessionSystem::FGameplaySessionSystem(FGameplayHost& InHost, FScene& InScene, const FGameplaySessionDesc& Desc)

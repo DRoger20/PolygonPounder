@@ -304,6 +304,75 @@ TEST_CASE("The header tool says what is wrong with a class, and where")
 	CHECK(Line == 3);
 }
 
+TEST_CASE("The header tool reads the functions that Blueprints have to do with")
+{
+	const FParsedHeader Header = ParseHeader(MakeHeader(R"(
+	/** Opens it. */
+	UFUNCTION(BlueprintCallable, Category = "Door")
+	virtual bool Open(float Degrees = 90.0f, bool bLoud = true, const FVector& Push = FVector(0.0f, 0.0f, -1.0f)) { return true; }
+	UFUNCTION(BlueprintPure)
+	[[nodiscard]] const TArray<FString>& GetNames(const AActor* Other) const override;
+	UFUNCTION(BlueprintImplementableEvent)
+	void OnOpened(AActor* By);
+	UFUNCTION()
+	void Close();
+	void Lock();
+)"),
+											 "Door.h");
+	REQUIRE(Header.Errors.empty());
+	const std::vector<FParsedFunction>& Functions = Header.Classes.front().Functions;
+	REQUIRE(Functions.size() == 3);
+	const FParsedFunction& Open = Functions[0];
+	CHECK(Open.Name == "Open");
+	CHECK(Open.Description == "Opens it.");
+	CHECK(Open.ResultType == "bool");
+	CHECK(Open.Line == 14);
+	CHECK(Open.bCallable);
+	CHECK_FALSE(Open.bPure);
+	CHECK_FALSE(Open.bEvent);
+	REQUIRE(Open.Parameters.size() == 3);
+	CHECK(Open.Parameters[0].Type == "float");
+	CHECK(Open.Parameters[0].Default == "90.0f");
+	CHECK(Open.Parameters[1].Name == "Loud");
+	CHECK(Open.Parameters[1].CppName == "bLoud");
+	CHECK(Open.Parameters[1].Default == "true");
+	CHECK(Open.Parameters[2].Type == "const FVector&");
+	CHECK(Open.Parameters[2].Default == "FVector(0.0f,0.0f,-1.0f)");
+	const FParsedFunction& GetNames = Functions[1];
+	CHECK(GetNames.Name == "GetNames");
+	CHECK(GetNames.ResultType == "const TArray<FString>&");
+	CHECK(GetNames.bPure);
+	CHECK(GetNames.bConst);
+	REQUIRE(GetNames.Parameters.size() == 1);
+	CHECK(GetNames.Parameters[0].Type == "const AActor*");
+	CHECK(Functions[2].bEvent);
+	CHECK_FALSE(Functions[2].bCallable);
+}
+
+TEST_CASE("The header tool says what is wrong with a function, and where")
+{
+	const auto Check = [](const char* Function, const char* Expected)
+	{
+		int32 Line = 0;
+		const std::string Error = GetError(MakeHeader(std::string("\t") + Function + "\n"), &Line);
+		INFO(Function);
+		INFO(Error);
+		CHECK(Contains(Error, Expected));
+		CHECK(Line == 11);
+	};
+	Check("UFUNCTION(Server) void Open();", "UFUNCTION has no specifier called Server");
+	Check("UFUNCTION(BlueprintCallable) float Width = 1.0f;", "must be directly before a function");
+	Check("UFUNCTION(BlueprintCallable) static void Open();", "marks a static function");
+	Check("UFUNCTION(BlueprintCallable) void Open(float);", "a parameter without a name");
+	Check("UFUNCTION(BlueprintCallable) void Open(float A = Pi);", "parameter A is Pi by default");
+	Check("UFUNCTION(BlueprintImplementableEvent) bool OnOpened();", "an event that returns something");
+	Check("UFUNCTION(BlueprintImplementableEvent) void OnOpened() {}", "an event with a body");
+	Check("UFUNCTION(BlueprintPure) int32 A(); UFUNCTION(BlueprintPure) int32 A(int32 B);",
+		  "a second function called A");
+	CHECK(Contains(GetError("#pragma once\nstruct FPlain\n{\n\tUFUNCTION()\n\tvoid Open();\n};\n"),
+				   "UFUNCTION is only for classes marked UCLASS()"));
+}
+
 TEST_CASE("A class needs its generated header, included last")
 {
 	const std::string Class = "UCLASS()\nclass ADoor : public AActor\n{\n\tGENERATED_BODY()\n};\n";
@@ -348,7 +417,7 @@ TEST_CASE("The header tool writes the code of a module")
 	// Errors in a class point to its header.
 	CHECK(Contains(Code, "#line 14 \""));
 	CHECK(Contains(Code, "/Source/Door.h\""));
-	CHECK(Contains(Code, "GetCreateFunction<ADoor, false>(), EClassPlacement::Inherit"));
+	CHECK(Contains(Code, "GetCreateFunction<ADoor, false>(), false, EClassPlacement::Inherit"));
 	CHECK(Contains(Code, "OutClasses.push_back(ADoor::StaticClass());"));
 	CHECK(Contains(Code, "PP_IMPLEMENT_GAME_MODULE(GetGameClasses)"));
 }

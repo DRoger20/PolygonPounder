@@ -301,6 +301,20 @@ FPlaceableActor MakeNameTag()
 }
 } // namespace
 
+std::optional<FPlaceableActor> FindPlaceableClass(const FClassRegistry& Classes, std::string_view ClassName)
+{
+	const UClass* const Class = Classes.Find(ClassName);
+	if (Class == nullptr || !Class->IsPlaceable() || !Class->IsChildOf(AActor::StaticClass()))
+	{
+		return std::nullopt;
+	}
+	return FPlaceableActor{Class->GetName(),
+						   PlaceActorCategories.back(),
+						   Class->GetDescription(),
+						   FJson{{"Actor", FJson{{"Classes", FJson::array({FJson{{"Class", Class->GetName()}}})}}}},
+						   0.0f};
+}
+
 std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 {
 	// The sun of new projects: from above, a little from the front and the left.
@@ -314,7 +328,7 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 	std::vector<FPlaceableActor> Actors = {
 		{"Empty Actor",
 		 "Basic",
-		 "An entity with only a transform, to hold others, or C++ classes in an Actor component",
+		 "An entity with only a transform, to hold others, or C++ classes and Blueprints in an Actor component",
 		 FJson::object(),
 		 0.0f},
 		{"Camera", "Basic", "A camera, at eye height", FJson{{"Camera", FJson::object()}}, 1.7f},
@@ -497,14 +511,10 @@ std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes)
 
 	for (const UClass* Class : Classes.GetClasses())
 	{
-		if (Class->IsPlaceable() && Class->IsChildOf(AActor::StaticClass()) &&
-			Class->GetName() != AActor::StaticClass()->GetName())
+		std::optional<FPlaceableActor> Actor = FindPlaceableClass(Classes, Class->GetName());
+		if (Actor && Class->GetName() != AActor::StaticClass()->GetName())
 		{
-			Actors.push_back({Class->GetName(),
-							  PlaceActorCategories.back(),
-							  Class->GetDescription(),
-							  FJson{{"Actor", FJson{{"Classes", FJson::array({FJson{{"Class", Class->GetName()}}})}}}},
-							  0.0f});
+			Actors.push_back(std::move(*Actor));
 		}
 	}
 	return Actors;

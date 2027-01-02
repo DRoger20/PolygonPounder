@@ -323,6 +323,7 @@ FAgentApi::FAgentApi(FEditor& InEditor) : Editor(InEditor)
 	AddFileAndPlayCommands();
 	AddCodeCommands();
 	AddMaterialCommands();
+	AddBlueprintCommands();
 }
 
 void FAgentApi::Add(
@@ -2078,9 +2079,9 @@ void FAgentApi::AddFileAndPlayCommands()
 void FAgentApi::AddCodeCommands()
 {
 	Add("ListClasses",
-		"The classes entities can run: Classes has the C++ ones for Actor components (the engine's and the game's, "
-		"with the class each derives from; Abstract and NotPlaceable ones are not for entities), and Scripts the names "
-		"of the C# ones for Script components",
+		"The classes entities can run: Classes has the C++ ones and the Blueprints for Actor components (the engine's "
+		"and the game's, with the class each derives from and its header, or its Blueprint's file; Abstract and "
+		"NotPlaceable ones are not for entities), and Scripts the names of the C# ones for Script components",
 		Arguments(),
 		false,
 		[this](FAgentCall& Call)
@@ -2094,7 +2095,7 @@ void FAgentApi::AddCodeCommands()
 					Entry["Parent"] = Class->GetSuperClass()->GetName();
 				}
 				Entry["Description"] = Class->GetDescription();
-				Entry["Header"] = Class->GetHeader();
+				Entry[Class->GetBlueprint() != nullptr ? "Blueprint" : "Header"] = Class->GetHeader();
 				if (Class->IsAbstract())
 				{
 					Entry["Abstract"] = true;
@@ -2114,13 +2115,14 @@ void FAgentApi::AddCodeCommands()
 
 	Add("DescribeClass",
 		"A class's fields with the values new instances start with, in the format scenes store them, and the Component "
-		"that runs it: Actor for C++ classes, Script for C# ones",
-		Arguments(
-			{{"Class",
-			  Property("string",
-					   "The C++ class without its A or U, such as \"Door\", or the full name of the C# one, such as "
-					   "\"Game.Door\"")}},
-			{"Class"}),
+		"that runs it: Actor for C++ classes and Blueprints, Script for C# ones. Of the first also what the nodes of "
+		"Blueprints can do with it: Functions (Call), Events, which C++ calls (NativeEvent), and Variables "
+		"(GetVariable, SetVariable)",
+		Arguments({{"Class",
+					Property("string",
+							 "The C++ class without its A or U, or the Blueprint, such as \"Door\", or the full name "
+							 "of the C# one, such as \"Game.Door\"")}},
+				  {"Class"}),
 		false,
 		[this](FAgentCall& Call)
 		{
@@ -2129,21 +2131,32 @@ void FAgentApi::AddCodeCommands()
 			{
 				return false;
 			}
+			const UClass* const Native = Editor.GetGameplay().GetClasses().Find(Class);
 			const std::vector<FScriptField>* Fields = Editor.GetGameplay().DescribeScript(Class);
-			const bool bNative = Fields != nullptr;
-			if (!bNative && Editor.GetScripting() != nullptr)
+			if (Native == nullptr && Editor.GetScripting() != nullptr)
 			{
 				Fields = Editor.GetScripting()->DescribeScript(Class);
 			}
-			if (Fields == nullptr)
+			if (Native == nullptr && Fields == nullptr)
 			{
-				return Call.Fail("No class is called \"" + Class + "\" (or it is abstract); ListClasses lists them");
+				return Call.Fail("No class is called \"" + Class + "\"; ListClasses lists them");
 			}
-			// Written the way scene files store the fields, so they can be passed back to SetComponents.
-			FJson Entries = FormatClasses({FScriptEntry{Class, *Fields}}, bNative);
 			Call.Result["Class"] = Class;
-			Call.Result["Component"] = bNative ? "Actor" : "Script";
-			Call.Result["Fields"] = std::move(Entries[0]["Fields"]);
+			Call.Result["Component"] = Native != nullptr ? "Actor" : "Script";
+			if (Fields != nullptr)
+			{
+				// Written the way scene files store the fields, so they can be passed back to SetComponents.
+				FJson Entries = FormatClasses({FScriptEntry{Class, *Fields}}, Native != nullptr);
+				Call.Result["Fields"] = std::move(Entries[0]["Fields"]);
+			}
+			else
+			{
+				Call.Result["Abstract"] = true;
+			}
+			if (Native != nullptr)
+			{
+				DescribeForBlueprints(*Native, Call.Result);
+			}
 			return true;
 		});
 
@@ -2181,13 +2194,13 @@ void FAgentApi::AddCodeCommands()
 		});
 
 	Add("ReloadCode",
-		"Loads the game's compiled code again. While playing, running scripts are replaced, and C++ code once play "
-		"stops",
+		"Loads the game's compiled code and its Blueprints again. While playing, running scripts are replaced, and C++ "
+		"code and Blueprints once play stops",
 		Arguments(),
 		false,
 		[this](FAgentCall& Call)
 		{
-			if (!Editor.GetGameplay().HasModule() && Editor.GetScripting() == nullptr)
+			if (!Editor.HasCode())
 			{
 				return Call.Fail("The project has no code");
 			}

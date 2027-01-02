@@ -1,11 +1,5 @@
 #include "Editor/ProjectSettings.h"
 
-#include "Core/GameExport.h"
-#include "Core/Material.h"
-#include "Core/PathUtf8.h"
-#include "Core/SaveGameStore.h"
-
-#include <algorithm>
 #include <optional>
 #include <system_error>
 #include <utility>
@@ -16,17 +10,6 @@ bool Exists(const std::filesystem::path& File)
 {
 	std::error_code Error;
 	return std::filesystem::exists(File, Error);
-}
-
-std::string ToLowerCase(std::string Text)
-{
-	std::transform(
-		Text.begin(),
-		Text.end(),
-		Text.begin(),
-		[](char Character)
-		{ return Character >= 'A' && Character <= 'Z' ? static_cast<char>(Character - 'A' + 'a') : Character; });
-	return Text;
 }
 } // namespace
 
@@ -152,40 +135,4 @@ bool FProjectSettings::Write(const FProject& Wanted, std::string& OutError)
 	Problem.clear();
 	Warnings = std::move(Saved.Warnings);
 	return true;
-}
-
-std::vector<std::string> ListProjectFiles(const std::filesystem::path& ProjectRoot,
-										  std::initializer_list<std::string_view> Endings)
-{
-	std::vector<std::string> Files;
-	std::error_code Error;
-	for (auto It = std::filesystem::recursive_directory_iterator(
-			 ProjectRoot, std::filesystem::directory_options::skip_permission_denied, Error);
-		 !Error && It != std::filesystem::recursive_directory_iterator();
-		 It.increment(Error))
-	{
-		const std::filesystem::path& Path = It->path();
-		const std::string Name = PathToUtf8(Path.filename());
-		std::error_code TypeError;
-		if (It->is_directory(TypeError))
-		{
-			const bool bMade = Name == "bin" || Name == "obj" || Name == IntermediateFolderName || Name == "Binaries" ||
-							   (Name == SavedFolderName && It.depth() == 0) || Exists(Path / GameExportManifestName);
-			if (bMade || Name.starts_with('.'))
-			{
-				It.disable_recursion_pending();
-			}
-			continue;
-		}
-		const std::string LowerName = ToLowerCase(Name);
-		const bool bWanted = std::any_of(Endings.begin(),
-										 Endings.end(),
-										 [&LowerName](std::string_view Ending) { return LowerName.ends_with(Ending); });
-		if (bWanted && !Name.starts_with('.'))
-		{
-			Files.push_back(PathToUtf8(Path.lexically_relative(ProjectRoot)));
-		}
-	}
-	std::sort(Files.begin(), Files.end());
-	return Files;
 }

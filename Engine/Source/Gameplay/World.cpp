@@ -14,6 +14,7 @@
 #include "Platform/Input.h"
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 namespace
@@ -31,14 +32,67 @@ void ClearPointers(UObject& Object)
 }
 
 /** Whether a save game keeps a property. Entities and objects are not saved: they are of this level only. */
-bool IsSaved(const FClassProperty& Property, const UObject& SaveGame)
+bool IsSaved(const FClassProperty& Property)
 {
-	if (Property.HasFlag(EClassPropertyFlags::Transient) || (Property.Get == nullptr && Property.GetList == nullptr))
+	return !Property.HasFlag(EClassPropertyFlags::Transient) && (Property.Get || Property.GetList) &&
+		   Property.Type.Kind != EValueKind::Actor;
+}
+
+FJson SaveProperty(const FClassProperty& Property, const UObject& Object, IAssetResolver* Assets)
+{
+	if (!Property.GetList)
 	{
-		return false;
+		return SaveValue(Property.Get(Object), Assets);
 	}
-	return !std::holds_alternative<FEntity>(Property.GetList != nullptr ? Property.ListElement
-																		: Property.Get(SaveGame));
+	FJson Json = FJson::array();
+	for (const FDynamicValue& Value : Property.GetList(Object))
+	{
+		Json.push_back(SaveValue(Value, Assets));
+	}
+	return Json;
+}
+
+/** Gives a property what SaveProperty made of it. Returns what is wrong with that, or an empty text. */
+std::string LoadProperty(const FClassProperty& Property,
+						 UObject& Object,
+						 const FJson& Json,
+						 IAssetResolver* Assets,
+						 const FPropertyContext& Context)
+{
+	constexpr const char* Missing = "it names something the game does not have";
+	if (!Property.SetList)
+	{
+		FDynamicValue Value = Property.Get(Object);
+		const std::string Problem = LoadValue(Json, Value, Assets);
+		return !Problem.empty() || Property.Set(Object, Value, Context) ? Problem : Missing;
+	}
+	if (!Json.is_array())
+	{
+		return "it must be a list";
+	}
+	std::vector<FDynamicValue> Values(Json.size(), Property.Example);
+	for (size_t Index = 0; Index < Values.size(); ++Index)
+	{
+		if (std::string Problem = LoadValue(Json[Index], Values[Index], Assets); !Problem.empty())
+		{
+			return Problem;
+		}
+	}
+	return Property.SetList(Object, Values, Context) ? std::string() : Missing;
+}
+
+void CallBlueprintEvent(UObject& Object, std::string_view Name, std::span<const FDynamicValue> Arguments = {})
+{
+	if (IBlueprintInstance* const Blueprint = Object.GetBlueprint())
+	{
+		Blueprint->CallEvent(Name, Arguments);
+	}
+}
+
+/** A Blueprint with an Event Tick ticks, whatever the C++ class above it says. */
+void TickForBlueprint(const UObject& Object, FTickFunction& Tick)
+{
+	Tick.bCanEverTick |= Object.GetBlueprint() != nullptr && Object.GetBlueprint()->HasEvent("Tick");
 }
 } // namespace
 
@@ -75,6 +129,11 @@ UWorld::~UWorld()
 		if (!bChangingLevel && GameInstance->bHasStarted)
 		{
 			GameInstance->Shutdown();
+			CallBlueprintEvent(*GameInstance, "EndPlay");
+		}
+		if (IBlueprintInstance* const Blueprint = GameInstance->GetBlueprint())
+		{
+			Blueprint->OnWorldEnds();
 		}
 		GameInstance->World = nullptr;
 	}
@@ -281,7 +340,7 @@ bool UWorld::SaveGameToSlot(const USaveGame& SaveGame, std::string_view Slot)
 	Saved.ClassName = SaveGame.GetClass()->GetName();
 	for (const FClassProperty* Property : SaveGame.GetClass()->GetProperties())
 	{
-		if (!IsSaved(*Property, SaveGame))
+		if (!IsSaved(*Property))
 		{
 			if (!Property->HasFlag(EClassPropertyFlags::Transient))
 			{
@@ -290,19 +349,7 @@ bool UWorld::SaveGameToSlot(const USaveGame& SaveGame, std::string_view Slot)
 			}
 			continue;
 		}
-		FJson& Json = Saved.Values[Property->Name];
-		if (Property->GetList != nullptr)
-		{
-			Json = FJson::array();
-			for (const FDynamicValue& Value : Property->GetList(SaveGame))
-			{
-				Json.push_back(SaveValue(Value, Desc.Assets));
-			}
-		}
-		else
-		{
-			Json = SaveValue(Property->Get(SaveGame), Desc.Assets);
-		}
+		Saved.Values[Property->Name] = SaveProperty(*Property, SaveGame, Desc.Assets);
 	}
 	return Desc.SaveGames->Save(Slot, Saved);
 }
@@ -344,44 +391,65 @@ TUniquePtr<USaveGame> UWorld::LoadGameFromSlot(std::string_view Slot, const UCla
 	for (const auto& [Key, Json] : Saved->Values.items())
 	{
 		const FClassProperty* Property = Class->FindProperty(Key);
-		if (Property == nullptr || !IsSaved(*Property, *SaveGame))
+		if (Property != nullptr && IsSaved(*Property))
 		{
-			continue;
-		}
-		std::string Problem;
-		if (Property->SetList != nullptr)
-		{
-			std::vector<FDynamicValue> Values(Json.is_array() ? Json.size() : 0, Property->ListElement);
-			Problem = Json.is_array() ? std::string() : std::string("it must be a list");
-			for (size_t Index = 0; Index < Values.size() && Problem.empty(); ++Index)
-			{
-				Problem = LoadValue(Json[Index], Values[Index], Desc.Assets);
-			}
-			if (Problem.empty() && !Property->SetList(*SaveGame, Values, *this))
-			{
-				Problem = "it names something the game does not have";
-			}
-		}
-		else
-		{
-			FDynamicValue Value = Property->Get(*SaveGame);
-			Problem = LoadValue(Json, Value, Desc.Assets);
-			if (Problem.empty() && !Property->Set(*SaveGame, Value, *this))
-			{
-				Problem = "it names something the game does not have";
-			}
-		}
-		if (!Problem.empty())
-		{
-			PP_LOG(Gameplay,
-				   Warning,
-				   "The game in '%s' has a %s that is not used: %s",
-				   Name.c_str(),
-				   Key.c_str(),
-				   Problem.c_str());
+			LoadSavedValue(Slot, *Property, *SaveGame, Json);
 		}
 	}
 	return SaveGame;
+}
+
+void UWorld::LoadSavedValue(std::string_view Slot, const FClassProperty& Property, UObject& Object, const FJson& Json)
+{
+	const std::string Problem = LoadProperty(Property, Object, Json, Desc.Assets, {this, Desc.Classes});
+	if (!Problem.empty())
+	{
+		PP_LOG(Gameplay,
+			   Warning,
+			   "The game in '%s' has a %s that is not used: %s",
+			   std::string(Slot).c_str(),
+			   Property.Name.c_str(),
+			   Problem.c_str());
+	}
+}
+
+bool UWorld::SaveBlueprintToSlot(const UObject& Object, std::string_view Slot)
+{
+	if (Desc.SaveGames == nullptr)
+	{
+		PP_LOG(
+			Gameplay, Error, "Cannot save to '%s': the world has no place for saved games", std::string(Slot).c_str());
+		return false;
+	}
+	FSavedGame Saved;
+	Saved.ClassName = Object.GetClass()->GetName();
+	for (const FClassProperty* Property : Object.GetClass()->GetProperties())
+	{
+		if (Property->HasFlag(EClassPropertyFlags::Blueprint) && IsSaved(*Property))
+		{
+			Saved.Values[Property->Name] = SaveProperty(*Property, Object, Desc.Assets);
+		}
+	}
+	return Desc.SaveGames->Save(Slot, Saved);
+}
+
+bool UWorld::LoadBlueprintFromSlot(UObject& Object, std::string_view Slot)
+{
+	const std::optional<FSavedGame> Saved =
+		Desc.SaveGames != nullptr ? Desc.SaveGames->Load(Slot) : std::optional<FSavedGame>();
+	if (!Saved)
+	{
+		return false;
+	}
+	for (const auto& [Key, Json] : Saved->Values.items())
+	{
+		const FClassProperty* const Property = Object.GetClass()->FindProperty(Key);
+		if (Property != nullptr && Property->HasFlag(EClassPropertyFlags::Blueprint) && IsSaved(*Property))
+		{
+			LoadSavedValue(Slot, *Property, Object, Json);
+		}
+	}
+	return true;
 }
 
 bool UWorld::DoesSaveGameExist(std::string_view Slot) const
@@ -507,7 +575,7 @@ std::vector<FScriptEntry> UWorld::GetLiveClasses(FEntity Entity) const
 		Entry.ClassName = Object.GetClass()->GetName();
 		for (const FClassProperty* Property : Object.GetClass()->GetProperties())
 		{
-			if (Property->HasFlag(EClassPropertyFlags::Visible) && Property->Get != nullptr)
+			if (Property->HasFlag(EClassPropertyFlags::Visible) && Property->Get)
 			{
 				Entry.Fields.push_back({Property->Name, Property->Get(Object)});
 			}
@@ -578,6 +646,7 @@ void UWorld::RunFrame(double InDeltaSeconds, bool bGamePaused)
 			}
 		}
 	}
+	UpdateBlueprints(bGamePaused);
 	// What is spawned from here on ticks from the next frame on.
 	const size_t NumActors = Actors.size();
 	for (size_t Index = 0; Index < NumActors; ++Index)
@@ -587,6 +656,7 @@ void UWorld::RunFrame(double InDeltaSeconds, bool bGamePaused)
 		if (!Actor.bPendingKill && Actor.PrimaryActorTick.Advance(DeltaSeconds, bGamePaused, Seconds))
 		{
 			Actor.Tick(Seconds);
+			CallBlueprintEvent(Actor, "Tick", std::array<FDynamicValue, 1>{Seconds});
 		}
 		for (size_t Part = 0; Part < Actor.Components.size() && !Actor.bPendingKill; ++Part)
 		{
@@ -594,6 +664,7 @@ void UWorld::RunFrame(double InDeltaSeconds, bool bGamePaused)
 			if (!Component.bPendingKill && Component.PrimaryComponentTick.Advance(DeltaSeconds, bGamePaused, Seconds))
 			{
 				Component.TickComponent(Seconds);
+				CallBlueprintEvent(Component, "Tick", std::array<FDynamicValue, 1>{Seconds});
 			}
 		}
 	}
@@ -661,6 +732,7 @@ void UWorld::StartGame()
 	{
 		GameInstance->bHasStarted = true;
 		GameInstance->Init();
+		CallBlueprintEvent(*GameInstance, "BeginPlay");
 	}
 	if (const std::string ClassName = FindGameMode(); !ClassName.empty())
 	{
@@ -688,7 +760,7 @@ void UWorld::SpawnGameMode(const std::string& ClassName)
 	if (Class == nullptr || !Class->IsChildOf(AGameModeBase::StaticClass()) || Class->IsAbstract())
 	{
 		WarnOnce("The game mode " + ClassName + " is " +
-				 (Class == nullptr ? "no C++ class of the game"
+				 (Class == nullptr ? "no class of the game"
 								   : (Class->IsAbstract() ? "an abstract class" : "no game mode (AGameModeBase)")) +
 				 ": the game plays without one");
 		return;
@@ -740,8 +812,8 @@ const UClass* UWorld::FindEntryClass(const FScriptEntry& Entry, const UClass* Ba
 	if (Class == nullptr || Class->IsAbstract())
 	{
 		WarnOnce(Class == nullptr
-					 ? "The game has no C++ class called " + Entry.ClassName + ": the entities that have it do without"
-					 : "The C++ class " + Entry.ClassName + " is abstract: the entities that have it do without");
+					 ? "The game has no class called " + Entry.ClassName + ": the entities that have it do without"
+					 : "The class " + Entry.ClassName + " is abstract: the entities that have it do without");
 		return nullptr;
 	}
 	return Class->IsChildOf(Base) ? Class : nullptr;
@@ -818,7 +890,7 @@ void UWorld::ApplyFields(UObject& Object, const std::vector<FScriptField>& Field
 	{
 		const FClassProperty* Property = Class.FindProperty(Field.Name);
 		const bool bEditable = Property != nullptr && Property->HasFlag(EClassPropertyFlags::Edit);
-		if (!bEditable || Property->Set == nullptr || !Property->Set(Object, Field.Value, *this))
+		if (!bEditable || !Property->Set || !Property->Set(Object, Field.Value, {this, Desc.Classes}))
 		{
 			WarnOnce("The value saved for " + Class.GetName() + "'s " + Field.Name + " is not used: " +
 					 (bEditable ? "the property cannot hold it" : "the class has no editable property of that name"));
@@ -878,7 +950,9 @@ void UWorld::BeginActor(AActor& Actor)
 	}
 	if (!Actor.bPendingKill)
 	{
+		TickForBlueprint(Actor, Actor.PrimaryActorTick);
 		Actor.BeginPlay();
+		CallBlueprintEvent(Actor, "BeginPlay");
 	}
 }
 
@@ -887,7 +961,9 @@ void UWorld::BeginComponent(UActorComponent& Component)
 	if (!Component.bHasBegunPlay && !Component.bPendingKill)
 	{
 		Component.bHasBegunPlay = true;
+		TickForBlueprint(Component, Component.PrimaryComponentTick);
 		Component.BeginPlay();
+		CallBlueprintEvent(Component, "BeginPlay");
 	}
 }
 
@@ -963,6 +1039,7 @@ void UWorld::EndActor(AActor& Actor, EEndPlayReason Reason)
 	if (Actor.bHasBegunPlay)
 	{
 		Actor.EndPlay(Reason);
+		CallBlueprintEvent(Actor, "EndPlay");
 	}
 	for (size_t Index = 0; Index < Actor.Components.size(); ++Index)
 	{
@@ -989,6 +1066,7 @@ void UWorld::EndComponent(UActorComponent& Component, EEndPlayReason Reason)
 	if (Component.bHasBegunPlay)
 	{
 		Component.EndPlay(Reason);
+		CallBlueprintEvent(Component, "EndPlay");
 	}
 }
 
@@ -1098,6 +1176,7 @@ void UWorld::DeliverJointBreaks()
 					Actor->Components[Index]->NotifyJointBroken(Joint);
 				}
 			}
+			CallBlueprintEvents(*Actor, "JointBroken", std::array<FDynamicValue, 1>{Joint->GetEntity()});
 		}
 	}
 }
@@ -1152,6 +1231,81 @@ void UWorld::NotifyContact(AActor& Actor, bool bTrigger, bool bBegin, const FImp
 	{
 		Notify(*Actor.Components[Index]);
 	}
+	const FEntity Other = Impact.Other->GetEntity();
+	if (!bTrigger && bBegin)
+	{
+		CallBlueprintEvents(
+			Actor,
+			"Hit",
+			std::array<FDynamicValue, 5>{Other, Impact.Location, Impact.Normal, Impact.Speed, Impact.Impulse});
+		return;
+	}
+	CallBlueprintEvents(
+		Actor, bTrigger ? (bBegin ? "BeginOverlap" : "EndOverlap") : "EndHit", std::array<FDynamicValue, 1>{Other});
+}
+
+// ---- Blueprints ----
+
+void UWorld::CallBlueprintEvents(AActor& Actor, std::string_view Name, std::span<const FDynamicValue> Arguments)
+{
+	if (!Actor.bPendingKill)
+	{
+		CallBlueprintEvent(Actor, Name, Arguments);
+	}
+	for (size_t Index = 0; Index < Actor.Components.size() && !Actor.bPendingKill; ++Index)
+	{
+		if (!Actor.Components[Index]->bPendingKill)
+		{
+			CallBlueprintEvent(*Actor.Components[Index], Name, Arguments);
+		}
+	}
+}
+
+void UWorld::UpdateBlueprints(bool bGamePaused)
+{
+	const auto Update = [this, bGamePaused](UObject& Object)
+	{
+		if (IBlueprintInstance* const Blueprint = Object.bPendingKill ? nullptr : Object.GetBlueprint())
+		{
+			Blueprint->Update(DeltaSeconds, bGamePaused);
+		}
+	};
+	if (UGameInstance* const GameInstance = Desc.GameInstance)
+	{
+		Update(*GameInstance);
+		if (!bGamePaused)
+		{
+			CallBlueprintEvent(*GameInstance, "Tick", std::array<FDynamicValue, 1>{DeltaSeconds});
+		}
+	}
+	const size_t NumActors = Actors.size();
+	for (size_t Index = 0; Index < NumActors; ++Index)
+	{
+		AActor& Actor = *Actors[Index];
+		Update(Actor);
+		for (size_t Part = 0; Part < Actor.Components.size() && !Actor.bPendingKill; ++Part)
+		{
+			Update(*Actor.Components[Part]);
+		}
+	}
+}
+
+void UWorld::TellOfButton(FEntity Button, EButtonEvent Event)
+{
+	const FRegistry& Registry = Scene.GetRegistry();
+	std::vector<FEntity> Above;
+	for (FEntity Each = Registry.IsValid(Button) ? Button : NullEntity; !Each.IsNull(); Each = Scene.GetParent(Each))
+	{
+		Above.push_back(Each);
+	}
+	const std::array<FDynamicValue, 2> Arguments = {Button, std::string(LexToString(Event))};
+	for (const FEntity Each : Above)
+	{
+		if (const auto Found = ActorsByEntity.find(Each); Found != ActorsByEntity.end())
+		{
+			CallBlueprintEvents(*Found->second, "ButtonEvent", Arguments);
+		}
+	}
 }
 
 void UWorld::DeliverButtonEvents()
@@ -1163,7 +1317,8 @@ void UWorld::DeliverButtonEvents()
 	DeliveredWidgetInput = Desc.WidgetInput->GetUpdateCount();
 	for (const FButtonEvent& Event : Desc.WidgetInput->GetEvents())
 	{
-		// Without an actor, nobody has asked for the button's events.
+		TellOfButton(Event.Button, Event.Type);
+		// Without an actor, nobody else has asked for the button's events.
 		const auto Found = ActorsByEntity.find(Event.Button);
 		if (Found == ActorsByEntity.end() || Found->second->bPendingKill)
 		{
@@ -1234,6 +1389,7 @@ void UWorld::DeliverAnimationEvents()
 					Actor.Components[Index]->NotifyAnimationEvent(Event, Model);
 				}
 			}
+			CallBlueprintEvents(Actor, "AnimationEvent", std::array<FDynamicValue, 2>{Event, Entity});
 		}
 	}
 }

@@ -29,7 +29,7 @@ bool FClassRegistry::Add(const UClass* Class)
 						 [](const UClass* Candidate, const std::string& Name) { return Candidate->GetName() < Name; });
 	if (Place != Classes.end() && (*Place)->GetName() == Class->GetName())
 	{
-		PP_LOG(Gameplay, Error, "There is a C++ class called %s already: rename one", Class->GetName().c_str());
+		PP_LOG(Gameplay, Error, "There is a class called %s already: rename one", Class->GetName().c_str());
 		return false;
 	}
 	Classes.insert(Place, Class);
@@ -87,7 +87,7 @@ std::optional<std::vector<FScriptField>> FClassRegistry::Describe(std::string_vi
 	std::vector<FScriptField> Fields;
 	for (const FClassProperty* Property : Class->GetProperties())
 	{
-		if (Property->HasFlag(EClassPropertyFlags::Edit) && Property->Get != nullptr)
+		if (Property->HasFlag(EClassPropertyFlags::Edit) && Property->Get)
 		{
 			Fields.push_back({Property->Name, Property->Get(Class->GetDefaultObject())});
 		}

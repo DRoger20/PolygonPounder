@@ -85,7 +85,6 @@ private:
 	void DrawGraph(FMaterialGraph& Graph);
 	void ApplyActions(FMaterialGraph& Graph, const FGraphActions& Actions);
 	void AcceptTexture(FMaterialGraph& Graph);
-	void DrawProblems();
 	void DrawGraphDetails(FMaterialGraph& Graph);
 	void DrawNodeDetails(FMaterialGraph& Graph, FMaterialNode& Node);
 	void DrawInputs(const FMaterialGraph& Graph, FMaterialNode& Node);

@@ -4,6 +4,7 @@
 #include "Core/WidgetLayout.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
 #include <span>
@@ -132,6 +133,12 @@ FindNext(const std::vector<FWidgetRect>& Choices, const FWidgetRect& From, const
 	return Next;
 }
 } // namespace
+
+const char* LexToString(EButtonEvent Event)
+{
+	constexpr std::array Names = {"Hovered", "Unhovered", "Pressed", "Released", "Clicked"};
+	return Names[static_cast<size_t>(Event)];
+}
 
 bool FWidgetInput::Choose(const std::vector<FWidgetRect>& Choices,
 						  const FWidgetPointer& Pointer,

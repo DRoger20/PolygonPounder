@@ -44,8 +44,11 @@ public:
 	 * Turns the control rotation once input is processed in this frame, as Unreal's do: positive yaw turns right,
 	 * positive pitch looks down, positive roll rolls clockwise. Pitch stays between looking straight down and up.
 	 */
+	UFUNCTION(BlueprintCallable)
 	void AddYawInput(float Value) { RotationInput.Yaw += Value; }
+	UFUNCTION(BlueprintCallable)
 	void AddPitchInput(float Value) { RotationInput.Pitch += Value; }
+	UFUNCTION(BlueprintCallable)
 	void AddRollInput(float Value) { RotationInput.Roll += Value; }
 
 	bool IsInputKeyDown(FKey Key) const;
@@ -53,16 +56,20 @@ public:
 	bool WasInputKeyJustReleased(FKey Key) const;
 	/** What a key gives this frame: 1 or 0, how far the mouse moved, or where a stick is (see FKey::GetValue). */
 	float GetInputKeyValue(FKey Key) const;
+	UFUNCTION(BlueprintPure)
 	bool IsGamepadConnected() const;
 	/** Whether the player used the gamepad last, rather than keyboard and mouse: which buttons to tell them to press.
 	 */
+	UFUNCTION(BlueprintPure)
 	bool IsUsingGamepad() const;
 
 	/**
 	 * Shows the game through an actor's camera: the first entity with a Camera component at the actor or below it,
 	 * found again each frame. Null, or an actor without one, shows the scene's first camera.
 	 */
+	UFUNCTION(BlueprintCallable)
 	void SetViewTarget(AActor* NewViewTarget) { ViewTarget = NewViewTarget; }
+	UFUNCTION(BlueprintPure)
 	AActor* GetViewTarget() const { return ViewTarget; }
 
 	bool IsLocalPlayerController() const override { return true; }

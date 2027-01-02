@@ -36,8 +36,10 @@ public:
 	 * Gives a player a pawn: a pawn of the scene with bAutoPossessPlayer that nothing controls, or else one of
 	 * SpawnDefaultPawnFor at FindPlayerStart's place, facing its way.
 	 */
+	UFUNCTION(BlueprintCallable)
 	virtual void RestartPlayer(AController* NewPlayer);
 	/** Where a player's new pawn starts: the first PlayerStart, or null for the world's origin. */
+	UFUNCTION(BlueprintPure)
 	virtual AActor* FindPlayerStart(AController* Player);
 	/** Makes a pawn of DefaultPawnClass at a place to start from (null for the origin), or none without a class. */
 	virtual APawn* SpawnDefaultPawnFor(AController* NewPlayer, AActor* StartSpot);

@@ -1233,3 +1233,159 @@ TEST_CASE("Agents write materials, and read which nodes there are")
 	CHECK(Contains(Fixture.Error("GetMaterial", FJson{{"Path", "Gone.material"}}), "Cannot read"));
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
+
+TEST_CASE("Agents make classes of nodes, and read which nodes there are and what classes have for them")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	Fixture.Editor->SetGameModule("");
+
+	const FJson All = Fixture.Ok("ListBlueprintNodes")["Nodes"];
+	CHECK(All.size() > 100);
+	const FJson Flow = Fixture.Ok("ListBlueprintNodes", FJson{{"Category", "Flow"}})["Nodes"];
+	CHECK(Flow.size() < All.size());
+	const auto Find = [](const FJson& Entries, const char* Key, std::string_view Name)
+	{
+		for (const FJson& Entry : Entries)
+		{
+			if (Entry[Key].get<std::string>() == Name)
+			{
+				return Entry;
+			}
+		}
+		return FJson::object();
+	};
+	const FJson Delay = Find(Flow, "Type", "Delay");
+	CHECK(Delay["Use"] == "Flow");
+	CHECK(Find(Delay["Inputs"], "Name", "Seconds")["Type"] == "Float");
+	CHECK(Find(All, "Type", "InputAction")["Settings"][0]["Name"] == "Action");
+	CHECK(Find(All, "Type", "Call")["MorePins"].is_string());
+	CHECK(Contains(Fixture.Error("ListBlueprintNodes", FJson{{"Category", "Cakes"}}), "Cakes"));
+
+	const FJson Actor = Fixture.Ok("DescribeClass", FJson{{"Class", "Actor"}});
+	const FJson Offset = Find(Actor["Functions"], "Name", "AddActorWorldOffset");
+	CHECK(Offset["Parameters"][0]["Type"] == "Vector");
+	CHECK(Find(Actor["Functions"], "Name", "GetActorLocation")["Pure"] == true);
+	CHECK(Find(Actor["Functions"], "Name", "GetActorLocation")["Result"] == "Vector");
+	// Abstract classes have something for nodes too.
+	const FJson Component = Fixture.Ok("DescribeClass", FJson{{"Class", "ActorComponent"}});
+	CHECK(Component["Abstract"] == true);
+	CHECK(Component["Component"] == "Actor");
+
+	FJson Lift = *ParseJson(R"({ "Parent": "Actor", "Description": "Goes up",
+		"Variables": [ { "Name": "Speed", "Type": "Float", "Default": 2, "Editable": true } ],
+		"Nodes": [ { "Id": 1, "Type": "Tick", "Then": "2" },
+			{ "Id": 2, "Type": "Call", "Class": "Actor", "Function": "AddActorWorldOffset", "Inputs": { "Offset": "3" } },
+			{ "Id": 3, "Type": "MakeVector", "Inputs": { "Y": "4" } },
+			{ "Id": 4, "Type": "GetVariable", "Variable": "Speed" } ] })");
+	const auto Save = [&Fixture](const char* Path, const FJson& Blueprint)
+	{ return Fixture.Run("SaveBlueprint", FJson{{"Path", Path}, {"Blueprint", Blueprint}}); };
+	const FJson Saved = Save("Blueprints/Lift.blueprint", Lift);
+	INFO(WriteJson(Saved));
+	REQUIRE(Saved["Ok"] == true);
+	CHECK_FALSE(Saved.contains("Warnings"));
+	CHECK(Saved["Result"]["Class"] == "Lift");
+
+	// It is a class like any other, at once.
+	const FJson Entry = Find(Fixture.Ok("ListClasses")["Classes"], "Name", "Lift");
+	CHECK(Entry["Parent"] == "Actor");
+	CHECK(Entry["Blueprint"] == "Blueprints/Lift.blueprint");
+	CHECK_FALSE(Entry.contains("Header"));
+	const FJson Described = Fixture.Ok("DescribeClass", FJson{{"Class", "Lift"}});
+	CHECK(Described["Fields"]["Speed"]["Value"] == 2.0f);
+	CHECK(Find(Described["Variables"], "Name", "Speed")["Type"] == "Float");
+	const FJson Made = Fixture.Run(
+		"CreateEntity",
+		*ParseJson(R"({ "Name": "Lift", "Components": { "Actor": { "Classes": [ { "Class": "Lift" } ] } } })"));
+	CHECK(Made["Ok"] == true);
+	CHECK_FALSE(Made.contains("Warnings"));
+	Fixture.Ok("ReloadCode");
+	CHECK(Fixture.Editor->HasCode());
+
+	// Places came by themselves, and the document can be given back as it is.
+	const FJson Read = Fixture.Ok("GetBlueprint", FJson{{"Path", "Blueprints/Lift.blueprint"}});
+	CHECK(Read["Class"] == "Lift");
+	CHECK(Read["Problems"].empty());
+	CHECK(Read["Blueprint"]["Nodes"][0]["Position"] != Read["Blueprint"]["Nodes"][1]["Position"]);
+	CHECK(Save("Blueprints/Lift.blueprint", Read["Blueprint"])["Ok"] == true);
+
+	// A node with a mistake in it is saved, and told of.
+	Lift["Nodes"][3]["Variable"] = "Sped";
+	const FJson Warned = Save("Blueprints/Lift.blueprint", Lift);
+	CHECK(Warned["Ok"] == true);
+	REQUIRE(Warned["Warnings"].size() == 1);
+	CHECK(Contains(Warned["Warnings"][0].get<std::string>(), "Node 4 (Get Sped)"));
+	CHECK(Fixture.Ok("GetBlueprint", FJson{{"Path", "Blueprints/Lift.blueprint"}})["Problems"].size() == 1);
+
+	// What can be no class is refused, and nothing is written.
+	const auto Refuse = [&Save](const char* Path, const FJson& Blueprint)
+	{
+		const FJson Response = Save(Path, Blueprint);
+		INFO(WriteJson(Response));
+		REQUIRE(Response["Ok"] == false);
+		return Response["Error"].get<std::string>();
+	};
+	CHECK(Contains(Refuse("Other/Lift.blueprint", Lift), "Blueprints/Lift.blueprint"));
+	CHECK(Contains(Refuse("Pawn.blueprint", Lift), "Gameplay/Pawn.h"));
+	CHECK(Contains(Refuse("2 words.blueprint", Lift), "2 words"));
+	CHECK(Contains(Refuse("../Door.blueprint", Lift), "inside"));
+	CHECK(Contains(Refuse("Door.json", Lift), ".blueprint"));
+	CHECK(Contains(Refuse("Door.blueprint", 3), "object"));
+	CHECK(Contains(Refuse("Door.blueprint", *ParseJson(R"({ "Parent": "Nobody" })")), "Nobody"));
+	REQUIRE(Save("FastLift.blueprint", *ParseJson(R"({ "Parent": "Lift" })"))["Ok"] == true);
+	CHECK_FALSE(Refuse("Blueprints/Lift.blueprint", *ParseJson(R"({ "Parent": "FastLift" })")).empty());
+	CHECK_FALSE(std::filesystem::exists(Fixture.Project / "Door.blueprint"));
+	CHECK_FALSE(std::filesystem::exists(Fixture.Project / "Other"));
+	CHECK(Contains(Fixture.Error("GetBlueprint", FJson{{"Path", "Gone.blueprint"}}), "Cannot read"));
+	// C++ cannot derive from what is made of nodes.
+	CHECK(Contains(Fixture.Error("CreateClass", FJson{{"Name", "Crane"}, {"Parent", "Lift"}}), "Blueprint"));
+}
+
+TEST_CASE("The editor makes, opens and saves Blueprints, and a game that plays goes on with what it has")
+{
+	FAgentFixture Fixture;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	FEditor& Editor = *Fixture.Editor;
+	Editor.SetGameModule("");
+	CHECK_FALSE(Editor.HasCode());
+	REQUIRE(Editor.CreateAsset("Door.blueprint"));
+	CHECK(Editor.GetBlueprintEditor().GetReference() == "Door.blueprint");
+	CHECK(Editor.GetGameplay().GetClasses().Find("Door") != nullptr);
+	CHECK(Editor.HasCode());
+	// There can be only one class of a name.
+	CHECK_FALSE(Editor.CreateAsset("Prefabs/Door.blueprint"));
+	CHECK_FALSE(Editor.CreateAsset("Pawn.blueprint"));
+	REQUIRE(Editor.CreateAsset("BigDoor.blueprint", "Door.blueprint"));
+	const UClass* const Big = Editor.GetGameplay().GetClasses().Find("BigDoor");
+	REQUIRE(Big != nullptr);
+	CHECK(Big->GetSuperClass()->GetName() == "Door");
+
+	REQUIRE(Editor.OpenAsset("Door.blueprint"));
+	FBlueprintEditor& Window = Editor.GetBlueprintEditor();
+	Window.GetBlueprint().Variables.push_back({"Width", EValueKind::Float, 2.0f, true, {}});
+	const auto HasWidth = [&Editor]
+	{ return Editor.GetGameplay().GetClasses().Find("BigDoor")->FindProperty("Width") != nullptr; };
+	const nvrhi::TextureHandle Target =
+		Fixture.Device->CreateRenderTarget(320, 200, FEditorDesc().TargetFormat, "EditorTest");
+	REQUIRE(Target);
+	const auto Frames = [&](int32 Count)
+	{
+		for (int32 Index = 0; Index < Count; ++Index)
+		{
+			Editor.Frame(1.0 / 60.0, Target);
+			Fixture.Device->EndOffscreenFrame();
+		}
+	};
+	REQUIRE(Window.Save());
+	Frames(1);
+	CHECK(HasWidth());
+
+	REQUIRE(Editor.Play());
+	Window.GetBlueprint().Variables.clear();
+	Frames(1);
+	REQUIRE(Window.Save());
+	Frames(1);
+	CHECK(HasWidth());
+	Editor.Stop();
+	CHECK_FALSE(HasWidth());
+}

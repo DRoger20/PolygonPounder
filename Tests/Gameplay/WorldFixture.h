@@ -5,6 +5,7 @@
 #include "Gameplay/World.h"
 #include "Platform/Input.h"
 #include "TestActors.h"
+#include "TestBlueprints.h"
 #include "TestFramework.h"
 #include "TestSaves.h"
 
@@ -87,6 +88,7 @@ struct FWorldFixture
 		Classes.Add(ATestActor::StaticClass());
 		Classes.Add(ADerivedActor::StaticClass());
 		Classes.Add(AAbstractActor::StaticClass());
+		Classes.Add(ATestDoor::StaticClass());
 		Classes.Add(URecorderComponent::StaticClass());
 		Classes.Add(ATestPawn::StaticClass());
 		Classes.Add(ATestGameMode::StaticClass());

@@ -1,14 +1,18 @@
 #include "../LogCapture.h"
+#include "Core/AssetManager.h"
 #include "Core/EngineTypes.h"
 #include "Core/Scene.h"
 #include "Core/System.h"
 #include "Editor/EditorGameplay.h"
+#include "Gameplay/Blueprint.h"
 #include "Gameplay/GameModule.h"
 
 #include <doctest/doctest.h>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -171,4 +175,70 @@ TEST_CASE("C++ code compiled while the game plays is loaded when play stops")
 	Project.Compile("CounterV1");
 	Gameplay.OnPlayStopped();
 	CHECK(GetDefault(Gameplay, "Counter", "Step") == FDynamicValue(int32(10)));
+}
+
+TEST_CASE("The editor reads a project's Blueprints, and again when their files change")
+{
+	const FModuleProject Project;
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	FAssetManager Assets(Project.Folder);
+	const auto Write = [&Project](const char* Name, const std::string& Parent, int32 Age)
+	{
+		const std::filesystem::path File = Project.Folder / (std::string(Name) + BlueprintFileSuffix);
+		std::ofstream(File) << R"({ "Format": "PolygonPounderBlueprint", "Version": 1, "Parent": ")" << Parent
+							<< R"(", "Variables": [ { "Name": "Age", "Type": "Int", "Editable": true, "Default": )"
+							<< Age << " } ] }";
+		// Later than any other time it was written at.
+		std::filesystem::last_write_time(File, std::filesystem::file_time_type::clock::now() + std::chrono::hours(Age));
+	};
+	Write("Meter", "Counter", 1);
+	Project.Compile("CounterV1");
+	FEditorGameplay Gameplay;
+	// Nothing to look for before it is told where.
+	CHECK_FALSE(Gameplay.RefreshBlueprints(false, true));
+	Gameplay.SetModule(Project.File);
+	FScopedLogCapture Log;
+	Gameplay.SetBlueprints(Project.Folder, Types, Assets);
+	CHECK(HasClass(Gameplay, "Meter"));
+	CHECK(GetDefault(Gameplay, "Meter", "Age") == FDynamicValue(int32(1)));
+	CHECK(GetDefault(Gameplay, "Meter", "Step") == FDynamicValue(int32(1)));
+	CHECK_FALSE(Gameplay.RefreshBlueprints(false, true));
+
+	uint32 Version = Gameplay.GetClassesVersion();
+	Write("Meter", "Counter", 2);
+	CHECK(Gameplay.RefreshBlueprints(false, false));
+	CHECK(Gameplay.GetClassesVersion() > Version);
+	CHECK(GetDefault(Gameplay, "Meter", "Age") == FDynamicValue(int32(2)));
+
+	// A new file is found by looking for it.
+	std::ofstream(Project.Folder / "Clock.blueprint")
+		<< R"({ "Format": "PolygonPounderBlueprint", "Version": 1, "Parent": "Meter" })";
+	CHECK_FALSE(Gameplay.RefreshBlueprints(false, false));
+	CHECK(Gameplay.RefreshBlueprints(false, true));
+	CHECK(HasClass(Gameplay, "Clock"));
+
+	// While the game plays, its classes stay as they are.
+	Version = Gameplay.GetClassesVersion();
+	Write("Meter", "Counter", 4);
+	CHECK(Gameplay.RefreshBlueprints(true, true));
+	CHECK_FALSE(Gameplay.RefreshBlueprints(true, true));
+	CHECK(Gameplay.GetClassesVersion() == Version);
+	CHECK(GetDefault(Gameplay, "Meter", "Age") == FDynamicValue(int32(2)));
+	Gameplay.OnPlayStopped();
+	CHECK(GetDefault(Gameplay, "Meter", "Age") == FDynamicValue(int32(4)));
+
+	// New C++ code makes them anew, on what their classes are now.
+	Project.Compile("CounterV2");
+	REQUIRE(Gameplay.ReloadScripts(nullptr));
+	CHECK(GetDefault(Gameplay, "Clock", "Step") == FDynamicValue(int32(10)));
+	CHECK(GetDefault(Gameplay, "Meter", "Age") == FDynamicValue(int32(4)));
+
+	std::filesystem::remove(Project.Folder / "Clock.blueprint");
+	CHECK(Gameplay.RefreshBlueprints(false, false));
+	CHECK_FALSE(HasClass(Gameplay, "Clock"));
+	for (const std::string& Message : Log.Messages)
+	{
+		FAIL_CHECK(Message);
+	}
 }

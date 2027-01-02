@@ -198,6 +198,13 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   C# ones (`Scripts`); `DescribeClass` gives a class's fields in the format scenes store
   them and the component that runs it: give an entity a C++ class with `"Actor": { "Classes": [ { "Class": "Door" } ] }`.
   Compiled while playing, C++ code is loaded when play stops; `ReloadCode` loads what was compiled elsewhere.
+- Classes without compiling: `SaveBlueprint { "Path": "Blueprints/Door.blueprint", "Blueprint": { "Parent": "Actor",
+  "Variables": [...], "Nodes": [...] } }` makes the class `Door` of a graph of nodes, and entities have it as they have
+  C++ ones. Its description has a whole example. `ListBlueprintNodes { "Category": "Flow" }` has the nodes with their
+  settings, inputs and outputs (without a category all, which is long), and `DescribeClass` what a class has for `Call`,
+  `GetVariable` and `SetVariable`. Mind the `Warnings`: a node that is wrong does nothing, nor does anything after it.
+  `GetBlueprint` gives the document back with its `Problems`. While playing, `RunningClasses` shows its variables, and
+  `GetLog` what `Print` nodes say. Without `Position`s the nodes are arranged for people to read.
 - `GetLog { "Since": N }` returns new log lines (script exceptions, warnings) and `Next` for the following call.
 - Shipping it: `SaveScene`, `Compile`, then `ExportGame { "Path": "Export" }` makes a folder (relative to the
   project; the project template's .gitignore ignores `Export/`) that runs the game without the editor; its `Executable`

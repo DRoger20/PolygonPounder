@@ -49,10 +49,13 @@ public:
 	 * from it, and the legs go on walking: reloading, waving (an AnimationLayer on the model's entity, which is added
 	 * if it has none). False if there is no such animation, or no model to play it on.
 	 */
+	UFUNCTION(BlueprintCallable)
 	bool PlayAnimation(FAnimationAsset Animation, float PlayRate = 1.0f, const FString& FromBone = FString());
 	/** Ends what PlayAnimation started. */
+	UFUNCTION(BlueprintCallable)
 	void StopAnimation();
 	/** What PlayAnimation started has not come to its end. */
+	UFUNCTION(BlueprintPure)
 	bool IsPlayingAnimation() const { return Playing.IsValid(); }
 
 private:

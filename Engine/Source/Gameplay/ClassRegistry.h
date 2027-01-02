@@ -9,7 +9,7 @@
 
 class UClass;
 
-/** The gameplay classes there are, by name: the engine's, and those of the loaded game module. */
+/** The gameplay classes there are, by name: the engine's, those of the loaded game module, and the Blueprints. */
 class FClassRegistry
 {
 public:
@@ -19,7 +19,7 @@ public:
 	/** Adds a class; false, after logging why, if there is another of its name. */
 	bool Add(const UClass* Class);
 
-	/** Forgets a class, before its module is unloaded. */
+	/** Forgets a class, before its module or its Blueprint is unloaded. */
 	void Remove(const UClass* Class);
 
 	/** The class of a name as scenes write it (without A or U), or null. */

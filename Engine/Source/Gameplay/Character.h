@@ -21,10 +21,13 @@ public:
 	UCharacterMovementComponent* GetCharacterMovement() const { return CharacterMovement; }
 
 	/** Jumps in this frame, if it stands on the ground. Bind it to an action: BindAction("Jump", IE_Pressed, ...). */
+	UFUNCTION(BlueprintCallable)
 	virtual void Jump() { bPressedJump = true; }
 	/** Forgets a jump that has not happened yet. */
+	UFUNCTION(BlueprintCallable)
 	virtual void StopJumping() { bPressedJump = false; }
 	/** It stands on the ground. */
+	UFUNCTION(BlueprintPure)
 	bool CanJump() const;
 
 	/** A jump is asked for, which happens when the movement component next ticks. */

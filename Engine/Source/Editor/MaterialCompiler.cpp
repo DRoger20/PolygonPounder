@@ -1,9 +1,9 @@
 #include "Editor/MaterialCompiler.h"
 
 #include "Core/ByteStream.h"
-#include "Core/GameExport.h"
 #include "Core/Log.h"
 #include "Core/PathUtf8.h"
+#include "Core/ProjectFiles.h"
 #include "Platform/Process.h"
 
 #include <algorithm>
@@ -162,30 +162,10 @@ FMaterialCompiler::Load(std::string_view Reference, const FJson& Document, std::
 std::vector<std::string> FMaterialCompiler::CompileAll()
 {
 	std::vector<std::string> Errors;
-	std::error_code Error;
-	for (auto It = std::filesystem::recursive_directory_iterator(ProjectRoot, Error);
-		 !Error && It != std::filesystem::recursive_directory_iterator();
-		 It.increment(Error))
+	for (const std::string& Reference : ListProjectFiles(ProjectRoot, {MaterialFileSuffix}))
 	{
-		const std::string Name = PathToUtf8(It->path().filename());
-		std::error_code TypeError;
-		if (std::filesystem::is_directory(It->path(), TypeError))
-		{
-			// Exported games have copies.
-			if (Name.starts_with('.') || Name == IntermediateFolderName ||
-				std::filesystem::exists(It->path() / GameExportManifestName, TypeError))
-			{
-				It.disable_recursion_pending();
-			}
-			continue;
-		}
-		if (!IsMaterialFileName(Name))
-		{
-			continue;
-		}
-		const std::string Reference = PathToUtf8(It->path().lexically_relative(ProjectRoot));
 		std::string Problem;
-		const std::optional<FJson> Document = LoadJsonFile(It->path(), &Problem);
+		const std::optional<FJson> Document = LoadJsonFile(ProjectRoot / PathFromUtf8(Reference), &Problem);
 		const bool bUsable = Document && CheckMaterialDocument(*Document, Problem) &&
 							 (IsMaterialChild(*Document) || Load(Reference, *Document, Problem) != nullptr);
 		if (!bUsable)

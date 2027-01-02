@@ -152,6 +152,7 @@ std::unique_ptr<FGame> FGame::Create(FRenderDevice& Device, const FGameDesc& Des
 		// A failure is logged; entities then do without their C++ classes.
 		State.Gameplay.LoadModule(Desc.ProjectRoot / GetGameModulePath(State.Project.GameModule));
 	}
+	State.Gameplay.LoadBlueprints(Desc.ProjectRoot, State.Types, *State.Assets);
 	FScriptHost* Scripts = nullptr;
 	if (!State.Project.ScriptAssemblies.empty())
 	{

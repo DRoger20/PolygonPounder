@@ -34,7 +34,9 @@ void AController::Possess(APawn* InPawn)
 		Player->SetViewTarget(InPawn);
 	}
 	InPawn->PossessedBy(this);
+	InPawn->ReceivePossessed(this);
 	OnPossess(InPawn);
+	ReceivePossess(InPawn);
 }
 
 void AController::LosePawn()
@@ -65,5 +67,7 @@ void AController::UnPossess()
 		Player->SetViewTarget(nullptr);
 	}
 	OldPawn->UnPossessed();
+	OldPawn->ReceiveUnPossessed();
 	OnUnPossess(OldPawn);
+	ReceiveUnPossess(OldPawn);
 }

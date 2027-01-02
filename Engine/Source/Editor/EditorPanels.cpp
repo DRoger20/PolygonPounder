@@ -3,11 +3,13 @@
 #include "Core/Components.h"
 #include "Core/Log.h"
 #include "Core/Material.h"
+#include "Core/PathUtf8.h"
 #include "Core/Prefab.h"
 #include "Core/Skeleton.h"
 #include "Core/WidgetLayout.h"
 #include "Editor/PropertyEdits.h"
 #include "Editor/SelectionTools.h"
+#include "Gameplay/Blueprint.h"
 #include "Gameplay/GameTypes.h"
 #include "Ui/ImGuiRenderer.h"
 
@@ -733,7 +735,8 @@ bool EditScripts(const FEditorSession& Session,
 		bChanged |= InputString("##Class", Entry.ClassName);
 		// Not while the name is being typed: every partial name would be looked up (and reported unknown).
 		const bool bTypingName = ImGui::IsItemActive();
-		if (Scripting != nullptr && RowButton("...", bNative ? "Choose a C++ class" : "Choose a script class"))
+		if (Scripting != nullptr &&
+			RowButton("...", bNative ? "Choose a C++ class or a Blueprint" : "Choose a script class"))
 		{
 			ImGui::OpenPopup("##Classes");
 		}
@@ -752,7 +755,8 @@ bool EditScripts(const FEditorSession& Session,
 			Described = Scripting->DescribeScript(Entry.ClassName);
 			if (Described == nullptr)
 			{
-				ImGui::TextDisabled("No %s class has this name (yet)", bNative ? "C++" : "script");
+				ImGui::TextDisabled(bNative ? "No C++ class or Blueprint has this name (yet)"
+											: "No script class has this name (yet)");
 			}
 		}
 		const std::vector<FScriptFieldRow> Rows = GetScriptFieldRows(Entry, Described);
@@ -904,6 +908,17 @@ bool EditProperty(const FEditorSession& Session,
 	return false;
 }
 } // namespace
+
+bool BeginPropertyRows(float NameWeight)
+{
+	if (!ImGui::BeginTable("##Rows", 2, ImGuiTableFlags_SizingStretchProp))
+	{
+		return false;
+	}
+	ImGui::TableSetupColumn("Name", ImGuiTableColumnFlags_WidthStretch, NameWeight);
+	ImGui::TableSetupColumn("Value", ImGuiTableColumnFlags_WidthStretch, 3.0f);
+	return true;
+}
 
 void BeginPropertyRow(const char* Name, const std::string& Description, EPropertyMark Mark)
 {
@@ -1658,6 +1673,20 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session,
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
 	{
 		const std::string Path = ReadAssetPayload(*Payload);
+		if (Path.ends_with(BlueprintFileSuffix) && Classes != nullptr)
+		{
+			if (const std::optional<FPlaceableActor> Actor =
+					FindPlaceableClass(*Classes, GetBlueprintClassName(PathFromUtf8(Path))))
+			{
+				this->Place(Session, Renderer, MakePlaceableDocument(*Actor), Place, "'" + Path + "'");
+			}
+			else
+			{
+				PP_LOG(Editor, Warning, "'%s' makes nothing that can be placed in a scene", Path.c_str());
+			}
+			ImGui::EndDragDropTarget();
+			return;
+		}
 		if (IsMaterialFileName(Path))
 		{
 			GiveMaterial(Session, Renderer, Assets, Path, glm::vec2(Mouse.x - Origin.x, Mouse.y - Origin.y));

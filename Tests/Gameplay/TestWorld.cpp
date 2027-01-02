@@ -154,7 +154,7 @@ TEST_CASE("Values and classes that do not fit are said once and left out")
 	CHECK(Log.Count("TestActor's NumTicks is not used: the class has no editable property") == 1);
 	CHECK(Log.Count("TestActor's Sound is not used") == 1);
 	CHECK(Log.Count("TestActor's Spawned is not used") == 1);
-	CHECK(Log.Count("no C++ class called Missing") == 1);
+	CHECK(Log.Count("no class called Missing") == 1);
 	CHECK(Log.Count("AbstractActor is abstract") == 1);
 	CHECK(Log.Count("one that is a TestActor cannot be a DerivedActor too") == 1);
 	CHECK(Log.Messages.size() == 8);

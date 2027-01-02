@@ -13,6 +13,7 @@
 #include <vector>
 
 class FEditor;
+class UClass;
 
 /** What a command of the agent API is given and fills in. */
 struct FAgentCall
@@ -105,6 +106,9 @@ private:
 	void AddCodeCommands();
 	/** In AgentMaterialCommands.cpp. */
 	void AddMaterialCommands();
+	/** In AgentBlueprintCommands.cpp, and what DescribeClass says of a class that only Blueprints ask for. */
+	void AddBlueprintCommands();
+	static void DescribeForBlueprints(const UClass& Class, FJson& Result);
 
 	/** Reads an entity argument: true with OutEntity set, or false with Call's error set. */
 	bool ReadEntity(FAgentCall& Call, const char* Name, FEntity& OutEntity, bool bAllowNone = false);

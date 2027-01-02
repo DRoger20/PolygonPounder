@@ -2,10 +2,12 @@
 
 #include "Core/PrefabSpawner.h"
 #include "Core/System.h"
+#include "Gameplay/BlueprintClass.h"
 #include "Gameplay/ClassRegistry.h"
 #include "Gameplay/World.h"
 
 #include <filesystem>
+#include <functional>
 #include <memory>
 
 class FAssetManager;
@@ -21,8 +23,8 @@ class INavigationSystem;
 class IPhysicsWorld;
 
 /**
- * Holds a game's C++ code for a program that runs it: the loaded game module and the classes there are. It outlives the
- * sessions (FGameplaySessionSystem) in which the code runs.
+ * Holds a game's C++ code and its Blueprints for a program that runs it: the loaded game module and the classes there
+ * are. It outlives the sessions (FGameplaySessionSystem) in which the code runs.
  */
 class FGameplayHost
 {
@@ -44,6 +46,14 @@ public:
 	bool LoadModule(const std::filesystem::path& File);
 	bool IsModuleLoaded() const { return Module != nullptr; }
 
+	/**
+	 * Reads the project's Blueprints, in place of those it has, whose classes are in GetClasses from then on. What is
+	 * wrong with one is logged, and is in GetBlueprints. The registry and the assets must live longer than the host's
+	 * use of them. Not while a world plays (checked).
+	 */
+	void LoadBlueprints(const std::filesystem::path& ProjectRoot, const FTypeRegistry& Types, FAssetManager& Assets);
+	const FBlueprintLibrary& GetBlueprints() const { return Blueprints; }
+
 	const FClassRegistry& GetClasses() const { return Classes; }
 
 	/** The world of the session that runs, or null. */
@@ -55,6 +65,10 @@ private:
 	bool bReloads;
 	FClassRegistry Classes;
 	std::unique_ptr<FGameModule> Module;
+	/** Their classes can derive from the module's, so they are made again with it. */
+	FBlueprintLibrary Blueprints;
+	/** Loads the Blueprints again; null before they have been. */
+	std::function<void()> MakeBlueprints;
 	/** From the game's first session to the one that no other follows. */
 	std::unique_ptr<UGameInstance> GameInstance;
 	UWorld* World = nullptr;

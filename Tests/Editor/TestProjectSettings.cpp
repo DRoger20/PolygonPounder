@@ -344,29 +344,6 @@ TEST_CASE("A project without a file gets one with the first change")
 	CHECK(Loaded.Project == Wanted);
 }
 
-TEST_CASE("The project's files are listed without those that are made, hidden or exported")
-{
-	const FProjectFolder Folder;
-	for (const char* Path : {"Main.scene.json",
-							 "Levels/One.SCENE.JSON",
-							 "Levels/Notes.txt",
-							 "Levels/Saved/Two.scene.json",
-							 "Saved/Three.scene.json",
-							 ".git/Four.scene.json",
-							 "Levels/.Five.scene.json",
-							 "Intermediate/Six.scene.json",
-							 "Scripts/bin/Seven.scene.json",
-							 "Export/Eight.scene.json",
-							 "Export/PolygonPounderExport.json"})
-	{
-		Folder.WriteFile(Path, "{}");
-	}
-	CHECK(ListProjectFiles(Folder.Root, {".scene.json"}) ==
-		  std::vector<std::string>{"Levels/One.SCENE.JSON", "Levels/Saved/Two.scene.json", "Main.scene.json"});
-	CHECK(ListProjectFiles(Folder.Root, {".txt", ".psd"}) == std::vector<std::string>{"Levels/Notes.txt"});
-	CHECK(ListProjectFiles(Folder.Root / "Nowhere", {".txt"}).empty());
-}
-
 TEST_CASE("The Project Settings window saves a text when the user is done typing, and undoes it")
 {
 	FSettingsDriver Driver(EProjectSettingsPage::Description);

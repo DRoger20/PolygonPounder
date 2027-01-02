@@ -161,7 +161,7 @@ TEST_CASE("A game mode that is no game mode class is said, and the game plays wi
 		const char* Message;
 	};
 	const FCase Cases[] = {
-		{"Nobody", "The game mode Nobody is no C++ class of the game"},
+		{"Nobody", "The game mode Nobody is no class of the game"},
 		{"TestActor", "The game mode TestActor is no game mode (AGameModeBase)"},
 	};
 	for (const FCase& Case : Cases)

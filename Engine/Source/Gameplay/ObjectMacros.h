@@ -37,6 +37,8 @@
  *   class, or TSubclassOf.
  * - UPROPERTY(VisibleAnywhere): tools can read it while the game plays, but not set it.
  * - UPROPERTY() in a save game (USaveGame): it is saved, unless it is UPROPERTY(Transient).
+ * - BlueprintReadOnly and BlueprintReadWrite besides, with or without those: Blueprints can read it, and set it. They
+ * can do that with EditAnywhere too, and read it with VisibleAnywhere.
  * - Pointers to actors and components marked UPROPERTY(), with or without those, become null when what they point to is
  *   destroyed. Others are left dangling.
  *
@@ -45,7 +47,19 @@
  */
 #define UPROPERTY(...)
 
-/** Accepted, as Unreal code has them; there is nothing to call functions by name yet. */
+/**
+ * Before a member function of such a class, for Blueprints (Gameplay/Blueprint.h):
+ *
+ * - UFUNCTION(BlueprintCallable): there is a node that calls it.
+ * - UFUNCTION(BlueprintPure): the same for one that changes nothing. Its node has no place in the order of things: it
+ * is called whenever another one asks for what it returns.
+ * - UFUNCTION(BlueprintImplementableEvent): it has no body, returns nothing, and is called in C++ as any other. A
+ *   Blueprint that derives from the class says what happens then.
+ *
+ * Parameters, by value or as const references, and what is returned have the types of a UPROPERTY(EditAnywhere), and
+ * names; their defaults can be numbers, texts, true and false, nullptr, and FVector(0.0f, 1.0f, 0.0f) and its like. Two
+ * functions of one name cannot both be marked.
+ */
 #define UFUNCTION(...)
 
 #define PP_GENERATED_BODY_NAME_INNER(File, Line) File##_##Line##_GENERATED_BODY

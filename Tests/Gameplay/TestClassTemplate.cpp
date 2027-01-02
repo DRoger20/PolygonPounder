@@ -116,7 +116,7 @@ TEST_CASE("New classes need a free PascalCase name and a parent that is of a kin
 	const FSourceFolder Folder;
 	FClassRegistry Classes;
 	// A class of no kind that games derive from.
-	const UClass Plain("Plain", "", "Plain.h", UObject::StaticClass(), nullptr, EClassPlacement::Inherit, {});
+	const UClass Plain("Plain", "", "Plain.h", UObject::StaticClass(), nullptr, true, EClassPlacement::Inherit, {}, {});
 	REQUIRE(Classes.Add(&Plain));
 	const auto Error = [&](std::string_view Name, std::string_view Parent)
 	{

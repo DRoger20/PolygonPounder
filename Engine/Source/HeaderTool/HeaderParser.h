@@ -18,6 +18,37 @@ struct FParsedProperty
 	bool bEditable = false;
 	bool bVisible = false;
 	bool bTransient = false;
+	/** BlueprintReadOnly and BlueprintReadWrite; the latter is both. */
+	bool bBlueprintRead = false;
+	bool bBlueprintWrite = false;
+};
+
+/** One parameter of a function, as the header has it. */
+struct FParsedParameter
+{
+	std::string Type;
+	/** Without the b of a bool, as properties have it. */
+	std::string Name;
+	std::string CppName;
+	/** The code of its default, or empty. */
+	std::string Default;
+};
+
+/** A function marked UFUNCTION that Blueprints have to do with; others are not listed. */
+struct FParsedFunction
+{
+	std::string Name;
+	std::string Description;
+	int32 Line = 0;
+	std::string ResultType;
+	std::vector<FParsedParameter> Parameters;
+	bool bConst = false;
+	/** BlueprintPure; BlueprintCallable without it. */
+	bool bPure = false;
+	/** BlueprintImplementableEvent: the tool writes its body. */
+	bool bEvent = false;
+	/** BlueprintCallable or BlueprintPure. */
+	bool bCallable = false;
 };
 
 /** A class marked UCLASS. */
@@ -37,6 +68,7 @@ struct FParsedClass
 	bool bPlaceable = false;
 	bool bNotPlaceable = false;
 	std::vector<FParsedProperty> Properties;
+	std::vector<FParsedFunction> Functions;
 };
 
 struct FHeaderError
@@ -53,7 +85,8 @@ struct FParsedHeader
 };
 
 /**
- * Reads the classes marked UCLASS, and their members marked UPROPERTY, in a C++ header (see Gameplay/ObjectMacros.h).
+ * Reads the classes marked UCLASS, and their members marked UPROPERTY and UFUNCTION, in a C++ header (see
+ * Gameplay/ObjectMacros.h).
  * It is no C++ compiler: it follows brackets, comments and strings, skips what is not marked, and leaves it to the
  * compiler to judge the rest. FileName, such as "Door.h", names the generated header that Text has to include last.
  *

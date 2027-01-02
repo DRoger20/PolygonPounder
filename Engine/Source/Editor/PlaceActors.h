@@ -9,6 +9,7 @@
 #include <array>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 class FClassRegistry;
@@ -41,6 +42,9 @@ inline constexpr std::array<const char*, 8> PlaceActorCategories = {
  * (UClass::IsPlaceable) but AActor itself, which is the empty actor.
  */
 std::vector<FPlaceableActor> GetPlaceableActors(const FClassRegistry& Classes);
+
+/** An entity that runs the actor class of that name; nothing if there is none or it is not placeable. */
+std::optional<FPlaceableActor> FindPlaceableClass(const FClassRegistry& Classes, std::string_view ClassName);
 
 /** The prefab document of Actor and its children, standing at the origin: its position is Lift above it. */
 FJson MakePlaceableDocument(const FPlaceableActor& Actor);

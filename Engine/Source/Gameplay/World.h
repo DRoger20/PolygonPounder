@@ -13,6 +13,7 @@
 
 #include <functional>
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -28,6 +29,7 @@ class FInputState;
 class FSaveGameStore;
 class FWidgetInput;
 class IAssetResolver;
+enum class EButtonEvent : uint8;
 class IAudioEngine;
 class FLandscapeLibrary;
 class INavigationSystem;
@@ -269,6 +271,13 @@ public:
 	TArray<FString> GetSaveGameSlots() const;
 
 	/**
+	 * The same for the variables of an object's Blueprint, without those that are actors. Loading gives it those that
+	 * it has a variable for, of the same name and type, whoever saved them.
+	 */
+	bool SaveBlueprintToSlot(const UObject& Object, std::string_view Slot);
+	bool LoadBlueprintFromSlot(UObject& Object, std::string_view Slot);
+
+	/**
 	 * Pauses the game from the next frame on, or lets it play on, as Unreal's SetGamePaused: physics, ticks, timers,
 	 * game time and the sounds in the world wait. What goes on is the user interface with its buttons' events, input
 	 * bindings with bExecuteWhenPaused, ticks with bTickEvenWhenPaused and PlaySound2D. False if it cannot be paused.
@@ -342,6 +351,9 @@ public:
 	/** What an entity's objects hold now: an entry per class, the actor's first, with its visible properties. */
 	std::vector<FScriptEntry> GetLiveClasses(FEntity Entity) const;
 
+	/** Logs a warning unless the world has logged it before: for what goes wrong in every frame. */
+	void WarnOnce(std::string Message);
+
 	// ---- For whoever runs the world ----
 
 	/** After each physics step: starts what is new in the scene, tells who touched whom, and runs FixedTick. */
@@ -414,6 +426,9 @@ private:
 	/** Frees what was ended, after clearing the properties that point to it. */
 	void FreeEndedObjects();
 
+	/** Gives a property what a saved game has of it, or says why not. */
+	void LoadSavedValue(std::string_view Slot, const FClassProperty& Property, UObject& Object, const FJson& Json);
+
 	/** Passes on what the latest physics step said of who touches whom, and of joints that broke. */
 	void DeliverPhysicsEvents();
 	void DeliverJointBreaks();
@@ -421,13 +436,16 @@ private:
 	/** Tells an actor and its components that it started or stopped to touch another. */
 	void NotifyContact(AActor& Actor, bool bTrigger, bool bBegin, const FImpact& Impact);
 
+	/** Runs an event of an actor's Blueprint, and of those of its components. */
+	void CallBlueprintEvents(AActor& Actor, std::string_view Name, std::span<const FDynamicValue> Arguments);
+	/** Lets the Blueprints look at the player's input, and go on with what takes them time. */
+	void UpdateBlueprints(bool bGamePaused);
 	/** Calls the events of the actors whose buttons the mouse used in this frame. */
 	void DeliverButtonEvents();
+	/** Tells the Blueprints of a button, and of all above it. */
+	void TellOfButton(FEntity Button, EButtonEvent Event);
 	/** Tells actors what their animations came to in the last frame (FAnimationPlayback::Events). */
 	void DeliverAnimationEvents();
-
-	/** Logs a warning unless the world has logged it before. */
-	void WarnOnce(std::string Message);
 
 	FScene& Scene;
 	FWorldDesc Desc;

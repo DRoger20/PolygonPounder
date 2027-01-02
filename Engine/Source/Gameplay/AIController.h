@@ -77,14 +77,28 @@ public:
 											bool bUsePathfinding = true,
 											bool bAllowPartialPath = true);
 
+	/**
+	 * Goes to a place, on the shortest way around what does not move. False if there is no way, or no pawn to go it;
+	 * OnMoveEnded says when it is over. It is MoveToLocation for Blueprints.
+	 */
+	UFUNCTION(BlueprintCallable)
+	bool StartMoveToLocation(const FVector& Destination, float AcceptanceRadius = -1.0f);
+	/** Goes to an actor, following it as it moves, in the same way. */
+	UFUNCTION(BlueprintCallable)
+	bool StartMoveToActor(AActor* GoalToFollow, float AcceptanceRadius = -1.0f);
+
 	/** Gives up the move it is on, if any: OnMoveCompleted is called with Aborted. */
+	UFUNCTION(BlueprintCallable)
 	void StopMovement();
 
+	UFUNCTION(BlueprintPure)
+	bool IsMoving() const { return bMoving; }
 	EPathFollowingStatus GetMoveStatus() const
 	{
 		return bMoving ? EPathFollowingStatus::Moving : EPathFollowingStatus::Idle;
 	}
 	/** Where the move it is on goes, or the last one went. */
+	UFUNCTION(BlueprintPure)
 	FVector GetImmediateMoveDestination() const { return Goal; }
 	/** The way it goes, from where the pawn was when it was found. */
 	const FNavigationPath& GetPath() const { return Path; }
@@ -94,13 +108,21 @@ public:
 	/** The same for others, such as its pawn. */
 	TMulticastDelegate<EPathFollowingResult> ReceiveMoveCompleted;
 
+	/** A move ended, at its goal or not. The next one can be started here. */
+	UFUNCTION(BlueprintImplementableEvent)
+	void OnMoveEnded(bool bSuccess);
+
 	/** Looks at an actor from now on, also while it moves; null is the same as ClearFocus. */
+	UFUNCTION(BlueprintCallable)
 	void SetFocus(AActor* NewFocus);
 	/** Looks at a point of the world from now on. */
+	UFUNCTION(BlueprintCallable)
 	void SetFocalPoint(const FVector& NewFocus);
 	/** Looks where it goes again. */
+	UFUNCTION(BlueprintCallable)
 	void ClearFocus();
 	/** The actor it looks at, or null. */
+	UFUNCTION(BlueprintPure)
 	AActor* GetFocusActor() const { return FocusActor; }
 
 	/** For the world, every frame that is not paused, before the actors tick: moves and turns its pawn. */

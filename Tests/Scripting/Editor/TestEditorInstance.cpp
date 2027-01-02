@@ -234,3 +234,82 @@ TEST_CASE("A material that an agent makes is on a game's meshes, in the editor a
 	CheckImage(Screenshot);
 	CHECK(Game.Device->GetErrorCount() == 0);
 }
+
+TEST_CASE("A game made of Blueprints plays in the editor, and exported without anything to compile")
+{
+	FAgentGame Game("Blueprints");
+	std::filesystem::create_directories(Game.Root);
+	std::ofstream(Game.Root / "Project.json")
+		<< R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Elevator", "StartScene": "Main.scene.json",
+			"GameMode": "Rules", "Input": { "Actions": [ { "Name": "Up", "Key": "E" } ] } })";
+	std::ofstream(Game.Root / "Main.scene.json") << R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+			{ "Id": 0, "Name": "Camera", "Components": {
+				"Transform": { "Position": [0, 0, 8] }, "Camera": {} } } ] })";
+	if (!Game.OpenEditor())
+	{
+		return;
+	}
+	Game.Ok("SaveBlueprint", *ParseJson(R"({ "Path": "Blueprints/Rules.blueprint", "Blueprint": {
+				"Parent": "GameModeBase", "Variables": [ { "Name": "Floor", "Type": "Int" } ],
+				"Nodes": [
+					{ "Id": 1, "Type": "BeginPlay", "Then": "2" },
+					{ "Id": 2, "Type": "Delay", "Values": { "Seconds": 0.25 }, "Then": "3" },
+					{ "Id": 3, "Type": "Print", "Values": { "Text": "The doors close" } },
+					{ "Id": 4, "Type": "CustomEvent", "Name": "Arrive",
+						"Parameters": [ { "Name": "Floors", "Type": "Int" } ], "Then": "5" },
+					{ "Id": 5, "Type": "SetVariable", "Variable": "Floor", "Inputs": { "Value": "4.Floors" } } ] } })"));
+	// Each press takes it up by a floor, and the third is the last.
+	Game.Ok("SaveBlueprint", *ParseJson(R"({ "Path": "Blueprints/Lift.blueprint", "Blueprint": {
+				"Variables": [ { "Name": "Height", "Type": "Float", "Default": 1, "Editable": true },
+					{ "Name": "Presses", "Type": "Int" } ],
+				"Nodes": [
+					{ "Id": 1, "Type": "InputAction", "Action": "Up", "Then": { "Pressed": "2" } },
+					{ "Id": 2, "Type": "Call", "Class": "Actor", "Function": "AddActorWorldOffset",
+						"Inputs": { "Offset": "3" }, "Then": "5" },
+					{ "Id": 3, "Type": "MakeVector", "Inputs": { "Y": "4" } },
+					{ "Id": 4, "Type": "GetVariable", "Variable": "Height" },
+					{ "Id": 5, "Type": "SetVariable", "Variable": "Presses", "Inputs": { "Value": "6" }, "Then": "8" },
+					{ "Id": 6, "Type": "Add", "Inputs": { "A": "7" }, "Values": { "B": 1 } },
+					{ "Id": 7, "Type": "GetVariable", "Variable": "Presses" },
+					{ "Id": 8, "Type": "Cast", "Class": "Rules", "Inputs": { "Actor": "9" }, "Then": { "Then": "10" } },
+					{ "Id": 9, "Type": "GetGameMode" },
+					{ "Id": 10, "Type": "Call", "Class": "Rules", "Function": "Arrive",
+						"Inputs": { "Target": "8.As", "Floors": "7" }, "Then": "11" },
+					{ "Id": 11, "Type": "Branch", "Inputs": { "Condition": "12" }, "Then": { "True": "13" } },
+					{ "Id": 12, "Type": "GreaterEqual", "Inputs": { "A": "7" }, "Values": { "B": 3 } },
+					{ "Id": 13, "Type": "QuitGame" } ] } })"));
+	Game.Ok("CreateEntity", *ParseJson(R"({ "Name": "Lift", "Components": { "MeshRenderer": { "Mesh": "builtin:Cube" },
+				"Actor": { "Classes": [ { "Class": "Lift", "Fields": {
+					"Height": { "Type": "Float", "Value": 2 } } } ] } } })"));
+	Game.Ok("SaveScene");
+
+	const auto GetLift = [&Game] { return Game.Ok("GetEntity", FJson{{"Entity", "Lift"}}); };
+	Game.Ok("Play");
+	Game.Ok("Step", FJson{{"Frames", 2}});
+	Game.Tap("E", 2);
+	const FJson Running = GetLift();
+	CHECK(Running["Components"]["Transform"]["Position"][1] == 4.0f);
+	CHECK(Running["RunningClasses"][0]["Fields"]["Presses"]["Value"] == 2);
+	Game.Ok("SetInput", FJson{{"Keys", FJson::array({"E"})}});
+	// Without Ok, as the answer has a warning that play stopped.
+	const FJson Last = Game.Api->Execute(*ParseJson(R"({ "Command": "Step", "Args": { "Frames": 1 } })"));
+	CHECK(Last["Result"]["Quit"] == true);
+	CHECK(GetLift()["Components"]["Transform"]["Position"][1] == 0.0f);
+
+	const FJson Response =
+		Game.Api->Execute(*ParseJson(R"({ "Command": "ExportGame", "Args": { "Path": "Export" } })"));
+	REQUIRE_MESSAGE(Response["Ok"] == true, WriteJson(Response));
+	std::filesystem::create_directories(Game.Root / "Saved");
+	FProcessDesc Desc;
+	Desc.Program = Response["Result"]["Executable"].get<std::string>();
+	Desc.Arguments = {
+		"--screenshot", PathToUtf8(Game.Root / "Saved" / "Game.png"), "--size", "64x64", "--frames", "60"};
+	std::string Error;
+	const std::unique_ptr<FProcess> Process = FProcess::Start(Desc, &Error);
+	REQUIRE_MESSAGE(Process != nullptr, Error);
+	const int32 ExitCode = Process->Wait();
+	const std::string Output = Process->ReadOutput();
+	CHECK_MESSAGE(ExitCode == 0, Output);
+	CHECK_MESSAGE(Output.find("Warning") == std::string::npos, Output);
+	CHECK_MESSAGE(Output.find("The doors close") != std::string::npos, Output);
+}

@@ -1,3 +1,4 @@
+#include "../Gameplay/BlueprintFixture.h"
 #include "NavigationFixture.h"
 #include "TestFramework.h"
 
@@ -171,6 +172,48 @@ TEST_CASE("It is enough to touch the goal, or to come as near to it as was asked
 	CHECK(WaitForResult(Fixture, Ai, 4) == EPathFollowingResult::Success);
 	CHECK(GetDistance(Character->GetActorLocation(), FVector(-5.0f, 0.0f, -5.0f)) < 0.5f);
 	CHECK(Ai.Results == std::vector(4, EPathFollowingResult::Success));
+}
+
+TEST_CASE("A Blueprint can send a character from place to place")
+{
+	FTypeRegistry Types;
+	RegisterEngineTypes(Types);
+	// Before the world, whose objects have to go first.
+	FBlueprintClass Guard(MakeBlueprint(R"({ "Parent": "AIController",
+		"Variables": [{ "Name": "Places", "Type": "Vector[]", "Default": [[4, 0, 0], [4, 0, 4], [0, 0, 4]] },
+			{ "Name": "Next", "Type": "Int" }, { "Name": "Failed", "Type": "Int" }],
+		"Nodes": [
+			{ "Id": 1, "Type": "NativeEvent", "Name": "ReceivePossess", "Then": "2" },
+			{ "Id": 2, "Type": "Call", "Function": "StartMoveToLocation", "Inputs": { "Destination": "3" } },
+			{ "Id": 3, "Type": "ListGet", "Variable": "Places", "Inputs": { "Index": "4" } },
+			{ "Id": 4, "Type": "GetVariable", "Variable": "Next" },
+			{ "Id": 5, "Type": "NativeEvent", "Name": "OnMoveEnded", "Then": "6" },
+			{ "Id": 6, "Type": "Branch", "Inputs": { "Condition": "5.Success" }, "Then": { "True": "7", "False": "13" } },
+			{ "Id": 7, "Type": "SetVariable", "Variable": "Next", "Inputs": { "Value": "8" }, "Then": "9" },
+			{ "Id": 8, "Type": "AddInt", "Inputs": { "A": "4" }, "Values": { "B": 1 } },
+			{ "Id": 9, "Type": "Branch", "Inputs": { "Condition": "10" }, "Then": { "True": "2" } },
+			{ "Id": 10, "Type": "Less", "Inputs": { "A": "4", "B": "11" } },
+			{ "Id": 11, "Type": "ListLength", "Variable": "Places" },
+			{ "Id": 13, "Type": "SetVariable", "Variable": "Failed", "Values": { "Value": 1 } }] })"),
+						  "Guard",
+						  "Guard.blueprint",
+						  *AAIController::StaticClass(),
+						  nullptr);
+	FAIFixture Fixture;
+	REQUIRE(Fixture.Classes.Add(&Guard.GetClass()));
+	Guard.Compile({&Fixture.Classes, &Types, nullptr, "Guard"});
+	CHECK(Guard.GetProblems().empty());
+	ACharacter* const Character = Fixture.SpawnCharacter(FVector(0.0f));
+	Character->GetController()->UnPossess();
+	Character->AIControllerClass = &Guard.GetClass();
+	Character->SpawnDefaultController();
+	AController* const Controller = Character->GetController();
+	REQUIRE(Controller != nullptr);
+	const auto GetNumber = [Controller](const char* Name)
+	{ return std::get<int32>(Controller->GetClass()->FindProperty(Name)->Get(*Controller)); };
+	Fixture.RunUntil([&GetNumber]() { return GetNumber("Next") == 3; });
+	CHECK(GetDistance(Character->GetActorLocation(), FVector(0.0f, 0.0f, 4.0f)) < 0.5f);
+	CHECK(GetNumber("Failed") == 0);
 }
 
 TEST_CASE("It follows an actor that moves, until it touches it")

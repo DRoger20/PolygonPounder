@@ -51,6 +51,9 @@ enum class EPropertyMark : uint8
 	Changed,
 };
 
+/** Begins such a table, for the rows of a window that edits a file. ImGui::EndTable ends it, unless this is false. */
+bool BeginPropertyRows(float NameWeight = 2.0f);
+
 /**
  * Starts a row of a table with two columns: the name of a setting in the first, with its description as a tooltip, and
  * room for the widget that follows in the second, all of its width.
@@ -212,6 +215,9 @@ public:
 			  INavigationSystem* Navigation = nullptr,
 			  FLandscapeSculptor* Sculptor = nullptr);
 
+	/** The classes that Blueprints dropped on the scene are looked for in, which must live longer. */
+	void SetClasses(const FClassRegistry* InClasses) { Classes = InClasses; }
+
 	FEditorCamera& GetCamera() { return Camera; }
 	FTransformGizmo& GetGizmo() { return Gizmo; }
 	const FTransformGizmo& GetGizmo() const { return Gizmo; }
@@ -361,6 +367,7 @@ private:
 	ShowEntityVisuals(const FScene& Scene, std::span<const FEntity> Selected, FRenderer& Renderer, FRenderView& View);
 
 	nvrhi::Format TargetFormat;
+	const FClassRegistry* Classes = nullptr;
 	nvrhi::TextureHandle SceneTexture;
 	glm::vec2 ImageOrigin{0.0f};
 	glm::vec2 ImageSize{1.0f};

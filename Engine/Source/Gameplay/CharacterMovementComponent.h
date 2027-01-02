@@ -34,10 +34,14 @@ public:
 	void TickComponent(float DeltaSeconds) override;
 
 	/** It stands on ground that is not too steep. */
+	UFUNCTION(BlueprintPure)
 	bool IsMovingOnGround() const;
+	UFUNCTION(BlueprintPure)
 	bool IsFalling() const { return !IsMovingOnGround(); }
 	/** Metres per second, as physics last moved it. */
+	UFUNCTION(BlueprintPure)
 	FVector GetVelocity() const;
 	/** Starts a jump if it stands on the ground; false if it does not. */
+	UFUNCTION(BlueprintCallable)
 	bool DoJump();
 };

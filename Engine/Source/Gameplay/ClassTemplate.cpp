@@ -225,6 +225,10 @@ std::string CheckNewGameplayClass(const std::filesystem::path& SourceFolder,
 	{
 		return "There is no class called \"" + std::string(Parent) + "\" to derive from";
 	}
+	if (ParentClass->GetBlueprint() != nullptr)
+	{
+		return std::string(Parent) + " is a Blueprint: C++ classes cannot derive from it";
+	}
 	if (!FindTemplate(*ParentClass))
 	{
 		return "Classes derive from Actor, ActorComponent, GameInstance, SaveGame or a class that does";

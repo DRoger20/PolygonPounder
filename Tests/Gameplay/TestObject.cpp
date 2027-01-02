@@ -70,8 +70,8 @@ TEST_CASE("Classes are placeable unless they or a base class say NotPlaceable, a
 
 TEST_CASE("Classes are compared by name, so that each image can have its own copy of them")
 {
-	const UClass Copy("Actor", "", "Test.h", UObject::StaticClass(), nullptr, EClassPlacement::Inherit, {});
-	const UClass Derived("ModuleActor", "", "Test.h", &Copy, nullptr, EClassPlacement::Inherit, {});
+	const UClass Copy("Actor", "", "Test.h", UObject::StaticClass(), nullptr, true, EClassPlacement::Inherit, {}, {});
+	const UClass Derived("ModuleActor", "", "Test.h", &Copy, nullptr, true, EClassPlacement::Inherit, {}, {});
 	CHECK(Derived.IsChildOf(AActor::StaticClass()));
 	CHECK(AActor::StaticClass()->IsChildOf(&Copy));
 }
@@ -137,7 +137,7 @@ TEST_CASE("The registry has the engine's classes, and finds others by name once 
 
 	std::vector<const UClass*> Classes;
 	GetTestGameplayClasses(Classes);
-	CHECK(Classes.size() == 16);
+	CHECK(Classes.size() == 17);
 	for (const UClass* Class : Classes)
 	{
 		CHECK(Registry.Add(Class));
@@ -166,11 +166,12 @@ TEST_CASE("The registry has the engine's classes, and finds others by name once 
 	CHECK(Registry.GetNamesOf(ATestActor::StaticClass()) == std::vector<std::string>{"DerivedActor", "TestActor"});
 
 	// A second class of a name is refused, and the first stays.
-	const UClass Impostor("TestActor", "", "Test.h", AActor::StaticClass(), nullptr, EClassPlacement::Inherit, {});
+	const UClass Impostor(
+		"TestActor", "", "Test.h", AActor::StaticClass(), nullptr, true, EClassPlacement::Inherit, {}, {});
 	{
 		FScopedLogCapture Log;
 		CHECK_FALSE(Registry.Add(&Impostor));
-		CHECK(Log.Count("a C++ class called TestActor already") == 1);
+		CHECK(Log.Count("a class called TestActor already") == 1);
 	}
 	CHECK(Registry.Find("TestActor") == ATestActor::StaticClass());
 

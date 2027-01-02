@@ -13,7 +13,8 @@
  * (FScriptEntry).
  *
  * For C# scripts the application implements it over its FScriptHost when the build has scripting, so the editor library
- * itself does not depend on the scripting module (FEditor::SetScripting). FEditorGameplay is the one for C++ classes.
+ * itself does not depend on the scripting module (FEditor::SetScripting). FEditorGameplay is the one for C++ classes
+ * and Blueprints.
  */
 class IEditorScripting
 {
@@ -23,7 +24,7 @@ public:
 	/**
 	 * The public fields of a script class with the values a new instance starts with (FScriptHost::DescribeScript), or
 	 * null if the class is unknown. The inspector asks every frame, so implementations cache: the list stays valid
-	 * until the next ReloadScripts.
+	 * until the code is loaded again.
 	 */
 	virtual const std::vector<FScriptField>* DescribeScript(std::string_view ClassName) = 0;
 

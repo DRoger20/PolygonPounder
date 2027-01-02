@@ -22,6 +22,9 @@ enum class EButtonEvent : uint8
 	Clicked,
 };
 
+/** Its name as the entry has it. */
+const char* LexToString(EButtonEvent Event);
+
 struct FButtonEvent
 {
 	FEntity Button;

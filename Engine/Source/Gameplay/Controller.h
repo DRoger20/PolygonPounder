@@ -21,10 +21,13 @@ public:
 	 * it. The control rotation becomes the pawn's rotation. A player controller also gives the pawn its input
 	 * (APawn::SetupPlayerInputComponent) and looks through its camera.
 	 */
+	UFUNCTION(BlueprintCallable)
 	void Possess(APawn* InPawn);
 	/** Lets go of its pawn, if it has one. */
+	UFUNCTION(BlueprintCallable)
 	void UnPossess();
 
+	UFUNCTION(BlueprintPure)
 	APawn* GetPawn() const { return Pawn; }
 	template <typename T>
 	T* GetPawn() const
@@ -33,8 +36,17 @@ public:
 	}
 
 	/** Where it looks, which its pawn turns with as APawn::bUseControllerRotationYaw and its sisters say. */
+	UFUNCTION(BlueprintPure)
 	FRotator GetControlRotation() const { return ControlRotation; }
+	UFUNCTION(BlueprintCallable)
 	void SetControlRotation(const FRotator& NewRotation) { ControlRotation = NewRotation; }
+
+	/** It took control of a pawn: OnPossess for Blueprints, and after it. */
+	UFUNCTION(BlueprintImplementableEvent)
+	void ReceivePossess(APawn* InPawn);
+	/** It let go of its pawn: OnUnPossess for Blueprints, and after it. */
+	UFUNCTION(BlueprintImplementableEvent)
+	void ReceiveUnPossess(APawn* OldPawn);
 
 	/** The player's controller, rather than code's. */
 	virtual bool IsLocalPlayerController() const { return false; }

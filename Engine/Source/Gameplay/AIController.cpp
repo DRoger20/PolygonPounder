@@ -105,6 +105,17 @@ void AAIController::FinishMove(EPathFollowingResult Result)
 	MoveDirection = FVector(0.0f);
 	OnMoveCompleted(Result);
 	ReceiveMoveCompleted.Broadcast(Result);
+	OnMoveEnded(Result == EPathFollowingResult::Success);
+}
+
+bool AAIController::StartMoveToLocation(const FVector& Destination, float AcceptanceRadius)
+{
+	return MoveToLocation(Destination, AcceptanceRadius) != EPathFollowingRequestResult::Failed;
+}
+
+bool AAIController::StartMoveToActor(AActor* GoalToFollow, float AcceptanceRadius)
+{
+	return MoveToActor(GoalToFollow, AcceptanceRadius) != EPathFollowingRequestResult::Failed;
 }
 
 void AAIController::SetFocus(AActor* NewFocus)

@@ -533,7 +533,7 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 		.Property<&FScriptComponent::Scripts>(
 			"Scripts", "The scripts to run, each a class deriving from PolygonPounder.Script and its field values");
 
-	Types.RegisterComponent<FActorClassComponent>("Actor", "Runs the game's C++ classes on the entity")
+	Types.RegisterComponent<FActorClassComponent>("Actor", "Runs the game's C++ classes and Blueprints on the entity")
 		.Property<&FActorClassComponent::Classes>("Classes",
 												  "The entity's actor class and the components added to it, each a "
 												  "class of the game module (without its A or U "
@@ -545,7 +545,7 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 													"What this scene has other than the rest of the project")
 		.Property<&FWorldSettingsComponent::GameMode>(
 			"GameMode",
-			"The C++ class of the scene's rules, without its A, in place of "
+			"The class of the scene's rules, a Blueprint or a C++ one without its A, in place of "
 			"Project.json's GameMode; None for a scene without a player, such "
 			"as a menu",
 			EPropertyFlags::GameMode);

@@ -317,3 +317,22 @@ TEST_CASE("A double click on a material asks for its editor")
 	CHECK(Driver.Opened->Kind == EContentRequest::OpenAsset);
 	CHECK(Driver.Opened->Path == "Brick.material");
 }
+
+TEST_CASE("The content browser makes Blueprints, whose names have to be those of classes")
+{
+	const FScopedTempDir Dir("pp_editor_content");
+	FBrowserDriver Driver(Dir.Path);
+	Driver.Browser.AskForNewFile(".blueprint");
+	Driver.Frames(3);
+	for (const char* Bad : {"", "2 doors", "Front Door", "a/b"})
+	{
+		Driver.Answer(Bad);
+		CHECK_MESSAGE(!Driver.Opened.has_value(), std::string(Bad));
+		Driver.Frames(2);
+	}
+	Driver.Answer("Door");
+	REQUIRE(Driver.Opened.has_value());
+	CHECK(Driver.Opened->Kind == EContentRequest::Create);
+	CHECK(Driver.Opened->Path == "Door.blueprint");
+	CHECK(FContentBrowser::HasEditor("Door.blueprint"));
+}

@@ -54,15 +54,25 @@ public:
 	/** Its controller let go of it. */
 	virtual void UnPossessed() {}
 
+	/** A controller took control of it: PossessedBy for Blueprints, and after it. */
+	UFUNCTION(BlueprintImplementableEvent)
+	void ReceivePossessed(AController* NewController);
+	/** Its controller let go of it: UnPossessed for Blueprints, and after it. */
+	UFUNCTION(BlueprintImplementableEvent)
+	void ReceiveUnPossessed();
+
 	/** Gives it a controller of its AIControllerClass, such as after the player left it. Nothing if it has one. */
+	UFUNCTION(BlueprintCallable)
 	void SpawnDefaultController();
 
+	UFUNCTION(BlueprintPure)
 	AController* GetController() const { return Controller; }
 	template <typename T>
 	T* GetController() const
 	{
 		return Cast<T>(Controller);
 	}
+	UFUNCTION(BlueprintPure)
 	bool IsPlayerControlled() const;
 	/** What the player's input is bound to, while a player controller possesses it. */
 	UInputComponent* GetInputComponent() const { return InputComponent; }
@@ -72,32 +82,43 @@ public:
 	 * own bindings go on, so a key bound there can close the menu. Null stands for its controller; another one's input
 	 * does not reach it anyway.
 	 */
+	UFUNCTION(BlueprintCallable)
 	void DisableInput(const APlayerController* PlayerController);
+	UFUNCTION(BlueprintCallable)
 	void EnableInput(const APlayerController* PlayerController);
+	UFUNCTION(BlueprintPure)
 	bool InputEnabled() const { return bInputEnabled; }
 
 	/** Asks to move in a direction of the world, Scale times. What moves the pawn adds up a frame's input. */
+	UFUNCTION(BlueprintCallable)
 	void AddMovementInput(const FVector& WorldDirection, float ScaleValue = 1.0f);
 	FVector GetPendingMovementInputVector() const { return PendingMovementInput; }
 	/** For what moves the pawn: the frame's movement input, which starts over at 0. */
 	FVector ConsumeMovementInputVector();
 	/** What ConsumeMovementInputVector returned last. */
+	UFUNCTION(BlueprintPure)
 	FVector GetLastMovementInputVector() const { return LastMovementInput; }
 
 	/**
 	 * Turns the player controller's control rotation, as Unreal's do: positive yaw turns right, positive pitch looks
 	 * down (so bind the mouse's Y with a negative scale), positive roll rolls clockwise. Nothing without one.
 	 */
+	UFUNCTION(BlueprintCallable)
 	void AddControllerYawInput(float Value);
+	UFUNCTION(BlueprintCallable)
 	void AddControllerPitchInput(float Value);
+	UFUNCTION(BlueprintCallable)
 	void AddControllerRollInput(float Value);
 	/**
 	 * The same for as long as something is held, such as a gamepad's stick, in degrees per second: bind an axis that
 	 * the stick moves with its fastest turn as the scale. Up is positive on a stick too, so pitch takes a negative one.
 	 */
+	UFUNCTION(BlueprintCallable)
 	void AddControllerYawRate(float DegreesPerSecond);
+	UFUNCTION(BlueprintCallable)
 	void AddControllerPitchRate(float DegreesPerSecond);
 	/** Where its controller looks; its own rotation without one. */
+	UFUNCTION(BlueprintPure)
 	FRotator GetControlRotation() const;
 
 	/** Turns the pawn with its controller, as bUseControllerRotationYaw and its sisters say. Called every frame. */

@@ -119,27 +119,33 @@ public:
 	FEntity GetEntity() const { return Entity; }
 
 	/** The entity's name, as the editor shows it. */
+	UFUNCTION(BlueprintPure)
 	FString GetName() const;
+	UFUNCTION(BlueprintCallable)
 	void SetName(FString Name);
 
 	/**
 	 * Destroys the actor, its entity and the entity's children, which get their EndPlay now. The object stays until the
 	 * end of the update, so the function that called this can finish.
 	 */
+	UFUNCTION(BlueprintCallable)
 	void Destroy();
 
 	/**
 	 * Destroys the actor after some seconds of game time, or never for 0 (or less); a later call replaces an earlier
 	 * one. In the constructor, where there is no world yet, it sets InitialLifeSpan.
 	 */
+	UFUNCTION(BlueprintCallable)
 	void SetLifeSpan(float InLifespan);
 	/** Seconds until SetLifeSpan destroys the actor, or 0 if it does not. */
+	UFUNCTION(BlueprintPure)
 	float GetLifeSpan() const;
 
 	/** Seconds the actor lives once it begins to play, or 0 for ever: set it in the constructor. */
 	float InitialLifeSpan = 0.0f;
 
 	/** The actor of its entity's parent, or null. */
+	UFUNCTION(BlueprintPure)
 	AActor* GetAttachParentActor() const;
 	/** The actors of the entities directly below its entity, such as the name over a character. */
 	std::vector<AActor*> GetAttachedActors() const;
@@ -148,40 +154,57 @@ public:
 	 * Moves the entity below another's, or to the top of the scene (null), keeping its place in the world. False if
 	 * Parent is the actor itself or below it.
 	 */
+	UFUNCTION(BlueprintCallable)
 	bool AttachToActor(AActor* Parent);
 
 	// ---- Where it is, in the world ----
 
+	UFUNCTION(BlueprintPure)
 	FVector GetActorLocation() const;
+	UFUNCTION(BlueprintPure)
 	FRotator GetActorRotation() const;
 	FQuat GetActorQuat() const;
+	UFUNCTION(BlueprintPure)
 	FVector GetActorScale3D() const;
 
+	UFUNCTION(BlueprintCallable)
 	void SetActorLocation(const FVector& Location);
+	UFUNCTION(BlueprintCallable)
 	void SetActorRotation(const FRotator& Rotation);
 	void SetActorRotation(const FQuat& Rotation);
 	void SetActorLocationAndRotation(const FVector& Location, const FQuat& Rotation);
+	UFUNCTION(BlueprintCallable)
 	void SetActorScale3D(const FVector& Scale);
 
+	UFUNCTION(BlueprintCallable)
 	void AddActorWorldOffset(const FVector& Offset);
 	/** Moves along its own axes: -Z is forward, +X right, +Y up. */
+	UFUNCTION(BlueprintCallable)
 	void AddActorLocalOffset(const FVector& Offset);
 	/** Turns around the world's axes. */
+	UFUNCTION(BlueprintCallable)
 	void AddActorWorldRotation(const FRotator& Rotation);
 	/** Turns around its own axes. */
+	UFUNCTION(BlueprintCallable)
 	void AddActorLocalRotation(const FRotator& Rotation);
 
+	UFUNCTION(BlueprintPure)
 	FVector GetActorForwardVector() const;
+	UFUNCTION(BlueprintPure)
 	FVector GetActorRightVector() const;
+	UFUNCTION(BlueprintPure)
 	FVector GetActorUpVector() const;
 
 	/** Metres between the two. */
+	UFUNCTION(BlueprintPure)
 	float GetDistanceTo(const AActor* Other) const;
 
 	/** Metres per second: its character's or rigid body's (FCharacterComponent, FRigidBodyComponent), or none. */
+	UFUNCTION(BlueprintPure)
 	FVector GetVelocity() const;
 
 	/** How far its collider reaches to the sides, in metres: 0 without one, or with one made from a mesh. */
+	UFUNCTION(BlueprintPure)
 	float GetSimpleCollisionRadius() const;
 
 	// ---- The components the scene keeps (structs, such as FRigidBodyComponent) ----
@@ -272,8 +295,10 @@ public:
 	 * Newtons, for the next physics step: call it in FixedTick to push steadily. Like AddImpulse it returns false if
 	 * the actor has no body that forces move.
 	 */
+	UFUNCTION(BlueprintCallable)
 	bool AddForce(const FVector& Force);
 	/** An instant change of momentum, in kg m/s. */
+	UFUNCTION(BlueprintCallable)
 	bool AddImpulse(const FVector& Impulse);
 
 	FTickFunction PrimaryActorTick;

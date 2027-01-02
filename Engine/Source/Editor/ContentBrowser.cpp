@@ -5,6 +5,7 @@
 #include "Core/PathUtf8.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/Thumbnails.h"
+#include "Gameplay/Blueprint.h"
 #include "Ui/ImGuiRenderer.h"
 
 #include <imgui.h>
@@ -39,6 +40,7 @@ constexpr ImU32 ModelColor = IM_COL32(50, 190, 200, 255);
 constexpr ImU32 ImageColor = IM_COL32(205, 75, 85, 255);
 constexpr ImU32 SoundColor = IM_COL32(150, 105, 225, 255);
 constexpr ImU32 MaterialColor = IM_COL32(70, 200, 120, 255);
+constexpr ImU32 BlueprintColor = IM_COL32(65, 125, 225, 255);
 constexpr ImU32 CodeColor = IM_COL32(90, 180, 100, 255);
 constexpr ImU32 OtherColor = IM_COL32(125, 125, 125, 255);
 constexpr FFileKind FileKinds[] = {
@@ -58,6 +60,7 @@ constexpr FFileKind FileKinds[] = {
 	{".flac", "FLAC", SoundColor},
 	{".landscape", "Ground", ModelColor},
 	{".material", "Material", MaterialColor},
+	{BlueprintFileSuffix, "Blueprint", BlueprintColor},
 	{".cpp", "C++", CodeColor},
 	{".h", "C++", CodeColor},
 	{".cs", "C#", CodeColor},
@@ -72,14 +75,25 @@ struct FNewFileKind
 	std::string_view Suffix;
 	const char* Label;
 	const char* DefaultName;
+	/** Why a file cannot have a name, or an empty text; null if it can have any. */
+	std::string (*CheckName)(std::string_view Name);
 };
-constexpr FNewFileKind NewFileKinds[] = {{".material", "New Material", "NewMaterial"}};
+constexpr FNewFileKind NewFileKinds[] = {{".material", "New Material", "NewMaterial", nullptr},
+										 {BlueprintFileSuffix, "New Blueprint", "NewBlueprint", CheckBlueprintName}};
 constexpr const char* NewFilePopupName = "New File";
 
 bool HasSuffix(std::string_view FileName, std::string_view Suffix)
 {
 	return FileName.size() >= Suffix.size() &&
 		   ImStrnicmp(FileName.data() + (FileName.size() - Suffix.size()), Suffix.data(), Suffix.size()) == 0;
+}
+
+const FNewFileKind* FindNewFileKind(std::string_view Suffix)
+{
+	const auto Found = std::find_if(std::begin(NewFileKinds),
+									std::end(NewFileKinds),
+									[Suffix](const FNewFileKind& Kind) { return Kind.Suffix == Suffix; });
+	return Found != std::end(NewFileKinds) ? &*Found : nullptr;
 }
 
 const FFileKind& GetFileKind(std::string_view FileName)
@@ -232,14 +246,12 @@ bool FContentBrowser::HasEditor(std::string_view FileName)
 
 void FContentBrowser::AskForNewFile(std::string_view Suffix, std::string Parent)
 {
-	const auto Kind = std::find_if(std::begin(NewFileKinds),
-								   std::end(NewFileKinds),
-								   [Suffix](const FNewFileKind& Other) { return Other.Suffix == Suffix; });
+	const FNewFileKind* const Kind = FindNewFileKind(Suffix);
 	NewFile = {std::string(Suffix), std::move(Parent), {}, {}, false};
 	// A child is likely a variant of its parent.
 	const std::string Base = !NewFile.Parent.empty() ? PathToUtf8(PathFromUtf8(NewFile.Parent).stem()) + "Child"
-							 : Kind != std::end(NewFileKinds) ? Kind->DefaultName
-															  : "New";
+							 : Kind != nullptr		 ? Kind->DefaultName
+													 : "New";
 	NewFile.Name = Base;
 	std::error_code Error;
 	for (int32 Number = 2; std::filesystem::exists(Root / PathFromUtf8(GetPath(NewFile.Name + NewFile.Suffix)), Error);
@@ -287,12 +299,18 @@ std::optional<FContentRequest> FContentBrowser::DrawNewFilePopup()
 	if (ImGui::Button("Create") || bEnter)
 	{
 		const std::string Path = GetPath(NewFile.Name + NewFile.Suffix);
+		const FNewFileKind* const Kind = FindNewFileKind(NewFile.Suffix);
+		const std::string Problem = Kind != nullptr && Kind->CheckName != nullptr ? Kind->CheckName(NewFile.Name) : "";
 		std::error_code Error;
 		// Names only: no folders, and nothing that is none on some system.
 		if (NewFile.Name.empty() || NewFile.Name.find_first_of("/\\:*?\"<>|#") != std::string::npos ||
 			FAssetManager::NormalizeReference(Path) != Path)
 		{
 			NewFile.Error = "This cannot be the name of a file";
+		}
+		else if (!Problem.empty())
+		{
+			NewFile.Error = "This cannot be its name: " + Problem;
 		}
 		else if (std::filesystem::exists(Root / PathFromUtf8(Path), Error))
 		{
@@ -418,11 +436,12 @@ bool FContentBrowser::DrawTile(const FEntry& Entry, FThumbnails* Thumbnails)
 	constexpr ImGuiSelectableFlags Flags = static_cast<ImGuiSelectableFlags>(ImGuiSelectableFlags_AllowDoubleClick) |
 										   ImGuiSelectableFlags_NoPadWithHalfSpacing;
 	const bool bClicked = ImGui::Selectable("##Tile", false, Flags, TileSize);
-	if (IsMaterialFileName(Entry.Name) && ImGui::BeginPopupContextItem("##FileMenu"))
+	const bool bBlueprint = HasSuffix(Entry.Name, BlueprintFileSuffix);
+	if ((bBlueprint || IsMaterialFileName(Entry.Name)) && ImGui::BeginPopupContextItem("##FileMenu"))
 	{
-		if (ImGui::MenuItem("Create Child Material..."))
+		if (ImGui::MenuItem(bBlueprint ? "Create Child Blueprint..." : "Create Child Material..."))
 		{
-			AskForNewFile(MaterialFileSuffix, Path);
+			AskForNewFile(bBlueprint ? BlueprintFileSuffix : MaterialFileSuffix, Path);
 		}
 		ImGui::EndPopup();
 	}

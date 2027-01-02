@@ -292,7 +292,7 @@ public:
 				ParseClass(Token);
 				bNamespace = false;
 			}
-			else if (Token.Is("UPROPERTY") || Token.Is("GENERATED_BODY"))
+			else if (Token.Is("UPROPERTY") || Token.Is("UFUNCTION") || Token.Is("GENERATED_BODY"))
 			{
 				Fail(Token.Line, std::string(Token.Text) + " is only for classes marked UCLASS()");
 			}
@@ -520,6 +520,10 @@ private:
 			{
 				ParseProperty(Class, Token);
 			}
+			else if (Token.Is("UFUNCTION"))
+			{
+				ParseFunction(Class, Token);
+			}
 			else if (Token.Is("UCLASS"))
 			{
 				Fail(Token.Line, "a UCLASS cannot be inside another class");
@@ -540,13 +544,7 @@ private:
 		{
 			constexpr std::array Editable = {"EditAnywhere", "EditDefaultsOnly", "EditInstanceOnly"};
 			constexpr std::array Visible = {"VisibleAnywhere", "VisibleDefaultsOnly", "VisibleInstanceOnly"};
-			constexpr std::array Ignored = {"BlueprintReadWrite",
-											"BlueprintReadOnly",
-											"Category",
-											"meta",
-											"SaveGame",
-											"AdvancedDisplay",
-											"Instanced"};
+			constexpr std::array Ignored = {"Category", "meta", "SaveGame", "AdvancedDisplay", "Instanced"};
 			const auto IsOneOf = [&Specifier](const auto& Names)
 			{ return std::find(Names.begin(), Names.end(), Specifier.Name) != Names.end(); };
 			if (IsOneOf(Editable))
@@ -561,6 +559,11 @@ private:
 			else if (Specifier.Name == "Transient")
 			{
 				Property.bTransient = true;
+			}
+			else if (Specifier.Name == "BlueprintReadOnly" || Specifier.Name == "BlueprintReadWrite")
+			{
+				Property.bBlueprintRead = true;
+				Property.bBlueprintWrite = Specifier.Name == "BlueprintReadWrite";
 			}
 			else if (!IsOneOf(Ignored))
 			{
@@ -627,11 +630,7 @@ private:
 			return;
 		}
 		Property.Name = Property.Member;
-		if (bIsBool && Property.Name.size() >= 2 && Property.Name[0] == 'b' &&
-			std::isupper(static_cast<unsigned char>(Property.Name[1])) != 0)
-		{
-			Property.Name.erase(0, 1);
-		}
+		Property.Name = WithoutPrefix(Property.Name, bIsBool);
 		const bool bRepeated =
 			std::any_of(Class.Properties.begin(),
 						Class.Properties.end(),
@@ -642,6 +641,175 @@ private:
 			return;
 		}
 		Class.Properties.push_back(std::move(Property));
+	}
+
+	/** Reads "virtual const FVector& GetPlace(float Time = 0.0f) const override;", up to its body or its end. */
+	void ParseFunction(FParsedClass& Class, const FToken& Mark)
+	{
+		FParsedFunction Function;
+		Function.Description = Mark.Comment;
+		for (const FSpecifier& Specifier : ParseSpecifiers(Mark))
+		{
+			constexpr std::array Ignored = {"Category", "meta", "Exec", "CallInEditor"};
+			if (Specifier.Name == "BlueprintCallable" || Specifier.Name == "BlueprintPure")
+			{
+				Function.bCallable = true;
+				Function.bPure = Function.bPure || Specifier.Name == "BlueprintPure";
+			}
+			else if (Specifier.Name == "BlueprintImplementableEvent")
+			{
+				Function.bEvent = true;
+			}
+			else if (std::find(Ignored.begin(), Ignored.end(), Specifier.Name) == Ignored.end())
+			{
+				Fail(Specifier.Line, "UFUNCTION has no specifier called " + Specifier.Name);
+			}
+		}
+		if (!Function.bCallable && !Function.bEvent)
+		{
+			return;
+		}
+		// What is before the brackets: words that say nothing of its type, the type, and the name.
+		std::string Problem;
+		std::vector<const FToken*> Words;
+		while (Peek().Type != ETokenType::End && !Peek().Is("(") && !Peek().Is(";") && !Peek().Is("}") &&
+			   !Peek().Is("{"))
+		{
+			const FToken& Token = Next();
+			constexpr std::array Skipped = {"virtual", "inline", "constexpr", "FORCEINLINE"};
+			if (Token.Is("static"))
+			{
+				Problem = "marks a static function, which has no object";
+			}
+			else if (Token.Is("["))
+			{
+				// [[nodiscard]]
+				while (Peek().Type != ETokenType::End && !Peek().Is("]"))
+				{
+					Next();
+				}
+				Next();
+				Next();
+			}
+			else if (std::find(Skipped.begin(), Skipped.end(), Token.Text) == Skipped.end())
+			{
+				Words.push_back(&Token);
+			}
+		}
+		if (!Peek().Is("(") || Words.size() < 2 || Words.back()->Type != ETokenType::Identifier)
+		{
+			Fail(Mark.Line, "this UFUNCTION must be directly before a function");
+			return;
+		}
+		Function.Name = Words.back()->Text;
+		Function.Line = Words.back()->Line;
+		Words.pop_back();
+		Function.ResultType = JoinTokens(Words);
+		ParseParameters(Function, Problem);
+		while (Peek().Type == ETokenType::Identifier)
+		{
+			Function.bConst = Next().Is("const") || Function.bConst;
+		}
+		if (Function.bEvent && Function.ResultType != "void")
+		{
+			Problem = "marks an event that returns something, which a Blueprint cannot do";
+		}
+		else if (Function.bEvent && !Peek().Is(";"))
+		{
+			Problem = "marks an event with a body: a Blueprint says what happens then";
+		}
+		const bool bRepeated =
+			std::any_of(Class.Functions.begin(),
+						Class.Functions.end(),
+						[&Function](const FParsedFunction& Other) { return Other.Name == Function.Name; });
+		if (Problem.empty() && bRepeated)
+		{
+			Problem = "marks a second function called " + Function.Name + ", which Blueprints could not tell apart";
+		}
+		if (!Problem.empty())
+		{
+			Fail(Mark.Line, "this UFUNCTION " + Problem);
+			return;
+		}
+		Class.Functions.push_back(std::move(Function));
+	}
+
+	/** Reads "(const FVector& Location, float Scale = 1.0f)". */
+	void ParseParameters(FParsedFunction& Function, std::string& OutProblem)
+	{
+		Next();
+		while (Peek().Type != ETokenType::End && !Peek().Is(")"))
+		{
+			std::vector<const FToken*> Words;
+			std::vector<const FToken*> Default;
+			bool bHasDefault = false;
+			int32 Depth = 0;
+			while (Peek().Type != ETokenType::End && !(Depth == 0 && (Peek().Is(",") || Peek().Is(")"))))
+			{
+				const FToken& Token = Next();
+				Depth += Token.Is("<") || Token.Is("(") || Token.Is("{") ? 1 : 0;
+				Depth -= Token.Is(">") || Token.Is(")") || Token.Is("}") ? 1 : 0;
+				if (Token.Is("=") && Depth == 0)
+				{
+					bHasDefault = true;
+					continue;
+				}
+				(bHasDefault ? Default : Words).push_back(&Token);
+			}
+			if (Peek().Is(","))
+			{
+				Next();
+			}
+			FParsedParameter Parameter;
+			// "const float" has no name either, but nothing tells that from a type called const.
+			if (Words.size() < 2 || Words.back()->Type != ETokenType::Identifier ||
+				Words[Words.size() - 2]->Is("const"))
+			{
+				OutProblem = "marks a function with a parameter without a name";
+			}
+			else
+			{
+				Parameter.CppName = Words.back()->Text;
+				Words.pop_back();
+			}
+			Parameter.Type = JoinTokens(Words);
+			Parameter.Name = WithoutPrefix(Parameter.CppName, Parameter.Type == "bool");
+			Parameter.Default = JoinTokens(Default);
+			for (const FToken* const Token : Default)
+			{
+				constexpr std::array Known = {
+					"true", "false", "nullptr", "FVector", "FVector2D", "FVector4", "FRotator", "FQuat", "FString"};
+				if (Token->Type == ETokenType::Identifier &&
+					std::find(Known.begin(), Known.end(), Token->Text) == Known.end())
+				{
+					OutProblem = "marks a function whose parameter " + Parameter.CppName + " is " +
+								 std::string(Token->Text) +
+								 " by default, which Blueprints do not know: write it as numbers";
+				}
+			}
+			Function.Parameters.push_back(std::move(Parameter));
+		}
+		Next();
+	}
+
+	/** "Open" for a bool called bOpen. */
+	static std::string WithoutPrefix(const std::string& Name, bool bIsBool)
+	{
+		const bool bHasPrefix =
+			bIsBool && Name.size() >= 2 && Name[0] == 'b' && std::isupper(static_cast<unsigned char>(Name[1])) != 0;
+		return bHasPrefix ? Name.substr(1) : Name;
+	}
+
+	/** As code again, with spaces only where they are needed. */
+	static std::string JoinTokens(const std::vector<const FToken*>& Joined)
+	{
+		std::string Code;
+		for (const FToken* const Token : Joined)
+		{
+			const bool bWords = !Code.empty() && IsIdentifierPart(Code.back()) && IsIdentifierPart(Token->Text.front());
+			Code += (bWords ? " " : "") + std::string(Token->Text);
+		}
+		return Code;
 	}
 
 	std::vector<FToken> Tokens;
