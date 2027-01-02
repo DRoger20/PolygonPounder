@@ -80,7 +80,7 @@ jobs:
       # Verbose, so that each test case's time is printed as it ends: two runs were stopped mid-test with a runner
       # shutdown and no output at all, and the last name printed shows where.
       - name: Test
-        run: xvfb-run -a ctest --test-dir build -V --timeout 300
+        run: xvfb-run -a ctest --test-dir build -V --timeout 900
 
       # What players have who only have the game: no .NET, and nothing of the engine's build. From the Release build, which
       # games are made with.
