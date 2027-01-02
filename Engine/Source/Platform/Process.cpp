@@ -22,8 +22,10 @@ extern char** environ;
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <thread>
 #include <utility>
+#include <vector>
 
 #if defined(_WIN32)
 namespace
@@ -72,6 +74,53 @@ void AppendQuoted(std::wstring& CommandLine, const std::wstring& Argument)
 	}
 	CommandLine += L'"';
 }
+
+/**
+ * Says which handles a child process gets. Without it, it would get all that can be inherited, also those of files that
+ * another thread is writing just then, which nobody else could open or delete for as long as the child runs.
+ */
+class FInheritedHandles
+{
+public:
+	/** Handles must live longer. */
+	explicit FInheritedHandles(std::vector<HANDLE>& Handles)
+	{
+		SIZE_T Size = 0;
+		InitializeProcThreadAttributeList(nullptr, 1, 0, &Size);
+		Storage.resize(Size);
+		const auto NewList = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(Storage.data());
+		if (!InitializeProcThreadAttributeList(NewList, 1, 0, &Size))
+		{
+			return;
+		}
+		List = NewList;
+		bUsable = UpdateProcThreadAttribute(List,
+											0,
+											PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+											Handles.data(),
+											Handles.size() * sizeof(HANDLE),
+											nullptr,
+											nullptr) != FALSE;
+	}
+	~FInheritedHandles()
+	{
+		if (List != nullptr)
+		{
+			DeleteProcThreadAttributeList(List);
+		}
+	}
+
+	FInheritedHandles(const FInheritedHandles&) = delete;
+	FInheritedHandles& operator=(const FInheritedHandles&) = delete;
+
+	bool IsUsable() const { return bUsable; }
+	LPPROC_THREAD_ATTRIBUTE_LIST Get() const { return List; }
+
+private:
+	std::vector<std::byte> Storage;
+	LPPROC_THREAD_ATTRIBUTE_LIST List = nullptr;
+	bool bUsable = false;
+};
 } // namespace
 
 struct FProcess::FImpl
@@ -110,24 +159,31 @@ std::unique_ptr<FProcess> FProcess::Start(const FProcessDesc& Desc, std::string*
 	{
 		AppendQuoted(CommandLine, Widen(Argument));
 	}
-	STARTUPINFOW Startup{};
-	Startup.cb = sizeof(Startup);
-	Startup.dwFlags = STARTF_USESTDHANDLES;
-	Startup.hStdInput = Input;
-	Startup.hStdOutput = WriteEnd;
-	Startup.hStdError = WriteEnd;
+	std::vector<HANDLE> Handles = {WriteEnd};
+	if (Input != INVALID_HANDLE_VALUE)
+	{
+		Handles.push_back(Input);
+	}
+	const FInheritedHandles Inherited(Handles);
+	STARTUPINFOEXW Startup{};
+	Startup.StartupInfo.cb = sizeof(Startup);
+	Startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+	Startup.StartupInfo.hStdInput = Input;
+	Startup.StartupInfo.hStdOutput = WriteEnd;
+	Startup.StartupInfo.hStdError = WriteEnd;
+	Startup.lpAttributeList = Inherited.Get();
 	PROCESS_INFORMATION Info{};
 	const std::wstring Directory = Desc.WorkingDirectory.wstring();
-	const BOOL bStarted = CreateProcessW(nullptr,
-										 CommandLine.data(),
-										 nullptr,
-										 nullptr,
-										 TRUE,
-										 CREATE_NO_WINDOW,
-										 nullptr,
-										 Directory.empty() ? nullptr : Directory.c_str(),
-										 &Startup,
-										 &Info);
+	const bool bStarted = Inherited.IsUsable() && CreateProcessW(nullptr,
+																 CommandLine.data(),
+																 nullptr,
+																 nullptr,
+																 TRUE,
+																 CREATE_NO_WINDOW | EXTENDED_STARTUPINFO_PRESENT,
+																 nullptr,
+																 Directory.empty() ? nullptr : Directory.c_str(),
+																 &Startup.StartupInfo,
+																 &Info) != FALSE;
 	const DWORD StartError = GetLastError();
 	// The child has its own copies now; the write end must close here, or the pipe never reports its end.
 	CloseHandle(WriteEnd);
@@ -240,7 +296,9 @@ std::unique_ptr<FProcess> FProcess::Start(const FProcessDesc& Desc, std::string*
 	{
 		return Fail("Cannot create a pipe", errno);
 	}
+	// Neither end is for children that other threads start meanwhile: the pipe would stay open for as long as they run.
 	fcntl(Pipe[0], F_SETFD, FD_CLOEXEC);
+	fcntl(Pipe[1], F_SETFD, FD_CLOEXEC);
 
 	posix_spawn_file_actions_t Actions;
 	posix_spawn_file_actions_init(&Actions);

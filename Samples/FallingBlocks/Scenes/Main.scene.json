@@ -122,6 +122,13 @@
 				},
 				"MeshRenderer": {
 					"Mesh": "builtin:Cube",
+					"Material": null,
+					"CustomData": [
+						0.0,
+						0.0,
+						0.0,
+						0.0
+					],
 					"BaseColor": [
 						0.015,
 						0.017,
@@ -184,6 +191,13 @@
 				},
 				"MeshRenderer": {
 					"Mesh": "builtin:Cube",
+					"Material": null,
+					"CustomData": [
+						0.0,
+						0.0,
+						0.0,
+						0.0
+					],
 					"BaseColor": [
 						0.171,
 						0.187,
@@ -246,6 +260,13 @@
 				},
 				"MeshRenderer": {
 					"Mesh": "builtin:Cube",
+					"Material": null,
+					"CustomData": [
+						0.0,
+						0.0,
+						0.0,
+						0.0
+					],
 					"BaseColor": [
 						0.171,
 						0.187,
@@ -308,6 +329,13 @@
 				},
 				"MeshRenderer": {
 					"Mesh": "builtin:Cube",
+					"Material": null,
+					"CustomData": [
+						0.0,
+						0.0,
+						0.0,
+						0.0
+					],
 					"BaseColor": [
 						0.171,
 						0.187,

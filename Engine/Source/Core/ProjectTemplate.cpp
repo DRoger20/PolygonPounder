@@ -182,9 +182,8 @@ void ASpinner::Tick(float DeltaSeconds)
 }
 )";
 
-constexpr std::string_view CppGitIgnoreText = R"(# What the C++ code is built into.
+constexpr std::string_view CppGitIgnoreText = R"(# What the C++ code is built into, with Intermediate.
 Binaries/
-Intermediate/
 )";
 
 constexpr std::string_view CSharpGitIgnoreText = R"(# What the C# scripts are built into.
@@ -193,8 +192,9 @@ Scripts/obj/
 )";
 
 constexpr std::string_view CommonGitIgnoreText =
-	R"(# The editor's window layout, what games save when they play in it, and exported games.
+	R"(# The editor's window layout, what it compiles, what games save when they play in it, and exported games.
 Editor.ini
+Intermediate/
 Saved/
 Export/
 )";
@@ -414,7 +414,7 @@ std::string AddGameModuleToProject(const std::filesystem::path& Root, std::strin
 	const std::filesystem::path GitIgnoreFile = Root / ".gitignore";
 	if (std::filesystem::exists(GitIgnoreFile, Error))
 	{
-		std::ofstream(GitIgnoreFile, std::ios::binary | std::ios::app) << '\n' << CppGitIgnoreText;
+		std::ofstream(GitIgnoreFile, std::ios::binary | std::ios::app) << '\n' << CppGitIgnoreText << "Intermediate/\n";
 	}
 	// Last, so that a project without its other files does not claim to have C++ code.
 	(*Document)["GameModule"] = Loaded.Project.Name;

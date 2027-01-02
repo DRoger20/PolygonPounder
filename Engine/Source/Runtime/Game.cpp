@@ -76,6 +76,8 @@ struct FGame::FImpl
 	/** What every scene plays with. */
 	FGameSessionDesc Session;
 	FEngineLoop Loop;
+	/** How long the game has played, without pauses: what materials move with. */
+	double Seconds = 0.0;
 	bool bScripting = false;
 
 	/** Loads a scene of the project and begins to play it, in place of the one that plays; false if it cannot be
@@ -222,6 +224,8 @@ void FGame::Update(double DeltaSeconds)
 			Impl->Loop.RequestQuit();
 		}
 	}
+	Impl->Seconds += Impl->Loop.IsPaused() ? 0.0 : DeltaSeconds;
+	Impl->Renderer->SetTime(Impl->Seconds);
 	Impl->Loop.Tick(Impl->Scene, DeltaSeconds);
 }
 

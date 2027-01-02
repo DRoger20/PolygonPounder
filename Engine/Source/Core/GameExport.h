@@ -71,10 +71,11 @@ bool IsIgnoredByExport(const std::string& Path, const std::vector<std::string>& 
  * files and the .NET runtime.
  *
  * The content is every file of the project folder except hidden files and folders (names starting with '.'), the
- * editor's window layout (Editor.ini), the Saved folder with what the game saved in the editor, the C# project's
+ * editor's window layout (Editor.ini), the Saved folder with what the game saved in the editor, the Intermediate folder
+ * (but for the compiled form of each material that the game gets, of which it warns if it is missing), the C# project's
  * sources (.cs, .csproj and .sln files under its folder) and build folders (bin and obj next to the .csproj), the
  * output folder or any other earlier export, what Project.json's ExportIgnore names, and, in a project with C++ code,
- * its CMakeLists.txt and the folders Source, Intermediate and Binaries. It fails, writing nothing, if the project has
+ * its CMakeLists.txt and the folders Source and Binaries. It fails, writing nothing, if the project has
  * no usable name (CheckProjectName), names no start scene or one that does not exist or is ignored, has C++ code or a
  * script assembly that is not built, or has a file where the player has one of the same name.
  */

@@ -58,10 +58,11 @@ enum class EAssetType : uint8
 	Skeleton,
 	Animation,
 	Landscape,
+	Material,
 };
 
 /** How many asset types there are. */
-inline constexpr size_t NumAssetTypes = static_cast<size_t>(EAssetType::Landscape) + 1;
+inline constexpr size_t NumAssetTypes = static_cast<size_t>(EAssetType::Material) + 1;
 
 const char* LexToString(EPropertyType Type);
 const char* LexToString(EAssetType Type);

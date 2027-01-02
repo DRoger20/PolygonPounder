@@ -241,6 +241,16 @@ Start with `{ "Command": "Help" }` (every command with a JSON schema of its argu
   with several materials gets a child entity per material, named after it. Images inside an .fbx are textures of
   their own, `"Texture": "Models/Ship.fbx#Wood.png"`; to change one, save a file where the model names it and
   instantiate again, or set the property to another file. Use `GetEntity` on the result to see the names.
+- Surfaces that a MeshRenderer's values and maps cannot give (two textures mixed, glowing cracks, flowing water, dirt
+  from noise) are materials: `SaveMaterial { "Path": "Materials/Lava.material", "Material": { ... } }` writes a graph of
+  nodes, and `"MeshRenderer": { "Mesh": ..., "Material": "Materials/Lava.material" }` uses it in place of its other
+  values. `ListMaterialNodes { "Category": "Math" }` has the nodes with their inputs and properties; without a category
+  it has all, and the inputs of the surface itself. An input is `"3"` or `"3.RGB"` (a node, or one of its outputs) or
+  numbers. Name what should differ between variants with `ScalarParameter`, `VectorParameter` or a `TextureSample`'s
+  `Name`, and make the variants children: `{ "Parent": "Materials/Lava.material", "Parameters": { "Glow": [0, 0.3, 1,
+  1] } }`. What differs from mesh to mesh is `CustomData`, four numbers of the MeshRenderer that the Custom Data node
+  gives. A material that does not compile is refused, with what is wrong at which node; warnings name inputs that were
+  left out. Look at it with a `Screenshot` with `Focus`; `ParticleSeconds` is also the time that moving ones have had.
 
 ## A whole game, as an example
 

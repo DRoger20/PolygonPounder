@@ -18,9 +18,9 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 
 | Path | Purpose |
 | --- | --- |
-| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), instances that are linked to their prefab (`FPrefabLibrary`, `FPrefabLinksComponent`; see Scenes and prefabs), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems and trails (`UpdateParticles`, `UpdateTrails`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), reading scenes in the background and streaming them (`FLevelLoader`, `FLevelStreamingSystem`, `TFileCache`; see Changing scenes and saving), simpler versions of meshes (`AddSimplerLevels`), ground with hills (`FLandscape`, `ApplyLandscapeBrush`, `FLandscapeLibrary`; see Landscapes), what is hidden behind something else (`FOcclusionBuffer`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
+| `Engine/Source/Core` | Static library `PolygonPounderCore`: types, logging, asserts, ECS, scene, timing, JSON (`FJson`), reflection (`FTypeRegistry`, `RegisterEngineTypes`), the run-time ids of C++ types that game modules share (`FTypeIds`), prefabs added while a game plays (`FPrefabSpawner`), scene/prefab serialisation (`FSceneSerializer`), asset references (`FAssetManager`), model files read into meshes (`ImportMeshFromMemory`, ufbx: FBX and OBJ) or into nodes, parts and materials (`ImportModelFromMemory`), prefab documents from prefab and model files (`LoadPrefabDocument`, `MakeModelPrefab`), instances that are linked to their prefab (`FPrefabLibrary`, `FPrefabLinksComponent`; see Scenes and prefabs), skeletons and animations (`FSkeleton`, `ImportAnimationsFromMemory`, `FAnimationLibrary`, `FAnimationSystem`, `LoadAnimationEvents`; see Animation), particle systems and trails (`UpdateParticles`, `UpdateTrails`, `FParticleUpdateSystem`; see Particles), project files (`FProject`, `Project.json`) and the new project template (`CreateProjectFromTemplate`, C++ or C#; `AddGameModuleToProject`), game export (`ExportGame`) and the picture that stands for a game (`LoadProjectIcon`, `MakeIconImages`), changing the scene that plays (`Core/ProjectScene.h`), reading scenes in the background and streaming them (`FLevelLoader`, `FLevelStreamingSystem`, `TFileCache`; see Changing scenes and saving), simpler versions of meshes (`AddSimplerLevels`), ground with hills (`FLandscape`, `ApplyLandscapeBrush`, `FLandscapeLibrary`; see Landscapes), materials as games have them (`LoadMaterial`, `FCompiledMaterial`, `FMaterialInstance`; see Materials), files of numbers (`Core/ByteStream.h`), what is hidden behind something else (`FOcclusionBuffer`), saved games (`FSaveGameStore`), file change polling (`FFileWatcher`), the physics, audio and navigation interfaces (`IPhysicsWorld`, `IAudioEngine`, `INavigationSystem`), fonts and the layout of text and user interfaces and the mouse on their buttons (`FFont`, `LayoutText`, `LayoutWidgets`, `FWidgetInput`; see User interface), paths as UTF-8 text (`PathToUtf8`, `PathFromUtf8`: use these, never `path::string()`, for logs and documents), command line sizes (`ParseSize`) |
 | `Engine/Source/Platform` | Static library `PolygonPounderPlatform`: GLFW window (fullscreen too), the state of keyboard, mouse and gamepads (`FInputState`, see Input), application main loop, the executable's path, child processes with collected output (`FProcess`), attaching the terminal a windowed program was started from (`AttachParentConsole`), where the system keeps programs' files (`GetUserDataFolder`), putting an icon into an executable (`SetExecutableIcon`), the Vulkan driver a program brings along (`UseOwnVulkanDriver`) |
-| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles and trails (`FParticleRenderer`), of landscapes (`FLandscapeRenderer`) and of the surface that tools show in the scene (`FOverlayRenderer`) |
+| `Engine/Source/Graphics` | Static library `PolygonPounderGraphics`: Vulkan context, NVRHI device, swapchain (`FRenderDevice`), the scene renderer (`FRenderer`) and what it owns: the bending of skinned meshes (`FMeshSkinner`), point and spot lights with their shadows (`FLocalLighting`) and the renderers of games' user interfaces (`FWidgetRenderer`), of particles and trails (`FParticleRenderer`), of landscapes (`FLandscapeRenderer`), the materials from the Material Editor (`FMaterialLibrary`) and the renderer of the surface that tools show in the scene (`FOverlayRenderer`) |
 | `Engine/Source/Ui` | Static library `PolygonPounderUi` (behind `PP_WITH_EDITOR`): Dear ImGui with the engine's NVRHI renderer (`FImGuiRenderer`) and GLFW input, owned by `FUiContext`; for the editor and in-game debug UI; the system's open, save and folder dialogs (`ShowOpenFileDialog`, `ShowSaveFileDialog`, `ShowPickFolderDialog`) |
 | `Engine/Source/Physics` | Static library `PolygonPounderPhysics`: Jolt Physics rigid bodies, colliders, joints, raycasts, collision events (`FPhysicsWorld`, `FPhysicsSystem`) |
 | `Engine/Source/Navigation` | Static library `PolygonPounderNavigation` (behind `PP_WITH_NAVIGATION`): nav meshes made from a scene's colliders with Recast, and ways over them with Detour (`FNavigationSystem`; see Navigation) |
@@ -29,7 +29,7 @@ codebase consistent from one session to the next. No hacks, no shortcuts.
 | `Engine/Source/HeaderTool`, `Engine/Tools/HeaderTool` | `PolygonPounderHeaderTool`: reads UCLASS and UPROPERTY from headers and writes the code behind them (`<Header>.generated.h`, `<Module>.gen.cpp`), for the engine's classes and for games' |
 | `Engine/Source/Scripting` | Static library `PolygonPounderScripting`: .NET host (`FScriptHost`, `FScriptSystem`), native API for C#, binding generator |
 | `Engine/Managed` | C# engine API `PolygonPounder.Scripting` (Entity, Scene, Script, Input, Time, Assets, Log, Physics, Audio, Navigation, Application, SaveGame); component classes are generated |
-| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the Content Browser (`FContentBrowser`) with pictures of files (`FThumbnails`), the project's settings and their window (`FProjectSettings`, `FProjectSettingsPanel`), the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
+| `Engine/Source/Editor` | Static library `PolygonPounderEditor` (behind `PP_WITH_EDITOR`): the scene editor (`FEditor`), its document (`FEditorSession`), camera, log and panels, the Content Browser (`FContentBrowser`) with pictures of files (`FThumbnails`), the project's settings and their window (`FProjectSettings`, `FProjectSettingsPanel`), the windows that edit one file of the project each (`FAssetEditor`: the Material Editor, `FMaterialEditor`) with their canvas for graphs (`FNodeGraphCanvas`), material graphs and their compiler (`FMaterialGraph`, `FMaterialCompiler`; see Materials), the game's C++ code as the editor uses it (`FEditorGameplay`), compiling it (`FGameBuildSettings`, `FCodeBuild`), and the JSON agent API (`FAgentApi`) |
 | `Engine/Source/Runtime` | Static library `PolygonPounderRuntime` (behind `PP_WITH_GRAPHICS`): `FGame`, a project's game as exported games run it (start scene, physics, navigation, audio, C++ code, scripts, renderer), and `AddGameSessionSystems`, the play session systems the editor's play mode shares with it, the input (`FGameInputSystem`) among them |
 | `Engine/Tools/Player` | The `Player` app, in a folder of its own (`build/Engine/Player`, with its libraries and the Managed folder): `Player [--project DIR] [--size WxH] [--windowed] [--frames N] [--screenshot out.png]` plays a project's game; without `--project`, the one in its own folder (an exported game). Its window is Project.json's `Window`; it ends when the window closes or the game quits (`FGame::IsQuitRequested`), and captures the mouse while the game asks for it (`FGame::WantsMouseCapture`, `FWindow::SetCursorCaptured`). On Windows it is a windowed application (no console window) that attaches the terminal it is started from |
 | `Engine/Source/EditorHost` | Static library `PolygonPounderEditorHost` (behind `PP_WITH_EDITOR`): `FEditorInstance`, the editor with the optional modules it and its play mode use (physics, navigation, audio, the script host for projects with scripts), as the Editor app runs it and the end to end tests use it |
@@ -756,6 +756,43 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   whole C# API: extend it whenever the API grows.
 - The managed projects must never reference NuGet packages (offline builds).
 
+## Materials
+
+- A mesh has either the values and maps of its MeshRenderer (`Mesh.frag`), or with `Material` a `.material` file made in
+  the Material Editor, after Unreal's: a graph of nodes, or a child of another material with other values for its
+  parameters. `Core/Material.h` has what games know of them and the format of children, `Editor/MaterialGraph.h` graphs
+  and theirs. `CustomData` are four numbers per mesh that a graph can ask for, as it can for `BaseColor` (Object Color):
+  meshes that differ in those only are still drawn together.
+- The editor compiles graphs, games never do. `MakeMaterialSource` (`Editor/MaterialShader.h`) writes GLSL around the
+  engine's own shader code, which is embedded in the program (`GetMaterialIncludes`), and `FMaterialCompiler` runs
+  glslangValidator on it, whose path is `GameBuild.json`'s `ShaderCompiler`. The result is in the project's
+  `Intermediate/Materials`, which exports take along and games load (`MakeCompiledMaterialSource`). It is used only while
+  the graph's code (`SourceId`) and the engine's shaders (`GetMaterialInterfaceId`) are what it was compiled with.
+- Numbers and textures of a graph are in a buffer and bindings, not in its code, unless a property is `bCompiledIn`: so
+  changing them takes no compiling, and a material and all its children share one program (`FMaterialLibrary`), whose
+  number is the upper part of a pipeline's key (`ProgramKeyShift`).
+- A new node is one entry in `MaterialGraph.cpp`: inputs, outputs with their code, properties. The Material Editor, its
+  menu, the agents' `ListMaterialNodes` and the compile test, which compiles each node once, have it from there.
+- Shaders: `Mesh.frag` and `MaterialColor.glsl` must do the same with a surface, and so must `AlphaTest.frag`,
+  `Pick.frag` and `OutlineMask.frag` with `MaterialAlpha.glsl`. Solid materials need no shader in passes that write only
+  depth. Others are drawn there with `Surface.vert`, which has all that a graph may ask for. Set 1 of a material is its
+  numbers 0 (std140, 64 `vec4`), its textures from binding 16 and a sampler at 32. Whoever changes what those shaders
+  read changes the interface's id by it, and materials are compiled again.
+- What moves with time does so with `FRenderer::SetTime`: the game's seconds, which stand still while it is
+  paused; the editor's are its own.
+- A material that cannot be used is shown in a colour that nobody overlooks, and the log says why. One that changes on
+  disk, or whose parent does, changes in the scene (`FEditorMaterials::Refresh`, `ReloadMaterial`), under the same id.
+- Loading has needs: a material's file names textures, which `FAssetManager::SetNeedLister` tells `FLevelLoader`, so that
+  they are read in the background too and are there when the material's finisher runs.
+- Windows that edit a file derive from `FAssetEditor`, which has what they all do: opening, saving, the question about
+  unsaved changes, undo (`TEditHistory`), and files that change on disk. `FEditor::AssetEditors` lists them, and
+  `NewFileKinds` in `ContentBrowser.cpp` the files that can be made. Each edits a document (`FMaterialDocument`) through
+  functions without a window (`Editor/MaterialDocument.h`). The canvas only says what the user wants (`FGraphActions`);
+  its owner changes the graph. `FGraphMenu` is the list of nodes with a search field, `FFileChooser` a field for a file.
+- Tests: `TestMaterial.cpp`, `Editor/TestMaterialGraph.cpp`, `TestMaterialCompiler.cpp` (real compiler, `PP_SHADER_COMPILER`),
+  `TestMaterialRendering.cpp` (pixels), `TestMaterialDocument.cpp`, `TestNodeGraph.cpp` (the canvas, without a GPU),
+  `TestMaterialEditor.cpp`, and a whole game, exported, in `Scripting/Editor/TestEditorInstance.cpp`.
+
 ## Physics
 
 - Jolt is hidden behind the `FPhysicsWorld` pimpl in `Engine/Source/Physics`; no Jolt header may appear in a public
@@ -1096,7 +1133,7 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
 - Game export: `ExportGame` (`Core/GameExport.h`) makes a folder that runs the game without the editor: the `Player`
   app's folder (its libraries and Managed folder, not its .pdb; the executable renamed after the project), Project.json
   without `ScriptProject`, the project's content, its compiled C++ module and its built script assemblies. Content is
-  every file but hidden ones, the editor's `Editor.ini` and `Saved` folder, the C# project's sources and bin/obj, the
+  every file but hidden ones, the editor's `Editor.ini`, its `Saved` and `Intermediate` folders (but the compiled materials in there), the C# project's sources and bin/obj, the
   output folder or any other earlier export, and what Project.json's `ExportIgnore` names (`*.psd`, `Textures/Drafts`:
   names anywhere, or paths, of files and folders). It checks everything first (a usable name, the start scene, built
   assemblies, no clashes with the player's files) and only writes into a new or empty folder or one an earlier export
@@ -1126,12 +1163,13 @@ Games are written in C++ the way Unreal's are; C# scripts (see Scripting) remain
   "Id" }` answered with `{ "Ok", "Result" | "Error", "Warnings" }`. Commands read the scene (`GetScene`, `GetEntity`,
   `ListComponentTypes`, `GetLog`), edit it through the session (each editing command runs in an `FEditorSession` edit
   group, so it is one undo step), open and save files, play and `Step`, take screenshots, hold keys for the game
-  (`SetInput`), save prefabs (`SavePrefab`) and change them through their instances (`ApplyPrefab`, `RevertPrefab`, `BreakPrefabLink`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), make and shape the ground (`CreateLandscape`, `EditLandscape`, `DescribeLandscape`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
+  (`SetInput`), save prefabs (`SavePrefab`) and change them through their instances (`ApplyPrefab`, `RevertPrefab`, `BreakPrefabLink`), list what is in a model file (`DescribeModel`), set the events of its animations (`SetAnimationEvents`), find ways over the nav mesh (`FindPath`), make and shape the ground (`CreateLandscape`, `EditLandscape`, `DescribeLandscape`), make materials (`SaveMaterial`, `GetMaterial`, `ListMaterialNodes`), create, compile and describe classes (`CreateClass`, `Compile`, `ListClasses`, `DescribeClass`,
   `ReloadCode`), and export the game (`ExportGame`). Component values are the scene file
   format, read and written by `FSceneSerializer::LoadComponents`/`SaveComponents` with entity references as strings:
   `"#index.generation"` handles or paths of names. `Help` returns every command with a JSON schema of its arguments. The
   Editor app serves it with `--mcp`, `--agent` (one request per line on standard input, responses on standard output,
-  logs on standard error) or `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`. The end to end
+  logs on standard error) or `--agent-commands FILE`. Add commands with a test in `TestAgentApi.cpp`; those about one
+  kind of file are in a file of their own (`AgentMaterialCommands.cpp`), with what reads arguments in `AgentArguments.h`. The end to end
   test (`Tests/Scripting/Editor/TestFallingBlocks.cpp`) makes the FallingBlocks sample from an empty folder with the
   sample's scripts and agent commands (`Build.json`), requires the saved scene to equal the sample's, and plays it;
   change the sample, its `Build.json` and its scene together. `TestCppGame.cpp` does the same for a C++ game.

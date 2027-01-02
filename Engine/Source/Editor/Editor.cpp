@@ -111,11 +111,13 @@ std::string GiveGameIcon(const std::filesystem::path& ProjectRoot, const std::fi
 } // namespace
 
 FEditor::FEditor(FRenderDevice& InDevice, const FEditorDesc& Desc)
-	: Device(InDevice), Assets(Desc.ProjectRoot), MakePreviewPhysics(Desc.PreviewPhysics), GameBuild(Desc.GameBuild),
-	  Viewport(Desc.TargetFormat), ContentBrowser(Desc.ProjectRoot),
-	  Thumbnails(InDevice, Types, Desc.ProjectRoot, Desc.TargetFormat), ProjectSettings(Desc.ProjectRoot),
-	  ProjectChanged(Desc.ProjectChanged), PlaySystems(Desc.PlaySystems), PlayStarting(Desc.PlayStarting),
-	  PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
+	: Device(InDevice), Materials(Desc.ProjectRoot, Desc.GameBuild.ShaderCompiler), Assets(Desc.ProjectRoot),
+	  MakePreviewPhysics(Desc.PreviewPhysics), GameBuild(Desc.GameBuild), Viewport(Desc.TargetFormat),
+	  ContentBrowser(Desc.ProjectRoot),
+	  Thumbnails(InDevice, Types, Desc.ProjectRoot, Desc.TargetFormat, Materials.GetSource()),
+	  MaterialEditor(InDevice, Materials, Thumbnails, Desc.ProjectRoot, Desc.TargetFormat),
+	  ProjectSettings(Desc.ProjectRoot), ProjectChanged(Desc.ProjectChanged), PlaySystems(Desc.PlaySystems),
+	  PlayStarting(Desc.PlayStarting), PlayerExecutable(Desc.PlayerExecutable), DotNetRoot(Desc.DotNetRoot)
 {
 }
 
@@ -144,7 +146,7 @@ std::unique_ptr<FEditor> FEditor::Create(FRenderDevice& Device, FWindow* Window,
 	{
 		return nullptr;
 	}
-	RegisterRendererAssets(Editor->Assets, *Editor->Renderer);
+	RegisterRendererAssets(Editor->Assets, *Editor->Renderer, Editor->Materials.GetSource());
 	RegisterAnimationAssets(Editor->Assets, Editor->Animations);
 	if (Desc.Navigation)
 	{
@@ -182,10 +184,11 @@ void FEditor::UpdatePoses()
 	}
 }
 
-void FEditor::ShowParticlesAfter(float Seconds)
+void FEditor::ShowEffectsAfter(float Seconds)
 {
 	if (!IsPlaying())
 	{
+		Renderer->SetTime(Seconds);
 		FScene& Scene = Session->GetScene();
 		ResetParticles(Scene);
 		ResetTrails(Scene);
@@ -247,6 +250,18 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 		{
 			PP_LOG(Editor, Log, "Prefabs changed on disk: their instances follow");
 		}
+	}
+
+	SecondsSinceMaterialWatch += DeltaSeconds;
+	if (SecondsSinceMaterialWatch >= MaterialWatchSeconds)
+	{
+		SecondsSinceMaterialWatch = 0.0;
+		Materials.Refresh(Assets, *Renderer);
+	}
+	if (!IsPlaying())
+	{
+		EditSeconds += DeltaSeconds;
+		Renderer->SetTime(EditSeconds);
 	}
 
 	// The systems run before the panels are built, so they show this frame's state.
@@ -338,10 +353,25 @@ void FEditor::Frame(double DeltaSeconds, nvrhi::ITexture* Target)
 	DrawOutputLogPanel(Log);
 	// Neither a game nor a drag is to be held up by them.
 	Thumbnails.Update(!IsPlaying() && !IsGestureActive() && !ImGui::IsAnyMouseDown());
-	if (std::optional<std::filesystem::path> Path = ContentBrowser.Draw(&Thumbnails))
+	if (const std::optional<FContentRequest> Request = ContentBrowser.Draw(&Thumbnails))
 	{
-		SceneToOpen = std::move(*Path);
-		RunOrConfirm(EPendingAction::Open);
+		switch (Request->Kind)
+		{
+			case EContentRequest::OpenScene:
+				SceneToOpen = Assets.GetProjectRoot() / PathFromUtf8(Request->Path);
+				RunOrConfirm(EPendingAction::Open);
+				break;
+			case EContentRequest::OpenAsset:
+				OpenAsset(Request->Path);
+				break;
+			case EContentRequest::Create:
+				CreateAsset(Request->Path, Request->Parent);
+				break;
+		}
+	}
+	if (MaterialEditor.Draw(DeltaSeconds))
+	{
+		Materials.Refresh(Assets, *Renderer, MaterialEditor.GetReference());
 	}
 
 	if (ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_N, ImGuiInputFlags_RouteGlobal) && !IsPlaying())
@@ -601,6 +631,7 @@ bool FEditor::Play()
 	}
 	Levels = std::make_unique<FLevelLoader>(Types, Assets);
 	PlayLoop = std::make_unique<FEngineLoop>(PlayFixedDeltaSeconds);
+	PlaySeconds = 0.0;
 	StartPlayScene(GetEditedScenePath());
 	bPaused = false;
 	bStepRequested = false;
@@ -743,6 +774,8 @@ void FEditor::TickPlay(double DeltaSeconds)
 	{
 		ChangePlayScene(*Change);
 	}
+	PlaySeconds += PlayLoop->IsPaused() ? 0.0 : DeltaSeconds;
+	Renderer->SetTime(PlaySeconds);
 	PlayLoop->Tick(Session->GetScene(), DeltaSeconds);
 	if (PlayLoop->IsQuitRequested())
 	{
@@ -1088,15 +1121,29 @@ void FEditor::DrawPopups()
 
 	if (ImGui::BeginPopupModal(ConfirmPopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
 	{
-		ImGui::TextUnformatted("The scene has unsaved changes. Discard them?");
-		if (!Session->GetScenePath().empty() && !IsPlaying())
+		ImGui::TextUnformatted("There are unsaved changes. Discard them?");
+		for (const std::string& Unsaved : GetUnsaved(PendingAction))
+		{
+			ImGui::BulletText("%s", Unsaved.c_str());
+		}
+		if (!Session->IsModified() || (!Session->GetScenePath().empty() && !IsPlaying()))
 		{
 			if (ImGui::Button("Save"))
 			{
 				ImGui::CloseCurrentPopup();
-				Save();
+				if (Session->IsModified())
+				{
+					Save();
+				}
+				for (FAssetEditor* const AssetEditor : AssetEditors)
+				{
+					if (PendingAction == EPendingAction::Quit && AssetEditor->IsOpen() && AssetEditor->IsModified())
+					{
+						AssetEditor->Save();
+					}
+				}
 				// What cannot be saved stays open.
-				RunAction(Session->IsModified() ? EPendingAction::None : PendingAction);
+				RunAction(GetUnsaved(PendingAction).empty() ? PendingAction : EPendingAction::None);
 				PendingAction = EPendingAction::None;
 			}
 			ImGui::SameLine();
@@ -1229,9 +1276,52 @@ void FEditor::DrawNewClassPopup()
 	ImGui::EndPopup();
 }
 
+std::vector<std::string> FEditor::GetUnsaved(EPendingAction Action) const
+{
+	std::vector<std::string> Unsaved;
+	if (Session->IsModified())
+	{
+		Unsaved.emplace_back("The scene");
+	}
+	if (Action == EPendingAction::Quit)
+	{
+		for (const FAssetEditor* const AssetEditor : AssetEditors)
+		{
+			if (AssetEditor->IsOpen() && AssetEditor->IsModified())
+			{
+				Unsaved.push_back(AssetEditor->GetReference());
+			}
+		}
+	}
+	return Unsaved;
+}
+
+bool FEditor::OpenAsset(const std::string& Path)
+{
+	if (!IsMaterialFileName(Path))
+	{
+		return false;
+	}
+	MaterialEditor.Open(Path);
+	return true;
+}
+
+bool FEditor::CreateAsset(const std::string& Path, const std::string& Parent)
+{
+	const FMaterialDocument Document =
+		Parent.empty() ? FMaterialDocument(MakeNewMaterial()) : FMaterialDocument(FMaterialChild{Parent, {}});
+	if (!SaveJsonFile(Assets.GetProjectRoot() / PathFromUtf8(Path), WriteMaterialDocument(Document)))
+	{
+		PP_LOG(Editor, Error, "Cannot write %s", Path.c_str());
+		return false;
+	}
+	ContentBrowser.Refresh();
+	return OpenAsset(Path);
+}
+
 void FEditor::RunOrConfirm(EPendingAction Action)
 {
-	if (Session->IsModified())
+	if (!GetUnsaved(Action).empty())
 	{
 		PendingAction = Action;
 		bOpenConfirm = true;
@@ -1538,7 +1628,10 @@ FGameExportResult FEditor::ExportGame(const std::filesystem::path& Folder)
 		Desc.PlayerExecutable = PlayerExecutable;
 		Desc.GameModule = GameModuleFile;
 		Desc.DotNetRoot = DotNetRoot;
+		// Also those that no scene had in this run.
+		const std::vector<std::string> Problems = Materials.GetCompiler().CompileAll();
 		Result = ::ExportGame(Desc);
+		Result.Warnings.insert(Result.Warnings.begin(), Problems.begin(), Problems.end());
 	}
 	if (Result.bSuccess)
 	{

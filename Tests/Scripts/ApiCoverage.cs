@@ -536,6 +536,13 @@ public sealed class ApiCoverage : Script
 		Check(!mesh.Texture.IsValid, "an unset asset property is no asset");
 		Throws<ArgumentException>(() => mesh.Texture = cube, "an asset of the wrong type is rejected");
 		Throws<ArgumentException>(() => mesh.NormalTexture = cube, "material maps are textures");
+		Asset brick = Assets.Load(AssetType.Material, "builtin:Brick");
+		Check(brick.IsValid && !mesh.Material.IsValid, "a mesh has no material at first");
+		mesh.Material = brick;
+		mesh.CustomData = new Vector4(1, 2, 3, 4);
+		Check(mesh.Material == brick && mesh.CustomData.W == 4, "a mesh has a material, and numbers for it");
+		mesh.Material = default;
+		Check(!mesh.Material.IsValid, "a mesh can do without a material again");
 		Check(!mesh.NormalTexture.IsValid && mesh.NormalScale == 1, "no normal map by default, at full strength");
 		mesh.RoughnessChannel = TextureChannel.Green;
 		Check(mesh.RoughnessChannel == TextureChannel.Green && mesh.MetallicChannel == TextureChannel.Red,

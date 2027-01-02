@@ -1,6 +1,7 @@
 #include "Core/GameExport.h"
 
 #include "Core/Json.h"
+#include "Core/Material.h"
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
 #include "Core/ProjectTemplate.h"
@@ -267,6 +268,26 @@ bool PlanDotNet(FCopyPlan& Plan,
 	return true;
 }
 
+/** The compiled form of a material that the game gets, which is what it is drawn with. Children have none. */
+bool PlanMaterial(FCopyPlan& Plan,
+				  const std::filesystem::path& Root,
+				  const std::string& Reference,
+				  std::vector<std::string>& OutWarnings,
+				  std::string& OutError)
+{
+	const std::filesystem::path Compiled = GetCompiledMaterialPath(Root, Reference);
+	if (IsFile(Compiled))
+	{
+		return AddToPlan(Plan, PathToUtf8(Compiled.lexically_relative(Root)), Compiled, OutError);
+	}
+	const std::optional<FJson> Document = LoadJsonFile(Root / PathFromUtf8(Reference));
+	if (!Document || !IsMaterialChild(*Document))
+	{
+		OutWarnings.push_back("The material " + Reference + " is not compiled, so the game cannot show it");
+	}
+	return true;
+}
+
 /** The project's content, as ExportGame documents it. */
 bool PlanContent(FCopyPlan& Plan,
 				 const std::filesystem::path& Root,
@@ -275,6 +296,7 @@ bool PlanContent(FCopyPlan& Plan,
 				 bool bHasGameModule,
 				 const std::filesystem::path& Output,
 				 const std::filesystem::path& PlayerFolder,
+				 std::vector<std::string>& OutWarnings,
 				 std::string& OutError)
 {
 	std::error_code Error;
@@ -293,11 +315,11 @@ bool PlanContent(FCopyPlan& Plan,
 		{
 			const bool bBuildFolder =
 				ScriptFolder && Path.parent_path() == *ScriptFolder && (Name == "bin" || Name == "obj");
-			const bool bCppFolder =
-				bHasGameModule && bAtRoot && (Name == GameSourceFolder || Name == "Intermediate" || Name == "Binaries");
+			const bool bCppFolder = bHasGameModule && bAtRoot && (Name == GameSourceFolder || Name == "Binaries");
 			const bool bExport = Path == Output || IsFile(Path / GameExportManifestName);
-			const bool bSaved = bAtRoot && Name == SavedFolderName;
-			if (bHidden || bIgnored || bBuildFolder || bCppFolder || bSaved || bExport || Path == PlayerFolder)
+			// What the editor and its compilers write: of the second one only compiled materials are for games.
+			const bool bWritten = bAtRoot && (Name == SavedFolderName || Name == IntermediateFolderName);
+			if (bHidden || bIgnored || bBuildFolder || bCppFolder || bWritten || bExport || Path == PlayerFolder)
 			{
 				It.disable_recursion_pending();
 			}
@@ -311,7 +333,8 @@ bool PlanContent(FCopyPlan& Plan,
 		{
 			continue;
 		}
-		if (!AddToPlan(Plan, Relative, Path, OutError))
+		if (!AddToPlan(Plan, Relative, Path, OutError) ||
+			(IsMaterialFileName(Relative) && !PlanMaterial(Plan, Root, Relative, OutWarnings, OutError)))
 		{
 			return false;
 		}
@@ -558,8 +581,15 @@ FGameExportResult ExportGame(const FGameExportDesc& Desc)
 		ScriptFolder = (Root / PathFromUtf8(Project.ScriptProject)).parent_path();
 	}
 	if (!PlanPlayer(Plan, Player, ExecutableName, Result.Error) ||
-		!PlanContent(
-			Plan, Root, Project.ExportIgnore, ScriptFolder, bHasGameModule, Output, PlayerFolder, Result.Error) ||
+		!PlanContent(Plan,
+					 Root,
+					 Project.ExportIgnore,
+					 ScriptFolder,
+					 bHasGameModule,
+					 Output,
+					 PlayerFolder,
+					 Result.Warnings,
+					 Result.Error) ||
 		(bHasGameModule &&
 		 !AddToPlan(Plan, PathToUtf8(GameModule.lexically_relative(Root)), GameModule, Result.Error)) ||
 		(!Project.ScriptAssemblies.empty() &&

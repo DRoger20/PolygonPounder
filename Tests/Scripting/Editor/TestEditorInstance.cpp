@@ -1,12 +1,20 @@
 #include "AgentGame.h"
 
+#include "Core/ImageIO.h"
+#include "Core/Material.h"
+#include "Core/PathUtf8.h"
 #include "Graphics/Renderer.h"
+#include "Platform/Process.h"
 
 #include <doctest/doctest.h>
 
 #include <chrono>
 #include <cmath>
+#include <filesystem>
 #include <fstream>
+#include <memory>
+#include <optional>
+#include <string>
 
 // What the editor app takes from a project's settings, besides its code (TestCppGame.cpp, TestFallingBlocks.cpp).
 
@@ -167,3 +175,62 @@ TEST_CASE("The editor shows particles that lie on the edited scene, which stays 
 	CHECK(Game.Device->GetErrorCount() == 0);
 }
 #endif
+
+TEST_CASE("A material that an agent makes is on a game's meshes, in the editor and exported")
+{
+	FAgentGame Game("Materials");
+	std::filesystem::create_directories(Game.Root);
+	std::ofstream(Game.Root / "Project.json")
+		<< R"({ "Format": "PolygonPounderProject", "Version": 1, "Name": "Halves", "StartScene": "Main.scene.json" })";
+	std::ofstream(Game.Root / "Main.scene.json") << R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+			{ "Id": 0, "Name": "Camera", "Components": {
+				"Transform": { "Position": [0, 0, 2] }, "Camera": {} } } ] })";
+	if (!Game.OpenEditor())
+	{
+		return;
+	}
+	// Green on the left and blue on the right, as the coordinates of textures grow.
+	Game.Ok("SaveMaterial", *ParseJson(R"({ "Path": "Materials/Halves.material", "Material": { "Shading": "Unlit",
+				"Material": { "Inputs": { "EmissiveColor": "3" } },
+				"Nodes": [ { "Id": 1, "Type": "TextureCoordinate" },
+						   { "Id": 2, "Type": "Step", "Inputs": { "Edge": 0.5, "Value": "1.U" } },
+						   { "Id": 3, "Type": "Lerp", "Inputs": { "A": [0, 1, 0], "B": [0, 0, 1], "Alpha": "2" } } ] } })"));
+	Game.Ok("CreateEntity", *ParseJson(R"({ "Name": "Box", "Components": { "MeshRenderer": {
+				"Mesh": "builtin:Cube", "Material": "Materials/Halves.material" } } })"));
+	Game.Ok("SaveScene");
+	const auto CheckImage = [](const std::filesystem::path& File)
+	{
+		const std::optional<FImageData> Image = LoadImageFromFile(PathToUtf8(File));
+		REQUIRE(Image);
+		const FPixel Left = GetPixel(Image->Pixels, Image->Width, Image->Width / 2 - 6, Image->Height / 2);
+		const FPixel Right = GetPixel(Image->Pixels, Image->Width, Image->Width / 2 + 6, Image->Height / 2);
+		CHECK(Left.G > 150);
+		CHECK(Left.B < 60);
+		CHECK(Right.B > 150);
+		CHECK(Right.G < 60);
+	};
+	Game.Ok("Screenshot",
+			*ParseJson(R"({ "Path": "Saved/Editor.png", "Width": 64, "Height": 64, "Camera": "Scene" })"));
+	CheckImage(Game.Root / "Saved" / "Editor.png");
+
+	// The exported game has no compiler, but what was compiled.
+	// Without Ok, which allows no warnings: a debug build of the engine says that it is one.
+	const FJson Response =
+		Game.Api->Execute(*ParseJson(R"({ "Command": "ExportGame", "Args": { "Path": "Export" } })"));
+	REQUIRE_MESSAGE(Response["Ok"] == true, WriteJson(Response));
+	const FJson& Exported = Response["Result"];
+	CHECK(std::filesystem::is_regular_file(GetCompiledMaterialPath(Game.Root / "Export", "Materials/Halves.material")));
+	FProcessDesc Desc;
+	Desc.Program = Exported["Executable"].get<std::string>();
+	const std::filesystem::path Screenshot = Game.Root / "Saved" / "Game.png";
+	Desc.Arguments = {"--screenshot", PathToUtf8(Screenshot), "--size", "64x64", "--frames", "3"};
+	std::string Error;
+	const std::unique_ptr<FProcess> Process = FProcess::Start(Desc, &Error);
+	REQUIRE_MESSAGE(Process != nullptr, Error);
+	const int32 ExitCode = Process->Wait();
+	const std::string Output = Process->ReadOutput();
+	CHECK_MESSAGE(ExitCode == 0, Output);
+	CHECK_MESSAGE(Output.find("Warning") == std::string::npos, Output);
+	CheckImage(Screenshot);
+	CHECK(Game.Device->GetErrorCount() == 0);
+}

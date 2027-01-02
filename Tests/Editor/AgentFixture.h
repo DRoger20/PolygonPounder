@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <string>
 
 /** A headless editor on a temporary project folder, and the agent API over it. */
 struct FAgentFixture
@@ -26,6 +27,8 @@ struct FAgentFixture
 	/** Set before Init to give the editor a stand-in for navigation, which Navigation then is. */
 	bool bFakeNavigation = false;
 	FFakeNavigation* Navigation = nullptr;
+	/** Set before Init to let the editor compile materials: PP_SHADER_COMPILER. */
+	std::string ShaderCompiler;
 	/** Set before Init to give the editor a stand-in Player app (a small file: exports copy it, nothing runs it). */
 	bool bFakePlayer = false;
 	std::filesystem::path PlayerFolder = std::filesystem::temp_directory_path() / "pp_agent_player";
@@ -46,6 +49,7 @@ struct FAgentFixture
 		FEditorDesc Desc;
 		Desc.ProjectRoot = Project;
 		Desc.PlaySystems = PlaySystems;
+		Desc.GameBuild.ShaderCompiler = ShaderCompiler;
 		if (bFakeNavigation)
 		{
 			Desc.Navigation = [this](const FRenderer&)

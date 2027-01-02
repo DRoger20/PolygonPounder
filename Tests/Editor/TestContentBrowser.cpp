@@ -67,9 +67,9 @@ struct FBrowserDriver
 				{
 					ImGui::SetNextWindowPos(ImVec2(0.0f, 0.0f));
 					ImGui::SetNextWindowSize(ImVec2(400.0f, 300.0f));
-					if (std::optional<std::filesystem::path> Scene = Browser.Draw())
+					if (std::optional<FContentRequest> Request = Browser.Draw())
 					{
-						Opened = std::move(Scene);
+						Opened = std::move(Request);
 					}
 				});
 		}
@@ -106,9 +106,30 @@ struct FBrowserDriver
 		Frames(2);
 	}
 
+	void PressKey(ImGuiKey Key)
+	{
+		ImGui::GetIO().AddKeyEvent(Key, true);
+		Frames(1);
+		ImGui::GetIO().AddKeyEvent(Key, false);
+		Frames(1);
+	}
+
+	/** Types into the text field that has the keyboard, in place of what is in it, and presses Enter. */
+	void Answer(const char* Text)
+	{
+		PressKey(ImGuiKey_End);
+		for (int32 Index = 0; Index < 40; ++Index)
+		{
+			PressKey(ImGuiKey_Backspace);
+		}
+		ImGui::GetIO().AddInputCharactersUTF8(Text);
+		Frames(2);
+		PressKey(ImGuiKey_Enter);
+	}
+
 	FHeadlessImGui Ui;
 	FContentBrowser Browser;
-	std::optional<std::filesystem::path> Opened;
+	std::optional<FContentRequest> Opened;
 };
 } // namespace
 
@@ -117,6 +138,8 @@ TEST_CASE("The content browser lists folders first, browses folders and stays in
 	const FScopedTempDir Dir("pp_editor_content");
 	std::filesystem::create_directories(Dir.Path / "Scenes" / "Nested");
 	std::filesystem::create_directories(Dir.Path / "Audio");
+	// What compilers make is not shown.
+	std::filesystem::create_directories(Dir.Path / "Intermediate");
 	WriteFile(Dir.Path / "b.txt", "b");
 	WriteFile(Dir.Path / "a.txt", "a");
 	WriteFile(Dir.Path / "Scenes" / "Level.scene.json", "{}");
@@ -201,7 +224,8 @@ TEST_CASE("Tiles of the content browser open folders with a click and scenes wit
 	CHECK_FALSE(Panel.Opened.has_value());
 	Panel.Click();
 	REQUIRE(Panel.Opened.has_value());
-	CHECK(*Panel.Opened == Dir.Path / "Scenes" / "Level.scene.json");
+	CHECK(Panel.Opened->Kind == EContentRequest::OpenScene);
+	CHECK(Panel.Opened->Path == "Scenes/Level.scene.json");
 }
 
 TEST_CASE("The content browser scrolls through folders that do not fit, and draws only the tiles in sight")
@@ -237,4 +261,59 @@ TEST_CASE("Files that come while the content browser is shown appear by themselv
 	// A little more than a second.
 	Panel.Frames(65);
 	CHECK(GetNames(Panel.Browser) == std::vector<std::string>{"New.txt"});
+}
+
+TEST_CASE("The content browser asks for the name of a new file, and for another one if that cannot be")
+{
+	const FScopedTempDir Dir("pp_editor_content");
+	std::filesystem::create_directories(Dir.Path / "Materials");
+	WriteFile(Dir.Path / "Materials" / "NewMaterial.material", "{}");
+	FBrowserDriver Driver(Dir.Path);
+	REQUIRE(Driver.Browser.OpenFolder("Materials"));
+	Driver.Browser.AskForNewFile(".material");
+	Driver.Frames(3);
+	// The name that it offers is free.
+	Driver.PressKey(ImGuiKey_Enter);
+	REQUIRE(Driver.Opened.has_value());
+	CHECK(Driver.Opened->Kind == EContentRequest::Create);
+	CHECK(Driver.Opened->Path == "Materials/NewMaterial2.material");
+	CHECK(Driver.Opened->Parent.empty());
+
+	Driver.Opened.reset();
+	Driver.Browser.AskForNewFile(".material", "Materials/NewMaterial.material");
+	Driver.Frames(3);
+	for (const char* Bad : {"", "NewMaterial", "a/b", "a#b", "a:b"})
+	{
+		Driver.Answer(Bad);
+		CHECK_MESSAGE(!Driver.Opened.has_value(), Bad);
+		Driver.Frames(2);
+	}
+	Driver.Answer("Red");
+	REQUIRE(Driver.Opened.has_value());
+	CHECK(Driver.Opened->Path == "Materials/Red.material");
+	CHECK(Driver.Opened->Parent == "Materials/NewMaterial.material");
+
+	// Escape makes nothing.
+	Driver.Opened.reset();
+	Driver.Browser.AskForNewFile(".material");
+	Driver.Frames(3);
+	Driver.PressKey(ImGuiKey_Escape);
+	CHECK_FALSE(ImGui::IsPopupOpen("New File", ImGuiPopupFlags_AnyPopupId));
+	CHECK_FALSE(Driver.Opened.has_value());
+
+	CHECK(FContentBrowser::HasEditor("Brick.material"));
+	CHECK_FALSE(FContentBrowser::HasEditor("Brick.png"));
+}
+
+TEST_CASE("A double click on a material asks for its editor")
+{
+	const FScopedTempDir Dir("pp_editor_content");
+	WriteFile(Dir.Path / "Brick.material", "{}");
+	FBrowserDriver Driver(Dir.Path);
+	REQUIRE(Driver.PointAt("Brick.material"));
+	Driver.Click();
+	Driver.Click();
+	REQUIRE(Driver.Opened.has_value());
+	CHECK(Driver.Opened->Kind == EContentRequest::OpenAsset);
+	CHECK(Driver.Opened->Path == "Brick.material");
 }

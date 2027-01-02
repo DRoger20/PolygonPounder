@@ -176,6 +176,10 @@ struct FFogComponent
 	float SunGlow = 0.3f;
 };
 
+/** Identifies a material registered with the renderer. */
+using FMaterialId = uint32;
+inline constexpr FMaterialId InvalidMaterialId = 0xFFFFFFFFu;
+
 /** Identifies a texture registered with the renderer. */
 using FTextureId = uint32;
 inline constexpr FTextureId InvalidTextureId = 0xFFFFFFFFu;
@@ -248,6 +252,14 @@ struct FMeshRendererComponent
 	 * many of.
 	 */
 	float MaxDrawDistance = 0.0f;
+	/**
+	 * What the surface looks like, in place of the values and textures above, as a graph of nodes made in the editor's
+	 * Material Editor says. Such a graph can ask for BaseColor (its Object Color node), and UVScale, the shadows and
+	 * MaxDrawDistance count for it too.
+	 */
+	FMaterialId MaterialId = InvalidMaterialId;
+	/** Four numbers of this mesh's own for the graph of its material (the Custom Data node). */
+	glm::vec4 CustomData{0.0f};
 };
 
 /** Identifies a landscape in the landscape library (FLandscapeLibrary). */

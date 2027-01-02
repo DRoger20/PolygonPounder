@@ -23,6 +23,8 @@ public enum AssetType
 	Animation,
 	/// <summary>The ground of a Landscape component: <c>Landscapes/Island.landscape</c>.</summary>
 	Landscape,
+	/// <summary>What a mesh looks like: <c>Materials/Brick.material</c>.</summary>
+	Material,
 }
 
 /// <summary>A loaded asset. <c>default(Asset)</c> is no asset.</summary>

@@ -1,6 +1,7 @@
 #include "Editor/ContentBrowser.h"
 
 #include "Core/AssetManager.h"
+#include "Core/Material.h"
 #include "Core/PathUtf8.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/Thumbnails.h"
@@ -37,6 +38,7 @@ constexpr ImU32 PrefabColor = IM_COL32(60, 140, 235, 255);
 constexpr ImU32 ModelColor = IM_COL32(50, 190, 200, 255);
 constexpr ImU32 ImageColor = IM_COL32(205, 75, 85, 255);
 constexpr ImU32 SoundColor = IM_COL32(150, 105, 225, 255);
+constexpr ImU32 MaterialColor = IM_COL32(70, 200, 120, 255);
 constexpr ImU32 CodeColor = IM_COL32(90, 180, 100, 255);
 constexpr ImU32 OtherColor = IM_COL32(125, 125, 125, 255);
 constexpr FFileKind FileKinds[] = {
@@ -55,6 +57,7 @@ constexpr FFileKind FileKinds[] = {
 	{".mp3", "MP3", SoundColor},
 	{".flac", "FLAC", SoundColor},
 	{".landscape", "Ground", ModelColor},
+	{".material", "Material", MaterialColor},
 	{".cpp", "C++", CodeColor},
 	{".h", "C++", CodeColor},
 	{".cs", "C#", CodeColor},
@@ -63,15 +66,26 @@ constexpr FFileKind FileKinds[] = {
 	{".otf", "Font", OtherColor},
 };
 
+/** A kind of files that the browser can make. */
+struct FNewFileKind
+{
+	std::string_view Suffix;
+	const char* Label;
+	const char* DefaultName;
+};
+constexpr FNewFileKind NewFileKinds[] = {{".material", "New Material", "NewMaterial"}};
+constexpr const char* NewFilePopupName = "New File";
+
+bool HasSuffix(std::string_view FileName, std::string_view Suffix)
+{
+	return FileName.size() >= Suffix.size() &&
+		   ImStrnicmp(FileName.data() + (FileName.size() - Suffix.size()), Suffix.data(), Suffix.size()) == 0;
+}
+
 const FFileKind& GetFileKind(std::string_view FileName)
 {
 	static constexpr FFileKind Other{"", "", OtherColor};
-	const auto IsOfKind = [FileName](const FFileKind& Kind)
-	{
-		const size_t Length = Kind.Suffix.size();
-		return FileName.size() >= Length &&
-			   ImStrnicmp(FileName.data() + (FileName.size() - Length), Kind.Suffix.data(), Length) == 0;
-	};
+	const auto IsOfKind = [FileName](const FFileKind& Kind) { return HasSuffix(FileName, Kind.Suffix); };
 	const auto Found = std::find_if(std::begin(FileKinds), std::end(FileKinds), IsOfKind);
 	return Found == std::end(FileKinds) ? Other : *Found;
 }
@@ -182,6 +196,11 @@ void FContentBrowser::Refresh()
 	const std::filesystem::path Path = Root / PathFromUtf8(Folder);
 	for (std::filesystem::directory_iterator It(Path, Error), End; !Error && It != End; It.increment(Error))
 	{
+		if (Folder.empty() && It->path().filename() == IntermediateFolderName)
+		{
+			// Nobody's content, and it comes as soon as the first picture of a material is made.
+			continue;
+		}
 		std::error_code EntryError;
 		Entries.push_back(
 			{PathToUtf8(It->path().filename()), It->is_directory(EntryError), It->last_write_time(EntryError)});
@@ -199,18 +218,109 @@ void FContentBrowser::Refresh()
 			  });
 }
 
-std::string FContentBrowser::GetPath(const FEntry& Entry) const
+std::string FContentBrowser::GetPath(const std::string& Name) const
 {
-	return Folder.empty() ? Entry.Name : Folder + "/" + Entry.Name;
+	return Folder.empty() ? Name : Folder + "/" + Name;
 }
 
-std::optional<std::filesystem::path> FContentBrowser::Draw(FThumbnails* Thumbnails)
+bool FContentBrowser::HasEditor(std::string_view FileName)
 {
-	std::optional<std::filesystem::path> SceneToOpen;
+	return std::any_of(std::begin(NewFileKinds),
+					   std::end(NewFileKinds),
+					   [FileName](const FNewFileKind& Kind) { return HasSuffix(FileName, Kind.Suffix); });
+}
+
+void FContentBrowser::AskForNewFile(std::string_view Suffix, std::string Parent)
+{
+	const auto Kind = std::find_if(std::begin(NewFileKinds),
+								   std::end(NewFileKinds),
+								   [Suffix](const FNewFileKind& Other) { return Other.Suffix == Suffix; });
+	NewFile = {std::string(Suffix), std::move(Parent), {}, {}, false};
+	// A child is likely a variant of its parent.
+	const std::string Base = !NewFile.Parent.empty() ? PathToUtf8(PathFromUtf8(NewFile.Parent).stem()) + "Child"
+							 : Kind != std::end(NewFileKinds) ? Kind->DefaultName
+															  : "New";
+	NewFile.Name = Base;
+	std::error_code Error;
+	for (int32 Number = 2; std::filesystem::exists(Root / PathFromUtf8(GetPath(NewFile.Name + NewFile.Suffix)), Error);
+		 ++Number)
+	{
+		NewFile.Name = Base + std::to_string(Number);
+	}
+	bOpenNewFile = true;
+}
+
+std::optional<FContentRequest> FContentBrowser::DrawNewFilePopup()
+{
+	if (std::exchange(bOpenNewFile, false))
+	{
+		ImGui::OpenPopup(NewFilePopupName);
+	}
+	std::optional<FContentRequest> Request;
+	if (!ImGui::BeginPopupModal(NewFilePopupName, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+	{
+		return Request;
+	}
+	if (NewFile.Parent.empty())
+	{
+		ImGui::TextUnformatted("Name of the new file:");
+	}
+	else
+	{
+		ImGui::Text("Name of the child of %s:", NewFile.Parent.c_str());
+	}
+	// Also once more after a name that was refused, which Enter has ended the typing of.
+	if (ImGui::IsWindowAppearing() || std::exchange(NewFile.bFocusName, false))
+	{
+		ImGui::SetKeyboardFocusHere();
+	}
+	const bool bEnter = EditorInputText("##Name",
+										NewFile.Name,
+										static_cast<ImGuiInputTextFlags>(ImGuiInputTextFlags_EnterReturnsTrue) |
+											ImGuiInputTextFlags_AutoSelectAll);
+	ImGui::SameLine();
+	ImGui::TextDisabled("%s", NewFile.Suffix.c_str());
+	if (!NewFile.Error.empty())
+	{
+		ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s", NewFile.Error.c_str());
+	}
+	if (ImGui::Button("Create") || bEnter)
+	{
+		const std::string Path = GetPath(NewFile.Name + NewFile.Suffix);
+		std::error_code Error;
+		// Names only: no folders, and nothing that is none on some system.
+		if (NewFile.Name.empty() || NewFile.Name.find_first_of("/\\:*?\"<>|#") != std::string::npos ||
+			FAssetManager::NormalizeReference(Path) != Path)
+		{
+			NewFile.Error = "This cannot be the name of a file";
+		}
+		else if (std::filesystem::exists(Root / PathFromUtf8(Path), Error))
+		{
+			NewFile.Error = "There is a file of this name already";
+		}
+		else
+		{
+			Request = {EContentRequest::Create, Path, NewFile.Parent};
+			ImGui::CloseCurrentPopup();
+		}
+		NewFile.bFocusName = !Request;
+	}
+	ImGui::SameLine();
+	if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape))
+	{
+		ImGui::CloseCurrentPopup();
+	}
+	ImGui::EndPopup();
+	return Request;
+}
+
+std::optional<FContentRequest> FContentBrowser::Draw(FThumbnails* Thumbnails)
+{
+	std::optional<FContentRequest> Request;
 	if (!ImGui::Begin(ContentBrowserPanelName))
 	{
 		ImGui::End();
-		return SceneToOpen;
+		return Request;
 	}
 	if (ImGui::GetTime() >= NextRefreshTime)
 	{
@@ -256,27 +366,51 @@ std::optional<std::filesystem::path> FContentBrowser::Draw(FThumbnails* Thumbnai
 				}
 				if (Entry.bFolder)
 				{
-					FolderToOpen = GetPath(Entry);
+					FolderToOpen = GetPath(Entry.Name);
 				}
-				else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && Entry.Name.ends_with(SceneSuffix))
+				else if (ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
 				{
-					SceneToOpen = Root / PathFromUtf8(GetPath(Entry));
+					if (Entry.Name.ends_with(SceneSuffix))
+					{
+						Request = {EContentRequest::OpenScene, GetPath(Entry.Name), {}};
+					}
+					else if (HasEditor(Entry.Name))
+					{
+						Request = {EContentRequest::OpenAsset, GetPath(Entry.Name), {}};
+					}
 				}
 			}
 		}
+		if (ImGui::BeginPopupContextWindow("##FolderMenu",
+										   static_cast<ImGuiPopupFlags>(ImGuiPopupFlags_MouseButtonRight) |
+											   ImGuiPopupFlags_NoOpenOverItems))
+		{
+			for (const FNewFileKind& Kind : NewFileKinds)
+			{
+				if (ImGui::MenuItem((std::string(Kind.Label) + "...").c_str()))
+				{
+					AskForNewFile(Kind.Suffix);
+				}
+			}
+			ImGui::EndPopup();
+		}
 	}
 	ImGui::EndChild();
+	if (std::optional<FContentRequest> Created = DrawNewFilePopup())
+	{
+		Request = std::move(Created);
+	}
 	ImGui::End();
 	if (FolderToOpen)
 	{
 		OpenFolder(*FolderToOpen);
 	}
-	return SceneToOpen;
+	return Request;
 }
 
-bool FContentBrowser::DrawTile(const FEntry& Entry, FThumbnails* Thumbnails) const
+bool FContentBrowser::DrawTile(const FEntry& Entry, FThumbnails* Thumbnails)
 {
-	const std::string Path = GetPath(Entry);
+	const std::string Path = GetPath(Entry.Name);
 	const ImVec2 TileSize = GetTileSize();
 	const float Margin = std::floor(TileMargin * ImGui::GetFontSize());
 	const ImVec2 Min = ImGui::GetCursorScreenPos();
@@ -284,6 +418,14 @@ bool FContentBrowser::DrawTile(const FEntry& Entry, FThumbnails* Thumbnails) con
 	constexpr ImGuiSelectableFlags Flags = static_cast<ImGuiSelectableFlags>(ImGuiSelectableFlags_AllowDoubleClick) |
 										   ImGuiSelectableFlags_NoPadWithHalfSpacing;
 	const bool bClicked = ImGui::Selectable("##Tile", false, Flags, TileSize);
+	if (IsMaterialFileName(Entry.Name) && ImGui::BeginPopupContextItem("##FileMenu"))
+	{
+		if (ImGui::MenuItem("Create Child Material..."))
+		{
+			AskForNewFile(MaterialFileSuffix, Path);
+		}
+		ImGui::EndPopup();
+	}
 	ImGui::PopID();
 	if (!Entry.bFolder && ImGui::BeginDragDropSource())
 	{

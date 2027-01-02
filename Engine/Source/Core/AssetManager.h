@@ -39,6 +39,21 @@ using FAssetReader = std::function<FAssetFinisher(const std::filesystem::path& F
 /** The same for one part of a file (FAssetPartLoader). */
 using FAssetPartReader = std::function<FAssetFinisher(const std::filesystem::path& File, std::string_view Part)>;
 
+/** An asset and how scenes name it. */
+struct FAssetKey
+{
+	EAssetType Type = EAssetType::Mesh;
+	std::string Reference;
+
+	auto operator<=>(const FAssetKey&) const = default;
+};
+
+/**
+ * The assets that the one in a file is made of, such as the textures of a material. Called from any thread, several at
+ * once.
+ */
+using FAssetNeedLister = std::function<std::vector<FAssetKey>(const std::filesystem::path& File)>;
+
 /** The names of all the parts a file has for an FAssetPartLoader; none if it is no such file. */
 using FAssetPartLister = std::function<std::vector<std::string>(const std::filesystem::path& File)>;
 
@@ -79,6 +94,14 @@ public:
 	void SetReader(EAssetType Type, FAssetReader Reader);
 	/** The same for parts of files; see SetPartLoader. */
 	void SetPartReader(EAssetType Type, FAssetPartReader Reader, FAssetPartLister Lister = {});
+
+	/**
+	 * Installs (or replaces) what says which other assets one of this type is made of. Whoever loads in the background
+	 * loads those first, so that the finisher finds them.
+	 */
+	void SetNeedLister(EAssetType Type, FAssetNeedLister Lister);
+	/** What reads the needs of a reference, for any thread to call; empty if its type has none. */
+	std::function<std::vector<FAssetKey>()> MakeNeedsTask(EAssetType Type, std::string_view Reference) const;
 
 	bool HasLoader(EAssetType Type) const;
 
@@ -121,6 +144,12 @@ public:
 	/** Id for a reference that is already loaded or registered, without loading anything. */
 	uint32 Find(EAssetType Type, std::string_view Reference) const;
 
+	/** All loaded and registered assets of a type, by their references. */
+	const std::map<std::string, uint32, std::less<>>& GetAssets(EAssetType Type) const
+	{
+		return GetTable(Type).IdsByReference;
+	}
+
 	/** Number of loaded and registered assets of a type. */
 	uint32 GetNumAssets(EAssetType Type) const;
 
@@ -145,6 +174,7 @@ private:
 		/** Empty for loaders that come in one piece. */
 		FAssetReader Reader;
 		FAssetPartReader PartReader;
+		FAssetNeedLister NeedLister;
 		std::map<std::string, uint32, std::less<>> IdsByReference;
 		std::unordered_map<uint32, std::string> ReferencesById;
 	};

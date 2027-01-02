@@ -12,11 +12,13 @@
 #include "Editor/CodeBuild.h"
 #include "Editor/EditorGameplay.h"
 #include "Editor/EditorLog.h"
+#include "Editor/EditorMaterials.h"
 #include "Editor/ContentBrowser.h"
 #include "Editor/EditorPanels.h"
 #include "Editor/EditorSession.h"
 #include "Editor/GameBuild.h"
 #include "Editor/LandscapePanel.h"
+#include "Editor/MaterialEditor.h"
 #include "Editor/PlaceActors.h"
 #include "Editor/ProjectSettingsPanel.h"
 #include "Editor/Thumbnails.h"
@@ -29,6 +31,7 @@
 
 #include <nvrhi/nvrhi.h>
 
+#include <array>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -96,7 +99,7 @@ struct FEditorDesc
 	std::filesystem::path PlayerExecutable;
 	/** The installed .NET, whose runtime exports of games with C# scripts get (FGameExportDesc::DotNetRoot). */
 	std::filesystem::path DotNetRoot;
-	/** How to compile the game's C++ code; by default it cannot be compiled, only loaded. */
+	/** How to compile the game's C++ code and materials; by default they cannot be compiled, only loaded. */
 	FGameBuildSettings GameBuild;
 	/**
 	 * Called with the project's settings when they changed in the Project Settings window, for what uses them outside
@@ -256,6 +259,8 @@ public:
 	static constexpr double CodeWatchSeconds = 1.0;
 	/** How often it looks whether the files of prefabs have changed that the scene has instances of. */
 	static constexpr double PrefabWatchSeconds = 1.0;
+	/** And how often whether those of materials have. */
+	static constexpr double MaterialWatchSeconds = 1.0;
 
 	/**
 	 * The command that builds the game's script assemblies, such as dotnet build on the project's script project
@@ -303,6 +308,22 @@ public:
 	bool CanGoBack() const { return !OpenedFrom.empty() && !IsPlaying(); }
 	void GoBack();
 
+	// ---- Files with an editor of their own ----
+
+	/**
+	 * Opens a file of the project, such as a material, in the window that edits files of its kind. False if there is
+	 * none for it (FContentBrowser::HasEditor).
+	 */
+	bool OpenAsset(const std::string& Path);
+
+	/**
+	 * Makes a new file, of the kind that its name says, and opens it. Parent is the one that it is a child of, or
+	 * empty. False, logging why, if it cannot be written.
+	 */
+	bool CreateAsset(const std::string& Path, const std::string& Parent = {});
+
+	FMaterialEditor& GetMaterialEditor() { return MaterialEditor; }
+
 	// ---- Game export ----
 
 	/** True if games can be exported: the editor knows the Player app (FEditorDesc::PlayerExecutable). */
@@ -326,10 +347,10 @@ public:
 	void UpdatePoses();
 
 	/**
-	 * Shows the scene's particle systems as they are when they have played for Seconds, unless the game plays: for
-	 * whoever draws the scene without frames before.
+	 * Shows the scene's particle systems and materials as they are when they have played for Seconds, unless the game
+	 * plays: for whoever draws the scene without frames before.
 	 */
-	void ShowParticlesAfter(float Seconds);
+	void ShowEffectsAfter(float Seconds);
 
 	FEditorSession& GetSession() { return *Session; }
 	FEditorLog& GetLog() { return Log; }
@@ -347,6 +368,7 @@ public:
 	/** What reads scenes in the background for the game that plays; null while none does. */
 	FLevelLoader* GetLevelLoader() { return Levels.get(); }
 	const FTypeRegistry& GetTypes() const { return Types; }
+	FEditorMaterials& GetMaterials() { return Materials; }
 	FViewportPanel& GetViewport() { return Viewport; }
 	FContentBrowser& GetContentBrowser() { return ContentBrowser; }
 	FAnimationPanel& GetAnimationPanel() { return AnimationPanel; }
@@ -406,6 +428,8 @@ private:
 	/** Runs Action now, or after asking when the scene has unsaved changes. */
 	void RunOrConfirm(EPendingAction Action);
 	void RunAction(EPendingAction Action);
+	/** What changes would be lost by Action: "the scene", and for Quit the files in the asset editors. */
+	std::vector<std::string> GetUnsaved(EPendingAction Action) const;
 	void Save();
 	/** Saves to File, which becomes the scene's file, and logs the outcome. */
 	void SaveAs(const std::filesystem::path& File);
@@ -429,6 +453,8 @@ private:
 	FRenderDevice& Device;
 	FEditorLog Log;
 	FTypeRegistry Types;
+	/** Before the assets, which load them. */
+	FEditorMaterials Materials;
 	FAssetManager Assets;
 	std::unique_ptr<FRenderer> Renderer;
 	FAnimationLibrary Animations;
@@ -447,6 +473,9 @@ private:
 	FAnimationPanel AnimationPanel;
 	FContentBrowser ContentBrowser;
 	FThumbnails Thumbnails;
+	FMaterialEditor MaterialEditor;
+	/** All windows that edit a kind of files. */
+	std::array<FAssetEditor*, 1> AssetEditors{&MaterialEditor};
 	FPlaceActorsPanel PlaceActors;
 	FLandscapePanel LandscapePanel;
 	FLandscapeSculptor LandscapeSculptor;
@@ -472,6 +501,10 @@ private:
 	FInputState GameInput;
 	double SecondsSinceCodeWatch = 0.0;
 	double SecondsSincePrefabWatch = 0.0;
+	double SecondsSinceMaterialWatch = 0.0;
+	/** What the materials in the viewport move with: while editing, and how long the game has played without pauses. */
+	double EditSeconds = 0.0;
+	double PlaySeconds = 0.0;
 	FProcessDesc ScriptBuildCommand;
 	std::unique_ptr<FCodeBuild> CodeBuild;
 	std::optional<bool> bLastCompileSucceeded;

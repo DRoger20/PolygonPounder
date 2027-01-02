@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Editor/FileChooser.h"
 #include "Editor/ProjectSettings.h"
 
 #include <imgui.h>
@@ -63,10 +64,7 @@ private:
 	void DrawMappings(const char* AddLabel, const char* NewName, std::vector<TMapping>& Mappings);
 	/** A button with the name of a key, which opens a list of all of them. */
 	void EditKey(std::string& Key, bool bWithAxes, float Width);
-	/** A list of the project's files with one of the endings, and of no file, which NoneLabel stands for. */
-	void EditFile(std::string& Path, const char* NoneLabel, std::initializer_list<std::string_view> Endings);
 
-	std::filesystem::path ProjectRoot;
 	FProjectSettings Settings;
 	bool bOpen = false;
 	bool bFocus = false;
@@ -74,8 +72,7 @@ private:
 	double SecondsSinceWatch = 0.0;
 	/** Why the last change was not taken; empty since one was. */
 	std::string Refusal;
-	/** The files of the list that is open, read when it opens. */
-	std::vector<std::string> Files;
+	FFileChooser FileChooser;
 	ImGuiTextFilter KeyFilter;
 	/** What is typed for the next entry of ExportIgnore. */
 	std::string NewIgnored;

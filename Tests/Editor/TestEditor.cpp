@@ -44,6 +44,8 @@ struct FEditorFixture
 	FFakeNavigation* Navigation = nullptr;
 	/** Set before Init to hear when the project's settings changed. */
 	std::function<void(const FProject&)> ProjectChanged;
+	/** Set before Init to let the editor compile materials: PP_SHADER_COMPILER. */
+	std::string ShaderCompiler;
 	/** Set before Init to give the editor a stand-in Player app (a small file: exports copy it, nothing runs it). */
 	bool bFakePlayer = false;
 	std::filesystem::path PlayerFolder = std::filesystem::temp_directory_path() / "pp_editor_player";
@@ -66,6 +68,7 @@ struct FEditorFixture
 		Desc.TargetFormat = nvrhi::Format::RGBA8_UNORM;
 		Desc.PlaySystems = PlaySystems;
 		Desc.ProjectChanged = ProjectChanged;
+		Desc.GameBuild.ShaderCompiler = ShaderCompiler;
 		if (bFakeNavigation)
 		{
 			Desc.Navigation = [this](const FRenderer&)
@@ -2248,6 +2251,46 @@ TEST_CASE("Prefab files dragged from the Content Browser onto the viewport are p
 	Fixture.DragAndDrop(*Notes, Drop);
 	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Error, "Cannot place 'Notes.txt'") == 1);
 	CHECK(Session.GetSelection() == Placed);
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("A material dragged from the Content Browser onto a mesh is the mesh's from then on")
+{
+	FEditorFixture Fixture;
+	Fixture.ShaderCompiler = PP_SHADER_COMPILER;
+	if (!Fixture.Init())
+	{
+		MESSAGE("No Vulkan device available - skipped: " << GetTestDeviceFailure());
+		return;
+	}
+	std::ofstream(Fixture.Project / "Glow.material") << R"({ "Format": "PolygonPounderMaterial", "Version": 1,
+		"Shading": "Unlit", "Material": { "Inputs": { "EmissiveColor": [0, 1, 0] } }, "Nodes": [] })";
+	REQUIRE(Fixture.Editor->OpenScene("Level.scene.json"));
+	Fixture.Editor->GetContentBrowser().Refresh();
+	Fixture.Editor->GetViewport().GetCamera().Frame(glm::vec3(0.0f), 1.0f);
+	Fixture.Frames(3);
+	FEditorSession& Session = Fixture.Editor->GetSession();
+	const auto GetMaterial = [&]
+	{ return Session.GetScene().GetRegistry().GetComponent<FMeshRendererComponent>(Fixture.Find("Box")).MaterialId; };
+	const std::optional<glm::vec2> Tile = Fixture.FindTile("Glow.material");
+	REQUIRE(Tile.has_value());
+
+	// Beside all meshes it is nobody's.
+	const ImRect Rect = Fixture.GetViewportRect();
+	Fixture.DragAndDrop(*Tile, glm::vec2(Rect.Max.x - 10.0f, Rect.Max.y - 10.0f));
+	CHECK(GetMaterial() == InvalidMaterialId);
+	CHECK_FALSE(Session.CanUndo());
+	CHECK(CountLogLines(*Fixture.Editor, ELogVerbosity::Warning, "There is no mesh") == 1);
+
+	// So that it is no double click, which opens it.
+	Fixture.Frames(60);
+	Fixture.DragAndDrop(*Tile, Fixture.GetViewportCenter());
+	CHECK(GetMaterial() != InvalidMaterialId);
+	CHECK(Fixture.Editor->GetAssets().GetAssetPath(EAssetType::Material, GetMaterial()) == "Glow.material");
+	CHECK(Session.GetSelection() == Fixture.Find("Box"));
+	CHECK(Session.GetUndoDescription() == "Set Material");
+	Fixture.PressCtrlShortcut(ImGuiKey_Z);
+	CHECK(GetMaterial() == InvalidMaterialId);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

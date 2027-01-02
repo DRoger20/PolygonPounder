@@ -37,14 +37,6 @@ constexpr double LoadingBudget = 0.012;
 
 using FClock = std::chrono::steady_clock;
 
-struct FAssetKey
-{
-	EAssetType Type = EAssetType::Mesh;
-	std::string Reference;
-
-	auto operator<=>(const FAssetKey&) const = default;
-};
-
 /** Notes what a document asks for instead of loading it. */
 class FAssetCollector final : public IAssetResolver
 {
@@ -64,6 +56,8 @@ public:
 	FPrefabLibrary* GetPrefabs() override { return &Prefabs; }
 
 	std::set<FAssetKey> Assets;
+	/** For those of Assets that are made of others, which are in there too. */
+	std::map<FAssetKey, std::vector<FAssetKey>> Needs;
 	FPrefabLibrary Prefabs;
 };
 
@@ -86,9 +80,30 @@ std::filesystem::file_time_type GetFileTime(const std::filesystem::path& File)
 	return Error ? std::filesystem::file_time_type{} : Time;
 }
 
-FLevelFile ReadLevel(const FTypeRegistry& Types, const std::filesystem::path& ProjectRoot, std::string Reference)
+/** Adds the assets that the collected ones are made of. */
+void CollectNeeds(const FAssetManager& Assets, FAssetCollector& Collector)
+{
+	std::vector<FAssetKey> Open(Collector.Assets.begin(), Collector.Assets.end());
+	while (!Open.empty())
+	{
+		const FAssetKey Key = std::move(Open.back());
+		Open.pop_back();
+		const std::function<std::vector<FAssetKey>()> ListNeeds = Assets.MakeNeedsTask(Key.Type, Key.Reference);
+		for (FAssetKey& Need : ListNeeds ? ListNeeds() : std::vector<FAssetKey>())
+		{
+			if (Collector.Assets.insert(Need).second)
+			{
+				Open.push_back(Need);
+			}
+			Collector.Needs[Key].push_back(std::move(Need));
+		}
+	}
+}
+
+FLevelFile ReadLevel(const FTypeRegistry& Types, const FAssetManager& Assets, std::string Reference)
 {
 	FLevelFile Level;
+	const std::filesystem::path& ProjectRoot = Assets.GetProjectRoot();
 	const std::filesystem::path File = ProjectRoot / PathFromUtf8(Reference);
 	Level.Reference = std::move(Reference);
 	// The time first: a file written meanwhile is read again rather than never.
@@ -116,6 +131,7 @@ FLevelFile ReadLevel(const FTypeRegistry& Types, const std::filesystem::path& Pr
 				Level.Parts.push_back(std::move(*Part));
 			}
 		});
+	CollectNeeds(Assets, *Level.Needs);
 	return Level;
 }
 } // namespace
@@ -138,6 +154,8 @@ struct FLevelLoader::FImpl
 	{
 		FAssetKey Key;
 		FAssetFinisher Finisher;
+		/** What has to be finished before. */
+		std::vector<FAssetKey> Needs;
 	};
 
 	const FTypeRegistry& Types;
@@ -147,6 +165,8 @@ struct FLevelLoader::FImpl
 	std::set<FAssetKey> Reading;
 	/** Assets that only the main thread can load. */
 	std::deque<FAssetKey> Whole;
+	/** Those that were read before all that they need. */
+	std::vector<FReadAsset> Waiting;
 
 	std::string LoadingScene;
 	/** What the game asked for and is not ready yet. */
@@ -226,7 +246,7 @@ struct FLevelLoader::FImpl
 		AddWork(
 			[this, Reference]()
 			{
-				FLevelFile Level = ReadLevel(Types, Assets.GetProjectRoot(), Reference);
+				FLevelFile Level = ReadLevel(Types, Assets, Reference);
 				{
 					const std::lock_guard<std::mutex> Lock(Mutex);
 					ReadLevels.push_back(std::move(Level));
@@ -260,6 +280,7 @@ struct FLevelLoader::FImpl
 		{
 			FAssetKey Key;
 			std::function<FAssetFinisher()> Read;
+			std::vector<FAssetKey> Needs;
 		};
 		std::map<std::string, std::vector<FTask>> TasksByFile;
 		for (const FAssetKey& Key : File.Needs->Assets)
@@ -273,7 +294,8 @@ struct FLevelLoader::FImpl
 				std::function<FAssetFinisher()> Read = Assets.MakeReadTask(Key.Type, Key.Reference);
 				if (Read)
 				{
-					TasksByFile[Key.Reference.substr(0, Key.Reference.find('#'))].push_back({Key, std::move(Read)});
+					TasksByFile[Key.Reference.substr(0, Key.Reference.find('#'))].push_back(
+						{Key, std::move(Read), std::move(File.Needs->Needs[Key])});
 				}
 				else if (Assets.HasLoader(Key.Type) && Key.Reference.find('#') == std::string::npos)
 				{
@@ -305,7 +327,7 @@ struct FLevelLoader::FImpl
 					std::vector<FReadAsset> Results;
 					for (const FTask& Task : FileTasks)
 					{
-						Results.push_back({Task.Key, Task.Read()});
+						Results.push_back({Task.Key, Task.Read(), Task.Needs});
 					}
 					{
 						const std::lock_guard<std::mutex> Lock(Mutex);
@@ -325,9 +347,31 @@ struct FLevelLoader::FImpl
 		}
 	}
 
+	void FinishAsset(const FReadAsset& Asset)
+	{
+		Assets.Finish(Asset.Key.Type, Asset.Key.Reference, Asset.Finisher);
+		TakeAsset(Asset.Key);
+	}
+
+	/** Whether something that an asset needs is still to come. */
+	bool HasToWait(const FReadAsset& Asset) const
+	{
+		return std::any_of(
+			Asset.Needs.begin(), Asset.Needs.end(), [this](const FAssetKey& Need) { return Reading.contains(Need); });
+	}
+
 	/** Takes one result; false if there is none. */
 	bool TakeResult()
 	{
+		const auto Ready =
+			std::find_if(Waiting.begin(), Waiting.end(), [this](const FReadAsset& Asset) { return !HasToWait(Asset); });
+		if (Ready != Waiting.end())
+		{
+			const FReadAsset Asset = std::move(*Ready);
+			Waiting.erase(Ready);
+			FinishAsset(Asset);
+			return true;
+		}
 		std::optional<FLevelFile> File;
 		std::optional<FReadAsset> Asset;
 		{
@@ -351,8 +395,14 @@ struct FLevelLoader::FImpl
 		if (Asset)
 		{
 			WorkAdded.notify_all();
-			Assets.Finish(Asset->Key.Type, Asset->Key.Reference, Asset->Finisher);
-			TakeAsset(Asset->Key);
+			if (HasToWait(*Asset))
+			{
+				Waiting.push_back(std::move(*Asset));
+			}
+			else
+			{
+				FinishAsset(*Asset);
+			}
 			return true;
 		}
 		if (!Whole.empty())

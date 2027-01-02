@@ -2,6 +2,7 @@
 
 #include "Core/Components.h"
 #include "Core/Log.h"
+#include "Core/Material.h"
 #include "Core/Prefab.h"
 #include "Core/Skeleton.h"
 #include "Core/WidgetLayout.h"
@@ -1630,7 +1631,7 @@ void FViewportPanel::Place(FEditorSession& Session,
 
 void FViewportPanel::AcceptDrops(FEditorSession& Session,
 								 const FRenderer& Renderer,
-								 const FAssetManager* Assets,
+								 FAssetManager* Assets,
 								 const glm::vec2& Origin)
 {
 	if (!ImGui::BeginDragDropTargetCustom(ImRect(Origin.x, Origin.y, Origin.x + ImageSize.x, Origin.y + ImageSize.y),
@@ -1657,6 +1658,12 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session,
 	if (const ImGuiPayload* Payload = ImGui::AcceptDragDropPayload(EditorDragAsset))
 	{
 		const std::string Path = ReadAssetPayload(*Payload);
+		if (IsMaterialFileName(Path))
+		{
+			GiveMaterial(Session, Renderer, Assets, Path, glm::vec2(Mouse.x - Origin.x, Mouse.y - Origin.y));
+			ImGui::EndDragDropTarget();
+			return;
+		}
 		FPrefabDocumentResult Loaded = Session.LoadFile(
 			Assets != nullptr ? Assets->GetProjectRoot() : std::filesystem::path(), MakeProjectPath(Assets, Path));
 		for (const std::string& Warning : Loaded.Warnings)
@@ -1678,14 +1685,45 @@ void FViewportPanel::AcceptDrops(FEditorSession& Session,
 	ImGui::EndDragDropTarget();
 }
 
+void FViewportPanel::GiveMaterial(FEditorSession& Session,
+								  const FRenderer& Renderer,
+								  FAssetManager* Assets,
+								  const std::string& Path,
+								  const glm::vec2& Pixel) const
+{
+	const std::optional<FSurfaceHit> Surface = FindSurface(Session.GetScene(), Renderer, Pixel);
+	FRegistry& Registry = Session.GetScene().GetRegistry();
+	if (!Surface || Assets == nullptr || !Registry.HasComponent<FMeshRendererComponent>(Surface->Entity))
+	{
+		PP_LOG(Editor, Warning, "There is no mesh where '%s' was dropped", Path.c_str());
+		return;
+	}
+	const FMaterialId Material = Assets->Load(EAssetType::Material, Path);
+	if (Material != InvalidMaterialId)
+	{
+		Registry.GetComponent<FMeshRendererComponent>(Surface->Entity).MaterialId = Material;
+		Session.Select(Surface->Entity);
+		Session.MarkModified("Set Material");
+		Session.Commit();
+	}
+}
+
+std::optional<FSurfaceHit>
+FViewportPanel::FindSurface(const FScene& Scene, const FRenderer& Renderer, const glm::vec2& Pixel) const
+{
+	const glm::vec2 Size = glm::max(ImageSize, glm::vec2(1.0f));
+	const glm::vec2 Ndc(Pixel.x / Size.x * 2.0f - 1.0f, 1.0f - Pixel.y / Size.y * 2.0f);
+	return Renderer.Raycast(
+		Scene, Camera.GetPosition(), Camera.GetRayDirection(Ndc, Size.x / Size.y), Camera.Lens.FarPlane);
+}
+
 FPlacement FViewportPanel::GetPlacement(const FScene& Scene, const FRenderer& Renderer, const glm::vec2& Pixel) const
 {
 	const glm::vec2 Size = glm::max(ImageSize, glm::vec2(1.0f));
 	const glm::vec2 Ndc(Pixel.x / Size.x * 2.0f - 1.0f, 1.0f - Pixel.y / Size.y * 2.0f);
 	FPlacement Place;
 	Place.Offset.Widget = (Pixel - Size * 0.5f) / GetWidgetScale(Size);
-	const std::optional<FSurfaceHit> Surface = Renderer.Raycast(
-		Scene, Camera.GetPosition(), Camera.GetRayDirection(Ndc, Size.x / Size.y), Camera.Lens.FarPlane);
+	const std::optional<FSurfaceHit> Surface = FindSurface(Scene, Renderer, Pixel);
 	Place.Offset.World = Surface ? Surface->Position : Camera.GetGroundPoint(Ndc, Size.x / Size.y);
 	Place.Normal = Surface ? Surface->Normal : glm::vec3(0.0f, 1.0f, 0.0f);
 	return Place;

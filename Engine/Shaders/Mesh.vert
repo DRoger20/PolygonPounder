@@ -3,6 +3,7 @@
 
 #include "Object.glsl"
 #include "View.glsl"
+#include "WorldDirections.glsl"
 
 layout(location = 0) in vec3 InPosition;
 layout(location = 1) in vec3 InNormal;
@@ -22,12 +23,7 @@ void main()
 	const vec4 WorldPosition = World * vec4(InPosition, 1.0);
 	OutWorldPosition = WorldPosition.xyz;
 	gl_Position = View.ViewProjection * WorldPosition;
-	// The inverse transpose keeps normals perpendicular under non-uniform scale.
-	const mat3 Linear = mat3(World);
-	OutWorldNormal = transpose(inverse(Linear)) * InNormal;
+	GetWorldDirections(World, InNormal, InTangent, OutWorldNormal, OutWorldTangent);
 	OutUV = InUV * Objects[InObject].UVScale;
-	// Tangents follow the surface, so they take the world matrix itself. A mirroring matrix flips the handedness of
-	// the cross product, which the sign undoes.
-	OutWorldTangent = vec4(Linear * InTangent.xyz, determinant(Linear) < 0.0 ? -InTangent.w : InTangent.w);
 	OutObject = InObject;
 }

@@ -1,6 +1,7 @@
 #include "Editor/ProjectSettings.h"
 
 #include "Core/GameExport.h"
+#include "Core/Material.h"
 #include "Core/PathUtf8.h"
 #include "Core/SaveGameStore.h"
 
@@ -168,7 +169,7 @@ std::vector<std::string> ListProjectFiles(const std::filesystem::path& ProjectRo
 		std::error_code TypeError;
 		if (It->is_directory(TypeError))
 		{
-			const bool bMade = Name == "bin" || Name == "obj" || Name == "Intermediate" || Name == "Binaries" ||
+			const bool bMade = Name == "bin" || Name == "obj" || Name == IntermediateFolderName || Name == "Binaries" ||
 							   (Name == SavedFolderName && It.depth() == 0) || Exists(Path / GameExportManifestName);
 			if (bMade || Name.starts_with('.'))
 			{

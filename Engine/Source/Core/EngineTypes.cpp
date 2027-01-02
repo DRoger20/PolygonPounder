@@ -168,6 +168,9 @@ void RegisterEngineTypes(FTypeRegistry& Types)
 
 	Types.RegisterComponent<FMeshRendererComponent>("MeshRenderer", "Draws a mesh at the entity's transform")
 		.AssetProperty<&FMeshRendererComponent::MeshId>("Mesh", EAssetType::Mesh)
+		.AssetProperty<&FMeshRendererComponent::MaterialId>(
+			"Material", EAssetType::Material, "From the Material Editor; it takes the place of what follows")
+		.Property<&FMeshRendererComponent::CustomData>("CustomData", "Numbers for the material's Custom Data node")
 		.Property<&FMeshRendererComponent::BaseColor>("BaseColor", "Multiplies the texture", EPropertyFlags::Color)
 		.AssetProperty<&FMeshRendererComponent::TextureId>("Texture", EAssetType::Texture, "Base colour texture")
 		.Property<&FMeshRendererComponent::UVScale>("UVScale", "Texture tiling")

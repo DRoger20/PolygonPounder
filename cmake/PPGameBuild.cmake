@@ -60,6 +60,13 @@ PP_MakeJsonArray(PP_GAME_CONFIGURE_JSON -G "${PP_GAME_GENERATOR}" ${PP_GAME_CONF
 PP_MakeJsonArray(PP_GAME_BUILD_JSON ${PP_GAME_BUILD_OPTIONS})
 PP_MakeJsonArray(PP_GAME_NO_SERVERS_JSON ${PP_GAME_NO_SERVERS_OPTIONS})
 
+# What the engine's shaders are compiled with compiles the materials of games too (Editor/MaterialCompiler.h).
+include("${CMAKE_CURRENT_LIST_DIR}/PPShaders.cmake")
+set(PP_GAME_SHADER_COMPILER "")
+if (PP_GLSLANG_VALIDATOR)
+	file(TO_CMAKE_PATH "${PP_GLSLANG_VALIDATOR}" PP_GAME_SHADER_COMPILER)
+endif()
+
 # Games keep the files of each engine build apart, under a name of its own.
 string(SHA256 PP_GAME_BUILD_HASH "${CMAKE_BINARY_DIR}")
 string(SUBSTRING "${PP_GAME_BUILD_HASH}" 0 8 PP_GAME_BUILD_HASH)
@@ -71,6 +78,7 @@ file(GENERATE OUTPUT "${PP_PROGRAM_DIR}/GameBuild.json" CONTENT
 	\"Version\": 1,
 	\"Name\": \"$<CONFIG>-${PP_GAME_BUILD_HASH}\",
 	\"CMake\": \"${CMAKE_COMMAND}\",
+	\"ShaderCompiler\": \"${PP_GAME_SHADER_COMPILER}\",
 	\"Configure\": ${PP_GAME_CONFIGURE_JSON},
 	\"Build\": ${PP_GAME_BUILD_JSON},
 	\"NoServers\": ${PP_GAME_NO_SERVERS_JSON}

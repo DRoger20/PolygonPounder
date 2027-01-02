@@ -635,18 +635,18 @@ TEST_CASE("The log and content panels draw without input changing anything")
 	REQUIRE_FALSE(Browser.GetEntries().empty());
 
 	FHeadlessImGui Ui;
-	std::optional<std::filesystem::path> SceneToOpen;
+	std::optional<FContentRequest> Request;
 	for (int32 Frame = 0; Frame < 3; ++Frame)
 	{
 		Ui.Frame(
 			[&]
 			{
 				DrawOutputLogPanel(Log);
-				SceneToOpen = Browser.Draw();
+				Request = Browser.Draw();
 			});
 	}
 	CHECK(Log.GetNumLines() == 200);
-	CHECK_FALSE(SceneToOpen.has_value());
+	CHECK_FALSE(Request.has_value());
 	CHECK(Browser.GetFolder().empty());
 }
 

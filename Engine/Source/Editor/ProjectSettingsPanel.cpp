@@ -248,7 +248,7 @@ const char* LexToString(EProjectSettingsPage Page)
 }
 
 FProjectSettingsPanel::FProjectSettingsPanel(std::filesystem::path InProjectRoot)
-	: ProjectRoot(std::move(InProjectRoot)), Settings(ProjectRoot)
+	: Settings(InProjectRoot), FileChooser(std::move(InProjectRoot))
 {
 }
 
@@ -395,13 +395,13 @@ void FProjectSettingsPanel::DrawMapsAndModes(const FClassRegistry& Classes, FPro
 {
 	ImGui::PushID("StartScene");
 	BeginPropertyRow("Start Scene", "What the game opens first, and the editor too");
-	EditFile(Project.StartScene, "None", {".scene.json"});
+	FileChooser.Edit("##Value", Project.StartScene, "None", {".scene.json"});
 	ImGui::PopID();
 	ImGui::PushID("LoadingScene");
 	BeginPropertyRow("Loading Scene",
 					 "What plays while another scene is read that the game opens: a picture with a ProgressBar that "
 					 "has ShowsLoading, for example. Without one, the last image stays meanwhile");
-	EditFile(Project.LoadingScene, "None", {".scene.json"});
+	FileChooser.Edit("##Value", Project.LoadingScene, "None", {".scene.json"});
 	ImGui::PopID();
 	ImGui::PushID("GameMode");
 	BeginPropertyRow("Game Mode",
@@ -420,7 +420,7 @@ void FProjectSettingsPanel::DrawPackaging(FProject& Project)
 	ImGui::PushID("Icon");
 	BeginPropertyRow("Icon", "The image on the game's window and, on Windows, on its program");
 	const std::string DefaultIcon = std::string(DefaultProjectIconName) + ", if there is one";
-	EditFile(Project.Icon, DefaultIcon.c_str(), {".png", ".jpg", ".jpeg", ".bmp", ".tga"});
+	FileChooser.Edit("##Value", Project.Icon, DefaultIcon.c_str(), TextureFileEndings);
 	ImGui::PopID();
 
 	ImGui::PushID("ExportIgnore");
@@ -620,25 +620,5 @@ void FProjectSettingsPanel::EditKey(std::string& Key, bool bWithAxes, float Widt
 		}
 		ImGui::EndChild();
 		ImGui::EndPopup();
-	}
-}
-
-void FProjectSettingsPanel::EditFile(std::string& Path,
-									 const char* NoneLabel,
-									 std::initializer_list<std::string_view> Endings)
-{
-	if (ImGui::BeginCombo("##Value", Path.empty() ? NoneLabel : Path.c_str()))
-	{
-		if (ImGui::IsWindowAppearing())
-		{
-			Files = ListProjectFiles(ProjectRoot, Endings);
-		}
-		ChooseFrom(Files, NoneLabel, Path);
-		ImGui::EndCombo();
-	}
-	std::error_code Error;
-	if (!Path.empty() && !std::filesystem::exists(ProjectRoot / PathFromUtf8(Path), Error))
-	{
-		TextInColor(WarningColor, "There is no such file.");
 	}
 }

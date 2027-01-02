@@ -3,6 +3,9 @@
 #include "TestChildProcess.h"
 
 #include <chrono>
+#include <filesystem>
+#include <fstream>
+#include <system_error>
 #include <thread>
 
 namespace
@@ -76,6 +79,21 @@ TEST_CASE("A process runs in the working directory it is given")
 	REQUIRE(Output.size() == 2);
 	const std::filesystem::path Reported(std::u8string(Output[0].begin(), Output[0].end()));
 	CHECK(std::filesystem::equivalent(Reported, Directory));
+}
+
+TEST_CASE("A child process does not hold on to files that were open when it was started")
+{
+	const std::filesystem::path File = std::filesystem::temp_directory_path() / "pp_process_open_file.txt";
+	std::ofstream Stream(File);
+	const std::unique_ptr<FProcess> Process = FProcess::Start(MakeTestChild(0, {"sleep"}));
+	REQUIRE(Process != nullptr);
+	Stream << "Written while the child runs";
+	Stream.close();
+	// On Windows, a file that somebody has open cannot be deleted.
+	std::error_code Error;
+	CHECK(std::filesystem::remove(File, Error));
+	CHECK_MESSAGE(!Error, Error.message());
+	CHECK(Process->IsRunning());
 }
 
 TEST_CASE("A program that cannot be started fails with the reason, and a running one is killed when let go")

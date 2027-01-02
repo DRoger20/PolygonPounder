@@ -44,13 +44,6 @@ bool HasSuffix(std::string_view Name, std::string_view Suffix)
 													  [&ToLower](char A, char B) { return A == ToLower(B); });
 }
 
-bool IsImageFileName(std::string_view Name)
-{
-	return std::any_of(std::begin(ImageSuffixes),
-					   std::end(ImageSuffixes),
-					   [Name](std::string_view Suffix) { return HasSuffix(Name, Suffix); });
-}
-
 /** Says that this thread makes a picture, while it lives. */
 class FWorkScope
 {
@@ -94,6 +87,24 @@ FImageData ShrinkTexture(const FImageData& Image)
 FBounds Join(const FBounds& A, const FBounds& B)
 {
 	return FBounds{glm::min(A.Min, B.Min), glm::max(A.Max, B.Max)};
+}
+
+/** A ball with a material. */
+FJson MakeBallDocument(const std::string& Material)
+{
+	FJson Mesh = FJson::object();
+	Mesh["Mesh"] = "builtin:Sphere";
+	Mesh["Material"] = Material;
+	FJson Entity = FJson::object();
+	Entity["Id"] = 0;
+	Entity["Name"] = "Ball";
+	Entity["Components"]["MeshRenderer"] = std::move(Mesh);
+	FJson Document = FJson::object();
+	Document["Format"] = FSceneSerializer::FormatName;
+	Document["Version"] = FSceneSerializer::FormatVersion;
+	Document["Entities"] = FJson::array();
+	Document["Entities"].push_back(std::move(Entity));
+	return Document;
 }
 
 /** Plays the scene's effects until there is something of them to be seen, and says where that is. */
@@ -183,10 +194,17 @@ struct FThumbnails::FContent
 
 	/** What a model or prefab adds to a scene. */
 	std::optional<FJson> Document;
-	/** All that the document names. The ids of meshes and textures are where they are in the next two. */
+	struct FMaterial
+	{
+		FMaterialInstance Instance;
+		/** Where they are in Textures. */
+		std::vector<uint32> TextureIds;
+	};
+	/** All that the document names. The ids of meshes, textures and materials are where they are in the next three. */
 	FAssetManager Assets;
 	std::vector<FMeshData> Meshes;
 	std::vector<FImageData> Textures;
+	std::vector<FMaterial> Materials;
 	FAnimationLibrary Animations;
 };
 
@@ -203,6 +221,15 @@ public:
 		for (const FImageData& Texture : Content.Textures)
 		{
 			TextureIds.push_back(Renderer.CreateTexture(Texture, /*bGenerateMips*/ true, /*bSRGB*/ true));
+		}
+		for (const FContent::FMaterial& Material : Content.Materials)
+		{
+			std::vector<uint32> Ids;
+			for (const uint32 Id : Material.TextureIds)
+			{
+				Ids.push_back(Id < TextureIds.size() ? TextureIds[Id] : InvalidTextureId);
+			}
+			MaterialIds.push_back(Renderer.CreateMaterial(Material.Instance, Ids));
 		}
 	}
 
@@ -222,6 +249,8 @@ public:
 			case EAssetType::Animation:
 			case EAssetType::Landscape:
 				return Id;
+			case EAssetType::Material:
+				return Id < MaterialIds.size() ? MaterialIds[Id] : InvalidAssetId;
 			case EAssetType::Environment:
 			case EAssetType::Sound:
 			case EAssetType::Font:
@@ -234,22 +263,32 @@ private:
 	FContent& Content;
 	std::vector<uint32> MeshIds;
 	std::vector<uint32> TextureIds;
+	std::vector<uint32> MaterialIds;
 };
 
 FThumbnails::FThumbnails(FRenderDevice& InDevice,
 						 const FTypeRegistry& InTypes,
 						 std::filesystem::path InProjectRoot,
-						 nvrhi::Format TargetFormat)
+						 nvrhi::Format TargetFormat,
+						 FMaterialShaderSource InMaterials)
 	: Device(InDevice), Types(InTypes), ProjectRoot(std::move(InProjectRoot)),
-	  Format(FImGuiRenderer::GetImageFormat(TargetFormat)), CommandList(Device.GetDevice()->createCommandList())
+	  Format(FImGuiRenderer::GetImageFormat(TargetFormat)), Materials(std::move(InMaterials)),
+	  CommandList(Device.GetDevice()->createCommandList())
 {
 }
 
 FThumbnails::~FThumbnails() = default;
 
+bool FThumbnails::IsImage(std::string_view FileName)
+{
+	return std::any_of(std::begin(ImageSuffixes),
+					   std::end(ImageSuffixes),
+					   [FileName](std::string_view Suffix) { return HasSuffix(FileName, Suffix); });
+}
+
 bool FThumbnails::HasPicture(std::string_view FileName)
 {
-	return IsImageFileName(FileName) || IsModelFileName(FileName) || IsPrefabFileName(FileName);
+	return IsImage(FileName) || IsModelFileName(FileName) || IsPrefabFileName(FileName) || IsMaterialFileName(FileName);
 }
 
 bool FThumbnails::IsWorking()
@@ -272,7 +311,7 @@ void FThumbnails::Update(bool bMayDraw)
 	const FWorkScope Scope;
 	for (auto It = Reads.begin(); It != Reads.end();)
 	{
-		const bool bDraws = !IsImageFileName(It->File.Path);
+		const bool bDraws = !IsImage(It->File.Path);
 		if ((bDraws && !bMayDraw) || It->Content.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
 		{
 			++It;
@@ -303,19 +342,21 @@ void FThumbnails::Update(bool bMayDraw)
 		{
 			Reads.push_back({File,
 							 std::async(std::launch::async,
-										[&Types = Types, Root = ProjectRoot, Path = File.Path]
-										{ return Read(Types, Root, Path); })});
+										[&Types = Types, Root = ProjectRoot, Source = Materials, Path = File.Path]
+										{ return Read(Types, Root, Source, Path); })});
 		}
 	}
 }
 
-std::unique_ptr<FThumbnails::FContent>
-FThumbnails::Read(const FTypeRegistry& Types, const std::filesystem::path& ProjectRoot, const std::string& Path)
+std::unique_ptr<FThumbnails::FContent> FThumbnails::Read(const FTypeRegistry& Types,
+														 const std::filesystem::path& ProjectRoot,
+														 const FMaterialShaderSource& Materials,
+														 const std::string& Path)
 {
 	const FWorkScope Scope;
 	const std::filesystem::path File = ProjectRoot / PathFromUtf8(Path);
 	auto Content = std::make_unique<FContent>(ProjectRoot);
-	if (IsImageFileName(Path))
+	if (IsImage(Path))
 	{
 		const std::optional<FImageData> Image = ReadImage(File);
 		if (Image)
@@ -324,7 +365,14 @@ FThumbnails::Read(const FTypeRegistry& Types, const std::filesystem::path& Proje
 		}
 		return Content;
 	}
-	Content->Document = LoadPrefabDocument(ProjectRoot, File).Document;
+	if (IsMaterialFileName(Path))
+	{
+		Content->Document = MakeBallDocument(Path);
+	}
+	else
+	{
+		Content->Document = LoadPrefabDocument(ProjectRoot, File).Document;
+	}
 	if (Content->Document)
 	{
 		RegisterMeshAndTextureAssets(Content->Assets,
@@ -345,6 +393,17 @@ FThumbnails::Read(const FTypeRegistry& Types, const std::filesystem::path& Proje
 										  };
 									  }});
 		RegisterAnimationAssets(Content->Assets, Content->Animations);
+		if (Materials)
+		{
+			RegisterMaterialAssets(
+				Content->Assets,
+				Materials,
+				[&Taken = Content->Materials](const FMaterialInstance& Material, std::span<const FTextureId> Textures)
+				{
+					Taken.push_back({Material, {Textures.begin(), Textures.end()}});
+					return static_cast<uint32>(Taken.size() - 1);
+				});
+		}
 		// Reads all that the document names.
 		FScene Scene;
 		FSceneSerializer(Types, &Content->Assets).Load(Scene, *Content->Document);

@@ -56,6 +56,8 @@ const char* LexToString(EAssetType Type)
 			return "Animation";
 		case EAssetType::Landscape:
 			return "Landscape";
+		case EAssetType::Material:
+			return "Material";
 	}
 	return "Unknown";
 }

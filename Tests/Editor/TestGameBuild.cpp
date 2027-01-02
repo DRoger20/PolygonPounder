@@ -40,7 +40,7 @@ struct FBuildFolder
 };
 
 const char* const GoodSettings = R"({ "Format": "PolygonPounderGameBuild", "Version": 1, "Name": "Debug-1234",
-	"CMake": "/tools/cmake", "Configure": ["-G", "Ninja"], "Build": ["--config", "Debug"],
+	"CMake": "/tools/cmake", "ShaderCompiler": "/tools/glslangValidator", "Configure": ["-G", "Ninja"], "Build": ["--config", "Debug"],
 	"NoServers": ["-nodeReuse:false"] })";
 } // namespace
 
@@ -53,6 +53,7 @@ TEST_CASE("Game build settings are read from the file the engine's build writes"
 	REQUIRE(LoadGameBuildSettings(Folder.Write("GameBuild.json", GoodSettings), Settings, Error));
 	CHECK(Settings.CanBuild());
 	CHECK(Settings.CMake == "/tools/cmake");
+	CHECK(Settings.ShaderCompiler == "/tools/glslangValidator");
 	CHECK(Settings.Name == "Debug-1234");
 	CHECK(Settings.EngineFile == Folder.Path / "PolygonPounder.cmake");
 	CHECK(Settings.ConfigureArguments == std::vector<std::string>{"-G", "Ninja"});

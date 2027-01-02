@@ -41,6 +41,7 @@
 namespace
 {
 constexpr uint32 CubeMeshId = 7;
+constexpr uint32 BrickMaterialId = 9;
 
 struct FLogLine
 {
@@ -81,6 +82,7 @@ struct FScriptFixture
 		RegisterEngineTypes(Types);
 		RegisterTestGameTypes(Types);
 		Assets.Register(EAssetType::Mesh, "builtin:Cube", CubeMeshId);
+		Assets.Register(EAssetType::Material, "builtin:Brick", BrickMaterialId);
 
 		FScriptHostDesc Desc;
 		Desc.EngineAssemblyDirectory = PP_MANAGED_DIR;

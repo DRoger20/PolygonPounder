@@ -9,6 +9,7 @@ struct FObject
 	float AlphaCutoff; // the alpha below which the surface is absent, or casts no shadow if it is blended
 	vec4 Material;     // x: metallic, y: roughness, z: 1 when the surface receives shadows, w: normal scale (0: no normal map)
 	vec3 Emissive;     // emitted light (colour * intensity)
+	vec4 CustomData;   // for materials from the Material Editor
 };
 
 const uint BlendedFlag = 1u << 6;

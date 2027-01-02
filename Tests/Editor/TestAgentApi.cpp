@@ -1162,3 +1162,74 @@ TEST_CASE("Agents hear what is wrong with strokes, and nothing changes then")
 	Raise.push_back(FJson{{"Tool", "Raise"}});
 	CHECK(Fixture.Error("EditLandscape", FJson{{"Strokes", Raise}}).find("plays") != std::string::npos);
 }
+
+TEST_CASE("Agents write materials, and read which nodes there are")
+{
+	FAgentFixture Fixture;
+	Fixture.ShaderCompiler = PP_SHADER_COMPILER;
+	REQUIRE_AGENT_FIXTURE(Fixture);
+	const FJson All = Fixture.Ok("ListMaterialNodes");
+	CHECK(All["Nodes"].size() > 30);
+	CHECK(All["Material"][0]["Name"] == "BaseColor");
+	const FJson Textures = Fixture.Ok("ListMaterialNodes", FJson{{"Category", "Textures"}})["Nodes"];
+	CHECK(Textures.size() < All["Nodes"].size());
+	const auto Sample = std::find_if(
+		Textures.begin(), Textures.end(), [](const FJson& Node) { return Node["Type"] == "TextureSample"; });
+	REQUIRE(Sample != Textures.end());
+	CHECK((*Sample)["Inputs"][0]["Name"] == "UV");
+	CHECK((*Sample)["Properties"].size() > 1);
+	CHECK(Contains(Fixture.Error("ListMaterialNodes", FJson{{"Category", "Cakes"}}), "Cakes"));
+
+	FJson Graph = *ParseJson(R"({ "Shading": "Unlit", "Material": { "Inputs": { "EmissiveColor": "1.RGB" } },
+		"Nodes": [ { "Id": 1, "Type": "VectorParameter", "Name": "Glow", "Value": [0, 1, 0, 1] } ] })");
+	const FJson Saved = Fixture.Ok("SaveMaterial", FJson{{"Path", "Materials/Glow.material"}, {"Material", Graph}});
+	CHECK(Saved["Material"] == "Materials/Glow.material");
+	CHECK(Saved["Parameters"]["Glow"] == FJson::array({0.0f, 1.0f, 0.0f, 1.0f}));
+	const FJson Child =
+		*ParseJson(R"({ "Parent": "Materials/Glow.material", "Parameters": { "Glow": [0, 0, 1, 1] } })");
+	CHECK(Fixture.Ok("SaveMaterial",
+					 FJson{{"Path", "Materials/Blue.material"}, {"Material", Child}})["Parameters"]["Glow"][2] == 1.0f);
+	const FJson Read = Fixture.Ok("GetMaterial", FJson{{"Path", "Materials/Glow.material"}});
+	CHECK(Read["Material"]["Shading"] == "Unlit");
+	CHECK(Read["Parameters"] == Saved["Parameters"]);
+
+	// A mesh has it at once, and has what it becomes at once as well: no time passes between commands.
+	const FJson Box = Fixture.Ok("CreateEntity", *ParseJson(R"({ "Name": "Box", "Components": { "MeshRenderer": {
+									"Mesh": "builtin:Cube", "Material": "Materials/Glow.material" } } })"));
+	const auto ReadMiddle = [&Fixture]
+	{
+		Fixture.Ok("Screenshot", *ParseJson(R"({ "Path": "Shot.png", "Width": 64, "Height": 64, "Focus": "Box" })"));
+		const std::optional<FImageData> Image = LoadImageFromFile((Fixture.Project / "Shot.png").string());
+		REQUIRE(Image);
+		return GetPixel(Image->Pixels, 64, 32, 32);
+	};
+	CHECK(ReadMiddle().G > 150);
+	CHECK(ReadMiddle().R < 60);
+	Graph["Nodes"][0]["Value"] = FJson::array({1, 0, 0, 1});
+	Fixture.Ok("SaveMaterial", FJson{{"Path", "Materials/Glow.material"}, {"Material", Graph}});
+	CHECK(ReadMiddle().R > 150);
+	CHECK(ReadMiddle().G < 60);
+
+	// What cannot be used is refused, and the file stays as it was.
+	Graph["Material"]["Inputs"]["EmissiveColor"] = "7";
+	const FJson Warned = Fixture.Run("SaveMaterial", FJson{{"Path", "Materials/Other.material"}, {"Material", Graph}});
+	CHECK(Warned["Ok"] == true);
+	CHECK(Warned["Warnings"].size() == 1);
+	const FJson Bad = *ParseJson(R"({ "Material": { "Inputs": { "BaseColor": "2" } }, "Nodes": [
+		{ "Id": 1, "Type": "VectorParameter", "Name": "A" },
+		{ "Id": 2, "Type": "AppendVector", "Inputs": { "A": "1.RGBA", "B": "1.RGBA" } } ] })");
+	CHECK(Contains(Fixture.Error("SaveMaterial", FJson{{"Path", "Materials/Glow.material"}, {"Material", Bad}}),
+				   "cannot be compiled"));
+	CHECK(Fixture.Ok("GetMaterial", FJson{{"Path", "Materials/Glow.material"}})["Material"]["Shading"] == "Unlit");
+	const FJson Circle = *ParseJson(R"({ "Parent": "Materials/Blue.material" })");
+	CHECK(Contains(Fixture.Error("SaveMaterial", FJson{{"Path", "Materials/Glow.material"}, {"Material", Circle}}),
+				   "child of it"));
+	const FJson Orphan = *ParseJson(R"({ "Parent": "Materials/Gone.material" })");
+	CHECK(Contains(Fixture.Error("SaveMaterial", FJson{{"Path", "Materials/New.material"}, {"Material", Orphan}}),
+				   "Gone.material"));
+	CHECK(Contains(Fixture.Error("SaveMaterial", FJson{{"Path", "../A.material"}, {"Material", Child}}), "inside"));
+	CHECK(Contains(Fixture.Error("SaveMaterial", FJson{{"Path", "A.json"}, {"Material", Child}}), ".material"));
+	CHECK(Contains(Fixture.Error("SaveMaterial", FJson{{"Path", "A.material"}, {"Material", 3}}), "object"));
+	CHECK(Contains(Fixture.Error("GetMaterial", FJson{{"Path", "Gone.material"}}), "Cannot read"));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}

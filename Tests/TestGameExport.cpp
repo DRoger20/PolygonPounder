@@ -1,5 +1,6 @@
 #include "Core/GameExport.h"
 #include "Core/Json.h"
+#include "Core/Material.h"
 #include "Core/PathUtf8.h"
 #include "Core/Project.h"
 
@@ -295,6 +296,33 @@ TEST_CASE("A C++ game exports with its compiled code but without its sources and
 	const FGameExportResult Missing = ExportGame(Desc);
 	CHECK_FALSE(Missing.bSuccess);
 	CHECK(Contains(Missing.Error, "Binaries/Missing.dll is missing"));
+}
+
+TEST_CASE("A game gets the compiled form of its materials, and nothing else that the editor made")
+{
+	FExportFixture Fixture;
+	const std::string Graph = R"({ "Format": "PolygonPounderMaterial", "Version": 1 })";
+	Fixture.Write(Fixture.Project / "Materials/Brick.material", Graph);
+	Fixture.Write(Fixture.Project / "Materials/Wet.material",
+				  R"({ "Format": "PolygonPounderMaterial", "Version": 1, "Parent": "Materials/Brick.material" })");
+	Fixture.Write(GetCompiledMaterialPath(Fixture.Project, "Materials/Brick.material"), "compiled");
+	Fixture.Write(GetCompiledMaterialPath(Fixture.Project, "Materials/Gone.material"), "of a file that is not there");
+	Fixture.Write(Fixture.Project / CompiledMaterialsFolder / "Work/1-0.frag", "code");
+	FGameExportResult Result = Fixture.Export();
+	REQUIRE_MESSAGE(Result.bSuccess, Result.Error);
+	CHECK(Result.Warnings.empty());
+	CHECK(std::count(Result.Files.begin(), Result.Files.end(), "Materials/Brick.material") == 1);
+	CHECK(std::count(Result.Files.begin(), Result.Files.end(), "Materials/Wet.material") == 1);
+	CHECK(ReadText(GetCompiledMaterialPath(Fixture.Output, "Materials/Brick.material")) == "compiled");
+	CHECK(std::count_if(Result.Files.begin(),
+						Result.Files.end(),
+						[](const std::string& File) { return File.starts_with("Intermediate/"); }) == 1);
+
+	Fixture.Write(Fixture.Project / "New.material", Graph);
+	Result = Fixture.Export();
+	REQUIRE(Result.bSuccess);
+	CHECK(Result.Warnings ==
+		  std::vector<std::string>{"The material New.material is not compiled, so the game cannot show it"});
 }
 
 TEST_CASE("A game with C# scripts says so when there is no .NET to put into it, and one without gets none")

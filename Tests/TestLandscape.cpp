@@ -469,7 +469,10 @@ TEST_CASE("A landscape is the same after it was in a file")
 	CheckFails(Huge, "a size that no landscape has");
 	std::vector<uint8> NoNumber = Bytes;
 	// The one height of the first tile.
-	std::fill_n(NoNumber.begin() + 25, 4, static_cast<uint8>(0xFF));
+	for (size_t Byte = 25; Byte < 29; ++Byte)
+	{
+		NoNumber.at(Byte) = 0xFF;
+	}
 	CheckFails(NoNumber, "no numbers");
 }
 

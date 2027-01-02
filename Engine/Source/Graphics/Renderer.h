@@ -137,9 +137,13 @@ struct FLandscapeTileDraw;
 struct FMeshBatch;
 struct FMeshDraw;
 struct FObjectData;
+struct FCompiledMaterial;
+struct FGpuMaterial;
+struct FMaterialInstance;
 class FFrustum;
 class FLandscapeRenderer;
 class FLocalLighting;
+class FMaterialLibrary;
 class FMeshSkinner;
 class FOverlayRenderer;
 class FParticleRenderer;
@@ -218,6 +222,25 @@ public:
 
 	bool IsValidTexture(FTextureId Id) const;
 	uint32 GetNumTextures() const { return static_cast<uint32>(Textures.size()); }
+
+	/**
+	 * Makes a material from the Material Editor ready for FMeshRendererComponent::MaterialId, with a texture for each
+	 * that it has: an invalid one is white, or flat where it is a normal map. A material that cannot be drawn with,
+	 * because it was not compiled or only for another version of the engine, has an id nevertheless, and its meshes a
+	 * colour that nobody overlooks.
+	 */
+	FMaterialId CreateMaterial(const FMaterialInstance& Material, std::span<const FTextureId> MaterialTextures);
+
+	/** Puts another one in the place of a material, for all meshes that have it. False if there is none. */
+	bool
+	ReplaceMaterial(FMaterialId Id, const FMaterialInstance& Material, std::span<const FTextureId> MaterialTextures);
+
+	bool IsValidMaterial(FMaterialId Id) const;
+	/** The compiled form of a material, null if it has none that can be used. */
+	std::shared_ptr<const FCompiledMaterial> GetCompiledMaterial(FMaterialId Id) const;
+
+	/** The time in seconds that materials move with. It stands still unless somebody sets it. */
+	void SetTime(double Seconds) { Time = Seconds; }
 
 	/**
 	 * Registers an equirectangular HDR environment for image based lighting and returns its id, or
@@ -371,6 +394,9 @@ private:
 	 * cannot be made.
 	 */
 	const FMaterialSet* GetMaterialSet(const FMeshRendererComponent& Material);
+	/** For each texture of a material the one it is drawn with; one at least. */
+	std::vector<nvrhi::ITexture*> FindTextures(const FMaterialInstance& Material,
+											   std::span<const FTextureId> MaterialTextures) const;
 	nvrhi::IGraphicsPipeline* GetSkyPipeline(nvrhi::IFramebuffer* Framebuffer);
 	/** Textures are typeless, so that a material can view an sRGB texture as linear data. */
 	nvrhi::TextureHandle UploadTexture(const FPreparedTexture& Prepared, const char* DebugName);
@@ -382,14 +408,15 @@ private:
 	static constexpr uint32 BlendedKey = 1u << 11;
 	/** The ground of a landscape, which has a shader of its own in the colour pass. */
 	static constexpr uint32 GroundKey = 1u << 12;
+	/** From here on, the program of a material from the Material Editor (FGpuMaterial::Program), or 0. */
+	static constexpr uint32 ProgramKeyShift = 13;
 
 	/**
-	 * The key of the pipeline that draws a mesh with this material in a pass. Mirrored draws (a world matrix with a
-	 * negative determinant, from a negative scale) turn their triangles clockwise on screen, so their pipeline takes
-	 * clockwise faces as the front.
+	 * The key of the pipeline that draws a mesh in a pass. Mirrored draws (a world matrix with a negative determinant,
+	 * from a negative scale) turn their triangles clockwise on screen, so their pipeline takes clockwise faces as the
+	 * front.
 	 */
-	static uint32
-	GetMeshPipelineKey(EMeshPass Pass, const FMeshRendererComponent& Material, bool bMirrored, bool bGround);
+	static uint32 GetMeshPipelineKey(EMeshPass Pass, const FMeshDraw& Draw);
 	/** False for pipelines without a pixel shader: they write the depth of solid surfaces, whatever they are made of.
 	 */
 	static bool ReadsMaterial(uint32 PipelineKey);
@@ -463,6 +490,8 @@ private:
 	// Shadows, picking and the outline mask draw shapes alone: their set 0 is where they are seen from, and the
 	// objects.
 	nvrhi::ShaderHandle SilhouetteVertexShader;
+	/** The same for materials from the Material Editor, whose opacity may depend on more than texture coordinates. */
+	nvrhi::ShaderHandle SurfaceVertexShader;
 	nvrhi::InputLayoutHandle SilhouetteInputLayout;
 	nvrhi::BindingLayoutHandle SilhouetteBindingLayout;
 	nvrhi::BindingSetHandle SilhouetteBindingSet;
@@ -531,6 +560,8 @@ private:
 	nvrhi::GraphicsPipelineHandle SSAOBlurPipeline;
 	nvrhi::ITexture* OcclusionDepthSource = nullptr;
 	std::vector<FGpuMesh> Meshes;
+	std::unique_ptr<FMaterialLibrary> Materials;
+	double Time = 0.0;
 	glm::vec3 AmbientColor{0.08f};
 	// Picking: one pixel of ids (index in Objects plus one; 0 is nothing) with its own depth.
 	nvrhi::ShaderHandle PickPixelShader;

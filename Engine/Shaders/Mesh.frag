@@ -4,6 +4,7 @@
 #include "Coverage.glsl"
 #include "Object.glsl"
 #include "Lighting.glsl"
+#include "NormalMap.glsl"
 
 // Set 1 is the material: texture slots 0-5 -> bindings 16-21, sampler slot 0 -> binding 32 (see
 // Graphics/BindingConventions.h). Base colour and emissive are sRGB colours; the others are read as linear data.
@@ -23,7 +24,7 @@ layout(location = 3) in vec4 InWorldTangent;
 layout(location = 4) flat in uint InObject;
 layout(location = 0) out vec4 OutColor;
 
-// The shading normal: the surface's, bent by the normal map (tangent space, green up the texture) when there is one.
+// The shading normal: the surface's, bent by the normal map when there is one.
 vec3 GetShadingNormal(vec3 SurfaceNormal)
 {
 	const float NormalScale = Objects[InObject].Material.w;
@@ -31,17 +32,9 @@ vec3 GetShadingNormal(vec3 SurfaceNormal)
 	{
 		return SurfaceNormal;
 	}
-	const vec3 Along = InWorldTangent.xyz - SurfaceNormal * dot(SurfaceNormal, InWorldTangent.xyz);
-	if (dot(Along, Along) < 1e-12)
-	{
-		return SurfaceNormal;
-	}
-	const vec3 T = normalize(Along);
-	const vec3 B = cross(SurfaceNormal, T) * (InWorldTangent.w < 0.0 ? -1.0 : 1.0);
 	vec3 Mapped = texture(sampler2D(NormalTexture, MaterialSampler), InUV).xyz * 2.0 - 1.0;
 	Mapped.xy *= NormalScale;
-	const vec3 Bent = mat3(T, B, SurfaceNormal) * Mapped;
-	return dot(Bent, Bent) > 1e-12 ? normalize(Bent) : SurfaceNormal;
+	return BendNormal(SurfaceNormal, InWorldTangent, Mapped);
 }
 
 // The channel a map's value is in (see FObject::Flags).

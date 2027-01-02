@@ -192,7 +192,7 @@ struct FPlacement
  * their meshes. Widgets are over the scene as in the game: the mouse drags those that are selected, and only those in
  * the world (EWidgetSpace) have the gizmo. While the scene plays, the keyboard belongs to the game when the viewport
  * has focus, unless the camera flies. Drop something from the Place Actors panel, or a prefab or model file from the
- * Content Browser, to place it on what the mouse points at (GetPlacement).
+ * Content Browser, to place it on what the mouse points at (GetPlacement), or a material, to give it to a mesh.
  */
 class FViewportPanel
 {
@@ -323,10 +323,17 @@ private:
 		glm::mat4 World{1.0f};
 	};
 
-	void AcceptDrops(FEditorSession& Session,
-					 const FRenderer& Renderer,
-					 const FAssetManager* Assets,
-					 const glm::vec2& Origin);
+	void
+	AcceptDrops(FEditorSession& Session, const FRenderer& Renderer, FAssetManager* Assets, const glm::vec2& Origin);
+	/** Gives the mesh at a pixel of the image a material, as one undo step. */
+	void GiveMaterial(FEditorSession& Session,
+					  const FRenderer& Renderer,
+					  FAssetManager* Assets,
+					  const std::string& Path,
+					  const glm::vec2& Pixel) const;
+	/** What the editor camera sees at a pixel of the image. */
+	std::optional<FSurfaceHit>
+	FindSurface(const FScene& Scene, const FRenderer& Renderer, const glm::vec2& Pixel) const;
 	/** A ring where something dragged over the image would be placed. */
 	void DrawPlacementMark(const FPlacement& Place) const;
 	/** Draws lines in the world over the image. */

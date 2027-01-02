@@ -82,6 +82,7 @@ bool LoadGameBuildSettings(const std::filesystem::path& File, FGameBuildSettings
 		OutError = "it lacks settings";
 		return false;
 	}
+	ReadString(*Document, "ShaderCompiler", Settings.ShaderCompiler);
 	Settings.EngineFile = File.parent_path() / "PolygonPounder.cmake";
 	OutSettings = std::move(Settings);
 	return true;

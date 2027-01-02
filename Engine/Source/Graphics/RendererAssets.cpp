@@ -1,5 +1,6 @@
 #include "Graphics/RendererAssets.h"
 
+#include "Core/ByteStream.h"
 #include "Core/FileCache.h"
 #include "Core/HdrImage.h"
 #include "Core/ImageIO.h"
@@ -10,9 +11,8 @@
 #include "Core/MeshSimplifier.h"
 #include "Core/ParticleImages.h"
 #include "Core/PathUtf8.h"
+#include "Graphics/MaterialInterface.h"
 
-#include <fstream>
-#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -21,21 +21,6 @@
 
 namespace
 {
-std::optional<std::vector<uint8>> ReadFile(const std::filesystem::path& File)
-{
-	std::ifstream Stream(File, std::ios::binary);
-	if (!Stream)
-	{
-		return std::nullopt;
-	}
-	std::vector<uint8> Bytes{std::istreambuf_iterator<char>(Stream), std::istreambuf_iterator<char>()};
-	if (Stream.bad())
-	{
-		return std::nullopt;
-	}
-	return Bytes;
-}
-
 void LogImportWarnings(const std::vector<std::string>& Warnings)
 {
 	for (const std::string& Warning : Warnings)
@@ -50,7 +35,7 @@ using FModelCache = TFileCache<FModelData>;
 /** The model in a file, or nothing, with the reason logged. */
 std::optional<FModelData> ReadModel(const std::filesystem::path& File)
 {
-	const std::optional<std::vector<uint8>> Bytes = ReadFile(File);
+	const std::optional<std::vector<uint8>> Bytes = ReadFileBytes(File);
 	if (!Bytes)
 	{
 		return std::nullopt;
@@ -167,7 +152,89 @@ FAssetFinisher ReadModelTexture(const FMeshAndTextureTarget& Target,
 	}
 	return KeepModel(Target.TakeTexture(std::move(*Image)), std::move(Model));
 }
+
+/** Loads a material, saying what is wrong with it. */
+FMaterialLoadResult
+ReadMaterial(const std::filesystem::path& ProjectRoot, std::string_view Reference, const FMaterialShaderSource& Source)
+{
+	FMaterialLoadResult Result = LoadMaterial(ProjectRoot, Reference, Source);
+	for (const std::string& Warning : Result.Warnings)
+	{
+		PP_LOG(Assets, Warning, "Material \"%s\": %s", std::string(Reference).c_str(), Warning.c_str());
+	}
+	if (Result.Instance.Material == nullptr)
+	{
+		PP_LOG(Assets,
+			   Warning,
+			   "The material \"%s\" cannot be used: %s",
+			   std::string(Reference).c_str(),
+			   Result.Error.c_str());
+	}
+	return Result;
+}
+
 } // namespace
+
+std::vector<FTextureId> LoadMaterialTextures(FAssetManager& Assets, const FMaterialInstance& Material)
+{
+	std::vector<FTextureId> Ids;
+	for (const std::string& Texture : Material.Textures)
+	{
+		Ids.push_back(Texture.empty() ? InvalidTextureId : Assets.Load(EAssetType::Texture, Texture));
+	}
+	return Ids;
+}
+
+void RegisterMaterialAssets(
+	FAssetManager& Assets,
+	FMaterialShaderSource Materials,
+	std::function<FMaterialId(const FMaterialInstance& Material, std::span<const FTextureId> Textures)> Create)
+{
+	// The project's folder on its own, since files are read on threads that may outlive the asset manager.
+	const std::filesystem::path Root = Assets.GetProjectRoot();
+	Assets.SetNeedLister(EAssetType::Material,
+						 [Root, Source = Materials](const std::filesystem::path& File)
+						 {
+							 std::vector<FAssetKey> Needs;
+							 const FMaterialLoadResult Result =
+								 LoadMaterial(Root, PathToUtf8(File.lexically_relative(Root)), Source);
+							 for (const std::string& Texture : Result.Instance.Textures)
+							 {
+								 if (std::optional<std::string> Reference = FAssetManager::NormalizeReference(Texture))
+								 {
+									 Needs.push_back({EAssetType::Texture, std::move(*Reference)});
+								 }
+							 }
+							 return Needs;
+						 });
+	Assets.SetReader(
+		EAssetType::Material,
+		[&Assets, Root, Source = std::move(Materials), Create = std::move(Create)](
+			const std::filesystem::path& File) -> FAssetFinisher
+		{
+			std::error_code Error;
+			if (!std::filesystem::is_regular_file(File, Error))
+			{
+				return {};
+			}
+			return [&Assets, Create, Result = ReadMaterial(Root, PathToUtf8(File.lexically_relative(Root)), Source)]()
+			{ return Create(Result.Instance, LoadMaterialTextures(Assets, Result.Instance)); };
+		});
+}
+
+bool ReloadMaterial(FAssetManager& Assets,
+					FRenderer& Renderer,
+					std::string_view Reference,
+					const FMaterialShaderSource& Materials)
+{
+	const FMaterialId Id = Assets.Find(EAssetType::Material, Reference);
+	if (Id == InvalidMaterialId)
+	{
+		return false;
+	}
+	const FMaterialLoadResult Result = ReadMaterial(Assets.GetProjectRoot(), Reference, Materials);
+	return Renderer.ReplaceMaterial(Id, Result.Instance, LoadMaterialTextures(Assets, Result.Instance));
+}
 
 void RegisterMeshAndTextureAssets(FAssetManager& Assets, const FMeshAndTextureTarget& Target)
 {
@@ -175,7 +242,7 @@ void RegisterMeshAndTextureAssets(FAssetManager& Assets, const FMeshAndTextureTa
 	Assets.SetReader(EAssetType::Texture,
 					 [Target](const std::filesystem::path& File) -> FAssetFinisher
 					 {
-						 const std::optional<std::vector<uint8>> Bytes = ReadFile(File);
+						 const std::optional<std::vector<uint8>> Bytes = ReadFileBytes(File);
 						 if (!Bytes)
 						 {
 							 return {};
@@ -187,7 +254,7 @@ void RegisterMeshAndTextureAssets(FAssetManager& Assets, const FMeshAndTextureTa
 	Assets.SetReader(EAssetType::Mesh,
 					 [Target](const std::filesystem::path& File) -> FAssetFinisher
 					 {
-						 const std::optional<std::vector<uint8>> Bytes = ReadFile(File);
+						 const std::optional<std::vector<uint8>> Bytes = ReadFileBytes(File);
 						 if (!Bytes)
 						 {
 							 return {};
@@ -221,8 +288,13 @@ void RegisterMeshAndTextureAssets(FAssetManager& Assets, const FMeshAndTextureTa
 	Assets.Register(EAssetType::Texture, "builtin:Smoke", Target.TakeTexture(MakeSmokePuffs())());
 }
 
-void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
+void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer, FMaterialShaderSource Materials)
 {
+	RegisterMaterialAssets(Assets,
+						   Materials ? std::move(Materials)
+									 : MakeCompiledMaterialSource(Assets.GetProjectRoot(), GetMaterialInterfaceId()),
+						   [&Renderer](const FMaterialInstance& Material, std::span<const FTextureId> MaterialTextures)
+						   { return Renderer.CreateMaterial(Material, MaterialTextures); });
 	RegisterMeshAndTextureAssets(
 		Assets,
 		{[&Renderer](FMeshData Mesh) -> FAssetFinisher
@@ -242,7 +314,7 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 	Assets.SetReader(EAssetType::Environment,
 					 [&Renderer](const std::filesystem::path& File) -> FAssetFinisher
 					 {
-						 const std::optional<std::vector<uint8>> Bytes = ReadFile(File);
+						 const std::optional<std::vector<uint8>> Bytes = ReadFileBytes(File);
 						 const std::optional<FHdrImage> Image =
 							 Bytes ? LoadHdrImageFromMemory(Bytes->data(), Bytes->size()) : std::nullopt;
 						 if (!Image)
@@ -256,7 +328,7 @@ void RegisterRendererAssets(FAssetManager& Assets, FRenderer& Renderer)
 	Assets.SetReader(EAssetType::Font,
 					 [&Renderer](const std::filesystem::path& File) -> FAssetFinisher
 					 {
-						 std::optional<std::vector<uint8>> Bytes = ReadFile(File);
+						 std::optional<std::vector<uint8>> Bytes = ReadFileBytes(File);
 						 if (!Bytes)
 						 {
 							 return {};

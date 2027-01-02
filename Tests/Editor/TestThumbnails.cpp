@@ -4,6 +4,7 @@
 
 #include "Core/EngineTypes.h"
 #include "Core/ImageIO.h"
+#include "Editor/MaterialCompiler.h"
 #include "Editor/Thumbnails.h"
 
 #include <doctest/doctest.h>
@@ -33,6 +34,7 @@ struct FThumbnailFixture
 	FTypeRegistry Types;
 	std::unique_ptr<FThumbnails> Thumbnails;
 	std::filesystem::path Project = std::filesystem::temp_directory_path() / "pp_editor_thumbnails";
+	FMaterialCompiler Materials{Project, PP_SHADER_COMPILER};
 
 	bool Init(nvrhi::Format Format = nvrhi::Format::RGBA8_UNORM)
 	{
@@ -44,7 +46,13 @@ struct FThumbnailFixture
 		std::filesystem::remove_all(Project);
 		std::filesystem::create_directories(Project);
 		RegisterEngineTypes(Types);
-		Thumbnails = std::make_unique<FThumbnails>(*Device, Types, Project, Format);
+		Thumbnails = std::make_unique<FThumbnails>(
+			*Device,
+			Types,
+			Project,
+			Format,
+			[this](std::string_view Reference, const FJson& Document, std::string& OutError)
+			{ return Materials.Load(Reference, Document, OutError); });
 		return true;
 	}
 
@@ -128,7 +136,8 @@ bool IsDark(const FPixel& Pixel)
 
 TEST_CASE("Images, models and prefabs have pictures, whatever the case of their names")
 {
-	for (const char* Name : {"A.png", "A.JPG", "a.jpeg", "a.bmp", "a.Tga", "Ship.fbx", "Ship.OBJ", "Crate.prefab.json"})
+	for (const char* Name :
+		 {"A.png", "A.JPG", "a.jpeg", "a.bmp", "a.Tga", "Ship.fbx", "Ship.OBJ", "Crate.prefab.json", "Brick.material"})
 	{
 		CAPTURE(Name);
 		CHECK(FThumbnails::HasPicture(Name));
@@ -172,6 +181,28 @@ TEST_CASE("Models and prefabs are drawn as they look in a scene, in the middle o
 	CHECK_FALSE(IsDark(Fixture.ReadPixel(Wall, 64, 64)));
 	CHECK_FALSE(IsDark(Fixture.ReadPixel(Wall, 64, 25)));
 	CHECK(IsDark(Fixture.ReadPixel(Wall, 2, 64)));
+	CHECK(Fixture.Device->GetErrorCount() == 0);
+}
+
+TEST_CASE("Materials are on a ball, with their textures, and on what has them")
+{
+	REQUIRE_THUMBNAIL_FIXTURE(Fixture);
+	Fixture.WriteImage("Green.png", FImageData::CreateSolid(8, 8, FColor8{0, 255, 0, 255}));
+	Fixture.Write("Glow.material", R"({ "Format": "PolygonPounderMaterial", "Version": 1, "Shading": "Unlit",
+		"Material": { "Inputs": { "EmissiveColor": "1.RGB" } },
+		"Nodes": [ { "Id": 1, "Type": "TextureSample", "Texture": "Green.png" } ] })");
+	Fixture.Write("Sign.prefab.json", R"({ "Format": "PolygonPounderScene", "Version": 2, "Entities": [
+		{ "Id": 0, "Name": "Sign", "Components": {
+			"MeshRenderer": { "Mesh": "builtin:Cube", "Material": "Glow.material" } } } ] })");
+	nvrhi::ITexture* const Ball = Fixture.WaitFor("Glow.material");
+	FPixel Pixel = Fixture.ReadPixel(Ball, 64, 64);
+	CHECK(Pixel.G > 150);
+	CHECK(Pixel.R < Pixel.G / 2);
+	CHECK(Fixture.ReadPixel(Ball, 64, 30).G > 150);
+	CHECK(IsDark(Fixture.ReadPixel(Ball, 12, 12)));
+	Pixel = Fixture.ReadPixel(Fixture.WaitFor("Sign.prefab.json"), 64, 64);
+	CHECK(Pixel.G > 150);
+	CHECK(Pixel.R < Pixel.G / 2);
 	CHECK(Fixture.Device->GetErrorCount() == 0);
 }
 

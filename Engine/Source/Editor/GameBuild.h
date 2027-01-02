@@ -17,6 +17,9 @@ struct FGameBuildSettings
 
 	/** The CMake program. Empty if games cannot be compiled, which is the default. */
 	std::string CMake;
+	/** The program that compiles shaders, glslangValidator (FMaterialCompiler). Empty if materials cannot be compiled.
+	 */
+	std::string ShaderCompiler;
 	/** Names the engine's build among others. A game keeps the files of each apart, in Intermediate/<Name>. */
 	std::string Name;
 	/** The PolygonPounder.cmake that a game's CMakeLists.txt includes (PP_ENGINE). */

@@ -47,6 +47,22 @@ void FAssetManager::SetPartReader(EAssetType Type, FAssetPartReader Reader, FAss
 	GetTable(Type).PartReader = std::move(Reader);
 }
 
+void FAssetManager::SetNeedLister(EAssetType Type, FAssetNeedLister Lister)
+{
+	GetTable(Type).NeedLister = std::move(Lister);
+}
+
+std::function<std::vector<FAssetKey>()> FAssetManager::MakeNeedsTask(EAssetType Type, std::string_view Reference) const
+{
+	const std::optional<std::string> Normalized = NormalizeReference(Reference);
+	const FAssetNeedLister& Lister = GetTable(Type).NeedLister;
+	if (!Normalized || !Lister)
+	{
+		return {};
+	}
+	return [Lister, File = FindFile(*Normalized).first]() { return Lister(File); };
+}
+
 std::pair<std::filesystem::path, std::string_view> FAssetManager::FindFile(const std::string& Normalized) const
 {
 	const std::string_view Reference = Normalized;

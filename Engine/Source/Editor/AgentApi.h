@@ -103,6 +103,8 @@ private:
 	void AddLandscapeCommands();
 	void AddFileAndPlayCommands();
 	void AddCodeCommands();
+	/** In AgentMaterialCommands.cpp. */
+	void AddMaterialCommands();
 
 	/** Reads an entity argument: true with OutEntity set, or false with Call's error set. */
 	bool ReadEntity(FAgentCall& Call, const char* Name, FEntity& OutEntity, bool bAllowNone = false);

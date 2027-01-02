@@ -1,6 +1,7 @@
 #pragma once
 
 #include "Core/ImageData.h"
+#include "Core/Material.h"
 #include "Core/Reflection.h"
 #include "Graphics/RenderDevice.h"
 
@@ -15,23 +16,27 @@
 #include <vector>
 
 /**
- * Small pictures of a project's files, for the Content Browser: images, and models and prefabs as they look in the
- * light of a sun.
+ * Small pictures of a project's files, for the Content Browser: images, models and prefabs as they look in the light of
+ * a sun, and materials on a ball.
  *
  * A file's picture is made after it is first asked for, kept, and made again once the file has been written again.
- * (That of a prefab does not follow the models and textures that the prefab names.) Files are read on threads of their
- * own, so that large ones do not hold up the editor. Models and prefabs are then drawn by a renderer that is made for
- * one picture and goes with all that it was given, so that looking at a folder does not fill the GPU's memory with what
- * is in it.
+ * (That of a prefab does not follow the models and textures that the prefab names, nor that of a material its parent.)
+ * Files are read on threads of their own, so that large ones do not hold up the editor. Models and prefabs are then
+ * drawn by a renderer that is made for one picture and goes with all that it was given, so that looking at a folder
+ * does not fill the GPU's memory with what is in it.
  */
 class FThumbnails
 {
 public:
-	/** Pictures have the colours that a user interface drawn to a target of TargetFormat shows them right with. */
+	/**
+	 * Pictures have the colours that a user interface drawn to a target of TargetFormat shows them right with.
+	 * Materials is what RegisterRendererAssets takes, and may be called on any thread.
+	 */
 	FThumbnails(FRenderDevice& InDevice,
 				const FTypeRegistry& InTypes,
 				std::filesystem::path InProjectRoot,
-				nvrhi::Format TargetFormat);
+				nvrhi::Format TargetFormat,
+				FMaterialShaderSource InMaterials = {});
 	/** Waits for the files that are being read. */
 	~FThumbnails();
 
@@ -43,8 +48,13 @@ public:
 	/** The most files that are read at a time. */
 	static constexpr size_t MaxReads = 4;
 
-	/** Whether files of this name are of a kind that has pictures: images (PNG, JPEG, BMP, TGA), models and prefabs. */
+	/**
+	 * Whether files of this name are of a kind that has pictures: images (PNG, JPEG, BMP, TGA), models, prefabs and
+	 * materials.
+	 */
 	static bool HasPicture(std::string_view FileName);
+	/** Whether files of this name are images. */
+	static bool IsImage(std::string_view FileName);
 
 	/**
 	 * The picture of a file of the project (a relative path) that was last written at Time; the one of before while
@@ -90,8 +100,10 @@ private:
 	};
 
 	/** On a thread of its own. */
-	static std::unique_ptr<FContent>
-	Read(const FTypeRegistry& Types, const std::filesystem::path& ProjectRoot, const std::string& Path);
+	static std::unique_ptr<FContent> Read(const FTypeRegistry& Types,
+										  const std::filesystem::path& ProjectRoot,
+										  const FMaterialShaderSource& Materials,
+										  const std::string& Path);
 	nvrhi::TextureHandle Upload(const FImageData& Image);
 	/** Draws what a model or prefab adds to a scene; nullptr if there is nothing to be seen. */
 	nvrhi::TextureHandle Draw(FContent& Content);
@@ -100,6 +112,7 @@ private:
 	const FTypeRegistry& Types;
 	std::filesystem::path ProjectRoot;
 	nvrhi::Format Format;
+	FMaterialShaderSource Materials;
 	nvrhi::CommandListHandle CommandList;
 	std::unordered_map<std::string, FPicture> Pictures;
 	/** What was asked for since the last Update and is not there. */

@@ -112,8 +112,15 @@ if (PP_WITH_GRAPHICS)
 	include(${PROJECT_SOURCE_DIR}/cmake/PPShaders.cmake)
 	PP_CompileShaders(PolygonPounderGraphics
 		OUTPUT_DIR ${CMAKE_CURRENT_BINARY_DIR}/Shaders
-		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Landscape.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/TonemapResolve.frag Shaders/DepthResolve.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Overlay.vert Shaders/Overlay.frag Shaders/Particle.vert Shaders/Particle.frag Shaders/ParticleMultisampled.frag Shaders/Ribbon.vert Shaders/Skinning.comp Shaders/Widget.vert Shaders/Widget.frag
-		INCLUDES Shaders/Alpha.glsl Shaders/Coverage.glsl Shaders/Fog.glsl Shaders/Lighting.glsl Shaders/LocalLights.glsl Shaders/Object.glsl Shaders/Particle.glsl Shaders/ParticleLight.glsl Shaders/Quad.glsl Shaders/Sampling.glsl Shaders/ShadowMap.glsl Shaders/Tonemap.glsl Shaders/View.glsl)
+		SOURCES Shaders/Mesh.vert Shaders/Mesh.frag Shaders/Landscape.frag Shaders/Fullscreen.vert Shaders/Tonemap.frag Shaders/TonemapResolve.frag Shaders/DepthResolve.frag Shaders/Sky.frag Shaders/Silhouette.vert Shaders/Surface.vert Shaders/AlphaTest.frag Shaders/SSAO.frag Shaders/SSAOBlur.frag Shaders/Pick.frag Shaders/OutlineMask.frag Shaders/Outline.frag Shaders/Overlay.vert Shaders/Overlay.frag Shaders/Particle.vert Shaders/Particle.frag Shaders/ParticleMultisampled.frag Shaders/Ribbon.vert Shaders/Skinning.comp Shaders/Widget.vert Shaders/Widget.frag
+		INCLUDES Shaders/Alpha.glsl Shaders/Coverage.glsl Shaders/Fog.glsl Shaders/Lighting.glsl Shaders/LocalLights.glsl Shaders/NormalMap.glsl Shaders/Object.glsl Shaders/Particle.glsl Shaders/ParticleLight.glsl Shaders/Quad.glsl Shaders/Sampling.glsl Shaders/ShadowMap.glsl Shaders/Tonemap.glsl Shaders/View.glsl Shaders/WorldDirections.glsl)
+	# What the editor makes the shaders of materials from: the text of those that all of them include.
+	foreach (Name Coverage Fog Lighting LocalLights MaterialAlpha MaterialColor MaterialNodes NormalMap Object Sampling ShadowMap View)
+		PP_EmbedFile(PolygonPounderGraphics
+			INPUT "${CMAKE_CURRENT_SOURCE_DIR}/Shaders/${Name}.glsl"
+			OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/Generated/MaterialIncludes/${Name}Glsl.h"
+			VARIABLE ${Name}Glsl)
+	endforeach()
 endif()
 
 if (PP_WITH_GRAPHICS)

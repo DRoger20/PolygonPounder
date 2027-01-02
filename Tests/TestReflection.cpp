@@ -300,6 +300,8 @@ TEST_CASE("Engine types cover every engine component with distinct, reachable pr
 	const FComponentTypeInfo& Mesh = *Types.FindComponentType("MeshRenderer");
 	CHECK(Mesh.FindProperty("Mesh")->Type == EPropertyType::Asset);
 	CHECK(Mesh.FindProperty("Texture")->AssetType == EAssetType::Texture);
+	CHECK(Mesh.FindProperty("Material")->AssetType == EAssetType::Material);
+	CHECK(Mesh.FindProperty("CustomData")->Type == EPropertyType::Vec4);
 	CHECK(Mesh.FindProperty("BaseColor")->HasFlag(EPropertyFlags::Color));
 	CHECK(Mesh.FindProperty("EmissiveColor")->HasFlag(EPropertyFlags::Color));
 	for (const char* Map :
