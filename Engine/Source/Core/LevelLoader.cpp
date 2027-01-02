@@ -27,6 +27,8 @@ namespace
 {
 /** Read but not finished assets wait in memory, decoded: no more files are read while there are as many. */
 constexpr size_t MaxWaitingAssets = 16;
+/** At least two, so that one large file does not hold up all others. */
+constexpr uint32 MinThreads = 2;
 constexpr uint32 MaxThreads = 4;
 
 /** What a frame may spend on finishing assets, while a game plays and while a loading scene does. */
@@ -185,7 +187,8 @@ struct FLevelLoader::FImpl
 		// Games that load nothing in the background have no threads for it.
 		if (Threads.empty())
 		{
-			const uint32 NumThreads = std::clamp(std::thread::hardware_concurrency(), 2u, MaxThreads + 1) - 1;
+			const uint32 NumThreads =
+				std::clamp(std::thread::hardware_concurrency(), MinThreads + 1, MaxThreads + 1) - 1;
 			for (uint32 Index = 0; Index < NumThreads; ++Index)
 			{
 				Threads.emplace_back([this]() { RunWork(); });
@@ -296,11 +299,11 @@ struct FLevelLoader::FImpl
 		for (auto& [Path, Tasks] : TasksByFile)
 		{
 			AddWork(
-				[this, Tasks = std::move(Tasks)]()
+				[this, FileTasks = std::move(Tasks)]()
 				{
 					// They wait for each other: the first ones keep what the next ones need of the file.
 					std::vector<FReadAsset> Results;
-					for (const FTask& Task : Tasks)
+					for (const FTask& Task : FileTasks)
 					{
 						Results.push_back({Task.Key, Task.Read()});
 					}

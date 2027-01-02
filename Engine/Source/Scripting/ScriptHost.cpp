@@ -1958,13 +1958,13 @@ struct FScriptHost::FImpl
 			{
 				ForEachStarted(Scene,
 							   Entity,
-							   [&, &Event = Event, &Model = Model](intptr_t Handle)
+							   [this, &Name = Event, Of = Model](intptr_t Handle)
 							   {
 								   ManagedApi.CallScriptWithText(Handle,
 																 static_cast<int32>(EScriptEvent::AnimationEvent),
-																 Event.data(),
-																 static_cast<int32>(Event.size()),
-																 ToHandle(Model));
+																 Name.data(),
+																 static_cast<int32>(Name.size()),
+																 ToHandle(Of));
 							   });
 			}
 		}

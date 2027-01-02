@@ -39,6 +39,8 @@ struct FLoaderProject
 	FTypeRegistry Types;
 	FAssetManager Assets{Root};
 	std::atomic<bool> bGateOpen = true;
+	/** The only file that waits for the gate; empty for all. Others need threads too, and there may be two of them. */
+	std::string GatedFile;
 	std::atomic<int32> NumReads = 0;
 	std::mutex Mutex;
 	std::set<std::thread::id> Readers;
@@ -68,7 +70,7 @@ struct FLoaderProject
 
 	FAssetFinisher Read(const std::filesystem::path& File)
 	{
-		while (!bGateOpen)
+		while (!bGateOpen && (GatedFile.empty() || File.filename() == GatedFile))
 		{
 			std::this_thread::sleep_for(std::chrono::milliseconds(1));
 		}
@@ -432,18 +434,22 @@ TEST_CASE("A loading scene plays until the next one is there, with its progress"
 	Project.Loader->SetLoadingScene("Loading.scene.json");
 	CHECK(Project.Loader->GetLoadingScene() == "Loading.scene.json");
 	Project.Loop.SetScenePath("Menu.scene.json");
+	Project.GatedFile = "Door.png";
 	Project.bGateOpen = false;
 	Project.Loop.RequestScene("Town.scene.json");
 	std::optional<FLevelChange> Change = Project.WaitForChange();
 	REQUIRE(Change);
 	CHECK(Change->Path == "Loading.scene.json");
 	CHECK_FALSE(Change->Document.has_value());
+	CHECK(Project.Loader->GetOpeningProgress() >= 0.25f);
 	Project.Loop.SetScenePath(Change->Path);
+	// The scene itself, the roof and the wall.
+	CHECK(Project.UpdateUntil([&Project]() { return Project.Textures.size() == 2; }));
 	for (int32 Frame = 0; Frame < 3; ++Frame)
 	{
 		CHECK_FALSE(Project.Loader->Update(Project.Loop).has_value());
 	}
-	CHECK(Project.Loader->GetOpeningProgress() == doctest::Approx(0.25f));
+	CHECK(Project.Loader->GetOpeningProgress() == doctest::Approx(0.75f));
 
 	SUBCASE("The scene is there")
 	{

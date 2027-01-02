@@ -43,10 +43,9 @@ struct FCollisionEvent
 
 	// The rest is about how they met, and only means something for Begin.
 
-	/** The entities whose colliders met: EntityA and EntityB, or ones below them whose colliders are parts of theirs.
-	 */
-	FEntity ColliderA;
-	FEntity ColliderB;
+	/** The entities whose colliders met: EntityA and EntityB, or ones below them whose colliders are parts of them. */
+	FEntity ColliderA = NullEntity;
+	FEntity ColliderB = NullEntity;
 	/** Where they met, in world space. */
 	glm::vec3 Position{0.0f};
 	/** Points from EntityB's surface to EntityA. */

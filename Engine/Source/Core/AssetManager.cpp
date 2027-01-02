@@ -66,11 +66,11 @@ std::function<FAssetFinisher()> FAssetManager::MakeReadTask(EAssetType Type, std
 	const auto [File, Part] = FindFile(*Normalized);
 	if (Part.empty())
 	{
-		return Table.Reader ? [Reader = Table.Reader, File = File]() { return Reader(File); }
+		return Table.Reader ? [Reader = Table.Reader, WholeFile = File]() { return Reader(WholeFile); }
 							: std::function<FAssetFinisher()>();
 	}
-	return Table.PartReader		   ? [Reader = Table.PartReader, File = File, Part = std::string(Part)]()
-	{ return Reader(File, Part); } : std::function<FAssetFinisher()>();
+	return Table.PartReader			   ? [Reader = Table.PartReader, PartFile = File, Name = std::string(Part)]()
+	{ return Reader(PartFile, Name); } : std::function<FAssetFinisher()>();
 }
 
 uint32 FAssetManager::Finish(EAssetType Type, std::string_view Reference, const FAssetFinisher& Finisher)
